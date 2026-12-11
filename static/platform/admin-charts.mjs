@@ -41,6 +41,15 @@ var I18n = await (
       : Promise.reject(new Error("[static] platform/i18n.mjs is not in window.SANA_STATIC")))
     : import(new URL("./i18n.mjs", import.meta.url))
 );
+// The panel's one empty state (a chart with no data says so the way every
+// list does), resolved through the same fail-closed map as i18n.
+var Filters = await (
+  (typeof window !== "undefined")
+    ? ((window.SANA_STATIC && window.SANA_STATIC["platform/admin-filter-controls.mjs"])
+      ? import(window.SANA_STATIC["platform/admin-filter-controls.mjs"])
+      : Promise.reject(new Error("[static] platform/admin-filter-controls.mjs is not in window.SANA_STATIC")))
+    : import(new URL("./admin-filter-controls.mjs", import.meta.url))
+);
 function T(key, vars, fallback) {
   return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
 }
@@ -305,7 +314,7 @@ function chartWrap(svgHtml, read) {
 
 function emptyState(msg) {
   injectStyle();
-  return '<p class="rep-empty">' + esc(msg || T("admin.reports.charts.sin_datos", null, "Sin datos todavía.")) + "</p>";
+  return Filters.emptyStateHtml({ inline: true, title: msg || T("admin.reports.charts.sin_datos", null, "Sin datos todavía.") });
 }
 
 var STYLE_INJECTED = false;
@@ -396,11 +405,10 @@ function scatter(rows, opts) {
   var xMinD = Math.min.apply(null, xs), xMaxD = Math.max.apply(null, xs);
   var yMinD = Math.min.apply(null, ys), yMaxD = Math.max.apply(null, ys);
   if (opts.baseCero !== false) { xMinD = Math.min(0, xMinD); yMinD = Math.min(0, yMinD); }
-  if (linea2 && linea2.tipo === "diagonal") {
-    var pend = linea2.pendiente || 1;
-    yMaxD = Math.max(yMaxD, pend * xMaxD);
-    if (pend < 0) yMinD = Math.min(yMinD, pend * xMaxD);
-  }
+  // The axes come from the points alone (nice-rounded). A diagonal reference
+  // line used to stretch Y to slope * xMax, so Gestión's axis ran to 10.000
+  // while every point sat under 3.000 (ui-expert review 16.11, item 3): the
+  // line is clipped where it leaves the plot instead (below).
 
   // Más marcas en X que en Y (6 vs 4): el eje horizontal tiene lugar de
   // sobra y con sólo 3 marcas (0/20/40) estimar un punto intermedio
@@ -441,7 +449,8 @@ function scatter(rows, opts) {
     if (linea2.tipo === "diagonal") {
       var p = linea2.pendiente || 1;
       lx1 = tx.min; ly1 = p * lx1; lx2 = tx.max; ly2 = p * lx2;
-      // recorta al dominio Y visible
+      // recorta al dominio Y visible (the axes come from the points)
+      if (ly1 < ty.min && p > 0) { lx1 = ty.min / p; ly1 = ty.min; }
       if (ly2 > ty.max && p !== 0) { lx2 = ty.max / p; ly2 = ty.max; }
       if (ly2 < ty.min && p !== 0) { lx2 = ty.min / p; ly2 = ty.min; }
     } else if (linea2.tipo === "v") {
@@ -570,7 +579,7 @@ function scatter(rows, opts) {
   // point, hers lower). A point beside the text, no nearer to the text's
   // middle line than its own, takes the name away from it. A label raised
   // with a leader line is tied to its point by the line, not by height.
-  var VECINO_X = 48;
+  var VECINO_X = 72;
   function esDeOtro(c, px, py, conGuia) {
     var propia = distCaja(c, px, py);
     var cy = (c.y0 + c.y1) / 2, propiaY = Math.abs(cy - py);
@@ -607,7 +616,9 @@ function scatter(rows, opts) {
         return { x0: bx0, x1: bx1, y0: yb - alto - FS, y1: yb + 3 };
       };
       var arriba = py - rad - 6;
-      var candidatos = [arriba, py + 4 + alto / 2, arriba - (alto + 16), arriba - 2 * (alto + 16), py + rad + 6 + alto + FS];
+      var candidatos = [arriba, py + 4 + alto / 2, arriba - (alto + 16), arriba - 2 * (alto + 16),
+        // still beside the point, a little lower (the name hugs its dot), before dropping under it
+        py + rad + 12 + alto, py + rad + 6 + alto + FS];
       for (var i = 0; i < candidatos.length && !puesto; i++) {
         var yb = candidatos[i], caja = cajaEn(yb);
         if (caja.y0 < 1 || caja.y1 > m.top + plotH - 1) continue;
@@ -947,7 +958,7 @@ function slope(pares, opts) {
     svg += '<circle cx="' + xLeft + '" cy="' + y1 + '" r="3.5" style="fill:' + color + '"/>';
     svg += '<circle cx="' + xRight + '" cy="' + y2 + '" r="3.5" style="fill:' + color + '"/>';
     svg += textEl(xLeft - 10, leftY[p.nombre] + 4, fmtNum(p.antes), { anchor: "end", fontSize: FS, fill: "var(--text)", weight: 600, punto: [xLeft, y1] });
-    svg += textEl(xRight + 10, rightY[p.nombre] + 4, fmtNum(p.despues) + " · " + p.nombre,
+    svg += textEl(xRight + 10, rightY[p.nombre] + 4, fmtNum(p.despues) + "  " + p.nombre,
       { anchor: "start", fontSize: FS, fill: "var(--text)", weight: 600, maxWidth: vbW - xRight - 18, punto: [xRight, y2] });
   });
 
@@ -966,6 +977,9 @@ function lollipop(rows, opts) {
   if (!rows.length) return chartWrap(emptyState(T("admin.reports.charts.sin_datos", null, "Sin datos todavía.")), opts.read);
 
   var vbW = anchoDe(opts, 680);
+  // A short ranking of short names (three devices, four languages) is not
+  // stretched over the page: opts.anchoMax caps its width (2026-11-16).
+  if (opts.anchoMax && vbW > opts.anchoMax) vbW = opts.anchoMax;
   // The label column grows to the longest label (up to 55% of the width on a
   // phone, 45% on a desk), never narrower than its longest single word: a
   // long name wraps to a second line instead of being cut (review A9/E4).
@@ -1054,7 +1068,10 @@ function linea(series, opts) {
   // se ancla justo en el borde derecho del área de trazado.
   // The series names get their own row above the plot (review 15.11: drawn
   // at m.top they sat on the top gridline, read as that tick's caption).
-  var conNombre = !mini && series.some(function (s) { return s.nombre; });
+  // One series: the section title already names it, so a name over the plot
+  // only repeats it («Visitas» under «Visitas por día», review 16.11). The
+  // names are a legend, drawn only when two series share the plot.
+  var conNombre = !mini && series.length > 1 && series.some(function (s) { return s.nombre; });
   var m = mini ? { left: 4, right: 4, top: 6, bottom: 6 } : { left: 54, right: 44, top: conNombre ? 30 : 16, bottom: 40 };
   if (!mini) {
     // The right margin holds the widest last value whole: a four-digit week
@@ -1143,26 +1160,51 @@ function linea(series, opts) {
   var nombreX = m.left;
   series.forEach(function (s, si) {
     var color = colors[si] || COL_ACCENT;
-    var pathPts = [], lastValid = null;
+    var ancho = mini ? 1.75 : 2.25;
+    // A point still being counted (`parcial`: today, the current week) is no
+    // fall to zero: the stretch that reaches it is dashed and the point hollow,
+    // and the printed last value is the last complete one (review 16.11).
+    var tramo = [], lastValid = null, lastAny = null, prev = null;
+    var cerrarTramo = function () {
+      if (tramo.length > 1) svg += '<polyline points="' + tramo.join(" ") + '" style="fill:none;stroke:' + color + ';stroke-width:' + ancho + '"/>';
+      tramo = [];
+    };
     s.puntos.forEach(function (p, i) {
       if (!isFinite(p.y)) return;
-      pathPts.push(sxi(i) + "," + sy(p.y));
-      lastValid = { i: i, y: p.y };
+      var xy = sxi(i) + "," + sy(p.y);
+      if (prev && (prev.p.parcial || p.parcial)) {
+        cerrarTramo();
+        svg += '<polyline points="' + prev.xy + " " + xy + '" style="fill:none;stroke:' + color + ';stroke-width:' + ancho + ';stroke-dasharray:4,4"/>';
+      }
+      tramo.push(xy);
+      prev = { p: p, xy: xy };
+      lastAny = { i: i, y: p.y };
+      if (!p.parcial) lastValid = lastAny;
     });
-    if (pathPts.length > 1) svg += '<polyline points="' + pathPts.join(" ") + '" style="fill:none;stroke:' + color + ';stroke-width:' + (mini ? 1.75 : 2.25) + '"/>';
-    if (!mini) s.puntos.forEach(function (p, i) { if (isFinite(p.y)) svg += '<circle cx="' + sxi(i) + '" cy="' + sy(p.y) + '" r="' + dotR + '" style="fill:' + color + '"/>'; });
+    cerrarTramo();
+    if (!lastValid) lastValid = lastAny;
+    if (!mini) s.puntos.forEach(function (p, i) {
+      if (!isFinite(p.y)) return;
+      svg += p.parcial
+        ? '<circle cx="' + sxi(i) + '" cy="' + sy(p.y) + '" r="' + dotR + '" style="fill:var(--panel,#fff);stroke:' + color + ';stroke-width:1.5"/>'
+        : '<circle cx="' + sxi(i) + '" cy="' + sy(p.y) + '" r="' + dotR + '" style="fill:' + color + '"/>';
+    });
     if (lastValid && !mini) {
       // igual que en scatter: el presupuesto de texto no puede superar lo
       // que queda hasta el borde del viewBox, o un valor largo se recorta
       // invisible en vez de con elipsis.
-      var lastX = sxi(lastValid.i) + 6, lastY = sy(lastValid.y) - 8;
+      // When a running point follows, the label takes the side the dashed
+      // stretch leaves free: below it when the stretch rises, above when it falls.
+      var sube = lastAny.i !== lastValid.i && sy(lastAny.y) < sy(lastValid.y);
+      var arriba = sy(lastValid.y) - 8, abajo = sy(lastValid.y) + FS + 6;
+      var lastX = sxi(lastValid.i) + 6, lastY = sube ? abajo : arriba;
       var chocaFin = function (yb) { return finCajas.some(function (c) { return yb - FS < c.y1 && yb + 3 > c.y0; }); };
-      if (chocaFin(lastY)) lastY = sy(lastValid.y) + FS + 6;
+      if (chocaFin(lastY)) lastY = sube ? arriba : abajo;
       if (chocaFin(lastY)) lastY = finCajas[finCajas.length - 1].y1 + FS;
       finCajas.push({ y0: lastY - FS, y1: lastY + 3 });
       svg += textEl(lastX, lastY, fmtNum(lastValid.y), { anchor: "start", fontSize: FS, fill: si ? COL_INK : color, weight: 650, maxWidth: Math.max(20, vbW - lastX - 4) });
     }
-    if (s.nombre && !mini) {
+    if (s.nombre && conNombre) {
       svg += textEl(nombreX, 14, s.nombre, { anchor: "start", fontSize: FS, fill: si ? COL_INK : color, weight: 600 });
       nombreX += medir(s.nombre, FS, 600) + 20;
     }
@@ -1397,6 +1439,55 @@ function hero(frases) {
 }
 
 // =====================================================================
+// serieCalendario: the server lists only the days (or weeks) that had rows.
+// Drawn as they come, 17 days of a 30-day period spread over the whole axis
+// and a quiet week vanished between its neighbours (ui-expert review 16.11,
+// item 3). This puts every day of the frame on the axis, an empty one as
+// zero, so a position on the X axis is a date.
+//   list  [{<clave>: "YYYY-MM-DD", ...numbers}]
+//   opts.clave  date field (default "fecha"); opts.paso  1 = days, 7 = weeks
+//   opts.desde / opts.hasta  the frame's first and last date (ISO); the
+//     series' own first/last row widen it, never narrow it. Without them
+//     the frame is the data's own span (inner gaps filled only).
+//   opts.cero(fecha)  the row of an empty date (default: the first row's
+//     numbers at 0, the date in <clave>).
+// Returns a new sorted list; the input is not touched.
+function isoMasDias(iso, n) {
+  var d = new Date(iso + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function serieCalendario(list, opts) {
+  opts = opts || {};
+  var clave = opts.clave || "fecha";
+  var paso = opts.paso > 1 ? opts.paso : 1;
+  var esIso = function (v) { return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.slice(0, 10)); };
+  var filas = (list || []).filter(function (r) { return r && esIso(r[clave]); }).slice()
+    .sort(function (a, b) { return a[clave] < b[clave] ? -1 : a[clave] > b[clave] ? 1 : 0; });
+  if (!filas.length) return [];
+  var porFecha = {};
+  filas.forEach(function (r) { porFecha[r[clave].slice(0, 10)] = r; });
+  var cero = opts.cero || function (fecha) {
+    var z = {};
+    Object.keys(filas[0]).forEach(function (k) { if (typeof filas[0][k] === "number") z[k] = 0; });
+    z[clave] = fecha;
+    return z;
+  };
+  var desde = filas[0][clave].slice(0, 10), hasta = filas[filas.length - 1][clave].slice(0, 10);
+  // A frame start before the data steps back from the first row in whole
+  // steps, so weekly rows keep their own weekday.
+  if (esIso(opts.desde) && opts.desde < desde) {
+    while (isoMasDias(desde, -paso) >= opts.desde) desde = isoMasDias(desde, -paso);
+  }
+  if (esIso(opts.hasta) && opts.hasta > hasta) hasta = opts.hasta;
+  var out = [];
+  for (var d = desde, guard = 0; d <= hasta && guard < 1200; d = isoMasDias(d, paso), guard++) {
+    out.push(porFecha[d] || cero(d));
+  }
+  return out;
+}
+
+// =====================================================================
 
 
 var _internal = {
@@ -1424,5 +1515,6 @@ export {
   tile,
   hero,
   frase,
+  serieCalendario,
   _internal,
 };

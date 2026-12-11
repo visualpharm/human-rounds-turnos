@@ -85,7 +85,10 @@ class PalabraDeConfirmacion(unittest.TestCase):
         ru_word = i18n.t_or("ai.booking.confirm_word", "", "ru")
         # Russian «no», «yes» and «tomorrow», as escapes (test_no_cyrillic).
         no_ru = "\u043d\u0435\u0442"
-        for text in ("\u0434\u0430", ru_word + " \u0437\u0430\u0432\u0442\u0440\u0430", "はい", "", "ok",
+        # A bare yes (da, hai, ok) books since usability round 30 (J7,
+        # tests/test_usability_round30_chat.py); a yes with any other word
+        # or a symbol still does not.
+        for text in ("\u0434\u0430 " + no_ru, ru_word + " \u0437\u0430\u0432\u0442\u0440\u0430", "はい 不要", "", "ok no",
                      # a Latin word plus a refusal in another script, or a refusing emoji
                      "confirm " + no_ru, "Confirmar 不要", "Confirmar ❌", ru_word + " 👎"):
             with self.subTest(text=text):

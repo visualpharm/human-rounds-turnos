@@ -16,7 +16,7 @@ uno que salió de la web.
 Rutas (rol admin, operador o admisionista — la mesa de admisión también saca
 turnos; lo que no puede es crear médicos, servicios ni centros):
   POST /api/admin/appointments       {dni|nota, servicio_id, dia, hora, medico?, sobreturno?}
-  GET  /api/admin/appointment-slots  ?servicio_id=<id>[&medico=<nombre>][&derivacion=1]
+  GET  /api/admin/appointment-slots  ?servicio_id=<id>[&medico=<nombre>][&derivacion=1][&calendario=1]
 
 Los pacientes salen de `/api/admin/patients?q=` y el catálogo de
 `/api/admin/content/services`: nada de eso se duplica acá.
@@ -25,7 +25,10 @@ Los horarios sí tienen ruta propia, y por un motivo: los LIBRES son los mismos
 que ve el paciente (`site_availability._appointments_for_service` / `_appointments_for_doctor`, la misma
 función detrás de `/api/service-slots/<id>`, así la mesa nunca ofrece un
 horario que la web no tenga; desde 2026-11-11 la mesa suma además las horas
-ocultas a la web, `cupos.web: 0`, dentro de `booking_horizon.staff()`), pero los SOBRETURNOS no pueden salir por una
+ocultas a la web, `cupos.web: 0`, dentro de `booking_horizon.staff()`; desde
+2026-11-16 la mesa no tiene el corte de seis dias del paciente: con
+`calendario=1` recibe toda su ventana, sin eso los primeros seis dias con
+lugar), pero los SOBRETURNOS no pueden salir por una
 ruta pública — son capacidad interna que el generador de turnos del sitio
 esconde a propósito (ver `booking_capacity.overbooking_capacity`). Un endpoint de admin
 es el único lugar donde pueden convivir.
@@ -41,6 +44,10 @@ from datetime import date, datetime, timedelta, timezone
 from app.auth import admin_auth
 from app.patient_web import catalog
 from app.core import db_booking
+from app.core import db_chat
+from app.core import doctor_booking
+from app.core import i18n
+from app.core import log_pii
 from app.core import db_accounts
 from app.core import db_slots
 from app.core import format
@@ -201,13 +208,10 @@ def _minus_doctor_busy(libres):
     the service grid only subtracts this service's bookings, while approving or
     booking with that doctor answers `409 turno_medico_tomado`. Same owner as
     that check — `booking_capacity.doctor_busy_minutes`."""
-    from app.modules.turnos import booking_capacity
     nombres = {t["medico"] for t in libres if t["medico"]}
     if not nombres:
         return libres
-    dias = [date.fromisoformat(t["dia"]) for t in libres]
-    desde, hasta = min(dias), max(dias)
-    ocupado = {n: booking_capacity.doctor_busy_minutes(n, desde, hasta) for n in nombres}
+    ocupado = _busy_by_doctor(nombres, libres)
     return [t for t in libres
             if not t["medico"] or (t["dia"], t["hora"]) not in ocupado[t["medico"]]]
 
@@ -236,7 +240,7 @@ def slots_data(identity, qs):
     if centros_ok is not None and (servicio.get("centro") or "") not in centros_ok:
         return {"libres": [], "sobreturnos": []}
     from app.patient_web import site_availability
-    if not site_availability._offers_appointments(servicio):
+    if not site_availability._books_by_mode(servicio):
         return {"libres": [], "sobreturnos": []}
 
     from app.modules.turnos import booking_horizon, booking_requests
@@ -261,7 +265,19 @@ def slots_data(identity, qs):
                 libres.append({"dia": t["dia"], "hora": t["hora"], "medico": nombre})
     libres = _minus_doctor_busy(libres)
     libres.sort(key=lambda t: (t["dia"], t["hora"]))
+    # «Crear turno» draws a month calendar and asks for every day of the desk's
+    # window (`calendario=1`); the approval's time list gets the first days that
+    # still have room, counted here, after everything taken is out.
+    if (qs.get("calendario") or [""])[0] != "1":
+        dias = set(sorted({t["dia"] for t in libres})[:site_availability._SLOTS_DAYS])
+        libres = [t for t in libres if t["dia"] in dias]
     out = {"libres": libres, "sobreturnos": _overbookings(servicio, medico)}
+    # «Turnos por día»: the desk books over a day whose cap the web has met, and says so.
+    from app.modules.turnos import daily_cap
+    doc = next((d for d in (catalog.doctors() or []) if medico and d.get("nombre") == medico), None)
+    topes = sorted({t["dia"] for t in libres + out["sobreturnos"] if daily_cap.reached(t["dia"], servicio, doc)})
+    if topes:
+        out["topes"] = topes
     # Minutes that name nobody (a service that owns its schedule) are booked
     # with a doctor the desk chooses (launch plan P1: «Médico no asignado» for
     # a service with two doctors). The choice is the service's pool — the
@@ -269,6 +285,47 @@ def slots_data(identity, qs):
     if not medico and any(not t["medico"] for t in libres) and not booking_requests._is_lab(servicio):
         out["medicos"] = [m["nombre"] for m in booking_requests._doctor_pool(servicio, catalog.doctors() or [])
                           if m.get("nombre")]
+        # With two or more, «Crear turno» lists each doctor's hours under the
+        # name (2026-11-16); a minute that doctor already has elsewhere would
+        # be refused (`turno_medico_tomado`), so it is not offered under them.
+        if len(out["medicos"]) > 1:
+            out["medicos_ocupados"] = _pool_busy(out["medicos"], libres, servicio)
+    return out
+
+
+def _busy_by_doctor(nombres, libres):
+    """{doctor: {("YYYY-MM-DD", "HH:MM")}} each doctor already has, in ANY
+    service, over the days of `libres` — the owner of the approval's
+    `turno_medico_tomado` check, `booking_capacity.doctor_busy_minutes`."""
+    from app.modules.turnos import booking_capacity
+    dias = [date.fromisoformat(t["dia"]) for t in libres]
+    desde, hasta = min(dias), max(dias)
+    return {n: booking_capacity.doctor_busy_minutes(n, desde, hasta) for n in nombres}
+
+
+def _pool_busy(nombres, libres, servicio=None):
+    """{doctor: ["YYYY-MM-DD HH:MM", …]} of the minutes among the anonymous
+    `libres` each pool doctor cannot take: the ones the doctor already has, and
+    — given the `servicio` — the ones inside the doctor's own closures (ill, on
+    leave) while the service keeps its hours."""
+    sueltos = [t for t in libres if not t["medico"]]
+    if not sueltos:
+        return {}
+    pedidos = {(t["dia"], t["hora"]) for t in sueltos}
+    from app.modules.turnos import schedule_policy
+    cierres = {}
+    for doc in (catalog.doctors() or []) if servicio else []:
+        propios = schedule_policy.doctor_closures(doc, servicio)
+        if propios and doc.get("nombre") in nombres:
+            cierres[doc["nombre"]] = propios
+    out = {}
+    for nombre, ocupado in _busy_by_doctor(nombres, sueltos).items():
+        tomado = ocupado & pedidos
+        propios = cierres.get(nombre)
+        if propios:
+            tomado = tomado | {p for p in pedidos if schedule_policy.closed_at(propios, p[0], p[1])}
+        if tomado:
+            out[nombre] = sorted(d + " " + h for d, h in tomado)
     return out
 
 
@@ -313,7 +370,7 @@ def _appointment_service(identity, sid_servicio):
         raise ApiError({"error": "Ese servicio no es de tu centro de salud."}, status=404)
 
     from app.patient_web import site_availability
-    if not site_availability._offers_appointments(servicio):
+    if not site_availability._books_by_mode(servicio):
         # Invariante duro del proyecto: un walk-in NUNCA ofrece turnos, en
         # ninguna superficie — tampoco en la mesa. La única excepción es el
         # que abre su listado el mismo día, y ahí el turno tiene que ser HOY.
@@ -425,7 +482,14 @@ def _take_desk_hold(sid_servicio, medico, dia, hora, turno_dt):
     from app.modules.turnos import slot_holds
     desk_hold_token = "mesa:" + secrets.token_urlsafe(12)
     try:
-        tomado = slot_holds.try_take(sid_servicio, dia, hora, desk_hold_token)
+        # The doctor's own busy minute is checked below (`turno_medico_tomado`); here only what
+        # stands for the minute itself: another doctor's turno does not take it.
+        try:
+            from app.modules.turnos import doctor_appointments
+            desk_doctor = doctor_appointments.resolve_doctor_id(medico) if medico else None
+        except Exception:  # noqa: BLE001
+            desk_doctor = None
+        tomado = slot_holds.try_take(sid_servicio, dia, hora, desk_hold_token, doctor_id=desk_doctor)
     except Exception:  # noqa: BLE001 — fail CLOSED: misma convención ya
         # adoptada para holds (booking_requests._create, 2026-08-05
         # data-integrity guards plan item 7) — un hiccup de slot_holds/DB
@@ -452,6 +516,7 @@ def _booking_person(paciente, dni, nota):
             sexo = None
         nombre = (paciente.get("nombre") or "").strip()
         apellido = (paciente.get("apellido") or "").strip()
+        # No name-based guess is stored here: the day queue sends it as `sexo_probable`.
         return {
             "contacto": (paciente.get("contacto") or paciente.get("email") or "").strip() or None,
             "nac": paciente.get("nacimiento"), "sexo": sexo,
@@ -465,6 +530,36 @@ def _booking_person(paciente, dni, nota):
     # medio hacer sino uno anotado a mano.
     return {"contacto": None, "nac": None, "sexo": None, "nombre": nota, "apellido": "", "etiqueta": nota,
             "dni_fila": None, "solicitante": None}
+
+
+_ANIMAL_KEYS = ("especie", "nombre", "sexo", "edad", "nota")
+_ANIMAL_MAX = 120
+
+
+def _appointment_animal(servicio, body):
+    """The optional animal of a booking at a center with the «mascotas» switch:
+    species, name, sex, age and a note, every one optional and short free text
+    (no interview, no questionnaire). `None` when the center does not take
+    animals or nothing was filled; a non-object is a 400."""
+    raw = body.get("animal")
+    if raw in (None, "", {}):
+        return None
+    if not isinstance(raw, dict):
+        raise ApiError({"error": "animal_invalido"}, status=400)
+    from app.patient_web import catalog
+    if not catalog.center_animals(servicio.get("centro")):
+        return None
+    out = {}
+    for key in _ANIMAL_KEYS:
+        val = raw.get(key)
+        if val is None:
+            continue
+        if isinstance(val, (dict, list)):
+            raise ApiError({"error": "animal_invalido"}, status=400)
+        val = " ".join(str(val).split())[:_ANIMAL_MAX * (4 if key == "nota" else 1)]
+        if val:
+            out[key] = val
+    return out or None
 
 
 def _persist_desk_booking(identity, propio, person, sid_servicio, servicio, turno_dt, medico, sobreturno):
@@ -531,6 +626,12 @@ def create_appointment(identity, propio, body):
     the handler. The checks run in a fixed order, one step each (patient,
     service, minute, overbooking flag, doctor, then the slot), and the first
     that fails answers."""
+    if propio and not doctor_booking.enabled():
+        # «Los médicos pueden dar turnos» is off: the same answer the missing
+        # button implies, for a request made by hand.
+        raise ApiError({"error": i18n.t_or(
+            "admin.srv.appointments.medicos_sin_turnos",
+            "Los turnos los da el mostrador.", i18n.active())}, status=403)
     nota, dni, paciente = _appointment_patient(body)
     sid_servicio = str(body.get("servicio_id") or "").strip()
     servicio = _appointment_service(identity, sid_servicio)
@@ -541,6 +642,7 @@ def create_appointment(identity, propio, body):
         raise ApiError({"error": "sobreturno_invalido"}, status=400)
 
     medico = _appointment_doctor(identity, propio, servicio, body, sobreturno, turno_dt)
+    animal = _appointment_animal(servicio, body)
 
     # Sostiene el hold propio de la mesa hasta el `finally` que envuelve el
     # resto de la función — así el slot queda protegido desde el chequeo hasta
@@ -557,6 +659,14 @@ def create_appointment(identity, propio, body):
         person = _booking_person(paciente, dni, nota)
         nuevo, fila = _persist_desk_booking(
             identity, propio, person, sid_servicio, servicio, turno_dt, medico, sobreturno)
+        if animal:
+            try:
+                db_chat.animal_set(nuevo, animal)
+                fila = dict(fila or {}, animal=animal)
+            except Exception as exc:  # the turno exists: the pet data never turns it into a 500
+                import logging
+                logging.getLogger(__name__).warning(
+                    "animal_set failed for request %s: %s", nuevo, log_pii.exc(exc))
     finally:
         # El hold propio de la mesa (si se tomó uno más arriba) ya cumplió su
         # función — proteger el slot entre el chequeo y la persistencia — así
@@ -579,7 +689,9 @@ def create_appointment(identity, propio, body):
         # Cómo quedó en HSI (contraparte técnica, 2026-10-19: la mesa no encontraba la
         # sincronización). Conectado: ya se intentó solo, sin que nadie
         # apriete nada; sin conexión, el modal ofrece cargarlo con la extensión.
-        "hsi": _hsi_status(fila, booking_requests._emr_sync_enabled()),
+        "hsi": _hsi_status(fila, booking_requests._emr_sync_enabled(servicio.get("centro")), servicio.get("centro")),
+        # «Pacientes de hoy» never applies a read of this day older than this.
+        **db_slots.day_revision_answer((fila or {}).get("turno_dt") or turno_dt),
     }
 
 
@@ -589,10 +701,13 @@ def _hsi_extension_url():
     return hsi_extension.store_url()
 
 
-def _hsi_status(fila, conectado):
+def _hsi_status(fila, conectado, centro_slug=None):
     """Cómo quedó el turno en HSI. Conectado: ya se intentó solo. Sin conexión:
-    la mesa lo carga con la extensión, si este sitio es uno de los suyos."""
-    return {"conectado": bool(conectado),
+    la mesa lo carga con la extensión, si este sitio es uno de los suyos.
+    Un centro con «no enviar a HSI» (Zoonosis) no ofrece ni la extensión."""
+    fuera = bool(centro_slug and catalog.center_hsi_off(centro_slug))
+    conectado = bool(conectado) and not fuera
+    return {"conectado": conectado,
             "estado": (fila or {}).get("hsi_estado") or "skip",
-            "extension": None if conectado else _hsi_extension_url(),
-            "instalar": None if conectado else hsi_extension.install()}
+            "extension": None if (conectado or fuera) else _hsi_extension_url(),
+            "instalar": None if (conectado or fuera) else hsi_extension.install()}

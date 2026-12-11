@@ -5,7 +5,7 @@ worker loop) for each reason to stop, and that a signal landing right after
 any of those effects ends the process cleanly (exit 0) before the next one.
 
 No database and no real worker: the collaborators are recorded doubles and
-`_register_jobs`, `_start_health_server` and `_boot_and_run` are patched.  The
+`_await_settings_db`, `_register_jobs`, `_start_health_server` and `_boot_and_run` are patched.  The
 expected values are literals; the internal step functions are not pinned.
 """
 import asyncio
@@ -78,7 +78,12 @@ class _Run:
                 if schema_error:
                     raise RuntimeError("postgres caido")
 
-            def build_app(self):
+            MAX_GROUP_CONCURRENCY = 8
+
+            def worker_groups(self):
+                return (("periodic", 1), ("heavy", 2))
+
+            def build_app(self, max_pool_size=3):
                 note("queue_infra.build_app")
                 return "APP"
 
@@ -102,9 +107,15 @@ class _Run:
             if boot_error:
                 raise boot_error
 
+        def await_settings(state):
+            # The real wait reads the catalog for up to two minutes: alone this file reached the runner's live
+            # database, in the one-process run the dropped one of the file before, and every case waited it out.
+            note("await_settings_db")
+
         health_on = health
         worker._STATE["fase"] = "arrancando"
         with _env.patched_env(env, clear=False), patch.object(worker, "_log", log), \
+                patch.object(worker, "_await_settings_db", await_settings), \
                 patch.object(worker, "_register_jobs", register_jobs), \
                 patch.object(worker, "_start_health_server", start_health), patch.object(worker, "_boot_and_run", boot):
             self.code = worker._main_body(Db(), Guard(), Infra(), State(), (lambda *a: None) if early else None)

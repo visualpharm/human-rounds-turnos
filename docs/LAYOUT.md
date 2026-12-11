@@ -1,7 +1,8 @@
 # Repository layout
 
 Since 2026-11 the application is one Python package, `app/`, and the tests live in `tests/`. The root keeps
-only what a tool expects there (Docker, git, CI, npm, Alembic) and the documents a reader looks for first.
+only what a tool expects there (Docker, git, CI, npm, Alembic) and the documents a reader looks for first
+(`README.md`, `ROADMAP.md`, `CONTRIBUTING.md`, `SECURITY.md`; `ROADMAP.md` is not in the image).
 `tests/test_repo_layout.py` holds the root to the list below: a new file or directory at the root, a new
 top-level package, or a `.py` beside the three temporary shims is red.
 

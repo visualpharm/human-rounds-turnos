@@ -29,11 +29,16 @@ Dos fuentes de detección, en este orden:
 
 DONDE NO SE APLICA, a propósito
 -------------------------------
-La **imagen o el PDF de la orden de derivación** (`ai_referral.py`,
-`ocr_dni.py`) viaja SIN TOCAR. Leer la orden entera es para lo que se usa el
-modelo, y taparle partes a una foto haría imposible verificar que la orden es
-válida. Está dicho con todas las letras en la política de privacidad
-(`legal.py`), que es el lugar donde tiene que estar dicho.
+Las **imágenes** de la orden de derivación y de laboratorio no pasan por este
+filtro de texto: las tapa `scan_mask.py` (Tesseract local; negro sobre nombre,
+DNI, teléfono, email, domicilio y nacimiento; deja médico, práctica y
+diagnóstico). Si no se puede tapar, la casilla `TURNOS_SCAN_MASK_SEND_ANYWAY`
+(encendida por defecto) decide: se envía igual, con una línea en el registro, o
+no se envía y la orden va a revisión manual. El texto manuscrito no se lee.
+Viajan SIN TOCAR la foto del DNI de `ocr_dni.py` (se lee justamente para
+tomar esos datos) y la foto de la entrevista previa. Todo está dicho en la
+política de privacidad y en los términos (`legal.py`): son el lugar donde
+tiene que estar dicho.
 
 Tampoco se toca el mensaje `system`: son instrucciones nuestras, no contenido
 de nadie, y pasarles el barrido genérico sólo podría romperlas.
@@ -46,6 +51,16 @@ promete "esfuerzo razonable", no garantía, porque eso es lo que esto es.
 import re
 
 from app.core.ids import digits as _digitos
+
+
+def _nacional(numero):
+    """The national digits of a phone, as the one formatter reads them
+    (`format.tel_national`: no 54, no trunk 0, no mobile 9 or 15), or ""."""
+    try:
+        from app.core import format as _formato
+        return _formato.tel_national(numero) or ""
+    except Exception:  # noqa: BLE001 — the raw digits still compare
+        return ""
 
 # tipo -> etiqueta que ve el modelo. En castellano porque el modelo también
 # recibe el contenido en castellano; una etiqueta legible se respeta mejor que
@@ -76,13 +91,41 @@ _FECHA_RE = re.compile(r"^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$")
 _MILES_RE = re.compile(r"^\d{1,3}(?:[.,]\d{3})+$")
 
 
-def _clasificar(bruto):
+# Un DNI escrito con puntos ("30.111.222"): el formato más común en la Argentina,
+# y con la misma forma que un número con separador de miles.
+_DNI_PUNTOS_RE = re.compile(r"^(\d{1,2})\.\d{3}\.\d{3}$")
+# Lo que sigue a una cantidad ("1.250.000 células", "12.500.000 UI") o la precede
+# ("$ 12.500.000"): no es un documento.
+_UNIDAD_DESPUES_RE = re.compile(
+    r"^\s*(?:[/%]|(?:mg|mcg|µg|ug|g|kg|ml|mm|cm|ui|u|iu|meq|mmol|cel|céls|celulas|células|"
+    r"copias|pesos|ars|usd|u\$s|plaquetas|leucocitos|gl[oó]bulos)(?![a-zñáéíóú]))",
+    re.IGNORECASE)
+_MONEDA_ANTES_RE = re.compile(r"(?:(?<![a-zñáéíóú])(?:ars|usd|u\$s)|\$)\s*$", re.IGNORECASE)
+# Palabras que anuncian un documento: con ellas, hasta un "6.123.456" de siete cifras se tapa
+# (también "DNI Nº", "DNI nro", "DNI del paciente:", "Documento Nacional de Identidad").
+_DOC_ANTES_RE = re.compile(
+    r"(?:\bd\.?\s?n\.?\s?i\.?|documento(?:\s+nacional\s+de\s+identidad)?|\bdoc\b|cuil|cuit|\bl\.?\s?[ec]\.?|"
+    r"libreta|c[eé]dula)(?:\s*(?:n[º°o]\.?|nro\.?|n[uú]mero|n\.?°|del\s+paciente|de\s+la\s+paciente))?\W{0,4}$",
+    re.IGNORECASE)
+
+
+def _clasificar(bruto, antes="", despues=""):
     """Qué es este número: 'documento', 'telefono' o nada.
 
     Una fecha (12-05-2026) y un valor de laboratorio con separador de miles
     (1.250.000) tienen la misma cantidad de dígitos que un DNI, y taparlos
-    rompe justo el dato clínico que el modelo tiene que leer."""
+    rompe justo el dato clínico que el modelo tiene que leer. El DNI con
+    puntos de ocho cifras (30.111.222) se tapa siempre salvo que lo siga una
+    unidad o lo preceda una moneda; el de siete (6.123.456), que no se
+    distingue de 1.250.000, sólo cuando lo precede "DNI", "documento", etc."""
     bruto = bruto.strip()
+    puntos = _DNI_PUNTOS_RE.match(bruto)
+    if puntos:
+        if _DOC_ANTES_RE.search(antes):
+            return "documento"      # una palabra de documento delante manda sobre todo lo demas
+        if _UNIDAD_DESPUES_RE.match(despues) or _MONEDA_ANTES_RE.search(antes):
+            return None
+        return "documento" if len(puntos.group(1)) == 2 else None
     if _FECHA_RE.match(bruto) or _MILES_RE.match(bruto):
         return None
     n = len(_digitos(bruto))
@@ -104,6 +147,26 @@ class Scrubber:
         self._tipo = {}         # valor original (casefold) -> tipo
         self._por_token = {}    # token -> valor original
         self._n = {}            # tipo -> cuántos van
+        self._publicos = set()  # dígitos de números públicos: no se tapan
+
+    def allow(self, numeros):
+        """Números PÚBLICOS que el barrido genérico deja pasar: el teléfono y
+        el WhatsApp de un centro los publica su página, no identifican a nadie
+        (ronda de usabilidad 31, J4: el modelo los recibía como «[teléfono 1]»
+        y los devolvía traducidos, «[Telefon 1]», sin poder restaurarse)."""
+        # Each number of a «/» field, as the one formatter reads it: the page
+        # writes «(011) 4000-0001», the tools «+54 11 4000-0001» (`format.tel_text`);
+        # both are the same national digits (review of round 31, finding 6).
+        for numero in numeros or ():
+            for parte in str(numero or "").split("/"):
+                for digitos in (_digitos(parte), _nacional(parte)):
+                    if len(digitos) >= 6:
+                        self._publicos.add(digitos)
+
+    def _publico(self, crudo):
+        """True when a number the sweep found is one of `allow`'s."""
+        return bool(self._publicos) and (
+            _digitos(crudo) in self._publicos or _nacional(crudo) in self._publicos)
 
     # ---------------------------------------------------------------- alta
 
@@ -132,7 +195,13 @@ class Scrubber:
             return
         if tipo in ("nombre", "domicilio") and len(valor) < _MIN_LARGO:
             return
-        self.token(valor, tipo)
+        token = self.token(valor, tipo)
+        digitos = _digitos(valor)
+        if tipo == "documento" and digitos == valor and len(digitos) in (7, 8):
+            # El mismo DNI escrito con puntos ("30.111.222") lleva la misma etiqueta.
+            con_puntos = f"{digitos[:-6]}.{digitos[-6:-3]}.{digitos[-3:]}"
+            self._por_valor.setdefault(con_puntos.casefold(), token)
+            self._tipo.setdefault(con_puntos.casefold(), tipo)
 
     def learn_person(self, persona):
         """Aprende de un dict de persona (fila de `users`/`dependents`, o el
@@ -223,7 +292,9 @@ class Scrubber:
 
         def _num(m):
             crudo = m.group(0)
-            tipo = _clasificar(crudo)
+            if self._publico(crudo):
+                return crudo
+            tipo = _clasificar(crudo, out[max(0, m.start() - 40):m.start()], out[m.end():m.end() + 16])
             if not tipo:
                 return crudo
             # Los espacios de los bordes son del texto, no del número.
@@ -313,7 +384,17 @@ class Scrubber:
         out = str(texto)
         for token, valor in self._por_token.items():
             out = out.replace(token, valor)
-        return out
+        if "[" not in out or not self._por_token:
+            return out
+
+        def traducida(m):
+            # the model wrote the label in the conversation's language
+            # («[Telefon 1]», «[phone 1]»): the same token (round 31, J4)
+            tipo = _TIPO_DE_ETIQUETA.get(m.group(1).casefold())
+            valor = self._por_token.get(f"[{_ETIQUETAS.get(tipo, '')} {m.group(2)}]") if tipo else None
+            return valor if valor is not None else m.group(0)
+
+        return _ETIQUETA_RE.sub(traducida, out)
 
     def restore_json(self, obj):
         if isinstance(obj, str):
@@ -326,6 +407,51 @@ class Scrubber:
 
     def __bool__(self):
         return bool(self._por_valor)
+
+
+# The labels as a model writes them back in the conversation's language: the
+# same token (`restore`). Russian and Ukrainian as escapes (no Cyrillic in code).
+_TIPO_DE_ETIQUETA = {}
+for _tipo, _variantes in {
+    "telefono": ("teléfono", "telefono", "telefon", "telefonnummer", "phone", "telephone",
+                 "telefone", "téléphone", "telephone number", "phone number",
+                 "\u0442\u0435\u043b\u0435\u0444\u043e\u043d", "電話", "电话"),
+    "nombre": ("nombre", "name", "nome", "nom", "\u0438\u043c\u044f", "\u0456\u043c'\u044f",
+               "名前", "姓名"),
+    "documento": ("documento", "document", "dokument",
+                  "\u0434\u043e\u043a\u0443\u043c\u0435\u043d\u0442", "書類", "证件"),
+    "email": ("email", "e-mail", "mail", "correo", "\u043f\u043e\u0447\u0442\u0430",
+              "メール", "邮箱"),
+    "domicilio": ("domicilio", "address", "adresse", "indirizzo", "endereço", "endereco",
+                  "\u0430\u0434\u0440\u0435\u0441", "住所", "地址"),
+}.items():
+    for _v in _variantes:
+        _TIPO_DE_ETIQUETA[_v.casefold()] = _tipo
+_ETIQUETA_RE = re.compile(
+    r"\[\s*(" + "|".join(re.escape(v) for v in sorted(_TIPO_DE_ETIQUETA, key=len, reverse=True))
+    + r")\s*(\d{1,3})\s*\]", re.IGNORECASE)
+# A token no table restores — a label word and a number between brackets: the
+# sentence holding it goes (`drop_unrestored`), never the raw token on screen.
+_SUELTA_RE = re.compile(r"\[\s*[^\W\d_][^\[\]\d\n]{1,30}?\s*\d{1,3}\s*\](?!\()")
+_FRASE_RE = re.compile(r"(?<=[.!?。])\s+")
+
+
+def drop_unrestored(texto):
+    """`texto` without the sentences that still hold a token `restore` could
+    not turn back («[Telefon 3]» of a value this request never tokenized):
+    the patient never reads a placeholder (usability round 31, J4)."""
+    texto = str(texto or "")
+    if not _SUELTA_RE.search(texto):
+        return texto
+    lineas = []
+    for linea in texto.split("\n"):
+        if not _SUELTA_RE.search(linea):
+            lineas.append(linea)
+            continue
+        quedan = [f for f in _FRASE_RE.split(linea) if not _SUELTA_RE.search(f)]
+        if quedan:
+            lineas.append(" ".join(quedan))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lineas)).strip()
 
 
 def for_account(usuario):

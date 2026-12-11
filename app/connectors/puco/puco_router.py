@@ -20,6 +20,7 @@ from app.ai import abuse_guard
 from app.core import api_body, deps
 from app.connectors.puco import puco
 from app.core.http_json import json_response as _json_response
+from app.cuentas import session_user
 
 router = APIRouter(dependencies=[Depends(deps.require_module_enabled("turnos"))])
 
@@ -48,7 +49,8 @@ async def api_puco(request: Request, body: api_body.Body = Depends(api_body.body
     ip = abuse_guard.client_ip(request.headers, client.host if client else "")
 
     def _consulta():
-        return puco.procesar_consulta(body.value.get("dni"), ip)
+        return puco.procesar_consulta(body.value.get("dni"), ip,
+                                      patient=lambda: session_user.limit_dni(request))
 
     status, payload = await api_body.run(body, _consulta)
     return _json_response(payload, status)

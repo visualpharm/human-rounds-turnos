@@ -1,0 +1,34 @@
+{#
+  templates/admin/partials/attendance.html — the Jinja mirror of THE
+  attendance bars («Historial», three rising bars, as many filled as the level).
+
+  The bars are drawn once, by static/platform/attendance-forecast.mjs
+  (barsHtml, cellHtml, headerHtml). A screen whose page is rendered on the
+  server takes the SAME markup from these macros; it never writes the bars
+  itself.
+
+  `f` is what the server already prepares for a row: `line` (the patient's
+  line, «Viene siempre, según 7 turnos»), `why` (the reasons, one per line),
+  `tone` (good | warn | bad) and `level` (1–3; 0 or none = no history).
+  `bars` mirrors barsHtml, `cell` mirrors cellHtml, `head` mirrors
+  headerHtml, byte for byte: tests/admin-attendance-one-source.test.mjs renders
+  both sides and compares them.
+#}
+{%- macro dash() -%}
+<span class="queue-referral-no" aria-label="{{ t('admin.queue.table.sin_historial', 'Sin historial') }}">—</span>
+{%- endmacro -%}
+{%- macro bars(f, cls='', title='') -%}
+{%- if not f or not f.level -%}{{ dash() }}
+{%- else -%}
+<span class="med-occupancy queue-forecast queue-forecast--{{ f.tone }}{% if cls %} {{ cls }}{% endif %}" role="img"{% if title %} title="{{ title }}"{% endif %} aria-label="{{ f.line }}" data-segments="{{ f.level }}">{% for i in range(3) %}<span class="med-occupancy-segment{{ ' is-filled' if i < f.level }}" aria-hidden="true"></span>{% endfor %}</span>
+{%- endif -%}
+{%- endmacro -%}
+{%- macro cell(f) -%}
+{%- if not f or not f.level -%}{{ dash() }}
+{%- else -%}
+<button type="button" class="forecast-bars-btn" data-forecast-info="" data-no-clip-pop aria-expanded="false" aria-controls="forecast-info-pop" data-forecast-patient="{{ f.line }}" data-forecast-why="{{ f.why }}">{{ bars(f) }}</button>
+{%- endif -%}
+{%- endmacro -%}
+{%- macro head() -%}
+<span class="med-occupancy queue-forecast queue-th-bars" aria-hidden="true"><span class="med-occupancy-segment is-filled"></span><span class="med-occupancy-segment is-filled"></span><span class="med-occupancy-segment is-filled"></span></span>
+{%- endmacro -%}

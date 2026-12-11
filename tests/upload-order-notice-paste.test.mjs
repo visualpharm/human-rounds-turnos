@@ -25,7 +25,8 @@ async function mount(browser, contextOptions, withServerNotice) {
     if (url.pathname === "/wz-upload.mjs") return route.fulfill({ contentType: "text/javascript", body: MODULE });
     return route.fulfill({
       contentType: "text/html",
-      body: `<!doctype html><html><body>${withServerNotice ? '<p data-ai-notice="order">' + NOTICE + ". x</p>" : ""}
+      body: `<!doctype html><html><body>${typeof withServerNotice === "string" ? withServerNotice
+        : withServerNotice ? '<p data-ai-notice="order">' + NOTICE + ". x</p>" : ""}
         <div id="host"></div>
         <script type="module">
           import { css, zoneHtml } from "/wz-upload.mjs";
@@ -55,6 +56,15 @@ test("el aviso de IA no se repite cuando el servidor ya lo trae", async () => {
     assert.equal(await alone.page.evaluate((n) => document.body.innerText.split(n).length - 1, NOTICE), 1,
       "sin aviso del servidor, la zona sigue poniendo el suyo");
   } finally { await alone.context.close(); }
+});
+
+test("sin lector de órdenes (sin clave o TURNOS_AI_REFERRAL_READING=0) la zona no dice que la IA la lee", async () => {
+  const off = await mount(browser, { viewport: { width: 1440, height: 900 } },
+    '<span data-ai-order-reading="off" hidden></span>');
+  try {
+    assert.equal(await off.page.evaluate((n) => document.body.innerText.split(n).length - 1, NOTICE), 0);
+    assert.equal(await off.page.locator("#wz-upzone").count(), 1);
+  } finally { await off.context.close(); }
 });
 
 test("la pista de pegado se ve con puntero fino y no en un teléfono", async () => {

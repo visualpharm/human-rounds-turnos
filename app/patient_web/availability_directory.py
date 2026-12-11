@@ -304,7 +304,7 @@ def _turno_friendly(pt):
         return "Mañana " + time
     if days < 7:
         return ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"][date.weekday()].capitalize() + " " + time
-    return ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"][date.weekday()].capitalize() + " " + date.strftime("%d/%m") + " · " + time
+    return ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"][date.weekday()].capitalize() + " " + date.strftime("%d/%m") + ", " + time
 
 
 def public_medicos():

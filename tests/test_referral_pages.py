@@ -19,6 +19,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import _env  # noqa: E402
 from app.ai import ai_referral  # noqa: E402
 
 try:
@@ -54,20 +55,22 @@ class TestPaginasDelPdf(unittest.TestCase):
         self.pdf = _pdf_de(3)
         if not self.pdf:
             self.skipTest("PIL no disponible para armar el PDF de prueba")
+        self.work = tempfile.mkdtemp(prefix="orden-pgs-work-")
 
     def tearDown(self):
         shutil.rmtree(os.path.dirname(self.pdf), ignore_errors=True)
+        shutil.rmtree(self.work, ignore_errors=True)
 
     def test_convierte_todas_las_hojas_no_solo_la_primera(self):
-        self.assertEqual(len(ai_referral._pdf_pages(self.pdf)), 3)
+        self.assertEqual(len(ai_referral._pdf_pages(self.pdf, self.work)), 3)
 
     def test_respeta_el_tope_de_paginas(self):
-        self.assertEqual(len(ai_referral._pdf_pages(self.pdf, max_pages=2)), 2)
+        self.assertEqual(len(ai_referral._pdf_pages(self.pdf, self.work, max_pages=2)), 2)
 
     def test_vienen_en_orden_numerico(self):
         """El frente tiene que ser la PRIMERA imagen que ve el modelo. Ordenar
         alfabéticamente pondría "-10" antes que "-2"."""
-        pgs = ai_referral._pdf_pages(self.pdf)
+        pgs = ai_referral._pdf_pages(self.pdf, self.work)
         nums = [int(p.rsplit("-", 1)[1].split(".")[0]) for p in pgs]
         self.assertEqual(nums, sorted(nums))
         self.assertEqual(nums[0], 1)
@@ -75,7 +78,7 @@ class TestPaginasDelPdf(unittest.TestCase):
     def test_las_paginas_pesan_poco(self):
         """JPEG y no PNG: en PNG tres hojas arman un POST de varios MB que se
         corta solo (BrokenPipe) además de costar más tokens."""
-        for p in ai_referral._pdf_pages(self.pdf):
+        for p in ai_referral._pdf_pages(self.pdf, self.work):
             self.assertLess(os.path.getsize(p), 1_000_000, p)
 
 
@@ -99,6 +102,10 @@ class TestContenidoMultiPagina(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_PIL, "Pillow no está instalado")
 class TestNormalizacionGemini(unittest.TestCase):
+    def setUp(self):
+        # Acá se prueba el tamaño del mosaico, no el ocultamiento (test_scan_mask.py).
+        _env.set_env(self, TURNOS_SCAN_MASK="0")
+
     def _image(self, size, content_box=None):
         from PIL import Image, ImageDraw
         path = os.path.join(tempfile.mkdtemp(prefix="orden-img-"), "orden.png")

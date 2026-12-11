@@ -32,7 +32,8 @@ const SESSION = moduleUrl(
 const FORMAT = moduleUrl(
   "export const telWa=v=>v?\"WA:\"+v:\"\";"
   + "export const telE164=v=>v?\"E164:\"+v:\"\";"
-  + "export const nombre=v=>v?\"NM:\"+v:\"\"");
+  + "export const nombre=v=>v?\"NM:\"+v:\"\";"
+  + "export const edad=v=>v?45:0");
 const DATES = moduleUrl("export const relativo=()=>'hace un rato'");
 
 class El {
@@ -93,7 +94,8 @@ const response = (status = 200, body = {}) =>
 const ALERTA = {
   id: "i-1", triage: "rojo", paciente: "Alejo Varela", dni: "30111111",
   contacto: "+542235555555", servicio: "Clínica", medico: "Dra. Sosa",
-  fecha: "2026-09-07T09:00:00-03:00", request_id: "r-9",
+  fecha: "2026-09-07T09:00:00-03:00", request_id: "r-9", nacimiento: "1981-03-02",
+  resumen: "Dolor de pecho con sudor frio.", resumen_claves: ["Dolor de pecho"],
 };
 
 function fixture({ i18n = "es", dates = true, format = true, session = true } = {}, t) {
@@ -367,8 +369,8 @@ test("a missing dates module degrades: rows render without the relative-time seg
   await settle();
   page.bellClick();
   await settle();
-  assert.match(page.panelBody().innerHTML, /Clínica · Dra\. Sosa/);
-  assert.doesNotMatch(page.panelBody().innerHTML, /hace un rato/);
+  assert.match(page.panelBody().innerHTML, /NM:Alejo Varela<span class="alert-row-age">, 45<\/span><\/span><\/span>/);
+  assert.doesNotMatch(page.panelBody().innerHTML, /hace un rato|alert-row-when/);
 });
 
 test("translations resolved at mount time reach the markup, not frozen fallbacks", async t => {
@@ -379,9 +381,14 @@ test("translations resolved at mount time reach the markup, not frozen fallbacks
   assert.equal(page.bell().getAttribute("aria-label"), "EN::2 alertas de triage rojo sin ver");
   page.bellClick();
   await settle();
-  assert.match(page.panelBody().innerHTML, /EN::Rojo<\/span>/);
-  assert.match(page.panelBody().innerHTML, /EN::Ver entrevista/);
-  assert.match(page.panelBody().innerHTML, /EN::Marcar como visto/);
+  assert.match(page.panelBody().innerHTML, /aria-label="EN::Marcar como visto" title="EN::Marcar como visto"/);
+  // a person known only by the document reads the localized label
+  const soloDni = Object.assign({}, ALERTA, { id: "i-3", paciente: "DNI 41234567", dni: "41234567" });
+  page.bellClick();
+  page.enqueue(Promise.resolve(response(200, { items: [soloDni] })));
+  page.bellClick();
+  await settle();
+  assert.match(page.panelBody().innerHTML, /<span class="alert-row-pac">(EN::)+DNI 41234567<span class="alert-row-age">/);
 });
 
 // ---- count, list and ack business semantics ------------------------------------
@@ -425,13 +432,15 @@ test("opening the panel loads the full list and renders the canonical row", asyn
   await settle();
   assert.equal(page.requests[1].url, "/api/admin/intake/alerts", "the full list is fetched only on open");
   const html = page.panelBody().innerHTML;
-  assert.match(html, /class="queue-triage queue-triage--rojo">Rojo<\/span>/);
-  assert.match(html, /NM:Alejo Varela/);
-  assert.match(html, /Clínica · Dra\. Sosa · hace un rato/);
-  assert.match(html, /href="https:\/\/wa\.me\/WA:\+542235555555"/);
-  assert.match(html, /href="tel:E164:\+542235555555">Llamar</);
-  assert.match(html, /href="\/admin\/consult\?interview=i-1">Ver entrevista/);
-  assert.match(html, /data-ack="i-1">Marcar como visto/);
+  // who, what, when; the whole row opens the interview, the × marks it seen
+  assert.equal(html, '<div class="alert-row" data-alert-row="i-1"><a class="alert-row-link" href="/admin/consult?interview=i-1">'
+    + '<span class="alert-row-top"><span class="alert-row-pac">NM:Alejo Varela<span class="alert-row-age">, 45</span></span>'
+    + '<span class="alert-row-when">hace un rato</span></span>'
+    + '<span class="alert-row-sum" data-ai-notice="clinical" title="Dolor de pecho con sudor frio.\n\n'
+    + 'Contenido elaborado con inteligencia artificial. Revisá las fuentes antes de confirmar o usarlo en la atención.">'
+    + '<mark class="alert-mark">Dolor de pecho</mark> con sudor frio.</span></a>'
+    + '<button type="button" class="alert-row-ack hr-x" data-ack="i-1" aria-label="Marcar como visto" title="Marcar como visto"></button></div>');
+  assert.doesNotMatch(html, /queue-triage|Dra\. Sosa|Clínica|wa\.me|tel:/);
   assert.equal(page.panel().hidden, false);
   assert.equal(page.bell().getAttribute("aria-expanded"), "true");
 });

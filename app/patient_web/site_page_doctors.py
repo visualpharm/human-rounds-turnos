@@ -18,6 +18,7 @@ from app.core import static_fingerprint
 from app.core import theme
 
 from app.patient_web import site_availability
+from app.patient_web import site_doctor_schedule
 from app.patient_web import site_base
 from app.patient_web import site_catalog
 from app.patient_web import site_centers
@@ -29,6 +30,7 @@ from app.patient_web import site_shell
 from app.patient_web import site_studies
 
 
+@site_catalog.notices_once
 def _center_rows_from_doctors(svs, doc_rows, doc_servicios):
     """The «where to be seen» rows of a specialty page, read from the same
     doctors the table below lists (demo review 2026-11-15, P2/P3: a CAPS row
@@ -63,16 +65,194 @@ def _center_rows_from_doctors(svs, doc_rows, doc_servicios):
     return rows
 
 
-def _page_cluster(cid):
+def _clave(texto):
+    return " ".join(str(texto or "").split()).casefold()
+
+
+def _catalogs(svs):
+    # the untranslated catalog by id (keys) and the visible one (titles)
+    return ({s.get("id"): s for s in site_catalog._services(localize=False)},
+            {s.get("id"): s for s in svs})
+
+
+def _same_thing(svs):
+    """The key of «the same thing in another place» for a row: its group and
+    sub-heading, read like `_service_groups` does; a row whose service can't
+    be named is only itself — by its link, never its name (two services
+    nobody can name are not one)."""
+    canon, vis = _catalogs(svs)
+
+    def key(row):
+        sid = (row.get("href") or "").rsplit("/", 1)[-1]
+        c = canon.get(sid) or vis.get(sid) or {}
+        clave = _clave(c.get("grupo") or c.get("nombre"))
+        return (clave, _clave(c.get("variante"))) if clave else ("", row.get("href") or id(row))
+    return key
+
+
+def _service_groups(svs, rows):
+    """The «where to be seen» rows of a specialty page cut into groups (the
+    product owner, 2026-11-19: «Medicina general» once, its centers under
+    it, then the next popular specialty the same way).
+
+    A service's group is its pack field `grupo`, else its own name; `variante`
+    puts it under a sub-heading inside the group. Both are read from the
+    untranslated catalog (a key never depends on the visitor's language) and
+    shown translated. A group needs two rows. Returns ([(title, rows)],
+    other_rows), groups by size then by their soonest time; a page whose
+    rows all fall in one group has no groups (it stays one table)."""
+    canon, vis = _catalogs(svs)
+    grupos, otras = {}, []
+    for row in rows:
+        sid = (row.get("href") or "").rsplit("/", 1)[-1]
+        c, s = canon.get(sid) or vis.get(sid) or {}, vis.get(sid) or {}
+        clave = _clave(c.get("grupo") or c.get("nombre"))
+        if not clave:
+            # a row whose service can't be named never makes an untitled section
+            otras.append(row)
+            continue
+        g = grupos.setdefault(clave, {"titulo": s.get("grupo") or s.get("nombre") or "", "subs": {}})
+        sub = g["subs"].setdefault(_clave(c.get("variante")), {"titulo": s.get("variante") or "", "rows": []})
+        sub["rows"].append(row)
+
+    def pronto(rs):
+        # the same key as _soonest_first
+        return min(str((r.get("proximo") or {}).get("sort") or "9") for r in rs)
+
+    def soonest(rs):
+        # a section keeps this order: the center the page was opened from
+        # first (`lead`, round 6 #39), then soonest first
+        rs = site_listing._soonest_first(rs)
+        return [r for r in rs if r.get("lead")] + [r for r in rs if not r.get("lead")]
+
+    secciones = []
+    for g in grupos.values():
+        subs = [(k, sub["titulo"], soonest(sub["rows"])) for k, sub in g["subs"].items()]
+        if sum(len(rs) for _, _, rs in subs) < 2:
+            otras.extend(r for _, _, rs in subs for r in rs)
+            continue
+        # the group's own rows first, then its sub-headings by size and time
+        subs.sort(key=lambda x: (x[0] != "", -len(x[2]), pronto(x[2])))
+        filas = []
+        for k, titulo, rs in subs:
+            for r in rs:
+                filas.append(dict(r, grupo={"id": k, "primary": titulo}) if k else r)
+        secciones.append((g["titulo"], filas))
+    if len(secciones) == 1 and not otras:
+        return [], rows
+    secciones.sort(key=lambda x: (-len(x[1]), pronto(x[1])))
+    return secciones, soonest(otras)
+
+
+def _order_note_said(rows):
+    """The order note a list above already says for all of `rows` («No hace
+    falta orden médica.» when no row needs one, «Hace falta orden médica.»
+    when every one of several does): a later list of the same page whose
+    rows collapse into the same note leaves it out (`notesSaid`), so the page
+    says it once (usability round 12, /d/cardiologia said it twice)."""
+    vals = [r.get("orden") for r in rows]
+    if vals and all(v is False for v in vals):
+        return ["sin_orden"]
+    if len(vals) > 1 and all(v is True for v in vals):
+        return ["con_orden"]
+    return []
+
+
+def _cluster_service_blocks(titulo_pagina, svs, rows, search_opts):
+    """The services of a specialty page: one table as before, or — when its
+    services make groups — one section per group plus «Otros servicios»,
+    every one filtered by the page's single search box (the first holds it)."""
+    # A page whose every service is of a center that sees animals never names the medical order.
+    orden = () if svs and all(site_centers.sees_animals(s.get("centro")) for s in svs) else ("orden",)
+
+    def cols_for(rs):
+        # Two names in one table: the service's name is the link, or two rows
+        # of one center look the same and the click is a lottery.
+        if len({r["nombre"] for r in rs}) > 1:
+            return site_listing._cols("servicio", "centro", "proximo", *orden)
+        return site_listing._place_cols("proximo", *orden)
+
+    # A row without a turno points to another place of the same thing only
+    # (`_same_thing`): a sub-heading's rows to each other («Medicina general»
+    # never sends to «Anticoncepción»), a row of «Otros servicios» to its own
+    # service — on a page of one table too.
+    misma = _same_thing(svs)
+
+    def remedies(rs):
+        tramos = {}
+        for r in rs:
+            tramos.setdefault(misma(r), []).append(r)
+        for t in tramos.values():
+            site_availability._with_remedies(t, by="centro")
+        return rs
+
+    base = {"rowHref": "href", "searchGroup": "cluster"}
+    secciones, otras = _service_groups(svs, rows)
+    if not secciones:
+        rows = remedies(rows)
+        return site_listing._listing_block("cluster-centros", cols_for(rows), rows,
+                                           dict(base, search=True, **search_opts))
+    secciones = [(t, remedies(rs)) for t, rs in secciones]
+    otras = remedies(otras)
+    # A group is one thing in several places (the pack says so, or the name
+    # is the same): its rows name only the center, its sub-headings the
+    # variant — unless one center shows twice under one heading, then the
+    # service's name tells the two apart. «Otros servicios» mixes services.
+    def cols_grupo(rs):
+        lugares = [((r.get("grupo") or {}).get("id"), r.get("centro_href") or r.get("centro"),
+                    r.get("centro_sub") or "") for r in rs]
+        return cols_for(rs) if len(set(lugares)) < len(lugares) else site_listing._place_cols("proximo", *orden)
+
+    bloques = [(t, cols_grupo(rs), rs) for t, rs in secciones]
+    if otras:
+        # no heading names them: a lone row still needs its service's name
+        bloques.append((i18n.t_or("page.cluster.other_services", "Otros servicios", i18n.active()),
+                        site_listing._cols("servicio", "centro", "proximo", *orden), otras))
+    html = []
+    for n, (titulo, cols, rs) in enumerate(bloques):
+        opts = dict(base, section=True)
+        # the page's h1 already says it
+        if _clave(titulo) != _clave(titulo_pagina):
+            opts["title"] = titulo
+        # one search box per page: a long later section only listens to it
+        opts.update(dict(search=True, **search_opts) if n == 0 else {"search": False})
+        mount = "cluster-centros" if n == 0 else f"cluster-servicios-{n}"
+        html.append(site_listing._listing_block(mount, cols, rs, opts))
+    return "\n".join(html)
+
+
+def _lead_center(rows, center):
+    """Marks `lead` the rows of `center` (a slug): a specialty opened from that
+    center's page lists its offers first (usability round 6, #39; the link is
+    `site_catalog._cluster_href(cid, center)`). Nothing is marked — and the page
+    stays the plain one — for no center, an unknown one, or one with no row here."""
+    if not center or center not in site_centers._centers_by_slug():
+        return rows
+    # The center's one address (an informational page may own it), and a unit
+    # hosted by the main center too: `center_cell` writes the HOST into
+    # `centro_href` and the unit's own page into `centro_sub_href`.
+    href = site_centers.center_href(center)
+
+    def mine(r):
+        return href in (r.get("centro_href"), r.get("centro_sub_href"))
+
+    if not any(mine(r) for r in rows):
+        return rows
+    return [dict(r, lead=True) if mine(r) else r for r in rows]
+
+
+@site_catalog.notices_once
+def _page_cluster(cid, center=None):
     """Specialty/cluster page: the patient CHOOSES THE PROVIDER here — the
     same specialty across different centers (with its schedule on the left)
     or a doctor of that specialty. The referral, if needed, gets uploaded on
-    the next step (the service's page)."""
+    the next step (the service's page). `center` (`?center=<slug>`, from a
+    center's page) puts that center's rows first in every table."""
     cl = site_catalog._cluster_by_id(cid)
     if not cl:
         return None
     if cid == "grupos":
-        return site_page_centers._page_workshops(cl)
+        return site_page_centers._page_workshops(cl, center=center)
     if cl.get("kind") == site_catalog._WALKIN_KIND:
         return site_page_centers._page_walkin(cl)
     svs = sorted((s for s in site_catalog._services() if s.get("cluster") == cid),
@@ -85,7 +265,8 @@ def _page_cluster(cid):
         return None
     # each doctor's row once: the doctors' table below and the per-center
     # summary above read the same rows
-    doc_rows = [site_listing._doctor_listing_row(m, extra.get(id(m))) for m in meds]
+    canon = site_listing.canonical_doctors()
+    doc_rows = [site_listing._doctor_listing_row(m, extra.get(id(m)), canon=canon) for m in meds]
     doc_servicios = [extra.get(id(m)) or site_doctors._doctor_service(m) for m in meds]
 
     # In "Estudios" (diagnostics/imaging) the catalog is studies, not
@@ -106,7 +287,10 @@ def _page_cluster(cid):
 
     opciones = ""
     if svs and es_estudios:
-        opciones = site_studies._studies_listing(cid, {"searchGroup": "cluster", "searchExamples": _ejemplos})
+        # no match in this area: the whole site and the area unfiltered
+        # (usability round 14, J3)
+        opciones = site_studies._studies_listing(cid, {"searchGroup": "cluster", "searchExamples": _ejemplos,
+                                                      "searchAllHref": "/", "scopeName": cl["nombre"]})
     elif svs:
         # "Where to be seen": same specialty across different centers — the
         # center IS a column (you choose where to go; wait + travel
@@ -114,23 +298,25 @@ def _page_cluster(cid):
         # different names (e.g. three variants in Ostende), the service's
         # name is the link — otherwise two rows of the same center look
         # indistinguishable and the click is a lottery.
-        rows = site_availability._with_remedies(_center_rows_from_doctors(svs, doc_rows, doc_servicios), by="centro")
-        # The center links to its own page (never straight to booking); the
-        # action is the Next-availability pill-button + the whole row.
-        if len({r["nombre"] for r in rows}) > 1:
-            cols = site_listing._cols("servicio", "centro", "proximo", "orden")
-        else:
-            cols = site_listing._cols("centro", "proximo", "orden")
-        opciones = "" if not rows else site_listing._listing_block(
-            "cluster-centros", cols, rows,
-            {"rowHref": "href", "search": True, "searchGroup": "cluster",
-             "searchPlaceholder": i18n.t_or("page.cluster.search_placeholder", "Médico, servicio o centro", i18n.active()),
+        rows = _lead_center(_center_rows_from_doctors(svs, doc_rows, doc_servicios), center)
+        # The center opens the row's service at that center when it is the
+        # row's only name, else its own page (round 40, J6) — never straight
+        # to booking; the action is the Next-availability pill-button + the whole row.
+        opciones = "" if not rows else _cluster_service_blocks(
+            cl["nombre"], svs, rows,
+            {"searchPlaceholder": i18n.t_or("page.cluster.search_placeholder", "Médico, servicio o centro", i18n.active()),
              "searchLabel": i18n.t_or("page.cluster.search_label", "Buscar servicio, centro, médico o localidad", i18n.active()),
-             "searchExamples": _ejemplos})
+             "searchExamples": _ejemplos,
+             "searchAllHref": "/", "scopeName": cl["nombre"]})
 
+    # the order note the services' list above says for the whole page; a
+    # page of sections says none (a section folds no column), so the
+    # professionals' list keeps its own
+    nota_dicha = (_order_note_said(rows) if (svs and not es_estudios and opciones
+                                              and not _service_groups(svs, rows)[0]) else [])
     meds_html = ""
     if meds:
-        rows = site_availability._with_remedies(site_listing._soonest_first(doc_rows))
+        rows = _lead_center(site_availability._with_remedies(site_listing._soonest_first(doc_rows)), center)
         # Although the cluster shares a general area, each professional can
         # have a different specialty. Match /doctors; at narrow widths,
         # listing.js moves this same cell below the name.
@@ -139,12 +325,18 @@ def _page_cluster(cid):
         # Centro and Orden stay on a phone too, as one compact line under the
         # name (review 2026-11-15, P6/D17); listing.js collapses a center or
         # specialty shared by every row.
-        cols = site_listing._cols("medico", "especialidad", "centro", "orden", "proximo")
+        # A cluster whose every service is of a center that sees animals (Zoonosis) lists
+        # veterinarians, and has no «Orden» column: no order exists there.
+        animals = bool(svs) and all(site_centers.sees_animals(s.get("centro")) for s in svs)
+        meds_title, wording = site_centers.professionals_wording(animals)
+        cols = (site_listing._cols("medico", "especialidad", "centro", "proximo", **wording) if animals
+                else site_listing._cols("medico", "especialidad", "centro", "orden", "proximo"))
         # Listener of the same group: the search box above also filters it;
         # if the query matches no doctor, this whole section hides.
         meds_html = site_listing._listing_block("cluster-medicos", cols, rows,
-                                   {"title": i18n.t_or("page.doctors.title", "Médicos y profesionales", i18n.active()),
+                                   {"title": meds_title,
                                     "rowHref": "href",
+                                    **({"notesSaid": nota_dicha} if nota_dicha else {}),
                                     # soonest first, then name — no popularity
                                     # rank (demo review 2026-11-15, P20)
                                     "searchGroup": "cluster" if svs else None})
@@ -168,17 +360,21 @@ def _page_cluster(cid):
                   canonical=f"/d/{cid}")
 
 
+@site_catalog.notices_once
 def _page_doctors():
     # ONE single table of every professional (table-design skill: >15 rows →
     # sort + search + profiled filter). Médico (with avatar) | Especialidad |
     # Centro | Turno | Próxima disponibilidad; the row goes to the doctor's page.
-    meds = sorted(site_catalog._professionals(), key=lambda m: m["nombre"])
+    # Without the animal centers' own people: the veterinarian is listed on the
+    # Zoonosis pages, never among the hospital's doctors (2026-11-27).
+    meds = sorted(site_catalog._hospital_professionals(), key=lambda m: m["nombre"])
     # Visible order: soonest availability first, then name (demo review
     # 2026-11-15, P20: the hours-per-week popularity rank read as no order at
     # all). The client keeps it: with no `rank` it sorts by the Próximo
     # column, stable over this name order.
+    canon = site_listing.canonical_doctors()
     rows = site_availability._with_remedies(
-        site_listing._soonest_first([site_listing._doctor_listing_row(m) for m in meds]))
+        site_listing._soonest_first([site_listing._doctor_listing_row(m, canon=canon) for m in meds]))
     # Centro column (the product owner, 2026-07-23): on /doctors the center is NOT
     # redundant (unlike a center's own page) — it says where each one sees
     # patients and enables searching by locality. On a phone it stays, with
@@ -228,8 +424,8 @@ def _page_doctors():
                             i18n.active(), city=site_identity.get("city")),
                   canonical="/doctors")
 
-# Updates the walk-in band with its live status (hours.mjs:frase): "Abierto
-# ahora · hasta las 12:00" (green), "Abre el jueves, 08:00" or — monthly
+# Updates the walk-in band with its live status (hours.mjs:frase): "Atiende
+# ahora hasta las 12:00" (green), "Atiende el jueves, 08:00" or — monthly
 # recurrences — "Lunes 3 de agosto"; the sign's full schedule drops to a
 # sub-line. If the schedule can't be parsed, the band keeps the sign's text
 # as-is (never guesses).
@@ -243,7 +439,8 @@ document.addEventListener("DOMContentLoaded",function(){
   if(!band||!hoursUrl)return;
   import(hoursUrl).then(function(H){
   var raw=band.getAttribute("data-horario");
-  var e=H.estado(raw);
+  var off=(band.getAttribute("data-cerrado")||"").split(" ").filter(Boolean);
+  var e=H.estado(raw,undefined,undefined,off);
   var txt=H.frase(e);
   if(!txt)return;
   if(e.abierto)band.classList.add("mp-band--open");
@@ -287,8 +484,8 @@ def _doctor_avatar_html(m, nombre):
                   f'data-photozoom data-photozoom-src="{site_base._esc(foto_full)}" data-photozoom-alt="{site_base._esc(nombre)}" '
                   f'{img_attr}></a>')
     else:
-        ini, color = site_doctors._avatar(nombre)
-        avatar = (f'<div class="mp-av mp-av--{color}" role="img" aria-label="{site_base._esc(nombre)}">'
+        ini = site_doctors._avatar(nombre)[0]
+        avatar = (f'<div class="mp-av" role="img" aria-label="{site_base._esc(nombre)}">'
                   f'{site_base._esc(ini)}</div>')
     return avatar, ph
 
@@ -298,11 +495,29 @@ def _doctor_walkin_band(px, agenda_html):
     # Walk-in: there's no appointment to book — no button (the product owner,
     # 2026-07-10: "there should not be a button to get a turno if you
     # don't need it"). The band states the opening: hours.mjs turns it
-    # into "Abierto ahora · hasta las 12:00" or "Abre el jueves, 08:00"
+    # into "Atiende ahora hasta las 12:00" or "Atiende el jueves, 08:00"
     # live; with no JS the sign's schedule stays.
     horario = px.get("horario") or ""
+    if px.get("admision"):
+        # the appointment is handed out at an admission desk: the band says
+        # where, with no live «Atiende ahora»; the week below is when the
+        # doctor then sees people
+        semana = px.get("horario_ref") or ""
+        # the desk's center is a link to its page (the address), 2026-11-16
+        v_html = site_catalog.admission_link(px.get("v"), px.get("admision_centro") or "", px.get("admision_href") or "")
+        band = (
+            f'<div class="mp-band mp-band--off">'
+            f'<span class="mp-band-ico" aria-hidden="true">{site_shell._CLOCK_ICON_LG}</span>'
+            f'<div class="mp-band-txt"><div class="mp-band-v">{v_html}</div></div>'
+            f'</div>'
+            + ('' if agenda_html or not semana else
+               site_listing._week_markup(semana, i18n.t_or("doctor.agenda_heading", "Cuándo atiende", i18n.active())))
+        )
+        return band, (site_listing._WEEK_SCRIPT if semana and not agenda_html else "")
     band = (
-        f'<div class="mp-band mp-band--off mp-band--horario" data-horario="{site_base._esc(horario)}">'
+        f'<div class="mp-band mp-band--off mp-band--horario" data-horario="{site_base._esc(horario)}"'
+        # the days the doctor is on leave: the live line skips them like the listings
+        + (f' data-cerrado="{" ".join(px["cerrado"])}"' if px.get("cerrado") else '') + '>'
         f'<span class="mp-band-ico" aria-hidden="true">{site_shell._CLOCK_ICON_LG}</span>'
         f'<div class="mp-band-txt"><div class="mp-band-k">{site_base._esc(px.get("nota") or i18n.t_or("doctor.no_appointment_fallback", "Sin turno", i18n.active()))}</div>'
         f'<div class="mp-band-v">{site_base._esc(horario or px.get("v") or "")}</div></div>'
@@ -326,6 +541,26 @@ def _doctor_next_heading(m, s):
         return site_base._esc(i18n.t_or("doctor.next_slot_heading_service", "Primer turno libre en {service}",
                                          i18n.active(), service=s["nombre"]))
     return i18n.t_or("doctor.next_slot_heading", "Primer turno libre", i18n.active())
+
+
+def _doctor_centers(m):
+    """The distinct centers a professional sees patients at, main one first."""
+    out = []
+    for slug in [m.get("centro")] + [x.get("centro") for x in (m.get("centros") or []) if isinstance(x, dict)]:
+        if slug and slug not in out:
+            out.append(slug)
+    return out
+
+
+def _doctor_band_center_html(m, s):
+    """Under «Primer turno libre», the center the time is at, only for a
+    professional who works at more than one: One doctor attends three CAPS and
+    the band offered a bare date (usability round 13, J4)."""
+    slug = (s or {}).get("centro")
+    if not slug or len(_doctor_centers(m)) < 2:
+        return ""
+    nombre = (site_centers._centers_by_slug().get(slug) or {}).get("name") or ""
+    return f'<div class="mp-band-v">{site_base._esc(nombre)}</div>' if nombre else ""
 
 
 def _doctor_booking_band(m, s, px, c, centro_slug):
@@ -355,21 +590,22 @@ def _doctor_booking_band(m, s, px, c, centro_slug):
             f'<div class="mp-band mp-band--turno">'
             f'<span class="mp-band-ico" aria-hidden="true">{site_shell._CAL_ICON}</span>'
             f'<div class="mp-band-txt">'
-            f'<div class="mp-band-k">{_doctor_next_heading(m, s)}'
-            f'{(": " + site_base._esc(px.get("v"))) if con_orden_m and px.get("v") else ""}{orden_badge}</div>'
+            f'<div class="mp-band-k">{_doctor_next_heading(m, s)}{orden_badge}</div>'
+            f'{_doctor_band_center_html(m, s)}'
             f'</div>'
             f'<div class="mp-band-actions">'
             f'<a class="mp-cta mp-cta--{site_studies._cta_bucket(px.get("dia"))}" '
             f'href="{site_base._esc(cta_href)}?slot={site_base._esc(px["dia"])}T{site_base._esc(px["hora"])}'
             f'&amp;medico={doctor_q}">'
-            f'{site_studies._order_cta_label() if con_orden_m else site_base._esc(site_studies._get_label(px.get("v")))}</a>'
-            f'<a class="mp-more" href="{site_base._esc(cta_href)}?slots=1'
+            f'{site_studies._book_label_html(px)}</a>'
+            f'<a class="mp-more mp-more--btn" href="{site_base._esc(cta_href)}?slots=1'
             f'&amp;medico={doctor_q}">{i18n.t_or("listing.more_times", "Más horarios", i18n.active())}</a>'
             f'</div></div>')
     elif s and site_availability._offers_appointments(s) and site_availability._habilita(s, str(m.get("id") or "")):
         return site_studies._habilita_band(
             site_availability._habilita(s, str(m.get("id") or "")),
-            f'{site_base._esc(site_listing._appointment_href(s))}?medico={doctor_q}', orden_badge)
+            # ?slots=1: the case first, the referral optional after it (round 14, J5)
+            f'{site_base._esc(site_listing._appointment_href(s))}?slots=1&amp;medico={doctor_q}', orden_badge)
     elif s:
         return (
             f'<div class="mp-band mp-band--off">'
@@ -379,7 +615,7 @@ def _doctor_booking_band(m, s, px, c, centro_slug):
             f'<div class="mp-band-actions">'
             f'<a class="mp-cta mp-cta--ink" href="{site_base._esc(site_listing._appointment_href(s))}'
             f'?medico={doctor_q}">'
-            f'{site_studies._order_cta_label() if con_orden_m else i18n.t_or("listing.book", "Sacar turno", i18n.active())}</a></div>'
+            f'{i18n.t_or("listing.book", "Sacar turno", i18n.active())}</a></div>'
             f'</div>')
     else:
         cta_href, cta_label = ((f'/center/{centro_slug}',
@@ -399,26 +635,47 @@ def _doctor_booking_band(m, s, px, c, centro_slug):
 
 def _doctor_place_html(m, c, centro_nombre):
     """Where they see patients: the center with its address, phone and schedule TOGETHER and visible (not in a
-    fold) — the "where" is part of deciding on the appointment."""
-    ref = []
-    if c.get("address"):
-        ref.append(
-            f'<div class="ci"><a class="stz-link ci-ico" href="{site_base._esc(site_centers._maps_url(c))}" '
-            f'target="_blank" rel="noopener">{site_shell._PIN_ICON}{site_base._esc(c["address"])}</a></div>')
-    ref.extend(f'<div class="ci">{a}</div>' for a in site_centers._center_call_links(c, "stz-link ci-ico"))
-    if c.get("horario"):
-        ref.append(f'<div class="ci"><span class="ci-k">{i18n.t_or("page.hours.time", "Horario", i18n.active())}</span> {site_base._esc(c["horario"])}</div>')
-    # With the table above already saying each schedule's center, this
-    # block only makes sense when there's ONE center: for a professional
-    # with two venues it used to state "Atiende en <one>" and it was
-    # flat-out false. With two or more, each row's center already links to
-    # its page, which has address and phone.
-    multi_centro = len({f["centro"] for f in site_availability._schedule_lines(m)}) > 1
-    if not centro_nombre or multi_centro:
-        return ""
-    return (
-        f'<div class="mp-lugar">'
-        f'{"".join(ref)}</div>')
+    fold) — the "where" is part of deciding on the appointment. The address
+    opens the center's page, not Google Maps (the product owner, 2026-11-19):
+    the route lives there."""
+    # The block describes the center(s) of the schedule SHOWN above, not the
+    # doctor's primary center: the table lists only the windows that are open
+    # in the coming week, so a doctor whose primary center is closed that week
+    # (vacation, mirror closure) used to get the closed center's address under
+    # the other center's schedule. Several centers → one block each, named,
+    # in the table's order (2026-11-28).
+    by_slug = site_centers._centers_by_slug()
+    slugs = []
+    for f in site_doctor_schedule._schedule_lines(m):
+        if f["centro"] and f["centro"] not in slugs:
+            slugs.append(f["centro"])
+    centers = [by_slug[s] for s in slugs if by_slug.get(s)]
+    if not centers:
+        if not centro_nombre:
+            return ""
+        centers = [c]
+    multi = len(centers) > 1
+    blocks = []
+    for cc in centers:
+        ref = []
+        if cc.get("address") and cc.get("slug"):
+            ref.append(
+                f'<div class="ci"><a class="stz-link ci-ico" href="{site_base._esc(site_centers.center_href(cc["slug"]))}">'
+                f'{site_shell._PIN_ICON}{site_base._esc(cc["address"])}</a></div>')
+        elif cc.get("address"):
+            ref.append(f'<div class="ci"><span class="ci-ico">{site_shell._PIN_ICON}{site_base._esc(cc["address"])}</span></div>')
+        ref.extend(f'<div class="ci">{a}</div>' for a in site_centers._center_call_links(cc, "stz-link ci-ico"))
+        if cc.get("horario"):
+            ref.append(f'<div class="ci"><span class="ci-k">{i18n.t_or("page.hours.time", "Horario", i18n.active())}</span> {site_base._esc(cc["horario"])}</div>')
+        if not ref:
+            continue
+        if multi and cc.get("name"):
+            name = site_base._esc(cc["name"])
+            link = f'<a href="{site_base._esc(site_centers.center_href(cc["slug"]))}">{name}</a>' if cc.get("slug") else name
+            ref.insert(0, f'<div class="mp-lugar-h">{link}</div>')
+        blocks.append(f'<div class="mp-lugar-c">{"".join(ref)}</div>')
+    # ONE wrapper (one section-sized top margin) holding a block per center.
+    return f'<div class="mp-lugar">{"".join(blocks)}</div>' if blocks else ""
 
 
 def _doctor_service_href(m, t):
@@ -449,7 +706,7 @@ def _doctor_services_html(m, s):
     if len(propios) > 1:
         # «Cuándo atiende» already names and links every one of them, one
         # strip each: the line would repeat the blocks (hr-patient review #23).
-        filas = site_availability._schedule_lines(m)
+        filas = site_doctor_schedule._schedule_lines(m)
         en_agenda = {str(f.get("servicio_id") or "") for f in filas}
         # the strips name their service only when they show more than one
         nombrados = len({site_base._norm_name(f.get("servicio_nombre")) for f in filas
@@ -501,7 +758,8 @@ def _doctor_title_and_description(name_full, esp, px):
     desc_cola = (i18n.t_or("page.doctor.desc_walkin",
                             "Mirá los días y horarios en que atiende: sin turno, por llegada.",
                             i18n.active())
-                 if px.get("kind") == "walkin"
+                 if px.get("kind") == "walkin" and not px.get("admision")
+                 else px["v"] if px.get("admision")
                  else i18n.t_or("page.doctor.desc_booking",
                                 "Mirá el próximo turno y sacá turno donde atiende.",
                                 i18n.active()))
@@ -540,7 +798,7 @@ def _page_doctor(mid):
     # A second specialty (hospital TASK-35) is one more link beside it.
     # The link carries the generic title, the value of /doctors' Especialidad
     # filter; the text is the doctor's own («Cardióloga»).
-    subtitle = " · ".join(
+    subtitle = ", ".join(
         f'<a href="/doctors?specialty={urllib.parse.quote(clave)}">{site_base._esc(label)}</a>'
         for label, clave in zip(site_doctors._doctor_specialty_labels(m),
                                 site_doctors._doctor_specialty_labels(m, gendered=False)))
@@ -551,7 +809,7 @@ def _page_doctor(mid):
     # "Cuándo atiende": one row per window, with THEIR office and THEIR
     # center. When it exists, it replaces the sign's weekly grid — it says
     # the same (days and hours) plus which office it is.
-    agenda_html = site_availability._schedule_table_html(m, href_for=_doctor_schedule_href(m))
+    agenda_html = site_doctor_schedule._schedule_table_html(m, href_for=_doctor_schedule_href(m))
     horario_script = ""
     if px.get("kind") == "walkin":
         band, horario_script = _doctor_walkin_band(px, agenda_html)

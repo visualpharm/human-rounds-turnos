@@ -40,8 +40,10 @@ import sqlalchemy as sa
 from app.core import db, personal_data, sqlcore, subject_export, subject_requests
 from app.core import db_accounts
 from app.core import db_backup
+from app.core import referral_storage
 from app.core import db_values
 from app.core import db_locks
+from app.core import schema_model as sm
 from app.core.personal_data import ANONYMISE, DELETE, KEEP
 from app.core.schema_model import booking_requests, hsi_outbox, hsi_sync_conflicts, metadata
 
@@ -137,14 +139,35 @@ blockers = _blockers
 
 
 def _referral_paths(cur, subject):
+    """The person's referral files, each as {"orden_path", "orden_key"} (core/referral_storage), with the
+    mime and the service its reading was cached under (`orden_analysis_cache`)."""
     b = booking_requests.c
-    return [r["referral_path"] for r in sqlcore.run(cur, sa.select(b.referral_path).where(
-        b.dni == subject.dni, b.referral_path.is_not(None))).fetchall()]
+    return [{"orden_path": r["referral_path"], "orden_key": r["referral_key"],
+             "orden_mime": r["referral_mime"], "servicio_id": r["service_id"]}
+            for r in sqlcore.run(cur, sa.select(b.referral_path, b.referral_key, b.referral_mime,
+                                                b.service_id).where(
+                sa.or_(b.referral_path.is_not(None), b.referral_key.is_not(None)),
+                b.dni == subject.dni)).fetchall()]
+
+
+def _lab_keys(cur, subject):
+    """The person's lab files in core/file_store, each as {"lab_key"} (removed with the referrals)."""
+    from app.core.schema_model import patient_lab_uploads as lab
+    return [{"lab_key": r["archivo_key"]} for r in sqlcore.run(cur, sa.select(lab.c.archivo_key).where(
+        lab.c.dni == subject.dni, lab.c.archivo_key.is_not(None))).fetchall()]
 
 
 def _photo_paths(dni):
+    """A profile photo from before the store (`cuenta-fotos/<dni>.<ext>` on the data volume)."""
     from app.cuentas import account_photo
-    return account_photo.photo_paths(dni)
+    return account_photo.legacy_paths(dni)
+
+
+def _photo_accounts(cur, subject):
+    """The person's account, as {"photo_user"}: its photos in core/file_store are named by the account id
+    (taken before the steps — a deletion removes the row)."""
+    return [{"photo_user": r["id"]} for r in sqlcore.run(cur, sa.select(sm.users.c.id).where(
+        sm.users.c.dni == subject.dni)).fetchall()]
 
 
 def plan(subject, mode="anonymise"):
@@ -160,9 +183,11 @@ def plan(subject, mode="anonymise"):
                           "rows": _count(cur, entry, subject), "why": entry.reason})
         blockers = _blockers(cur, subject)
         referrals = _referral_paths(cur, subject) if mode == "anonymise" else []
-    photos = _photo_paths(subject.dni)
+        accounts = _photo_accounts(cur, subject)
+    from app.cuentas import account_photo
+    photos = len(_photo_paths(subject.dni)) + sum(len(account_photo.keys_of(a["photo_user"])) for a in accounts)
     return {"mode": mode, "steps": steps, "blockers": blockers,
-            "files": {"referrals": len(referrals), "profile_photo": len(photos)},
+            "files": {"referrals": len(referrals), "profile_photo": photos},
             "notes": list(subject.notes), "not_erased": list(subject_export.NOT_REACHABLE)}
 
 
@@ -241,6 +266,9 @@ def carry_out(cur, subject, mode):
     `ErasureRefused` (the caller rolls back). Neither the ledger nor the authorisation is
     checked here: `apply` checks them, `core/erasure_reapply.py` answers to the ledger itself."""
     referrals = _referral_paths(cur, subject) if mode == "anonymise" else []
+    referrals += _lab_keys(cur, subject)  # the lab files go whatever the mode: their rows are emptied or deleted
+    referrals += _photo_accounts(cur, subject)  # the profile photo too, by the account id
+    referrals += _feedback_pictures(cur, subject)  # a picture named by a «Tu opinión» row the steps delete
     executed = []
     for entry in personal_data.REGISTRY:
         action = effective_action(entry, mode)
@@ -295,29 +323,93 @@ def _journal_removal(path, kind):
     """Writes a REFERRAL file's data-relative path in `purged_files` BEFORE it
     is removed (schema review №11): the next backup sweep then deletes its B2
     copies and a restore refuses it. Best-effort — the erasure itself never
-    waits on the journal. A profile photo is NOT journaled: its path is
-    `cuenta-fotos/<dni>.<ext>`, so the journal would keep the very DNI the
-    erasure removes; its B2 copies stay a manual cleanup."""
+    waits on the journal. A profile photo from before the store is NOT journaled:
+    its path is `cuenta-fotos/<dni>.<ext>`, so the journal would keep the very DNI
+    the erasure removes; one in the store is named by the account id and
+    `account_photo.remove` journals it."""
     if kind != "referral":
         return
     try:
         from app.modules.turnos import booking_referrals
-        db_backup.purged_file_record(booking_referrals._referral_data_path(path), "erasure")
+        ref = path if isinstance(path, dict) else {"orden_path": path}
+        name = referral_storage.journal_key(ref, booking_referrals._referral_data_path)
+        if name:
+            db_backup.purged_file_record(name, "erasure")
     except Exception as e:  # noqa: BLE001
         print(f"[subject_erase] could not journal a removed file: {type(e).__name__}",
               file=sys.stderr, flush=True)
 
 
+def _forget_reading(ref):
+    """The cached AI reading of a referral that goes (`orden_analysis_cache`, keyed by the file's bytes):
+    what was read off the order is the person's. Best-effort — the cache expires in a day anyway."""
+    try:
+        from app.ai import ai_referral, orden_analysis_cache
+        data = referral_storage.read(ref)
+        if data is None:
+            return
+        contract = ai_referral.analysis_cache_contract()
+        for servicio in {str(ref.get("servicio_id") or ""), ""}:
+            orden_analysis_cache.forget(orden_analysis_cache.key_for(data, ref.get("orden_mime"), servicio,
+                                                                     contract))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _feedback_pictures(cur, subject):
+    """The pictures of the person's «Tu opinión» rows, as {"feedback_picture"}: their rows are deleted,
+    so the names are taken before the steps."""
+    entry = next(e for e in personal_data.REGISTRY if e.table == "feedback_messages")
+    t = sm.feedback_messages
+    return [{"feedback_picture": r["screenshot"]} for r in sqlcore.run(cur, sa.select(t.c.screenshot).where(
+        _where(entry, subject), t.c.screenshot != "")).fetchall()]
+
+
 def remove_files(dni, referral_paths):
+    """`referral_paths`: what `_referral_paths` gives ({"orden_path", "orden_key"}; a plain path is
+    still accepted). A key in the file store counts as removed once its DELETE is answered."""
     removed, failed = 0, []
     for path, kind in ([(p, "referral") for p in referral_paths]
                        + [(p, "photo") for p in _photo_paths(dni)]):
+        if isinstance(path, dict) and path.get("feedback_picture"):
+            from app.modules.turnos import feedback
+            try:
+                feedback.remove_screenshot(path["feedback_picture"], "erasure")
+                removed += 1
+            except Exception:  # noqa: BLE001 — the store or the journal: reported, never hidden
+                failed.append(path["feedback_picture"])
+            continue
+        if isinstance(path, dict) and path.get("photo_user"):
+            from app.cuentas import account_photo
+            try:
+                removed += account_photo.remove(path["photo_user"], "erasure")
+            except OSError:
+                failed.append("profile-photo")
+            continue
+        if isinstance(path, dict) and path.get("lab_key"):
+            from app.core import lab_storage
+            try:
+                lab_storage.remove(path["lab_key"], "erasure")
+                removed += 1
+            except OSError:
+                failed.append(os.path.basename(path["lab_key"]))
+            continue
+        ref = path if isinstance(path, dict) else {"orden_path": path}
+        if kind == "referral" and referral_storage.is_sample(ref):
+            continue  # an image of the packs tree shown by other rows too: nothing of the person's to remove
         _journal_removal(path, kind)
+        if kind == "referral":
+            _forget_reading(ref)
+        label = os.path.basename(str(ref.get("orden_key") or ref.get("orden_path") or ""))
         try:
-            os.remove(path)
-            removed += 1
+            if ref.get("orden_key"):
+                referral_storage.delete(ref)
+                removed += 1
+            else:
+                os.remove(ref["orden_path"])
+                removed += 1
         except FileNotFoundError:
             pass  # already gone (the retention sweep)
         except OSError:
-            failed.append(os.path.basename(path))
+            failed.append(label)
     return {"removed": removed, "failed": failed}

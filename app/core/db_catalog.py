@@ -57,6 +57,62 @@ def catalog_schedule_lock():
         yield conn
 
 
+# Fields only the data pack carries (2026-11-21): no panel form edits them, so a write never adds one
+# to a panel row, and the public merge fills them from the pack (`catalog.merge_with_overlay`). A row
+# that already holds one keeps it. Every writer starts from a merged document, so the rule sits here,
+# at the writes, not in each of them.
+PACK_ONLY_FIELDS = {"medicos": ("genero",), "servicios": ("grupo", "variante")}
+
+
+# List fields that are the UNION of the pack and the panel row (2026-11-29): the search vocabulary.
+# The panel does edit them, but a row is often an old copy of the pack record, so letting the row
+# replace the list whole kept every later pack word out of search. The public merge returns the
+# pack's items first, then the row's own extras; the panel can add words, a word the pack carries is
+# removed from the pack.
+PACK_UNION_FIELDS = {"servicios": ("palabras",), "medicos": ("palabras",)}
+
+
+# Words the pack takes OUT of the union (2026-12-01): the pack's `palabras_quitar` names words that no
+# panel row may keep in search. A row often holds a word only because it is an old copy of an earlier
+# pack, and the union alone could never drop it. Pack-only: the panel has no control for it.
+PACK_REMOVE_FIELD = "palabras_quitar"
+
+
+def without_words(words, removed):
+    """`words` minus the items of `removed` (compared without case or surrounding blanks)."""
+    gone = {w.strip().casefold() for w in (removed if isinstance(removed, list) else []) if isinstance(w, str)}
+    if not gone:
+        return words
+    return [w for w in words if not (isinstance(w, str) and w.strip().casefold() in gone)]
+
+
+def union_list(pack_value, row_value):
+    """The pack's items followed by the row's that the pack lacks (compared without case or
+    surrounding blanks, so a manual «Codo» does not duplicate the pack's «codo»). Anything that is
+    not a list counts as empty."""
+    out, seen = [], set()
+    for item in list(pack_value if isinstance(pack_value, list) else []) + \
+            list(row_value if isinstance(row_value, list) else []):
+        if not isinstance(item, str):
+            continue
+        key = item.strip().casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(item)
+    return out
+
+
+def without_new_pack_only(tipo, doc, stored):
+    """`doc` without the pack-only fields of `tipo` that the stored row `stored` (None: no row)
+    does not hold. Any other document comes back as it is."""
+    fields = PACK_ONLY_FIELDS.get(tipo, ())
+    if not isinstance(doc, dict) or not any(f in doc for f in fields):
+        return doc
+    stored = stored if isinstance(stored, dict) else {}
+    return {k: v for k, v in doc.items() if k not in fields or k in stored}
+
+
 def catalog_upsert(tipo, id_, doc, borrado=False, connection=None):
     """Crea o reemplaza el override de (tipo, id) con el doc completo (jsonb).
     Refresca `updated`. Devuelve la fila resultante."""
@@ -67,6 +123,10 @@ def catalog_upsert(tipo, id_, doc, borrado=False, connection=None):
             db_locks._advisory_xact_lock(cur, "ai_catalog:", db_values._text_value(tipo), ":", db_values._text_value(str(id_)))
             previous = sqlcore.run(cur, sa.select(t.c.doc).where(
                 t.c.type == tipo, t.c.id == id_).with_for_update()).fetchone()
+        if isinstance(doc, dict) and any(f in doc for f in PACK_ONLY_FIELDS.get(tipo, ())):
+            stored = previous if tipo == 'medicos' else sqlcore.run(cur, sa.select(t.c.doc).where(
+                t.c.type == tipo, t.c.id == id_).with_for_update()).fetchone()
+            doc = without_new_pack_only(tipo, doc, stored['doc'] if stored else None)
         upsert = _pg.insert(t).values(type=tipo, id=id_, doc=doc, deleted=borrado,
                                       updated=sa.func.now())
         saved = db_wire._wire(sqlcore.run(cur, upsert.on_conflict_do_update(
@@ -115,7 +175,8 @@ def catalog_set_boolean_many(tipo, entries, key, value):
                 db_locks._advisory_xact_lock(cur, "ai_catalog:", db_values._text_value(tipo), ":", db_values._text_value(str(id_)))
                 previous = sqlcore.run(cur, sa.select(t.c.doc).where(
                     t.c.type == tipo, t.c.id == id_).with_for_update()).fetchone()
-            initial = dict(complete_doc)
+            # A missing row starts as the complete document; an existing one only gets `key`.
+            initial = without_new_pack_only(tipo, dict(complete_doc), None)
             initial[key] = value
             upsert = _pg.insert(t).values(type=tipo, id=id_, doc=initial,
                                           deleted=sa.false(), updated=sa.func.now())
@@ -144,7 +205,7 @@ def catalog_set_doctor_email(doctor, email):
     moves; ``None`` removes it."""
     t = sm.catalog
     email = str(email or "").strip() or None
-    initial = {k: v for k, v in doctor.items() if not k.startswith("_")}
+    initial = without_new_pack_only("medicos", {k: v for k, v in doctor.items() if not k.startswith("_")}, None)
     initial.pop("email", None)
     if email:
         initial["email"] = email

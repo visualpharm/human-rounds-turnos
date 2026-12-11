@@ -39,7 +39,7 @@ async function pageFor(width, { hold, reject = false, holdI18n, rejectI18n = fal
     return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head>
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <style>body{font:18px sans-serif}a{display:block;margin:20px}</style>
-      <script>window.SANA_STATIC={"platform/i18n.mjs":"/i18n.mjs"};window.SANA_I18N={catalog:{"intake.common.close":"Close","intake.photozoom.prev":"Previous photo","intake.photozoom.next":"Next photo"}};</script>
+      <script>window.SANA_STATIC={"platform/i18n.mjs":"/i18n.mjs"};window.SANA_I18N={catalog:{"page.photo.close":"Close","page.photo.prev":"Previous photo","page.photo.next":"Next photo"}};</script>
       </head><body><a id="single" href="/one.png" target="_blank" data-photozoom>Portrait</a>
       <a id="first" href="/one.png" data-photozoom data-photozoom-group="center">First</a>
       <a id="second" href="/two.png" data-photozoom data-photozoom-group="center">Second</a>

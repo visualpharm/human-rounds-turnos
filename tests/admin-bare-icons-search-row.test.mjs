@@ -55,12 +55,13 @@ test('Pacientes de hoy: only the actions after the search and the funnel go bare
   const [bare] = rules(queueCss, '.adm5-main #sec-cola .queue-controls :is(.queue-actions :is(.cnt-gear-btn,.queue-icon-btn),.adm-filter-toggle)');
   assert.ok(bare, 'the bare rule names the actions and the funnel');
   assert.match(bare, /border-color:transparent;background:transparent/);
-  // The day's controls are the panel's outlined buttons.
-  const [month] = rules(queueCss, '.adm5-main #sec-cola .queue-controls .queue-month-btn');
-  assert.match(month, /border-color:var\(--border-strong\)/);
+  // 2026-11-28: the month and the doctor's settings are bare icons too; the
+  // day's three buttons stay one outlined segment.
+  const [month] = rules(queueCss, '.adm5-main #sec-cola .queue-controls :is(.queue-month-btn,.queue-settings>.cnt-gear-btn)');
+  assert.match(month, /border-color:transparent;background:transparent/);
   const [seg] = rules(queueCss, '.queue-day-seg');
   assert.match(seg, /border:1px solid var\(--border-strong\)/);
-  // The interview settings' gear lives outside the search row: outlined.
+  // «¿Qué es?» lives in the settings menu, outside the search row: outlined.
   const [cfg] = rules(queueCss, '.queue-entrevista-cfg .queue-icon-btn');
   assert.match(cfg, /border-color:var\(--border-strong\)/);
   assert.doesNotMatch(cfg, /transparent|margin-left:-/);

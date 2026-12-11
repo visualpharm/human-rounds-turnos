@@ -36,13 +36,43 @@ def _lit(text):
     return sa.literal_column("'%s'" % text)
 
 
+def _hospital_only_of(table):
+    """`_hospital_only` over an alias of the requests table."""
+    try:
+        from app.auth import admin_auth
+        zoo = sorted(admin_auth.zoonosis_center_ids())
+    except Exception:  # noqa: BLE001
+        zoo = []
+    if not zoo:
+        return sa.true()
+    return sa.or_(table.c.center_slug.is_(None), table.c.center_slug.not_in(zoo))
+
+
+def _hospital_only():
+    """Requests of the Zoonosis program (centers that serve animals) are not
+    the hospital's: the management reports never count them (2026-11-26; the
+    program has its own turnos-del-año report). True where no center does."""
+    try:
+        from app.auth import admin_auth
+        zoo = sorted(admin_auth.zoonosis_center_ids())
+    except Exception:  # noqa: BLE001
+        zoo = []
+    if not zoo:
+        return sa.true()
+    return sa.or_(_br.c.center_slug.is_(None), _br.c.center_slug.not_in(zoo))
+
+
 def _status(value):
-    return _br.c.status == _lit(value)
+    return sa.and_(_br.c.status == _lit(value), _hospital_only())
 
 
 def _in_window(column, dias):
-    """`<column> > now() - <dias> * interval '1 day'`."""
-    return column > db_values._days_ago(dias)
+    """`<column> > now() - <dias> * interval '1 day'`. On a request column it
+    also leaves out the Zoonosis program's requests."""
+    cond = column > db_values._days_ago(dias)
+    if getattr(column, "table", None) is _br:
+        return sa.and_(cond, _hospital_only())
+    return cond
 
 
 def _span(delta, divisor):
@@ -545,6 +575,7 @@ def reports_consultations_completed(dias=90):
         ).select_from(s.outerjoin(u, u.c.dni == s.c.dni)).where(
             s.c.status == _lit("aprobada"), s.c.appointment_at.is_not(None),
             s.c.appointment_at <= sa.func.now(), _in_window(s.c.appointment_at, dias),
+            _hospital_only_of(s),
         ).order_by(s.c.appointment_at.desc())).fetchall()
 
 
@@ -593,3 +624,21 @@ def reports_statistics_rows(desde_iso, hasta_iso):
         )).fetchall()
         return [(r["service_id"], r["center_slug"], r["attendance"], r["birth_date"], r["sex"])
                 for r in rows]
+
+
+def reports_year_rows(desde_iso, hasta_iso):
+    """[(servicio_id, centro_slug, mes)] de aprobadas cuyo `turno_dt` cae en el
+    rango de FECHAS ART [desde_iso, hasta_iso) (`hasta_iso` EXCLUSIVE), `mes`
+    1-12 en hora local. Fuente del conteo anual de turnos de un centro
+    («Turnos del año»): sin dni ni nombre, igual que la estadística."""
+    c = _br.c
+    local_day = db_values._local_date(c.appointment_at)
+    with db._connect() as conn, conn.cursor() as cur:
+        # Not hospital-only: this one feeds «Turnos del año», which the Zoonosis
+        # program reads for its own center (the route scopes it by center).
+        rows = sqlcore.run(cur, sa.select(c.service_id, c.center_slug, sa.extract("month", local_day).label("m")).where(
+            c.status == _lit("aprobada"), c.appointment_at.is_not(None),
+            local_day >= sa.cast(sa.literal(desde_iso, sa.Text), sa.Date),
+            local_day < sa.cast(sa.literal(hasta_iso, sa.Text), sa.Date),
+        )).fetchall()
+        return [(r["service_id"], r["center_slug"], int(r["m"])) for r in rows]

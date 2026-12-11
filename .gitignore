@@ -16,6 +16,12 @@ data/private/
 # Correr la suite de tests las genera en local, así que sin esta regla quedan
 # como untracked esperando que un `git add -A` distraído las suba.
 data/ordenes/
+# Resultados de laboratorio que sube el paciente (core/lab_storage.py, almacen local): datos de salud,
+# nunca versionados; la suite los genera en local, igual que las ordenes.
+data/lab/
+# Capturas adjuntas de «Tu opinión» (modules/turnos/feedback.py): las suben
+# los usuarios y los tests las generan en local — nunca se versionan.
+data/feedback/
 # Fotos subidas (doctor_photos.py, account_photo.py): en producción viven en
 # el volumen persistente /app/data; en local las escriben la app y los e2e
 # (center-photo-create, admin-forms-roundtrip) — nunca se versionan.

@@ -87,13 +87,13 @@ test("wiki navigation starts compact and only expands the useful branch", () => 
 });
 
 test("wiki search and editor form controls are at least 16px", () => {
-  assert.match(JS, /\.kn-search\{[^}]*font-size:16px/);
+  // The search is the panel's one Toolbar search (16px in admin-direct.css).
+  assert.match(JS, /Filters\.toolbarHtml\(\{ name: "kn-toolbar", search: \{ id: "kn-search"/);
   assert.match(JS, /\.kn-field input,\.kn-field select,\.kn-field textarea,\.kn-row input,\.kn-row select\{[^}]*font-size:16px/);
   // The toolbar's 44px height is the shared list row rule in admin-direct.css
   // (tests/admin-list-row-height.test.mjs); the wiki keeps no height of its own.
-  assert.match(JS, /\.kn-toolbar \.btn\{padding:0 14px/);
-  assert.doesNotMatch(JS, /\.kn-toolbar \.btn\{min-height/);
-  assert.doesNotMatch(JS, /\.kn-search\{[^}]*min-height/);
+  assert.doesNotMatch(JS, /\.kn-toolbar[^{"']*\{/, "the wiki keeps no toolbar style of its own");
+  assert.doesNotMatch(JS, /\.kn-search\{/);
 });
 
 test("<=900px editor dialog has focus entry, containment, inert cover, Escape, and restore", () => {
@@ -133,9 +133,9 @@ test("2026-09-05 brief: tree like the sidebar, one toolbar line, labels left, fr
   // One screen header (the product owner, 2026-11-08): the shared «Wiki» title stays,
   // «Nuevo artículo» on its line; ONE toolbar line: search, then new category
   // and the golden check as bare icons named by their tooltip.
-  assert.match(JS, /<div class="kn-toolbar"><input id="kn-search"[\s\S]*iconButton\('data-kn-new="categoria"', "folder-add"[\s\S]*iconButton\("data-data-tool data-kn-golden", "chat"/);
+  assert.match(JS, /Filters\.toolbarHtml\(\{ name: "kn-toolbar", search: \{ id: "kn-search"[\s\S]*tools: Filters\.toolHtml\(\{ icon: "folder-add"[\s\S]*"data-kn-new": "categoria"[\s\S]*Filters\.toolHtml\(\{ icon: "chat"[\s\S]*"data-kn-golden": true/);
   assert.doesNotMatch(JS, /h1\.classList\.add\("kn-sr-only"\)/);
-  assert.match(JS, /button\.className = "btn btn-accent adm-title-action";\s*button\.setAttribute\("data-kn-new", "articulo"\)/);
+  assert.match(JS, /Title\.action\(\{ owner: "knowledge", keep: true, attrs: \{ "data-kn-new": "articulo" \}/);
   // labels left of narrow inputs in one grid
   assert.match(JS, /\.kn-rows\{display:grid;grid-template-columns:max-content minmax\(0,1fr\)/);
   assert.match(JS, /<label class="kn-row" for="kn-' \+ name \+ '"><span>' \+ label \+ '<\/span>/);

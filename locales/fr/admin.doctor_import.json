@@ -14,6 +14,7 @@
   "admin.doctor_import.row_email": "Email invalide.",
   "admin.doctor_import.row_center": "Centre inconnu ou en double.",
   "admin.doctor_import.row_specialty": "Spécialité inconnue.",
+  "admin.doctor_import.row_name_person": "Saisis le prénom et le nom du professionnel.",
   "admin.doctor_import.row_email_taken": "Cet email appartient déjà à un autre médecin.",
   "admin.doctor_import.row_portal_email": "L'email est obligatoire pour cette installation : c'est le compte du portail.",
   "admin.doctor_import.row_duplicate": "C'est un doublon dans la liste.",

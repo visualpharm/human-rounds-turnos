@@ -26,22 +26,17 @@ const MAPA = {
   attribution_url: "https://www.openstreetmap.org/copyright",
 };
 
-function route(street) {
-  return "https://www.google.com/maps/dir/?api=1&destination=" +
-    encodeURIComponent(street + ", Sampleton, Greenfield");
-}
-
 const CENTROS = [
   { slug: "sampleton-hospital", name: "Sampleton Hospital", place: "main rd. 123", place_main: true,
-    map_x: 0.51437, map_y: 0.49566, directions_url: route("Main Rd. 123"), bookable: true },
+    map_x: 0.51437, map_y: 0.49566, bookable: true },
   { slug: "riverside-clinic", name: "Riverside Clinic", place: "station st. 456",
-    map_x: 0.65453, map_y: 0.54772, directions_url: route("Station St. 456"), bookable: true },
+    map_x: 0.65453, map_y: 0.54772, bookable: true },
   { slug: "lakeview-clinic", name: "Lakeview Clinic", place: "harbor ave. 789",
-    map_x: 0.45807, map_y: 0.30769, directions_url: route("Harbor Ave. 789"), bookable: true },
+    map_x: 0.45807, map_y: 0.30769, bookable: true },
   { slug: "maternity-center", name: "Maternity Center", place: "garden ave. 500",
-    map_x: 0.40057, map_y: 0.69231, directions_url: route("Garden Ave. 500"), bookable: true },
+    map_x: 0.40057, map_y: 0.69231, bookable: true },
   { slug: "diagnostic-center", name: "Diagnostic Center", place: "central dr. 234",
-    map_x: 0.34547, map_y: 0.41903, directions_url: route("Central Dr. 234"), bookable: true },
+    map_x: 0.34547, map_y: 0.41903, bookable: true },
 ];
 
 // Two services in the hospital's own building: one dot, the hospital's name
@@ -49,18 +44,25 @@ const CENTROS = [
 const MISMO_EDIFICIO = [
   CENTROS[0],
   { slug: "blood-bank", name: "Sampleton Hospital, Blood bank", place: "main rd. 123",
-    map_x: 0.51437, map_y: 0.49566, directions_url: route("Main Rd. 123"), bookable: false },
+    map_x: 0.51437, map_y: 0.49566, bookable: false },
   { slug: "oncology", name: "Sampleton Hospital, Oncology", place: "main rd. 123",
-    map_x: 0.51437, map_y: 0.49566, directions_url: route("Main Rd. 123"), bookable: false },
+    map_x: 0.51437, map_y: 0.49566, bookable: false },
   ...CENTROS.slice(1),
 ];
 
-// A center with no fixed address (a mobile clinic) has no point: it is a row
-// under the map.
+// A mobile clinic at its current stop: a dot there, its date under the name.
+const PARADA = [
+  ...CENTROS,
+  { slug: "mobile-clinic", name: "Mobile clinic", address: "Garden Ave. and 3rd St., until November 30",
+    address_place: "Garden Ave. and 3rd St.", address_until: "until November 30",
+    map_x: 0.58, map_y: 0.36, bookable: false },
+];
+
+// A center the pack has no point for (a new stop not yet pinned): a row
+// under the map with its address.
 const SIN_PUNTO = [
   ...CENTROS,
-  { slug: "mobile-clinic", name: "Mobile clinic", address: "Goes round the neighbourhoods",
-    directions_url: "", bookable: false },
+  { slug: "mobile-clinic", name: "Mobile clinic", address: "Goes round the neighbourhoods", bookable: false },
 ];
 
 function story(centros, mapa) {
@@ -74,6 +76,7 @@ function story(centros, mapa) {
 
 export const Mapa = story(CENTROS, MAPA);
 export const MismoEdificio = story(MISMO_EDIFICIO, MAPA);
+export const CentroEnParada = story(PARADA, MAPA);
 export const CentroSinPunto = story(SIN_PUNTO, MAPA);
 
 // A pack without a drawing: the compact list of tiles.mjs, as before the map.

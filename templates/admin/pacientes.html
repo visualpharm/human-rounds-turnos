@@ -1,5 +1,6 @@
 {# The native controller owns list/detail/new query routes and their lifetime. #}
 {% extends "admin/base.html" %}
+{% from "admin/partials/empty.html" import empty_state %}
 
 {% block title %}{{ t('admin.queue.patients.title', 'Pacientes') }}{% endblock %}
 {% block screen_title %}{{ t('admin.queue.patients.title', 'Pacientes') }}{% endblock %}
@@ -18,8 +19,7 @@
 
 {% block scripts %}
 <template id="patients-load-recovery">
-  <p class="adm-empty" role="alert">{{ t('admin.queue.common.load_error', 'No se pudo cargar. Reintentá.') }}</p>
-  <button type="button" class="btn" data-retry>{{ t('admin.content.common.reload', 'Recargar') }}</button>
+  {{ empty_state(t('admin.queue.common.load_error', 'No se pudo cargar. Reintentá.'), kind='error', action={'label': t('admin.content.common.reload', 'Recargar'), 'attrs': {'data-retry': true}}) }}
 </template>
 <script type="module">
   import { bootScreen } from "{{ static('platform/screen-boot.mjs') }}";

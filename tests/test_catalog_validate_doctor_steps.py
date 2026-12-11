@@ -26,6 +26,7 @@ _SPECIALTIES = [{"nombre": "Cardiología", "cluster": "cardiologia"}, {"nombre":
 _BAND = {"dias": [1, 2, 3], "desde": "09:00", "hasta": "12:00", "cada_min": 20}
 _BASE = {"nombre_pila": "Ana", "apellido": "Sobre", "especialidad": "Cardiología", "centro": "hospital"}
 _SPEC_UNKNOWN = "especialidad desconocida: 'Astrología' (no está en especialidades.json)"
+_NOT_A_PERSON = "nombre_no_es_persona"
 
 
 def doc(**kw):
@@ -63,7 +64,21 @@ CASES = [
     ("plain_name_is_kept_and_the_parts_dropped", doc(nombre_pila="Ana", apellido=None, nombre="Dr. Pérez"), False,
      ({"nombre": "Dr. Pérez", "id": "dr-perez"}, ["nombre_pila", "apellido"])),
     ("parts_beat_the_plain_name", doc(nombre="Otro Nombre"), True, ({"nombre": "Ana Sobre"}, [])),
-    ("surname_alone_names_the_doctor", doc(nombre_pila=None, apellido="Pérez"), True, ({"nombre": "Pérez"}, ["apellido"])),
+    ("a_surname_alone_is_not_a_person", doc(nombre_pila=None, apellido="Pérez"), True, _NOT_A_PERSON),
+    ("first_name_and_surname_in_one_field_pass", doc(nombre_pila=None, apellido=None, nombre="Ana Pérez"), False,
+     ({"nombre": "Ana Pérez"}, [])),
+    # --- the name must be a person's (Ivan, 2026-11-19) ---
+    ("a_job_title_with_a_slash_is_refused", doc(nombre_pila=None, apellido=None, nombre="Tecnica/o"), True, _NOT_A_PERSON),
+    ("a_job_title_in_two_words_is_refused", doc(nombre_pila="Técnica", apellido="administrativa"), True, _NOT_A_PERSON),
+    ("a_single_word_is_refused", doc(nombre_pila=None, apellido=None, nombre="Administrativo"), False, _NOT_A_PERSON),
+    ("a_trailing_dot_is_refused", doc(nombre_pila=None, apellido=None, nombre="Ana Pérez."), True, _NOT_A_PERSON),
+    ("a_service_name_is_refused", doc(nombre_pila="Medicina", apellido="general"), True, _NOT_A_PERSON),
+    ("a_catalog_specialty_is_refused", doc(nombre_pila=None, apellido=None, nombre="cardiologia"), True, _NOT_A_PERSON),
+    ("a_job_in_a_specialty_is_refused", doc(nombre_pila="Técnico", apellido="en Cardiología"), True, _NOT_A_PERSON),
+    ("a_surname_among_job_words_is_a_person", doc(nombre_pila="Dra.", apellido="Cardiología Pérez"), True,
+     ({"nombre": "Dra. Cardiología Pérez"}, [])),
+    ("a_pack_role_row_keeps_its_role_name", doc(nombre_pila=None, apellido=None, nombre="Enfermería", rol=True), True,
+     ({"nombre": "Enfermería"}, [])),
     ("edit_without_a_name_is_refused", doc(nombre_pila=None, apellido=None), False, "falta nombre"),
     # --- specialty ---
     ("unknown_specialty_is_refused", doc(especialidad="Astrología"), True, _SPEC_UNKNOWN),

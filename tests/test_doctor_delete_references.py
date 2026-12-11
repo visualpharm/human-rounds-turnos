@@ -10,8 +10,10 @@ a un turno con un médico que ya no existe en ninguna lista.
 
 Ahora:
   - cualquier registro que lo nombre (solicitudes por id, nombre o agenda,
-    entrevistas, consultas, resúmenes, cola del día, su cuenta) lo conserva
-    deshabilitado, nunca borrado;
+    entrevistas, consultas, resúmenes, su cuenta) lo conserva
+    deshabilitado, nunca borrado. Los avisos de la cola del día
+    (`day_queue_events`) no: son ruteo efímero de la pantalla, no un turno
+    suyo (2026-11-20);
   - con turnos aprobados por venir (o pendientes con su lugar reservado en
     su agenda), deshabilitarlo se rechaza (409) diciendo cuántos: la mesa los
     reasigna o cancela antes. Las pendientes que sólo lo tienen asignado no
@@ -131,8 +133,6 @@ class KeptWhenAnythingNamesIt(_Base):
                      "((SELECT id FROM interviews WHERE session_key='k2'), 'med-panel')"),
         "resumen": ("INSERT INTO patient_summaries (dni, doctor_id, resumen) "
                     "VALUES ('30000001', 'med-panel', '{}')",),
-        "cola del día": ("INSERT INTO day_queue_events (appointment_day, assigned_doctor_id) "
-                         "VALUES (current_date, 'med-panel')",),
         "cuenta": ("INSERT INTO operators (username, pass_hash, role, doctor_id, active) "
                    "VALUES ('nora.panel', 'x', 'medico', 'med-panel', true)",),
     }
@@ -157,6 +157,19 @@ class KeptWhenAnythingNamesIt(_Base):
         self.assertIsNotNone(db_catalog.catalog_get("medicos", "med-panel"))
 
     def test_nothing_names_it_so_it_is_really_deleted(self):
+        result = admin_content.delete_item("medicos", "med-panel")
+        self.assertFalse(result["conservado"])
+        self.assertIsNone(db_catalog.catalog_get("medicos", "med-panel"))
+
+    def test_the_day_queue_notices_of_a_moved_appointment_do_not_keep_it(self):
+        # Its only appointment went to another doctor: the database's trigger (Alembic 0048)
+        # left a notice for each side of the move, one naming it. That is screen routing,
+        # not an appointment of its own — the doctor is deleted for good.
+        self._request("aprobada", _FUTURE, assigned_doctor_id="med-panel")
+        _sql("UPDATE booking_requests SET assigned_doctor_id = 'med-base'")
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT count(*) AS n FROM day_queue_events WHERE assigned_doctor_id = 'med-panel'")
+            self.assertGreater(cur.fetchone()["n"], 0)
         result = admin_content.delete_item("medicos", "med-panel")
         self.assertFalse(result["conservado"])
         self.assertIsNone(db_catalog.catalog_get("medicos", "med-panel"))
@@ -262,10 +275,13 @@ class EveryDoctorColumnIsChecked(_Base):
                            WHERE table_schema = current_schema()
                              AND column_name LIKE '%%doctor_id'""")
             live = {(r["table_name"], r["column_name"]) for r in cur.fetchall()}
-        known = set(db_slots.DOCTOR_ID_COLUMNS) | {("booking_requests", "assigned_doctor_id"),
-                                             ("booking_requests", "slot_doctor_id")}
+        known = (set(db_slots.DOCTOR_ID_COLUMNS) | set(db_slots.DOCTOR_ID_ROUTING_COLUMNS)
+                 | {("booking_requests", "assigned_doctor_id"), ("booking_requests", "slot_doctor_id")})
         self.assertEqual(live - known, set(),
-                         "a new column holding a doctor id must go into db_slots.DOCTOR_ID_COLUMNS")
+                         "a new column holding a doctor id goes into db_slots.DOCTOR_ID_COLUMNS "
+                         "(it keeps the doctor), or DOCTOR_ID_ROUTING_COLUMNS when it only routes "
+                         "a notice to a desk")
+        self.assertEqual(set(db_slots.DOCTOR_ID_COLUMNS) & set(db_slots.DOCTOR_ID_ROUTING_COLUMNS), set())
 
 
 class RefusedWithAppointmentsAhead(_Base):

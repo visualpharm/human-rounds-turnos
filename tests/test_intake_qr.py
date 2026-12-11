@@ -56,17 +56,16 @@ config.ENV_PATH = ""
 
 import _dbtest  # noqa: E402
 
-try:
-    import segno as _segno_probe  # noqa: F401
-    HAVE_SEGNO = True
-except ImportError:
-    HAVE_SEGNO = False
+import segno as _segno_required  # noqa: F401,E402  (pinned in requirements.txt: a missing one fails here, loudly)
 
 _db = _dbtest.PerModuleDb("sana_turnos_test_intakeqr", seed=lambda: db_operators.operators_list())
 
 
 def setUpModule():
     global HAVE_DB, DB_SKIP_REASON, _TEST_URL
+    # Only for this file's tests, put back when they are done: set at import it stayed in the process and
+    # switched modules off for every file run after it in the one-process run.
+    _env.set_env_for_module(ENABLED_MODULES="turnos,intake")
     _db.set_up()
     HAVE_DB, DB_SKIP_REASON = _db.have_db, _db.skip_reason
     _TEST_URL = _db.test_url
@@ -91,7 +90,6 @@ def _reset_tables():
     catalog.invalidate()
 
 
-_env.process_set(ENABLED_MODULES="turnos,intake")
 _APP = FastAPI()
 _APP.include_router(interview_patient_router.router)
 _APP.include_router(intake_admin_router.router)
@@ -391,6 +389,12 @@ class TestQrStart(BaseQrTestCase):
 
 # ---------------------------------------------------------------- cartel (poster)
 
+def _door_url(token):
+    """The address the poster's QR encodes (the poster itself prints none, only the QR)."""
+    from app.core import site_identity
+    return f"{site_identity.base_url()}/e/{token}"
+
+
 class TestCartelPuerta(BaseQrTestCase):
     def test_sin_sesion_401(self):
         _seed_doctor(_MED1)
@@ -404,7 +408,7 @@ class TestCartelPuerta(BaseQrTestCase):
         self.assertEqual(h.status_code, 200)
         token = catalog.doctors()
         token = next(m for m in token if m["id"] == _MED1["id"])["entrevista_qr_token"]
-        self.assertIn(f"/e/{token}", h.text)
+        self.assertIn(intake_admin._qr_svg(_door_url(token)), h.text)
 
     def test_medico_ve_su_propio_cartel(self):
         _seed_doctor(_MED1)
@@ -428,8 +432,8 @@ class TestCartelPuerta(BaseQrTestCase):
         h1, _ = self._get_poster(_MED1["id"], headers=_admin_headers())
         h2, _ = self._get_poster(_MED1["id"], headers=_admin_headers())
         token1 = next(m for m in catalog.doctors() if m["id"] == _MED1["id"])["entrevista_qr_token"]
-        self.assertIn(f"/e/{token1}", h1.text)
-        self.assertIn(f"/e/{token1}", h2.text)
+        self.assertIn(intake_admin._qr_svg(_door_url(token1)), h1.text)
+        self.assertIn(intake_admin._qr_svg(_door_url(token1)), h2.text)
 
     def test_cartel_funciona_sin_segno_cae_a_la_url(self):
         _seed_doctor(_MED1)
@@ -442,7 +446,6 @@ class TestCartelPuerta(BaseQrTestCase):
         self.assertNotIn("<svg", body)
         self.assertIn("segno", body)
 
-    @unittest.skipUnless(HAVE_SEGNO, "segno no está instalado")
     def test_cartel_incluye_svg_cuando_segno_esta_instalado(self):
         _seed_doctor(_MED1)
         h, _ = self._get_poster(_MED1["id"], headers=_admin_headers())

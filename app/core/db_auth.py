@@ -14,6 +14,7 @@ import secrets
 from datetime import datetime
 
 import sqlalchemy as sa
+from psycopg.errors import UniqueViolation
 from sqlalchemy.dialects import postgresql as _pg
 
 from app.auth import password_hashing
@@ -319,8 +320,14 @@ def admin_reset_token_username(raw):
         return row["username"] if row else None
 
 
-def admin_reset_token_consume(raw, password):
-    """Cambia la contraseña si el token sigue vigente. Devuelve el usuario."""
+class EmailTaken(Exception):
+    """The registration email already belongs to another active account."""
+
+
+def admin_reset_token_consume(raw, password, email=None):
+    """Cambia la contraseña si el token sigue vigente. Devuelve el usuario.
+    Con `email` (el alta del médico invitado) lo guarda en la misma
+    transacción: contraseña, email y token usado, todo o nada."""
     digest = hashlib.sha256(str(raw or "").encode()).hexdigest()
     t, operators = sm.admin_reset_tokens, sm.operators
     with db._connect() as conn, conn.cursor() as cur:
@@ -329,9 +336,18 @@ def admin_reset_token_consume(raw, password):
             t.c.expires > sa.func.now()).with_for_update()).fetchone()
         if not row:
             return None
-        if sqlcore.run(cur, sa.update(operators).where(
+        values = {"pass_hash": password_hashing.hash_password(password)}
+        if email:
+            values["email"] = email
+        try:
+            updated = sqlcore.run(cur, sa.update(operators).where(
                 operators.c.username == row["username"], operators.c.active == sa.true()
-        ).values(pass_hash=password_hashing.hash_password(password))).rowcount != 1:
+            ).values(values)).rowcount
+        except UniqueViolation as exc:
+            # Somebody took the address between the form's check and here: the
+            # whole transaction rolls back, so the link stays usable.
+            raise EmailTaken(email) from exc
+        if updated != 1:
             return None
         sqlcore.run(cur, sa.update(t).where(t.c.token_hash == digest).values(used=True))
         return row["username"]

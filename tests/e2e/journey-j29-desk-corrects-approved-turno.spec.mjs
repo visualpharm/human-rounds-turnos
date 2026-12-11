@@ -62,6 +62,14 @@ const SERVICE_SEEDED = "electrocardiograma-hospital"; // one of Camila Levin's f
 async function openQueueOf(page, doctor) {
   await page.goto("/admin/cola", { waitUntil: "load" });
   await pickQueueDoctor(page, doctor.id);
+  // The doctor's own day lists who is still to be seen («Por atender»): a marked turno leaves it, so the
+  // checks of the marks ask for «Todos» first (the desk has no status filter and sees every row).
+  const status = page.locator("#sec-cola select[data-cola-estadofiltro]");
+  if (await status.count()) {
+    const funnel = page.locator("#sec-cola [data-filter-toggle]");
+    if ((await funnel.getAttribute("aria-expanded")) !== "true") await funnel.click();
+    await status.selectOption("todos");
+  }
   await expect(page.locator("[data-cola-row]").first()).toBeVisible({ timeout: 10_000 });
 }
 
@@ -491,7 +499,13 @@ test("J29 — the desk fixes the patient's phone and mail after approval: mail f
   await test.step("3. she finds the corrected data in her own account", async () => {
     await patient.page.goto("/account#contacto", { waitUntil: "load" });
     await expect(patient.page.locator("#sc-email")).toHaveValue(p.newEmail);
-    await expect(patient.page.locator("#sc-contacto")).toHaveValue(p.newPhone);
+    // The saved phone shows grouped, as the shared formatter writes it (round 56, J9).
+    const grouped = await patient.page.evaluate(async (phone) => {
+      const m = await import(window.SANA_STATIC["platform/format.mjs"]);
+      return (m.default || m).telTexto(phone);
+    }, p.newPhone);
+    expect(grouped, "the shared formatter groups the number").not.toBe(p.newPhone);
+    await expect(patient.page.locator("#sc-contacto")).toHaveValue(grouped);
   });
 
   await test.step("4. the doctor now sees the corrected account number labelled, and the turno's number is still the main one", async () => {

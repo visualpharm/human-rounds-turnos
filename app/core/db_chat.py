@@ -32,6 +32,9 @@ from app.core import sqlcore
 
 # The roles that are part of the conversation the model sees (the rest are markers and metadata).
 _CONVERSATION_ROLES = ("user", "assistant", "tool", "system")
+# What the patient was shown for the reply before it (`chat_agent._save_shown`): read by
+# `chat_history_multi` only, where `chat_agent._with_shown` folds it into that reply.
+_SHOWN_ROLES = ("shown",)
 _DISCLOSURE_MARKER = "AI disclosure delivered v1"
 
 # Conversations that scripts/smoke_demo.py opens against the demo carry this prefix in their
@@ -103,7 +106,9 @@ def chat_save_message(canal, clave, mensaje):
 
 def chat_metadata_get(canal, clave, kind):
     """Conversation metadata is never sent to a model or compacted."""
-    if kind not in ('ai_disclosure', 'health_profile_proposal', 'booking_proposal', 'case_summary'):
+    # 'slot_search': the slot search a conversation holds (chat_slot_state)
+    if kind not in ('ai_disclosure', 'health_profile_proposal', 'booking_proposal', 'case_summary',
+                    'slot_search'):
         raise ValueError('unknown conversation metadata')
     t = sm.chat_messages
     with db._connect() as conn, conn.cursor() as cur:
@@ -111,6 +116,67 @@ def chat_metadata_get(canal, clave, kind):
             t.c.channel == canal, t.c.key == clave, t.c.role == kind,
         ).order_by(t.c.id.desc()).limit(1)).fetchone()
     return row['content'] if row else None
+
+
+def chat_shown_options(canal, clave):
+    """The numbered list the conversation's LAST reply was sent with, or None
+    when that reply was stored without one. `chat_agent.chat` writes a
+    `shown_options` row right after the reply it numbers; a later reply that
+    did not go through it (a reminder's answer) has no such row after it, and
+    its own text is what says its options. Not a conversation role: the row
+    never reaches a model, a panel or a summary."""
+    t = sm.chat_messages
+    with db._connect() as conn, conn.cursor() as cur:
+        row = sqlcore.run(cur, sa.select(t.c.role, t.c.content).where(
+            t.c.channel == canal, t.c.key == clave, t.c.role.in_(("assistant", "shown_options")),
+        ).order_by(t.c.id.desc()).limit(1)).fetchone()
+    if not row or row["role"] != "shown_options":
+        return None
+    return [str(o) for o in (row["content"] or {}).get("opciones") or []]
+
+
+def chat_last_shown(canal, clave, campo, lleno=False):
+    """The content of the conversation's latest `shown` row that carries
+    `campo` (the own-turnos order «turnos», the hours block «horario»), or
+    None. What the patient was shown, read by the code only (round 31, J3/J6).
+    `lleno`: the latest one whose `campo` is not empty — the hours printed
+    two turns ago, past a phone answer that printed none (round 31, J9)."""
+    t = sm.chat_messages
+    donde = [t.c.channel == canal, t.c.key == clave, t.c.role == "shown",
+             t.c.content.has_key(str(campo))]
+    if lleno:
+        donde.append(t.c.content[str(campo)] != sa.cast(sa.literal("[]"), _pg.JSONB))
+    with db._connect() as conn, conn.cursor() as cur:
+        row = sqlcore.run(cur, sa.select(t.c.content).where(*donde)
+                          .order_by(t.c.id.desc()).limit(1)).fetchone()
+    return row["content"] if row else None
+
+
+def chat_shown_slots(canal, clave, limite=50):
+    """The slot answers this conversation showed, newest first: one
+    ``{"slots": [card, …], "at": epoch seconds | None, "pagina": service id
+    | None}`` per `shown` row with cards, the last `limite` (`pagina`: the
+    service page the answer was given on, code review of round 40, 1). What
+    «¿qué otros horarios hay?» leaves out (usability round 33, J6: the last
+    answer for that service only, while it is fresh — code review of round
+    33, finding 8) — the code reads it, no model does."""
+    t = sm.chat_messages
+    with db._connect() as conn, conn.cursor() as cur:
+        filas = sqlcore.run(cur, sa.select(t.c.content["slots"].label("slots"),
+                                           t.c.content["at"].label("at"),
+                                           t.c.content["pagina"].label("pagina")).where(
+            t.c.channel == canal, t.c.key == clave, t.c.role == "shown",
+            t.c.content.has_key("slots"),
+            t.c.content["slots"] != sa.cast(sa.literal("[]"), _pg.JSONB),
+        ).order_by(t.c.id.desc()).limit(int(limite))).fetchall()
+    salida = []
+    for f in filas:
+        cartas = [c for c in (f["slots"] or []) if isinstance(c, dict)]
+        at = f["at"]
+        pagina = f["pagina"]
+        salida.append({"slots": cartas, "at": float(at) if isinstance(at, (int, float)) else None,
+                       "pagina": pagina if isinstance(pagina, str) and pagina else None})
+    return salida
 
 
 def chat_disclosure_sent(canal, clave):
@@ -144,6 +210,15 @@ def case_chat_set(request_id, data):
     with db._connect() as conn, conn.cursor() as cur:
         return sqlcore.run(cur, sa.update(b).where(b.c.id == int(request_id)).values(
             case_chat=db_values._jsonb(data))).rowcount
+
+
+def animal_set(request_id, data):
+    """Stores the optional animal of a desk booking at a pets center
+    (`{especie, nombre, sexo, edad, nota}`, every key optional); None clears it."""
+    b = sm.booking_requests
+    with db._connect() as conn, conn.cursor() as cur:
+        return sqlcore.run(cur, sa.update(b).where(b.c.id == int(request_id)).values(
+            animal=db_values._jsonb(data) if data else None)).rowcount
 
 
 def case_chat_get(request_id):
@@ -446,9 +521,9 @@ def chat_history_multi(pares, limit=200):
             t.c.channel.label("canal"), t.c.content.label("contenido"), t.c.created,
         ).where(
             sa.or_(*[sa.and_(t.c.channel == canal, t.c.key == clave) for canal, clave in vistos]),
-            t.c.role.in_(_CONVERSATION_ROLES),
+            t.c.role.in_(_CONVERSATION_ROLES + _SHOWN_ROLES),
             sa.func.coalesce(t.c.content["content"].astext, "") != _DISCLOSURE_MARKER,
-        ).order_by(t.c.created.desc()).limit(limit)).fetchall()
+        ).order_by(t.c.created.desc(), t.c.id.desc()).limit(limit)).fetchall()
     filas.reverse()
     return filas
 

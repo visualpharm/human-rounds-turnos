@@ -23,13 +23,24 @@ test("a row's name in a resizable table wraps instead of ending in an ellipsis (
   assert.match(b, /text-overflow:clip/);
 });
 
-test('«Consultas por especialidad» becomes one card per specialty on a phone (E1)', () => {
-  const at = css.indexOf('table.cnt-table.rep-esp-table thead{display:none;}');
-  assert.notEqual(at, -1, 'the phone layout of .rep-esp-table is missing');
-  const media = css.lastIndexOf('@media(max-width:720px){', at);
-  assert.ok(media !== -1 && at - media < 400, 'the card layout must sit inside the 720px media block');
-  assert.match(body('table.cnt-table.rep-esp-table tr'), /display:flex/);
-  assert.match(body('table.cnt-table.rep-esp-table td[data-label]::before'), /content:attr\(data-label\)/);
+// One card rule of the table engine (`tbl-cards`) for every table that reads
+// as cards on a phone: the catalogs and «Consultas por especialidad» (E1).
+// The card answers to the list's own width (container `tbl-card`, named by the engine's
+// switch in admin-table.mjs), not to the window (ui-expert, 2026-11-30).
+test('the table engine owns ONE card rule, keyed to the list width (E1, catalogs)', () => {
+  const at = css.indexOf('table.cnt-table.tbl-cards thead,table.cnt-table.tbl-cards colgroup{display:none;}');
+  assert.notEqual(at, -1, 'the engine card rule is missing');
+  const block = css.lastIndexOf('@container tbl-card (min-width:0){', at);
+  assert.ok(block !== -1 && at - block < 400, 'the card rule must sit inside the tbl-card container block');
+  assert.match(body('table.cnt-table.tbl-cards tr'), /display:flex/);
+  // The comma stands between text items only: never before a group of icons (a second selector of the same rule).
+  // Icon-like = contact icons, WhatsApp, the history bars (ui-expert, 2026-12-02: a comma hung before the bars).
+  const iconLike = ':not(:has(>:is(.cnt-ico-link,.cnt-wa-link,.forecast-bars-btn,.dp-asis)))';
+  assert.match(body('table.cnt-table.tbl-cards td[data-card=break]:not(:empty) ~ td[data-card=break]' + iconLike + '::after'),/content:","/);
+  assert.ok(css.includes('table.cnt-table.tbl-cards td[data-col]:not([data-col=nombre]):not([data-card=title]):not([data-card=end]):not([data-card=line]):not([data-card=label]):not([data-card=break])' + iconLike + '::after'));
+  assert.match(body('table.cnt-table.tbl-cards .tbl-card-only'), /display:inline/);
+  assert.match(body('.tbl-card-only'), /display:none/);
+  assert.equal(css.indexOf('rep-esp-table thead'), -1, 'no second card layout for one report table');
 });
 
 test('report figures are dark, their axis captions use --hint-ink (B6, E14)', () => {

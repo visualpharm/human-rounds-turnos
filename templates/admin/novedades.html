@@ -1,0 +1,29 @@
+{#
+  templates/admin/novedades.html — `/admin/novedades`: «Novedades», what changed for the people it touches.
+  The server draws the list (admin_panel/staff_news.py); opening the page marks it read.
+  An empty list is an empty page: no «no news» line.
+#}
+{% extends "admin/base.html" %}
+{% from "admin/partials/group.html" import group %}
+
+{% block title %}{{ t('admin.news.title', 'Novedades') }}{% endblock %}
+
+{% block screen_title %}{{ t('admin.news.title', 'Novedades') }}{% endblock %}
+
+{% block content %}
+<div class="adm-content-wrap">
+  <div class="adm-news" id="sec-novedades">
+    {% for entry in entries %}
+    {% if loop.changed(entry.date) %}
+    {% if not loop.first %}</ul>{% endif %}
+    {{ group(text=entry.date) }}
+    <ul class="adm-news-list">
+    {% endif %}
+      <li class="adm-news-item" data-news="{{ entry.key }}">
+        <p>{{ entry.text | safe }}{% if entry.link %} <a href="{{ entry.link }}">{{ t('admin.news.see', 'Ver') }}</a>{% endif %}</p>
+      </li>
+    {% if loop.last %}</ul>{% endif %}
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

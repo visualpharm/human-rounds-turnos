@@ -187,6 +187,21 @@ def _coerce_estudios(raw, catalogo):
     return out
 
 
+def _paciente_edad(row):
+    """Whole years of the patient, from the birth date of the account or of
+    the matched booking request — the same source as «Pacientes de hoy»; None
+    when neither has one. Never breaks the consultation."""
+    nacimiento = None
+    try:
+        usuario = db_accounts.get_user(row.get("dni")) if row.get("dni") else None
+        nacimiento = (usuario or {}).get("nacimiento")
+        if not nacimiento and row.get("request_id"):
+            nacimiento = (db_booking.get_booking_request(row.get("request_id")) or {}).get("nacimiento")
+    except Exception:  # noqa: BLE001 — the age is a courtesy of the header
+        return None
+    return format.age_years(str(nacimiento)[:10]) if nacimiento else None
+
+
 def _coerce_medicacion(raw):
     out = []
     for item in (raw or [])[:_MAX_ITEMS]:
@@ -282,6 +297,10 @@ def confirm_payload(identity, iid, body):
     estudios = _coerce_estudios(body.get("estudios"), intake_catalog.exams(especialidad))
     medicacion = _coerce_medicacion(body.get("medicacion"))
     notas = _trim(body.get("notas"), _MAX_NOTAS)
+    # Referrals are validated like studies (the same {id, label, custom}
+    # shape); the examination findings are the doctor's free text.
+    derivaciones = _coerce_estudios(body.get("derivaciones"), intake_catalog.referrals(especialidad))
+    examen = _trim(body.get("examen"), _MAX_NOTAS)
 
     reviewed_profile = None
     if body.get("profile_reviewed") is True:
@@ -304,7 +323,8 @@ def confirm_payload(identity, iid, body):
         raise ConsultAdminError(400, {"error": i18n.t_or(
             "admin.reports.consulta.revisar_seleccion_requerida",
             "Recargá la consulta y revisá la selección antes de generar el borrador.", i18n.active())})
-    expected_choices = consult_compose.review_choices(diagnosticos, estudios, medicacion, notas)
+    expected_choices = consult_compose.review_choices(
+        diagnosticos, estudios, medicacion, notas, derivaciones, examen)
     if body["choices_reviewed"] != expected_choices:
         raise ConsultAdminError(409, {"error": i18n.t_or(
             "admin.reports.consulta.revisar_seleccion_cambio",
@@ -314,6 +334,7 @@ def confirm_payload(identity, iid, body):
         doctor=_doctor_info(doctor_id),
         paciente=patient,
         diagnosticos=diagnosticos, estudios=estudios, medicacion=medicacion, notas=notas,
+        derivaciones=derivaciones, examen=examen,
         allow_ai=False,
     )
     receta_json["borrador"] = True
@@ -355,9 +376,14 @@ def _confirmada_publica(fila):
     vacío (problems.md №1). None si la entrevista no tiene consulta vigente."""
     if not fila:
         return None
+    # Referrals and examination findings travel inside the order's document
+    # (no column of their own): the selection as saved, and its lines.
+    orden = fila.get("orden_json") if isinstance(fila.get("orden_json"), dict) else {}
+    derivaciones = [d for d in (orden.get("derivaciones_sel") or []) if isinstance(d, dict)]
+    examen = str(orden.get("examen") or "")
     lineas = consult_compose.review_choices(
         fila.get("diagnoses") or [], fila.get("exams") or [],
-        fila.get("meds") or [], fila.get("notes") or "")
+        fila.get("meds") or [], fila.get("notes") or "", derivaciones, examen, shown=True)
     return {
         "id": fila.get("id"),
         "confirmada_at": _tz.iso(fila.get("created")),
@@ -366,6 +392,8 @@ def _confirmada_publica(fila):
         "estudios": lineas["estudios"],
         "medicacion": lineas["medicacion"],
         "notas": lineas["notas"],
+        "derivaciones": lineas.get("derivaciones") or [],
+        "examen": examen,
         "receta_url": f"/r/{fila.get('receta_token')}",
         "orden_url": f"/o/{fila.get('orden_token')}",
         "reemplazos": int(fila.get("reemplazos") or 0),
@@ -374,8 +402,23 @@ def _confirmada_publica(fila):
         "seleccion": {"diagnosticos": fila.get("diagnoses") or [],
                       "estudios": fila.get("exams") or [],
                       "medicacion": fila.get("meds") or [],
-                      "notas": fila.get("notes") or ""},
+                      "notas": fila.get("notes") or "",
+                      "derivaciones": derivaciones, "examen": examen},
     }
+
+
+def _examen_previo(row):
+    """The examination line the box opens with: the demo's plausible vitals,
+    "" everywhere else. Never breaks the consultation."""
+    try:
+        from app.ops import demo_exam, demo_installation
+        if not demo_installation.enabled():
+            return ""
+        usuario = db_accounts.get_user(row.get("dni")) if row.get("dni") else None
+        return demo_exam.findings(row.get("dni"), _paciente_edad(row),
+                                  (usuario or {}).get("sexo"), i18n.active())
+    except Exception:  # noqa: BLE001 - a courtesy of the demo
+        return ""
 
 
 def consult_payload(identity, iid):
@@ -392,6 +435,7 @@ def consult_payload(identity, iid):
         "diagnosticos": intake_catalog.diagnoses(especialidad),
         "medicamentos": intake_catalog.medications(especialidad),
         "frecuencias": intake_catalog.frequencies(),
+        "derivaciones": intake_catalog.referrals(especialidad),
     }
 
     return {
@@ -407,6 +451,8 @@ def consult_payload(identity, iid):
         # lógica de fallback en el cliente (admin-consulta.js).
         "nombre": _paciente_nombre(row),
         "dni": row.get("dni"),
+        "edad": _paciente_edad(row),
+        "examen_previo": _examen_previo(row),
         # Profesional responsable: la tarjeta de revisión previa a generar
         # muestra nombre/matrícula del MISMO médico que usa confirm()
         # (_doctor_info), best-effort — nunca rompe la consulta.

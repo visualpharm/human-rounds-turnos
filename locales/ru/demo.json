@@ -7,5 +7,8 @@
   "demo.banner.link_doctor_demo": "Консоль врача",
   "demo.banner.link_patient_demo": "Пациент",
   "demo.banner.link_public_site": "Публичный сайт",
-  "demo.banner.public": "Демо. Все данные вымышленные."
+  "demo.banner.link_zoonosis": "Панель зоонозов",
+  "demo.banner.public": "Демо. Все данные вымышленные.",
+  "demo.banner.link_doctor_short": "Врач",
+  "demo.banner.link_zoonosis_short": "Зоонозы"
 }

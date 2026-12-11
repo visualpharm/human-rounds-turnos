@@ -1,0 +1,12 @@
+{
+  "booking.error.animal_required": "请选择你的宠物，或在你的账户中添加宠物，以便预约。",
+  "booking.error.animal_required_action": "添加我的宠物",
+  "booking.error.animal_neutered": "{nombre}已绝育。",
+  "booking.error.animal_has_booking": "{nombre} 已经预约了这项服务。如需更改，请在“我的预约”中取消后再重新预约。",
+  "booking.error.question_unanswered": "请回答：{pregunta}",
+  "booking.error.question_unanswered_action": "返回问题列表",
+  "booking.error.animal_neutered_f": "{nombre}已绝育。",
+  "booking.error.animal_wrong_species": "{servicio}不适用于{nombre}。",
+  "booking.error.animal_wrong_species_action": "申请 {servicio}",
+  "booking.error.animal_choose_other_action": "选择其他动物"
+}

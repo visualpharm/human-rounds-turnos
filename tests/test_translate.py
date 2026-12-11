@@ -243,5 +243,82 @@ class BatchProviderDownTests(unittest.TestCase):
         self.assertEqual(out["k1"], "EN texto 1")
 
 
+class EchoTests(unittest.TestCase):
+    """A model answer identical to the Spanish source is not a translation
+    until the model has said so on its own (usability round 22, J4): the
+    demo's Portuguese cache held «Pediatría» and «los centros de salud de
+    Sampleton» as finished rows, echoed back inside a 40-item batch, and the
+    sweep never asked again."""
+
+    def setUp(self):
+        if HAVE_DB:
+            with __import__("psycopg").connect(_TEST_URL, autocommit=True) as c:
+                with c.cursor() as cur:
+                    cur.execute("DELETE FROM translations")
+        translate.invalidate_rows()
+        translate.reset_call_count()
+
+    @_skip_sin_db
+    def test_a_batch_echo_is_asked_again_on_its_own(self):
+        # The echoes of a chunk are asked again together: ONE follow-up batch
+        # call per chunk, never one call per echoed line (code review of round 22).
+        items = [("clusters.pediatria.nombre", "Pediatría"),
+                 ("clusters.salud.nombre", "Salud mental"),
+                 ("clusters.centros.nombre", "los centros de salud de Sampleton")]
+        with patch.object(translate, "_machine_translate_batch",
+                          side_effect=[["Pediatría", "Saúde mental", "los centros de salud de Sampleton"],
+                                       ["Pediatria", "os centros de saúde de Sampleton"]]) as batch, \
+             patch.object(translate, "_machine_translate") as single:
+            out = translate.translate_batch(items, "pt")
+        single.assert_not_called()
+        self.assertEqual(batch.call_count, 2)
+        self.assertEqual(batch.call_args_list[1].args[0],
+                         ["Pediatría", "los centros de salud de Sampleton"])
+        self.assertEqual(out["clusters.pediatria.nombre"], "Pediatria")
+        self.assertEqual(out["clusters.salud.nombre"], "Saúde mental")
+        self.assertEqual(out["clusters.centros.nombre"], "os centros de saúde de Sampleton")
+        self.assertEqual(db_catalog.translation_get("clusters.pediatria.nombre", "pt")["content"],
+                         "Pediatria")
+
+    @_skip_sin_db
+    def test_a_misaligned_echo_batch_goes_one_by_one(self):
+        items = [("a", "Pediatría"), ("b", "Clínica")]
+        with patch.object(translate, "_machine_translate_batch",
+                          side_effect=[["Pediatría", "Clínica"], ["Pediatria"]]), \
+             patch.object(translate, "_machine_translate", side_effect=["Pediatria", "Clínica geral"]) as single:
+            out = translate.translate_batch(items, "pt")
+        self.assertEqual(single.call_count, 2)
+        self.assertEqual(out, {"a": "Pediatria", "b": "Clínica geral"})
+
+    @_skip_sin_db
+    def test_a_confirmed_echo_is_kept_and_never_asked_again(self):
+        # «Ecocardiograma» is the same word in Portuguese: asked again, the
+        # model answers it unchanged, and that answer is final.
+        with patch.object(translate, "_machine_translate_batch",
+                          return_value=["Ecocardiograma"]) as batch, \
+             patch.object(translate, "_machine_translate") as single:
+            translate.translate_batch([("svc.eco.name", "Ecocardiograma")], "pt")
+        single.assert_not_called()
+        self.assertEqual(batch.call_count, 2)
+        self.assertFalse(translate.needs_translation("svc.eco.name", "Ecocardiograma", "pt",
+                                                     pack_lang="es-AR"))
+        self.assertEqual(translate.cached_text("svc.eco.name", "Ecocardiograma", "pt",
+                                               pack_lang="es-AR"), "Ecocardiograma")
+
+    @_skip_sin_db
+    def test_an_old_unconfirmed_echo_is_sweep_work(self):
+        # A row written before this rule: the batch's echo, cached as done.
+        db_catalog.translation_upsert("clusters.pediatria.nombre", "pt",
+                                      translate._hash("Pediatría"), "Pediatría",
+                                      model="google/gemini-3-flash-preview")
+        translate.invalidate_rows()
+        self.assertTrue(translate.needs_translation("clusters.pediatria.nombre", "Pediatría",
+                                                    "pt", pack_lang="es-AR"))
+        # An admin's override that happens to equal the source stays final.
+        translate.set_override("clusters.otro.nombre", "pt", "Pediatría")
+        self.assertFalse(translate.needs_translation("clusters.otro.nombre", "Pediatría",
+                                                     "pt", pack_lang="es-AR"))
+
+
 if __name__ == "__main__":
     unittest.main()

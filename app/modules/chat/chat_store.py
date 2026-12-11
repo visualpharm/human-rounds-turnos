@@ -29,6 +29,14 @@ def chat_take_booking_proposal(canal, clave):
     return db_chat.chat_take_booking_proposal(canal, clave)
 
 
+def chat_last_shown(canal, clave, campo, lleno=False):
+    return db_chat.chat_last_shown(canal, clave, campo, lleno=lleno)
+
+
+def chat_shown_slots(canal, clave, limite=50):
+    return db_chat.chat_shown_slots(canal, clave, limite)
+
+
 def linked_whatsapp_claves(dni, contact=None, grant_days=30):
     return db_chat.linked_whatsapp_claves(dni, contact, grant_days)
 
@@ -87,6 +95,10 @@ def active_booking_request_by_slot(dni, servicio_id, dia, hora):
 
 def list_by_dni(dni):
     return db_booking.list_by_dni(dni)
+
+
+def get_booking_request(sid):
+    return db_booking.get_booking_request(sid)
 
 
 def list_dependents(adulto_dni):

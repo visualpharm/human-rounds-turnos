@@ -63,6 +63,10 @@ export function mount(host, options) {
   var sessionReady = importStatic("platform/admin-session.mjs").then(function (m) { Session = m; return m; });
   var I18n = null;
   var i18nReady = importStatic("platform/i18n.mjs").then(function (m) { I18n = m; return m; });
+  // The panel's one group heading (admin-title.mjs groupHtml): each block's name.
+  var Title = null;
+  var titleReady = importStatic("platform/admin-title.mjs").then(function (m) { Title = m; return m; });
+  function groupHtml(opts) { return Title.groupHtml(opts); }
   function T(key, vars, fallback) {
     return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
   }
@@ -115,13 +119,14 @@ export function mount(host, options) {
       // the first block and takes over that block's zero top margin.
       ".cfg-load-msg{margin:0 0 18px;}" +
       ".cfg-status--error{color:var(--danger);}" +
-      ".cfg-h2{font-size:17px;font-weight:700;color:var(--text);letter-spacing:-.01em;margin:34px 0 12px;}" +
-      ".cfg-h2:first-child,.cfg-load-msg+.cfg-h2{margin-top:0;}" +
+      // The block headings are the panel's group heading (admin-title.mjs
+      // groupHtml, .adm-group in admin-direct.css).
+      ".cfg-load-msg+.adm-group{margin-top:0;}" +
       ".cfg-note{max-width:680px;font-size:16px;color:var(--text);line-height:1.45;margin:12px 2px 0;}" +
       // A switched-off block is its name and «Sin configurar · Integraciones»;
       // when both do not fit the state wraps whole under the name instead of
-      // the name breaking at its hyphen («anti-/bot» on a phone, ui review 08.11).
-      ".cfg-off{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px;row-gap:4px;}" +
+      // the name breaking at its hyphen («anti-/bot» on a phone, ui review 08.11):
+      // the group heading lays its parts out that way.
       ".cfg-off-state{font-weight:400;letter-spacing:0;white-space:nowrap;}" +
       "#sec-configuracion .cnt-check{font-size:16px;align-items:flex-start;min-height:44px;}" +
       // Marca: el color y el logo. Los controles se dimensionan por su
@@ -250,15 +255,18 @@ export function mount(host, options) {
   // 26.10: «if there's no content, why to show all the ui?»; 2026-11-08
   // review D8).
   function offHtml(block, titleKey, titleFallback) {
-    return '<h2 class="cfg-h2 cfg-off" data-off="' + esc(block) + '">' + esc(T(titleKey, null, titleFallback)) +
-      '<span class="cfg-off-state">' + esc(T("admin.system.status.unconfigured", null, "Sin configurar")) +
-      ' · <a href="/admin/settings?view=integrations">' +
-      esc(T("admin.system.settings.nav.integrations", null, "Integraciones")) + "</a></span></h2>";
+    return groupHtml({
+      attrs: { "data-off": block },
+      html: esc(T(titleKey, null, titleFallback)) +
+        '<span class="cfg-off-state">' + esc(T("admin.system.status.unconfigured", null, "Sin configurar")) +
+        ', <a href="/admin/settings?view=integrations">' +
+        esc(T("admin.system.settings.nav.integrations", null, "Integraciones")) + "</a></span>"
+    });
   }
 
   function temaHtml() {
     var html =
-      '<h2 class="cfg-h2">' + esc(T("admin.system.theme.tema.title", null, "Tema visual")) + '</h2>' +
+      groupHtml({ text: T("admin.system.theme.tema.title", null, "Tema visual") }) +
       '<div class="cfg-themes">';
     THEMES.forEach(function (t) {
       html += optionCard("data-tema", t.id, optionText("tema", t, "label"), optionText("tema", t, "desc"), t.id === cur, '<span class="cfg-sw cfg-sw--' + esc(t.id) + '"></span>');
@@ -275,7 +283,7 @@ export function mount(host, options) {
       return offHtml("auth", "admin.system.theme.auth.opcion.renaper.label", "Identidad digital (RENAPER)");
     }
     var html =
-      '<h2 class="cfg-h2">' + esc(T("admin.system.theme.auth.title", null, "Ingreso de los pacientes")) + '</h2>' +
+      groupHtml({ text: T("admin.system.theme.auth.title", null, "Ingreso de los pacientes") }) +
       '<div class="cfg-themes">';
     AUTH_MODES.forEach(function (m) {
       html += optionCard("data-auth", m.id, optionText("auth", m, "label"), optionText("auth", m, "desc"), m.id === authCur);
@@ -293,7 +301,7 @@ export function mount(host, options) {
       return offHtml("ts", "admin.system.theme.ts.title", "Verificación anti-bot");
     }
     var html =
-      '<h2 class="cfg-h2">' + esc(T("admin.system.theme.ts.title", null, "Verificación anti-bot")) + '</h2>';
+      groupHtml({ text: T("admin.system.theme.ts.title", null, "Verificación anti-bot") });
     // La opción binaria (on/off) es UNA casilla real, etiquetada y operable
     // por teclado — el mismo control (cnt-check) que el panel usa para cada
     // sí/no. Cualquier otro conjunto de opciones (una elección futura que no
@@ -334,8 +342,11 @@ export function mount(host, options) {
   // bloque es una línea, como el apagado — el título y «Activo».
   function voiceHtml() {
     if (!voiceConfigured) return offHtml("voice", "admin.system.theme.voice.title", "Dictado del chat");
-    return '<h2 class="cfg-h2 cfg-off" data-on="voice">' + esc(T("admin.system.theme.voice.title", null, "Dictado del chat")) +
-      '<span class="cfg-off-state" id="cfg-voice-model">' + esc(T("admin.system.theme.shared.activo", null, "Activo")) + "</span></h2>";
+    return groupHtml({
+      attrs: { "data-on": "voice" },
+      html: esc(T("admin.system.theme.voice.title", null, "Dictado del chat")) +
+        '<span class="cfg-off-state" id="cfg-voice-model">' + esc(T("admin.system.theme.shared.activo", null, "Activo")) + "</span>"
+    });
   }
 
   function logoEfectivo() {
@@ -346,7 +357,7 @@ export function mount(host, options) {
   function marcaHtml() {
     var val = mkColor || mkEfectivo;
     var logoSrc = logoEfectivo();
-    return '<h2 class="cfg-h2">' + esc(T("admin.system.theme.marca.title", null, "Color y logo")) + '</h2>' +
+    return groupHtml({ text: T("admin.system.theme.marca.title", null, "Color y logo") }) +
       '<div class="cfg-mk">' +
       '<div><label class="cfg-mk-lab" for="cfg-mk-color">' + esc(T("admin.system.theme.marca.color_label", null, "Color")) + '</label>' +
       '<input type="color" id="cfg-mk-color" class="cfg-mk-color" value="' + esc(val) + '"></div>' +
@@ -809,7 +820,7 @@ export function mount(host, options) {
 
   // Both dependencies must settle before the first read; a missing manifest
   // entry fails closed through onError (or the status line), never reads.
-  var dependencies = Promise.all([sessionReady, i18nReady]);
+  var dependencies = Promise.all([sessionReady, i18nReady, titleReady]);
   // The page's load deadline ends when the dependencies are in; the first
   // reads after that are the screen's own waiting and failure states.
   dispose.loaded = dependencies.then(function () { return true; }, function () { return false; });

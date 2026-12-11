@@ -19,6 +19,7 @@
   "home.meta.description": "Encontre serviços, médicos, exames, vacinação e grupos do {{sitio.network}}. Consulte horários e agende consultas online.",
   "home.meta.title": "Agendamentos e serviços públicos em {{sitio.city}} | {{sitio.brand}}",
   "home.results.empty": "Não encontramos nada para “{q}”. Tente outra palavra.",
+  "home.results.empty_guide": "Não encontramos nada para “{q}”. Se você não sabe de qual especialidade precisa, comece por clínica geral: eles te orientam e fazem o encaminhamento.",
   "home.results.unavailable": "Não conseguimos buscar os agendamentos agora. Recarregue a página para tentar de novo.",
   "home.results.description": "Descrição",
   "home.results.info": "Informação",

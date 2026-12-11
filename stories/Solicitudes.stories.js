@@ -145,8 +145,6 @@ const DETALLE = {
   sobreturnoHtml: "",
   rechazarHtml: '<select class="adm-sel motivo-sel"><option>Orden de otra persona</option></select>'
     + '<button class="btn btn-no" data-act="rechazar">Rechazar</button>',
-  // No staff-patient chat exists: «Contactar» opens WhatsApp with the request named.
-  contactarHtml: '<a class="btn sol-contactar" href="https://wa.me/5492254123456" target="_blank" rel="noopener">Contactar</a>',
 };
 
 // 2026-08-06: COLS creció de 6 a 10 claves para que Aprobadas/Rechazadas/

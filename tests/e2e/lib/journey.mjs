@@ -329,13 +329,8 @@ export async function cancelFromAccount(page) {
  */
 export async function openRequest(page, { hasText } = {}) {
   const rows = page.locator("#list .sol-row", hasText ? { hasText } : {});
-  // A suggestion group shows its first five rows and then «Cargar N más» (2026-11-08):
-  // the desk opens the group until the request is on the page, and so does the test.
-  const more = page.locator("#list [data-sol-grp-mas]");
-  await expect(async () => {
-    if (!(await rows.count()) && (await more.count())) await more.first().click();
-    expect(await rows.count()).toBeGreaterThan(0);
-  }).toPass({ timeout: 30_000, intervals: [250, 500, 1000] });
+  // Every pending request is on the page at once (accessibility notes, 2026-11-18).
+  await expect(rows.first()).toBeVisible({ timeout: 30_000 });
   await rows.first().click();
   const detail = page.locator("aside.sol-det[data-id]");
   await expect(detail).toBeVisible();

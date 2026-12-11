@@ -28,9 +28,11 @@ Query style (2026-10-25, SQLAlchemy Core stage 2): the marker read and the lock
 statements are Core constructs run on the pooled cursor; behavior is pinned in
 `tests/test_demo_refresh_store_db.py` and `tests/test_demo_refresh_completion.py`.
 """
+import os
+import time
 from contextlib import contextmanager
 
-from sqlalchemy import BigInteger, cast, func, select
+from sqlalchemy import BigInteger, cast, delete, false, func, literal_column, or_, select
 
 from app.core import db, sqlcore
 from app.core import db_backup
@@ -147,3 +149,106 @@ def record_completion(conn, outcome, day):
     what makes the record part of the same serialized attempt.
     """
     db_backup.demo_refresh_completion(outcome, day, conn=conn)
+
+
+# ---- what visitors upload (the volume since 2026-12-02) -------------------------------------------------
+#
+# The demo's `/app/data` is a persistent volume on a shared host disk: an order or a lab result a visitor
+# uploads must not wait the 180 days of a real installation's retention. The daily refresh removes them
+# after `UPLOAD_DAYS`, together with their rows, children first (Alembic 0032: the database refuses a
+# parent with rows under it). The seed's own people are left alone: the seed deletes and recreates them.
+
+UPLOAD_DAYS = 3
+
+
+def _older_than(path, days):
+    try:
+        return os.path.getmtime(path) < time.time() - float(days) * 86400
+    except OSError:
+        return False
+
+
+def purge_visitor_uploads(days=UPLOAD_DAYS, limit=500):
+    """Removes the orders (with their request) and the lab results a visitor uploaded more than `days`
+    days ago, and the lab files no row names any more. A file goes first, journaled in `purged_files`; one
+    that cannot be removed keeps its row for the next day. Returns (orders, lab files)."""
+    import scripts.seed_demo_all as seed_demo_all
+    from app.core import db_values, file_store, lab_storage, referral_storage
+    from app.core import schema_model as sm
+
+    cutoff = db_values._days_ago(int(days))  # noqa: SLF001
+    br, iv, wl, up = sm.booking_requests, sm.interviews, sm.waitlist, sm.patient_lab_uploads
+    orders = lab = 0
+    with db._connect() as conn, conn.cursor() as cur:  # noqa: SLF001
+        rows = sqlcore.run(cur, select(
+            br.c.id, br.c.referral_path.label("orden_path"), br.c.referral_key.label("orden_key")).where(
+            or_(br.c.referral_path.is_not(None), br.c.referral_key.is_not(None)),
+            # `IS FALSE` over a COALESCE, not NOT: a row with no contact and no DNI makes the marker test NULL
+            func.coalesce(seed_demo_all._marcada(br), false()).is_(false()),  # noqa: SLF001
+            br.c.created < cutoff,
+            # the packs' sample orders are reference data (`referral_storage.is_sample`): out of the window
+            func.coalesce(br.c.referral_path, "").not_like("%/packs/%"),
+            # a future appointment of a visitor is not an old upload
+            or_(br.c.appointment_at.is_(None), br.c.appointment_at < func.now()),
+        ).order_by(br.c.id).limit(int(limit))).fetchall()
+        gone, files = [], []
+        for row in rows:
+            if referral_storage.is_sample(row):
+                continue
+            try:
+                name = referral_storage.journal_key(row, lambda p: "ordenes/" + p.rsplit("/", 1)[-1])
+                if name:
+                    db_backup.purged_file_record(name, "demo-upload")
+            except Exception:  # noqa: BLE001 — one row never blocks the others
+                continue
+            gone.append(row["id"])
+            files.append(row)
+        if gone:
+            interviews = select(iv.c.id).where(iv.c.request_id.in_(gone)).correlate(None)
+            waits = select(wl.c.id).where(wl.c.request_id.in_(gone)).correlate(None)
+            cm = sm.chat_messages
+            sqlcore.run(cur, delete(cm).where(
+                cm.c.channel == literal_column("'interview'"),
+                cm.c["key"].in_(select(iv.c.session_key).where(iv.c.id.in_(interviews)).correlate(None))))
+            sqlcore.run(cur, delete(sm.consultations).where(sm.consultations.c.interview_id.in_(interviews)))
+            sqlcore.run(cur, delete(sm.patient_health_profile).where(
+                sm.patient_health_profile.c.source_interview_id.in_(interviews)))
+            sqlcore.run(cur, delete(iv).where(iv.c.id.in_(interviews)))
+            sqlcore.run(cur, delete(sm.appointment_offers).where(sm.appointment_offers.c.waitlist_id.in_(waits)))
+            sqlcore.run(cur, delete(wl).where(wl.c.id.in_(waits)))
+            for child in (sm.attendance_events, sm.appointment_events, sm.slot_holds):
+                sqlcore.run(cur, delete(child).where(child.c.request_id.in_(gone)))
+            sqlcore.run(cur, delete(br).where(br.c.id.in_(gone)))
+            orders = len(gone)
+        # The rows first, committed; then the files: a failure in between leaves a file nobody names,
+        # never a row whose file is gone.
+        conn.commit()
+        for row in files:
+            try:
+                referral_storage.delete(row)
+            except Exception:  # noqa: BLE001
+                pass
+
+        for row in sqlcore.run(cur, select(up.c.id, up.c.archivo_key).where(
+                up.c.created < cutoff, up.c.archivo_key.is_not(None)).order_by(up.c.id).limit(int(limit))).fetchall():
+            try:
+                lab_storage.remove(row["archivo_key"], "demo-upload")
+            except Exception:  # noqa: BLE001
+                continue
+            sqlcore.run(cur, delete(up).where(up.c.id == row["id"]))
+            lab += 1
+        # The files of rows the daily reseed deleted with their account (`_delete_marked`): no row names them.
+        local = isinstance(file_store.store(), file_store.LocalStore)
+        named = {r["archivo_key"] for r in sqlcore.run(cur, select(up.c.archivo_key).where(
+            up.c.archivo_key.is_not(None))).fetchall()}
+        for key in (list(lab_storage.keys()) if local else ()):
+            path = lab_storage.local_path(key)
+            if key in named or not path or not _older_than(path, 1 / 24):
+                continue
+            try:
+                lab_storage.remove(key, "demo-upload")
+                lab += 1
+            except Exception:  # noqa: BLE001
+                continue
+        conn.commit()
+    return orders, lab

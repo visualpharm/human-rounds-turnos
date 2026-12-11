@@ -362,8 +362,33 @@ def _same_file_state(left, right):
         return False
 
 
-def _candidate_paths():
-    """Yield bounded files below ``DATA_DIR`` without reading their bytes."""
+# Patient files that do not go to B2 one by one (owner, 2026-11-30: off-box, the encrypted full backup
+# only): the lab files of core/lab_storage, the referrals, the account photos (named by DNI) and the
+# feedback screenshots (they can show patients). Only once the encrypted full backup has a complete
+# archive that passed its restore test — until then these files keep their per-file copy, the only
+# off-box one. Once it has, the copies already in B2 are deleted by the remote purge below (never on the
+# municipal installation: `core/backup_lock`).
+_NOT_MIRRORED = ("lab/", "ordenes/", "cuenta-fotos/", "feedback/", "masked/")
+
+
+def _full_backup_ready(conn=None):
+    """True when the encrypted full backup holds a complete, integrity-verified, restore-tested archive.
+    `conn`: the sweep lock's connection — never a second checkout inside the lock (a one-slot pool would
+    wait for itself)."""
+    try:
+        from app.core.backup_journal import Store
+        runs = Store._list(conn) if conn is not None else Store().list()
+        return any(r.get("status") == "complete" and r.get("integrity_verified") and r.get("restore_tested")
+                   and not r.get("deleted_at") for r in runs)
+    except Exception:  # noqa: BLE001 — unknown means not ready: keep the per-file copy
+        return False
+
+
+def _candidate_paths(skipped=()):
+    """Yield bounded files below ``DATA_DIR`` without reading their bytes; none under `skipped`, and never
+    one of the file store's short-lived areas (`file_store.TRANSIENT`: a file a job takes within minutes)."""
+    from app.core import file_store
+    skipped = tuple(skipped) + file_store.TRANSIENT
     data_dir = _data_dir()
     if not os.path.isdir(data_dir):
         return
@@ -377,6 +402,8 @@ def _candidate_paths():
                 continue
             fpath = os.path.join(dirpath, fn)
             rel = os.path.relpath(fpath, data_dir)
+            if skipped and rel.replace(os.sep, "/").startswith(skipped):
+                continue
             try:
                 st = os.stat(fpath)
             except OSError:
@@ -517,6 +544,11 @@ def _purge_remote(conn, remote_prefix, purge_ops):
         if os.path.isdir(os.path.join(data_dir, "ordenes")):
             paths += [p for p in db_backup.backup_journal_paths_like("ordenes/pending/", conn=conn)
                       if p not in paths and not os.path.exists(os.path.join(data_dir, p))]
+        if _full_backup_ready(conn):
+            # The per-file copies of patient files the sweep no longer makes (`_NOT_MIRRORED`): the
+            # encrypted full backup holds them now (owner, 2026-11-30).
+            for prefix in _NOT_MIRRORED:
+                paths += [p for p in db_backup.backup_journal_paths_like(prefix, conn=conn) if p not in paths]
     except Exception as e:  # noqa: BLE001
         _log(f"purge list unavailable; remote copies left as they are ({log_pii.exc(e)})")
         return 0
@@ -676,7 +708,8 @@ def _tick_unlocked(subir_fn, conn=None, injected=False, remote_prefix="data/",
             return 0
     subidos = 0
     ledger = None  # remote name -> stored receipt, read once (municipal installation only)
-    for rel, fpath, st in _candidate_paths():
+    skipped = _NOT_MIRRORED if _full_backup_ready(conn) else ()
+    for rel, fpath, st in _candidate_paths(skipped):
         if rel in purged:
             continue   # deleted on purpose: never goes back to B2
         remote_name = _remote_name(rel, remote_prefix)

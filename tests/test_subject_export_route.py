@@ -22,7 +22,6 @@ _env.process_set(TURNOS_FAKE_AI="1", TURNOS_SKIP_HSI="1", TURNOS_ADMIN_USER="adm
 _env.process_defaults(TURNOS_ADMIN_PASS="test-pass-123")
 _env.process_set(TURNOS_ADMIN_TOTP_SECRET="")
 _env.process_set(TURNOS_TURNSTILE_SECRET="")
-_env.process_set(ENABLED_MODULES="turnos,intake")
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -51,6 +50,9 @@ P = "20111222"
 
 def setUpModule():
     global HAVE_DB, DB_SKIP_REASON
+    # Only for this file's tests, put back when they are done: set at import it stayed in the process and
+    # switched modules off for every file run after it in the one-process run.
+    _env.set_env_for_module(ENABLED_MODULES="turnos,intake")
     _db.set_up()
     HAVE_DB, DB_SKIP_REASON = _db.have_db, _db.skip_reason
 

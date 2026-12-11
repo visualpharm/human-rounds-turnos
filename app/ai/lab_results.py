@@ -58,9 +58,9 @@ def subir_resultado(user, archivo_bytes, mime=None, filename=None,
     persona a cargo ya vinculada a esa cuenta (mismo criterio que la
     solicitud de turno), nunca un DNI cualquiera.
 
-    El archivo viaja tal cual al proveedor de IA para transcribirlo — la
-    misma excepción deliberada de `pii.py` que ya tiene la imagen de la orden
-    de derivación (docs/architecture/legal.md)."""
+    La imagen sale tapada por `scan_mask` hacia el proveedor de IA; si no se
+    puede tapar, manda la casilla `TURNOS_SCAN_MASK_SEND_ANYWAY`
+    (docs/architecture/legal.md)."""
     from app.core import db_clinical
     from app.core import db_slots
 
@@ -82,15 +82,105 @@ def subir_resultado(user, archivo_bytes, mime=None, filename=None,
     if (mime or "").lower() not in _MIMES_OK:
         return 415, {"error": "formato_no_soportado"}
 
+    from app.core import jobs
+    if jobs.queued_mode():
+        return _subir_en_cola(dni, solicitante, archivo_bytes, mime, filename)
     from app.ai import lab_upload
     lectura = lab_upload.leer_resultado(archivo_bytes, mime, filename)
     fecha = lectura.get("fecha") or _hoy()
+    # The bytes go to the file store, never into the row (owner, 2026-11-30: no files in the database).
     upload_id = db_clinical.patient_lab_upload_insert(
-        dni, solicitante, filename=filename, mime=mime, archivo=archivo_bytes,
+        dni, solicitante, filename=filename, mime=mime, archivo=None,
         texto=lectura.get("texto") or None, fecha=fecha,
         sin_lectura=bool(lectura.get("sin_lectura")))
+    from app.core import lab_storage
+    try:
+        key = lab_storage.key_for(upload_id, archivo_bytes, mime, filename)
+        lab_storage.put(key, archivo_bytes, mime)
+        db_clinical.patient_lab_upload_set_key(upload_id, key)
+    except OSError as e:
+        _log(f"no se pudo guardar el archivo del resultado {upload_id}: {log_pii.exc(e)}")
+        db_clinical.patient_lab_upload_delete(upload_id, solicitante)
+        return 503, {"error": "no_se_pudo_guardar"}
     return 200, {"ok": True, "id": upload_id,
                  "sin_lectura": bool(lectura.get("sin_lectura"))}
+
+
+def _subir_en_cola(dni, solicitante, archivo_bytes, mime, filename):
+    """With the heavy worker: the file is kept now and read by the job `lab.read`; the answer says
+    `lectura: en_proceso` and the account asks `/api/account/lab-results/status` until it is read."""
+    from app.core import db_clinical, jobs, lab_storage
+    upload_id = db_clinical.patient_lab_upload_insert(
+        dni, solicitante, filename=filename, mime=mime, archivo=None, texto=None, fecha=_hoy(),
+        sin_lectura=True)
+    try:
+        key = lab_storage.key_for(upload_id, archivo_bytes, mime, filename)
+        lab_storage.put(key, archivo_bytes, mime)
+        db_clinical.patient_lab_upload_set_key(upload_id, key)
+    except OSError as e:
+        _log(f"no se pudo guardar el archivo del resultado {upload_id}: {log_pii.exc(e)}")
+        db_clinical.patient_lab_upload_delete(upload_id, solicitante)
+        return 503, {"error": "no_se_pudo_guardar"}
+    try:
+        jobs.submit("lab.read", str(upload_id))
+    except Exception as e:  # noqa: BLE001 — the file is kept as unread: the periodic re-read takes it
+        _log(f"no se pudo pedir la lectura del resultado {upload_id}: {log_pii.exc(e)}")
+    return 200, {"ok": True, "id": upload_id, "sin_lectura": True, "lectura": "en_proceso"}
+
+
+from app.core import jobs as _jobs  # noqa: E402
+
+
+@_jobs.body("lab.read")
+def _read_job(subject):
+    """The reading of an uploaded lab file (the job `lab.read`; subject: the upload id): the same
+    reading the upload did in the request, written into its row; then the patient's analysis is asked
+    for, so the view finds it ready. The result holds no content (it is in the row)."""
+    from app.ai import lab_analysis, lab_upload
+    from app.core import db_clinical, file_store, lab_storage
+    fila = db_clinical.patient_lab_upload_for_read(int(subject))
+    if not fila or not fila.get("archivo_key"):
+        raise _jobs.Failed("archivo_ausente")
+    try:
+        data = lab_storage.get(fila["archivo_key"])
+    except file_store.Missing:
+        raise _jobs.Failed("archivo_ausente")
+    lectura = lab_upload.leer_resultado(data, fila.get("mime"), fila.get("filename"))
+    db_clinical.patient_lab_upload_set_reading(
+        fila["id"], lectura.get("texto"), lectura.get("fecha"), lectura.get("sin_lectura"))
+    lab_analysis._schedule_ia(fila["dni"])
+    return {"sin_lectura": bool(lectura.get("sin_lectura"))}
+
+
+_REREAD_DAYS = 30
+_REREAD_LIMIT = 20
+
+
+def reread_unread():
+    """The periodic re-read (the housekeeping, daily): an upload left unread (the AI was down, out of
+    budget) is asked to the job `lab.read` again — only where the heavy worker runs. How many."""
+    from app.core import db_clinical, jobs
+    if not jobs.queued_mode():
+        return 0
+    n = 0
+    for upload_id in db_clinical.lab_uploads_unread(_REREAD_DAYS, _REREAD_LIMIT):
+        jobs.submit("lab.read", str(upload_id))
+        n += 1
+    return n
+
+
+def reading_state(dni):
+    """{"leyendo": bool, "cola": bool} for the patient's lab view: whether a reading of one of their
+    uploads or their analysis is still queued or running (`cola`: the heavy worker runs; without it the
+    view keeps its one retry)."""
+    from app.ai import lab_analysis
+    from app.core import db_clinical, jobs
+    dni = _digits(dni)
+    if not dni or not jobs.queued_mode():
+        return {"leyendo": False, "cola": False}
+    leyendo = (jobs.any_live("lab.read", db_clinical.patient_lab_upload_ids(dni))
+               or jobs.any_live("lab.analyze", [lab_analysis.job_subject(dni)]))
+    return {"leyendo": bool(leyendo), "cola": True}
 
 
 def entrada_de_subida(fila):
@@ -111,6 +201,14 @@ def borrar_resultado(user, upload_id):
     if not solicitante:
         return 401, {"error": "auth_requerida"}
     fila = db_clinical.patient_lab_upload_get(upload_id, solicitante)
+    key = db_clinical.patient_lab_upload_file_key(upload_id) if fila else None
+    if key:
+        from app.core import lab_storage
+        try:
+            lab_storage.remove(key, "deleted_by_patient")
+        except OSError as e:
+            _log(f"no se pudo borrar el archivo del resultado {upload_id}: {log_pii.exc(e)}")
+            return 503, {"error": "no_se_pudo_borrar"}
     if not fila or not db_clinical.patient_lab_upload_delete(upload_id, solicitante):
         return 404, {"error": "no_encontrado"}
     try:

@@ -58,11 +58,11 @@ export const css =
   "border-radius:12px;padding:12px;box-shadow:0 14px 34px -18px rgba(40,30,20,.35);}" +
   ".df-pop .medcal-grids{margin:0;}" +
   ".df-pop .medcal-mes-h{display:none;}" +
-  ".df-pop .medcal-dia{height:36px;line-height:36px;font-size:15px;color:var(--text);}" +
+  ".df-pop .medcal-dia{height:36px;line-height:36px;font-size:var(--fs-body);color:var(--text);}" +
   ".df-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px;}" +
-  ".df-title{font-size:16px;font-weight:600;color:var(--text);text-transform:capitalize;}" +
+  ".df-title{font-size:var(--fs-body);font-weight:600;color:var(--text);text-transform:capitalize;}" +
   ".df-nav{width:40px;height:40px;border:1px solid var(--border-strong,#d6dad6);border-radius:8px;background:var(--panel,#fff);" +
-  "color:var(--text);font:inherit;font-size:20px;line-height:1;cursor:pointer;}" +
+  "color:var(--text);font:inherit;font-size:var(--fs-block);line-height:1;cursor:pointer;}" +
   ".df-nav:hover{background:var(--hover-bg-soft);border-color:var(--hover-bd-strong);}" +
   ".df-nav:focus-visible{outline:2px solid var(--focus-border);outline-offset:2px;}";
 

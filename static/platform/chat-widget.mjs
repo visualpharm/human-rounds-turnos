@@ -23,7 +23,7 @@
    (the product owner, 2026-08-06): it stays where the person continues the conversation,
    while "Nuevo chat" and "Historial" belong to the top bar. It stays a link
    — it opens another app, it does not submit the form. On opening the panel
-   the code-less link is requested (GET /api/chat/whatsapp) and the first
+   the code-less link is read from GET /api/ai-status (`whatsapp`) and the first
    answer replaces it with the one carrying the handoff code; without a
    configured WhatsApp line there is no link and the control is not drawn.
 
@@ -98,6 +98,19 @@ export function cerrar() {
   if (widgetListo) widgetListo.cerrar();
   else pendingOpen = false;
 }
+// What a click on a link inside an answer does to the widget (usability round
+// 26, J8). null: the link leaves the site or opens another tab — the chat is
+// left alone. Otherwise `cerrar`: the chat covers the page (a phone) and folds
+// away before the page changes. The navigation itself is always the browser's:
+// a hash link fires `hashchange` (the account's tabs listen to it) and a link
+// to the page already shown loads it again (the list the chat just changed).
+export function planDeEnlace(href, target, here, narrow) {
+  if (!href || target === "_blank") return null;
+  var u, h;
+  try { u = new URL(href, here); h = new URL(here); } catch (_e) { return null; }
+  if (u.origin !== h.origin || !/^https?:$/.test(u.protocol)) return null;
+  return { cerrar: !!narrow };
+}
 // No double-mount: a module body evaluates once per document (the module
 // map dedupes repeated import() of the same URL), but a #stz-chat-panel
 // already in the DOM must never get a second launcher/panel pair or a
@@ -145,7 +158,7 @@ function bootWidget(ChatUI) {
     "@media (min-width:701px){body.stzc-chat-open #stzc-page{width:calc(100% - var(--stzc-sidebar-w));}" +
     "body.stzc-chat-open #stzc-page .wrap>[data-listado]{" +
     "width:min(1480px,calc(100cqw - 48px));}}" +
-    "#stz-chat-launcher{position:fixed;right:20px;bottom:20px;z-index:8999;height:52px;padding:0 17px;border:0;border-radius:var(--btn-radius,14px);cursor:pointer;background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);box-shadow:var(--shadow-pop);display:inline-flex;align-items:center;justify-content:center;gap:9px;font:650 14px var(--font);white-space:nowrap;max-width:calc(100vw - 32px);transition:transform .16s ease,opacity .16s ease;}" +
+    "#stz-chat-launcher{position:fixed;right:20px;bottom:20px;z-index:8999;height:52px;padding:0 17px;border:0;border-radius:var(--btn-radius,14px);cursor:pointer;background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);box-shadow:var(--shadow-pop);display:inline-flex;align-items:center;justify-content:center;gap:9px;font:650 var(--fs-body) var(--font);white-space:nowrap;max-width:calc(100vw - 32px);transition:transform .16s ease,opacity .16s ease,visibility .16s;}" +
     // Un solo "Chateá con IA" visible (responsable del producto, 2026-09-19: "probably we don't
     // need both"): mientras la página tiene el site nav SIN colapsar — el
     // <header id="stznav"> existe desde el HTML del server, así que la
@@ -155,32 +168,48 @@ function bootWidget(ChatUI) {
     // «Burger» incluye el layout compacto: ahí el botón de chat queda DENTRO
     // del desplegable cerrado, así que sin el launcher no había ninguna
     // entrada de chat visible en escritorio (2026-10-02).
-    // La variante inline del flujo de reserva queda exempta.
+    // La variante inline cede solo ante el botón de chat visible del nav
+    // desplegado, y su ancla devuelve el lugar (revisión de la ronda 36, 9).
     "body:has(#stznav:not(.stznav--collapsed):not(.stznav--compact)) #stz-chat-launcher:not(.stzc-booking-inline){display:none;}" +
+    "body:has(#stznav:not(.stznav--collapsed):not(.stznav--compact) .stznav-btn--chat:not([hidden])) #stz-chat-launcher.stzc-booking-inline{display:none;}" +
+    "body:has(#stznav:not(.stznav--collapsed):not(.stznav--compact) .stznav-btn--chat:not([hidden])) .stzc-booking-launcher-anchor:not(.stzc-booking-recovery){min-height:0;margin:0;}" +
     "#stz-chat-launcher:hover{background-image:var(--hover-fill);}" +
     "#stz-chat-launcher img{width:22px;height:22px;aspect-ratio:1/1;flex-shrink:0;filter:brightness(0) invert(1);}" +
-    "body.stzc-chat-open #stz-chat-launcher{opacity:0;pointer-events:none;transform:translateY(12px);}" +
+    // Every faded-out state is invisible too (round 29, J8): a button at
+    // opacity 0 stayed in the accessibility tree and the tab order, and an
+    // automated press waited on it; `visibility` leaves after the fade.
+    "body.stzc-chat-open #stz-chat-launcher{opacity:0;visibility:hidden;pointer-events:none;transform:translateY(12px);}" +
     // A control row passing beside the floating button (launcherAside below).
-    "#stz-chat-launcher.stzc-launcher--aside:not(.stzc-booking-inline){opacity:0;pointer-events:none;}" +
+    "#stz-chat-launcher.stzc-launcher--aside:not(.stzc-booking-inline){opacity:0;visibility:hidden;pointer-events:none;}" +
     // The open site menu already offers «Chat»: never both at once.
-    "body:has(#stznav.open) #stz-chat-launcher:not(.stzc-booking-inline){display:none;}" +
-    "#stz-chat-launcher.stzc-booking-inline{position:static;right:auto;bottom:auto;width:auto;height:52px;min-height:52px;margin:var(--space-3,24px) 0 0;padding:0 17px;max-width:100%;}" +
+    // The inline variant too (its anchor keeps the room): the open phone menu
+    // covers the page, a second «Chat» under it is never reachable.
+    "body:has(#stznav.open) #stz-chat-launcher{display:none;}" +
+    // Inside the booking flow the step's own action is the one filled button
+    // (round 29, J14: «Chateá con IA» under «Cambiar el turno»): the inline
+    // launcher wears the site's secondary look (human-rounds.css, .req-btn).
+    "#stz-chat-launcher.stzc-booking-inline{position:static;right:auto;bottom:auto;width:auto;height:52px;min-height:52px;margin:var(--space-3,24px) 0 0;padding:0 17px;max-width:100%;background:var(--btn2-bg,var(--panel));color:var(--btn2-fg,var(--text));border:1.5px solid var(--btn2-bd,var(--border-strong));box-shadow:none;font-weight:400;}" +
+    "#stz-chat-launcher.stzc-booking-inline:hover{background-image:none;background:var(--btn2-bg-hover,var(--hover-bg-soft));border-color:var(--hover-bd-strong);color:var(--hover-ink);}" +
+    "#stz-chat-launcher.stzc-booking-inline img{filter:brightness(0);}" +
     "#stz-chat-launcher[hidden]{display:none;}" +
     // Phone forms (the product owner, 2026-09-15: registration looked cramped): the floating
-    // launcher steps aside while a field is being filled, and a form page keeps
-    // room below its last field so the button never sits on top of it.
-    "@media (max-width:640px){body:has(:is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea):focus):not(.stzc-chat-open) #stz-chat-launcher:not(.stzc-booking-inline){opacity:0;pointer-events:none;}" +
-    "body:has(form :is(input[type=text],input[type=email],input[type=password],input[type=tel],select)) #stzc-page{padding-bottom:72px;}}" +
-    // The shared footer keeps its own 76px for the launcher from 601px up
-    // (up to 600px the launcher steps aside from any footer line under it
-    // instead: the 76px read as an empty band under the footer, demo review
-    // 2026-11-15), on every page where the
-    // launcher is drawn (the site nav is collapsed/compact, or the page has
-    // none; the inline booking variant is exempt). The form room above would
-    // stack under it as an empty 72px band, so a form page with that footer
-    // drops it. A form page without that footer keeps the room.
-    "@media (min-width:601px){body:has(#stz-chat-launcher:not(.stzc-booking-inline)):not(:has(#stznav:not(.stznav--collapsed):not(.stznav--compact))) :is(footer.site,footer.about-footer,.wrap>footer){padding-bottom:76px;}}" +
-    "@media (max-width:640px){body:has(form :is(input[type=text],input[type=email],input[type=password],input[type=tel],select)) #stzc-page:has(footer.site,footer.about-footer,>.wrap>footer){padding-bottom:0;}}" +
+    // launcher steps aside while a field is being filled.
+    "@media (max-width:640px){body:has(:is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea):focus):not(.stzc-chat-open) #stz-chat-launcher:not(.stzc-booking-inline){opacity:0;visibility:hidden;pointer-events:none;}}" +
+    // ONE page-level room for the floating button, at every width (ui review
+    // 2026-11-16: «Chateá con IA» sat on «Más horarios» and on the footer at
+    // 390; it replaces the 2026-11-15 phone exemption and the form pages' own
+    // 72px). On every page where the launcher is drawn (the site nav
+    // collapsed/compact, or no nav; the inline booking variant is exempt) the
+    // page's last block ends with the launcher's band plus 16px — bottom 20 +
+    // height 52 + 16 = 88px, phones bottom 12 + height 44 + 16 = 72px — so at
+    // the end of any page the button stands on empty ground and stays
+    // visible. The room is the footer's own bottom padding (the footer stays
+    // on the page's bottom edge, public-chrome.spec); a page without that
+    // footer gets it under its column. The bootstrap holds the same rules.
+    "@media screen{body:has(#stz-chat-launcher:not(.stzc-booking-inline):not([hidden])):not(:has(#stznav:not(.stznav--collapsed):not(.stznav--compact))) :is(footer.site,footer.about-footer,.wrap>footer){padding-bottom:88px;}" +
+    "body:has(#stz-chat-launcher:not(.stzc-booking-inline):not([hidden])):not(:has(#stznav:not(.stznav--collapsed):not(.stznav--compact))):not(:has(footer.site,footer.about-footer,.wrap>footer)) #stzc-page{padding-bottom:88px;}}" +
+    "@media screen and (max-width:480px){body:has(#stz-chat-launcher:not(.stzc-booking-inline):not([hidden])):not(:has(#stznav:not(.stznav--collapsed):not(.stznav--compact))) :is(footer.site,footer.about-footer,.wrap>footer){padding-bottom:72px;}" +
+    "body:has(#stz-chat-launcher:not(.stzc-booking-inline):not([hidden])):not(:has(#stznav:not(.stznav--collapsed):not(.stznav--compact))):not(:has(footer.site,footer.about-footer,.wrap>footer)) #stzc-page{padding-bottom:72px;}}" +
     "#stz-chat-panel{position:fixed;z-index:9000;top:0;right:0;bottom:0;" +
     "width:var(--stzc-sidebar-w);max-width:100vw;height:100vh;height:100dvh;" +
     "background:var(--panel);border:0;border-left:1px solid var(--border-strong);" +
@@ -191,10 +220,10 @@ function bootWidget(ChatUI) {
     "align-items:center;justify-content:space-between;flex-shrink:0;gap:10px;}" +
     ".stzc-title{display:flex;align-items:center;gap:10px;min-width:0;}" +
     ".stzc-title img{width:24px;height:24px;flex-shrink:0;opacity:.88;}" +
-    ".stzc-head h2{margin:0;font-size:18px;line-height:1.25;color:var(--text);}" +
+    ".stzc-head h2{margin:0;font-size:var(--fs-block);line-height:1.25;color:var(--text);}" +
     // .stzc-close is the shared close button .hr-x (human-rounds.css).
     ".stzc-close{margin-right:-10px;}" +
-    ".stzc-action{border:0;background:none;padding:4px 0;color:var(--accent);font:400 13.5px var(--font);" +
+    ".stzc-action{border:0;background:none;padding:4px 0;color:var(--accent);font:400 var(--fs-body) var(--font);" +
     "cursor:pointer;text-align:left;text-decoration:none;}" +
     ".stzc-action:hover{color:var(--accent-hover);}" +
     ".stzc-action[aria-pressed=true]{color:var(--text);}" +
@@ -203,7 +232,7 @@ function bootWidget(ChatUI) {
     ".stzc-head-end{display:flex;align-items:center;gap:10px;flex-shrink:0;min-width:0;}" +
     ".stzc-head-actions{display:flex;align-items:center;gap:12px;min-width:0;}" +
     ".stzc-compose-action{display:inline-flex;align-items:center;gap:6px;min-height:40px;" +
-    "padding:0 4px;color:var(--accent);font:400 13px var(--font);cursor:pointer;" +
+    "padding:0 4px;color:var(--accent);font:400 var(--fs-body) var(--font);cursor:pointer;" +
     "text-decoration:none;white-space:nowrap;flex-shrink:0;}" +
     // `hidden` is the availability contract for optional composer actions.
     // This explicit rule is needed because the base action is inline-flex.
@@ -217,10 +246,10 @@ function bootWidget(ChatUI) {
     ".stzc-thread{width:100%;border:0;background:none;border-radius:9px;padding:10px 9px;text-align:left;" +
     "cursor:pointer;color:var(--hint-ink,var(--text-2));font:inherit;}" +
     ".stzc-thread:hover,.stzc-thread[aria-current=true]{background:var(--hover-bg);color:var(--hover-ink);}" +
-    ".stzc-thread-title{display:block;font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
-    ".stzc-thread-date{display:block;margin-top:2px;font-size:13px;color:var(--text-3);}" +
+    ".stzc-thread-title{display:block;font-size:var(--fs-body);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+    ".stzc-thread-date{display:block;margin-top:2px;font-size:var(--fs-body);color:var(--text-3);}" +
     ".stzc-msgs{flex:1;min-height:0;overflow-y:auto;padding:8px 20px 16px;display:flex;" +
-    "flex-direction:column;gap:14px;font-size:16px;line-height:1.5;}" +
+    "flex-direction:column;gap:14px;font-size:var(--fs-body);line-height:1.5;}" +
     /* A short conversation sits ON the composer instead of leaving a screen of
        void between the greeting and the input (the product owner, 2026-08-02). The auto
        margin on a zero-height first flex item eats the free space and
@@ -246,14 +275,14 @@ function bootWidget(ChatUI) {
     "padding:0;border-radius:0;}" +
     ".stzc-msg--asst a{color:var(--accent);font-weight:700;" +
     "}" +
-    ".stzc-sources{align-self:flex-start;max-width:88%;font-size:13px;line-height:1.45;color:var(--text-3);}" +
+    ".stzc-sources{align-self:flex-start;max-width:88%;font-size:var(--fs-body);line-height:1.45;color:var(--text-3);}" +
     ".stzc-sources summary{cursor:pointer;color:var(--text-3);list-style-position:inside;}" +
     ".stzc-sources[open] summary{margin-bottom:4px;}" +
     ".stzc-sources a{display:block;color:var(--text-2);}" +
     ".stzc-msg--wait{align-self:flex-start;color:var(--text-3);font-style:italic;}" +
     ".stzc-chips{display:flex;flex-wrap:wrap;gap:8px;align-self:flex-start;max-width:100%;}" +
     ".stzc-chip{height:34px;padding:0 13px;border-radius:10px;border:1.5px solid var(--border-strong);" +
-    "background:var(--panel);color:var(--accent-hover);font:600 14px var(--font);" +
+    "background:var(--panel);color:var(--accent-hover);font:600 var(--fs-body) var(--font);" +
     "cursor:pointer;white-space:nowrap;}" +
     ".stzc-chip:hover{border-color:var(--hover-bd-strong);background:var(--hover-bg-soft);}" +
     ".stzc-chip:disabled{opacity:.55;cursor:default;}" +
@@ -261,7 +290,7 @@ function bootWidget(ChatUI) {
        a detached row of quick-reply buttons.  One day label owns all of its
        times, so the date is never repeated four times down the rail. */
     ".stzc-slot-days{display:flex;flex-direction:column;align-self:stretch;gap:9px;" +
-    "margin-top:-4px;font-size:16px;line-height:1.45;}" +
+    "margin-top:-4px;font-size:var(--fs-body);line-height:1.45;}" +
     // El nombre del servicio abre el grupo — negro/oscuro (nunca gris claro,
     // hay pacientes con baja visión) y algo separado del grupo anterior.
     ".stzc-slot-service{margin:6px 0 0;color:var(--text);font-weight:700;}" +
@@ -273,11 +302,9 @@ function bootWidget(ChatUI) {
     ".stzc-slot-center{margin:0 0 0 16px;color:var(--text);}" +
     ".stzc-slot-time,.stzc-more-times{color:var(--accent);font-weight:700;" +
     "}" +
-    ".stzc-more-times{align-self:flex-start;margin-top:1px;font-size:14px;}" +
+    ".stzc-more-times{align-self:flex-start;margin-top:1px;font-size:var(--fs-body);}" +
     ".stzc-login{align-self:flex-start;}" +
-    ".stzc-login-btn{height:38px;padding:0 16px;border-radius:var(--btn-radius,10px);border:none;" +
-    "background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);font:600 14.5px var(--font);cursor:pointer;}" +
-    ".stzc-login-btn:hover{background-image:var(--hover-fill);}" +
+    ".stzc-login-btn{height:38px;padding:0 16px;font-size:var(--fs-body);}" +
     ".stzc-auth{padding:6px 20px 16px;overflow-y:auto;flex:1;min-height:0;}" +
     ".stzc-auth .sc-authform{margin-top:6px;}" +
     ".stzc-form{margin:8px 20px max(16px,env(safe-area-inset-bottom));padding:9px 10px;" +
@@ -286,11 +313,11 @@ function bootWidget(ChatUI) {
     ".stzc-form:focus-within{border-color:var(--accent-bd);}" +
     ".stzc-input{display:block;width:100%;min-width:0;min-height:26px;max-height:120px;" +
     "box-sizing:border-box;border:0;outline:0;resize:none;overflow-y:auto;padding:1px 2px;" +
-    "font:16px/1.4 var(--font);color:var(--text);background:transparent;}" +
+    "font:var(--fs-body)/1.4 var(--font);color:var(--text);background:transparent;}" +
     ".stzc-input::placeholder{color:var(--text-3);opacity:1;}" +
     ".stzc-compose-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;}" +
     ".stzc-compose-status{order:-1;flex:1 0 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;" +
-    "font-size:13px;line-height:1.35;color:var(--text-3);}" +
+    "font-size:var(--fs-body);line-height:1.35;color:var(--text-3);}" +
     ".stzc-compose-status:empty{display:none;}" +
     ".stzc-attach,.stzc-mic,.stzc-send{flex-shrink:0;width:38px;height:38px;border-radius:10px;" +
     "border:0;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;}" +
@@ -324,16 +351,19 @@ function bootWidget(ChatUI) {
        (00e14ad5): without it a 1440 window put the page at 1000px with the
        doctors grid 50–127px wider than the listing (TASK-28). */
     "@container stzc-page (min-width:901px) and (max-width:1120px){" +
-    ".lst-scroll{overflow-x:auto}.lst-table th{padding:8px 7px;font-size:13px}.lst-sort{font-size:13px}" +
-    ".lst-table td{padding:11px 7px;font-size:15px}.lst-name{font-size:17px}" +
-    ".lst-name--sub,.lst-txt--sub{font-size:15px}.lst-timecell{gap:4px 7px;flex-wrap:wrap;max-width:100%}" +
-    ".lst-time{font-size:15px;padding:6px 9px}a.lst-time{padding:6px 9px}" +
-    ".lst-more,.lst-orden{font-size:15px}.lst-av{width:34px;height:34px;margin:-2px 0;font-size:13px}" +
+    ".lst-scroll{overflow-x:auto}.lst-table th{padding:8px 7px;font-size:var(--fs-body)}.lst-sort{font-size:var(--fs-body)}" +
+    ".lst-table td{padding:11px 7px;font-size:var(--fs-body)}.lst-name{font-size:var(--fs-body)}" +
+    ".lst-name--sub,.lst-txt--sub{font-size:var(--fs-body)}.lst-timecell{gap:7px}" +
+    ".lst-time{font-size:var(--fs-body);padding:6px 9px}a.lst-time{padding:6px 9px}" +
+    ".lst-more,.lst-orden{font-size:var(--fs-body)}.lst-av{width:34px;height:34px;margin:-2px 0;font-size:var(--fs-body)}" +
     ".lst-person-copy{flex-direction:row;justify-content:flex-start;align-items:baseline;flex-wrap:wrap;column-gap:8px;row-gap:1px}" +
-    ".lst-person-specialty{display:inline;font-size:15px}" +
+    ".lst-person-specialty{display:inline;font-size:var(--fs-body)}" +
     ".lst-table:has(.lst-row-av) .lst-col-especialidad{display:none}" +
-    ".lst-table:has(.lst-row-av),.lst-table:has(.lst-row-av) thead,.lst-table:has(.lst-row-av) tbody{display:block}" +
-    ".lst-table:has(.lst-row-av) tr{display:grid;grid-template-columns:var(--lst-av-grid,minmax(210px,1.25fr) minmax(120px,.78fr) minmax(88px,.55fr) minmax(238px,1.45fr));align-items:center;border-bottom:1px solid var(--border-soft)}" +
+    ".lst-table:has(.lst-row-av){display:grid;grid-template-columns:var(--lst-av-grid,minmax(150px,1.25fr) minmax(96px,.78fr) minmax(72px,.55fr) minmax(max-content,1.45fr))}" +
+    ".lst-table:has(.lst-row-av) thead,.lst-table:has(.lst-row-av) tbody{display:grid;grid-column:1/-1;grid-template-columns:subgrid}" +
+    ".lst-table:has(.lst-row-av) tr{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center;border-bottom:1px solid var(--border-soft)}" +
+    ".lst-table:has(.lst-row-av) tr.lst-grp>th{grid-column:1/-1}" +
+    "@supports not (grid-template-columns:subgrid){.lst-table:has(.lst-row-av) tr{grid-template-columns:var(--lst-av-grid,minmax(150px,1.25fr) minmax(96px,.78fr) minmax(72px,.55fr) minmax(max-content,1.45fr))}}" +
     ".lst-table:has(.lst-row-av) tbody tr{min-height:56px}" +
     ".lst-table:has(.lst-row-av) tbody td{height:auto;min-width:0}" +
     ".lst-table:has(.lst-row-av) tbody tr:last-child{border-bottom:0}" +
@@ -352,15 +382,17 @@ function bootWidget(ChatUI) {
     ".lst-selects>.lst-select{flex:1 1 auto}" +
     ".lst-selects.lst-selects--stacked{display:grid;grid-template-columns:minmax(0,1fr)}" +
     ".lst-selects.lst-selects--stacked .lst-select{width:100%!important}" +
-    ".lst-tools--filters .lst-select{font-size:16px;padding:10px 26px 10px 8px;background-position:right 7px center;min-width:0}" +
-    ".lst-scroll{overflow-x:visible;margin:0}.lst-table,.lst-table tbody,.lst-table tr,.lst-table td{display:block}" +
+    ".lst-tools--filters .lst-select{font-size:var(--fs-body);padding:10px 26px 10px 8px;background-position:right 7px center;min-width:0}" +
+    /* 4px of room for the focus ring on each side of a row, taken back by
+       the list box's margin (listing.mjs, 2026-11-16) */
+    ".lst-scroll{overflow-x:visible;margin:0 -4px}.lst-table,.lst-table tbody,.lst-table tr,.lst-table td{display:block}" +
     ".lst-table:has(.lst-row-av),.lst-table:has(.lst-row-av) tbody{display:block}" +
     ".lst-table:has(.lst-row-av) thead{display:none}" +
     ".lst-table:has(.lst-row-av) tr{display:block;grid-template-columns:none}" +
     ".lst-table:has(.lst-row-av) .lst-col-nombre,.lst-table:has(.lst-row-av) .lst-col-centro," +
     ".lst-table:has(.lst-row-av) .lst-col-orden,.lst-table:has(.lst-row-av) .lst-col-proximo{" +
     "grid-column:auto;grid-row:auto;align-self:auto}" +
-    ".lst-table thead{display:none}.lst-table tr{padding:14px 0;border-bottom:1px solid var(--border-soft)}" +
+    ".lst-table thead{display:none}.lst-table tr{padding:14px calc(var(--lst-row-pad-x,0px) + 4px);border-bottom:1px solid var(--border-soft)}" +
     /* A stacked cell is a block: the desktop viewport's height:56px floor
        (listing.mjs, min-width:901px) would become a cap and spill a closed
        row's «No hay turnos» + its way on onto the next row. */
@@ -368,30 +400,72 @@ function bootWidget(ChatUI) {
     ".lst-table tbody td{height:auto}" +
     ".lst-table td.lst-hide-sm,.lst-hide-sm{display:none}" +
     ".lst-table tr:not(.lst-row-av) td.lst-td-link,.lst-table tr:not(.lst-row-av) .lst-linkcell{display:inline}" +
-    ".lst-table tr:not(.lst-row-av) td.lst-td-sub{margin-top:0;margin-left:10px;white-space:normal}" +
-    ".lst-table tr.lst-row-av{padding-left:0}.lst-table tr.lst-row-av td.lst-col-nombre{padding-left:0}" +
-    ".lst-table tr.lst-row-av td:not(.lst-col-nombre){margin-left:56px}" +
-    ".lst-person-copy{flex-direction:row;justify-content:flex-start;align-items:baseline;flex-wrap:wrap;column-gap:8px;row-gap:1px}" +
-    ".lst-person-specialty{display:inline;font-size:15px;line-height:1.2}" +
-    ".lst-table tr.lst-row-av .lst-name{font-size:17px;line-height:1.2}.lst-td-sub{margin-top:3px}.lst-td-proximo{margin-top:2px}" +
-    /* Same cell as listing.mjs's phone layout (review D17, ui review
-       2026-11-15): «Más horarios» is the outline button on its own line under
-       the booking button, never an inline link beside it. */
-    ".lst-timecell{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px 10px;max-width:100%;white-space:nowrap}" +
-    ".lst-timecell>.lst-time{justify-self:start}.lst-timecell>.lst-more{grid-column:1/-1;justify-self:start;margin:0}" +
-    ".lst-time{font-size:15px;white-space:nowrap}.lst-time-full{display:none}.lst-time-mobile{display:inline}" +
-    ".lst-time-note{white-space:normal}.lst-more{padding:0 12px}.lst-searchbox{gap:11px;padding:15px 16px}" +
-    ".lst-examples a:nth-of-type(n+4){display:none}.lst-av{width:44px;height:44px;margin:0;font-size:15px}}" +
-    "@container stzc-page (max-width:360px){.lst-person-copy{flex-direction:column;align-items:flex-start;gap:2px}" +
-    ".lst-person-specialty{display:block}}" +
+    /* the pieces of a card's line; a center's name wraps whole (listing.mjs's phone layout, 2026-11-16). */
+    ".lst-table tr:not(.lst-row-av) td.lst-td-sub:not(.lst-hide-sm):not(:empty){display:inline-block;max-width:100%;margin-top:0;white-space:normal;vertical-align:middle}" +
+    ".lst-table tr:not(.lst-row-av) td.lst-col-orden,.lst-table tr.lst-row-av td.lst-col-centro,.lst-table tr.lst-row-av td.lst-col-orden{display:inline-block;vertical-align:middle;margin-left:0}" +
+    /* written AFTER the rule above, which weighs the same: an empty mark is
+       hidden, or it is an empty line under a two-line center (listing.css) */
+    ".lst-table tr td.lst-col-orden:empty,.lst-table tr td.lst-td-sub:empty{display:none}" +
+    /* the comma belongs to the piece after it and hangs into the gap the
+       piece before leaves; a wrapped piece's comma falls past the row's
+       left edge, which clips it, and line-fit marks it .lst-ls (listing.css) */
+    ".lst-table tr{overflow-x:clip}" +
+    "@supports not (overflow-x:clip){.lst-table tr{overflow:hidden}}" +
+    ".lst-table tr:not(.lst-row-av) td.lst-col-nombre:has(~ td.lst-td-sub:not(.lst-hide-sm):not(:empty))," +
+    ".lst-table tr:not(.lst-row-av) td.lst-col-nombre:has(~ td.lst-col-orden:not(:empty))," +
+    ".lst-table tr:not(.lst-row-av) td.lst-td-sub:not(.lst-hide-sm):not(:empty):has(~ td.lst-td-sub:not(.lst-hide-sm):not(:empty))," +
+    ".lst-table tr td.lst-col-centro:not(.lst-hide-sm):not(:empty):has(~ td.lst-col-orden:not(:empty))," +
+    ".lst-table tr td.lst-td-sub:not(.lst-hide-sm):not(:empty):has(~ td.lst-col-orden:not(:empty)){padding-right:10px;box-sizing:border-box}" +
+    ".lst-table tr:not(.lst-row-av) td.lst-col-nombre ~ td.lst-td-sub:not(.lst-hide-sm):not(:empty)::before," +
+    ".lst-table tr:not(.lst-row-av) td.lst-col-nombre ~ td.lst-col-orden:not(:empty)::before," +
+    ".lst-table tr td.lst-col-centro:not(.lst-hide-sm):not(:empty) ~ td.lst-col-orden:not(:empty)::before," +
+    ".lst-table tr td.lst-td-sub:not(.lst-hide-sm):not(:empty) ~ td.lst-col-orden:not(:empty)::before{content:\",\";display:inline-block;width:10px;margin-left:-10px;text-align:left;color:var(--text);font-weight:400;text-decoration:none}" +
+    ".lst-table tr:not(.lst-row-av) td.lst-col-nombre:has(.lst-linkcell--ico,.lst-under){padding-right:0!important}" +
+    ".lst-table tr:not(.lst-row-av) td.lst-col-nombre:has(.lst-linkcell--ico,.lst-under) ~ :is(td.lst-td-sub,td.lst-col-orden):not(td.lst-td-sub:not(.lst-hide-sm):not(:empty) ~ td)::before{content:none!important}" +
+    ".lst-table tr td.lst-ls::before{content:none!important}" +
+    /* a center with its unit under it is a block of two lines: the piece
+       shown after it opens the next line, no comma; never in a doctor's
+       card (listing.css, round 27) */
+    ".lst-table tr:not(.lst-row-av) td:is(.lst-td-sub,.lst-col-centro):not(.lst-hide-sm):has(.lst-under){display:block!important;padding-right:0!important}" +
+    ".lst-table tr:not(.lst-row-av) td:is(.lst-td-sub,.lst-col-centro):not(.lst-hide-sm):has(.lst-under)::before," +
+    ".lst-table tr:not(.lst-row-av) td:is(.lst-td-sub,.lst-col-centro):not(.lst-hide-sm):has(.lst-under) ~ :is(td.lst-td-sub,td.lst-col-orden):not(td:is(.lst-td-sub,.lst-col-centro):not(.lst-hide-sm):has(.lst-under) ~ :is(td.lst-td-sub:not(.lst-hide-sm),td.lst-col-orden):not(:empty) ~ td)::before{content:none!important}" +
+    /* «Con orden» after a place never takes the comma (listing.css, round 28b) */
+    ".lst-table tr td:is(.lst-col-centro,.lst-td-sub):not(.lst-hide-sm):not(:empty) ~ td.lst-col-orden::before{content:none!important}" +
+    ".lst-table tr.lst-row-av{padding-left:calc(var(--lst-row-pad-x,0px) + 4px)}.lst-table tr.lst-row-av td.lst-col-nombre{padding-left:0}" +
+    /* A study's glyph chip hangs at the card's edge and the center over its
+       studies is a plain rounded band (listing.css's phone layout, 2026-11-29). */
+    ".lst-table:has(td .lst-glyph) tr:not(.lst-grp):has(.lst-glyph){position:relative;padding-left:calc(var(--lst-row-pad-x,0px) + 4px + 54px)}" +
+    ".lst-table tr .lst-glyph{position:absolute;left:calc(var(--lst-row-pad-x,0px) + 4px);top:12px;width:42px;height:42px}" +
+    ".lst-table td.lst-td-link .lst-linkcell--ico{display:inline}" +
+    ".lst-table:has(td .lst-glyph) tr.lst-grp--head{border-bottom:0;padding:22px calc(var(--lst-row-pad-x,0px) + 4px) 4px}" +
+    ".lst-table:has(td .lst-glyph) tr.lst-grp--head th{display:block;padding:12px;border-top:0;border-radius:10px;font-size:var(--fs-block)}" +
+    /* Same card as listing.mjs's phone layout (the product owner,
+       2026-11-16): lines from one left edge — «Name, Specialty», the center,
+       then the time and «Más horarios» in ONE row that wraps only when it
+       does not fit. A photo is small and beside the name; no photo, no
+       circle and no indent. */
+    ".lst-av:not(.lst-av--ph){display:none}" +
+    ".lst-person-copy{display:block;line-height:1.3}" +
+    ".lst-person-specialty{display:inline;font-size:var(--fs-body)}" +
+    ".lst-person-copy>span:first-child:has(+ .lst-person-specialty)::after{content:\",\";color:var(--text)}.lst-person-specialty{margin-left:.3em}" +
+    ".lst-table tr.lst-row-av .lst-name{font-size:var(--fs-body);line-height:1.3}.lst-td-sub{margin-top:3px}.lst-td-proximo{margin-top:2px}" +
+    ".lst-table tr.lst-row-av td.lst-col-centro{margin-top:6px}" +
+    ".lst-table tr.lst-row-av td.lst-col-orden{margin-top:-4px;margin-bottom:-10px}" +
+    ".lst-table tr.lst-row-av td.lst-col-proximo{margin-top:10px}" +
+    ".lst-table tr.lst-row-av .lst-orden{min-height:44px;padding:10px 0}" +
+    ".lst-timecell{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;max-width:100%;white-space:nowrap}" +
+    ".lst-timecell>.lst-more{margin:0}" +
+    ".lst-time{font-size:var(--fs-body);white-space:nowrap}.lst-time-full{display:none}.lst-time-mobile{display:inline}" +
+    ".lst-time-note{white-space:normal}.lst-timecell:has(>.lst-time-note){flex-wrap:wrap;row-gap:4px}.lst-more{padding:0 12px}.lst-searchbox{gap:11px;padding:15px 16px}" +
+    ".lst-examples a:nth-of-type(n+4){display:none}.lst-av{width:32px;height:32px;margin:0}}" +
     "@media (max-width:700px){html.stzc-chat-open-root,body.stzc-chat-open{overflow:hidden}" +
     "#stz-chat-panel{width:100vw;border-left:0;}" +
     ".stzc-head{padding-left:16px;padding-right:12px}.stzc-history,.stzc-msgs{padding-left:16px;padding-right:16px}" +
     ".stzc-form{margin-left:12px;margin-right:12px}}" +
-    "@media (max-width:480px){#stz-chat-launcher{right:12px;bottom:12px;height:44px;padding:0 14px;gap:7px;font-size:14px;}" +
+    "@media (max-width:480px){#stz-chat-launcher{right:12px;bottom:12px;height:44px;padding:0 14px;gap:7px;font-size:var(--fs-body);}" +
     "#stz-chat-panel{width:100vw;border-left:0;}" +
-    ".stzc-head{gap:8px}.stzc-title{gap:7px}.stzc-head h2{font-size:16px}.stzc-head-end{gap:7px}" +
-    ".stzc-head-actions{gap:10px}.stzc-action{font-size:13px}.stzc-compose-status{font-size:13px}}";
+    ".stzc-head{gap:8px}.stzc-title{gap:7px}.stzc-head h2{font-size:var(--fs-body)}.stzc-head-end{gap:7px}" +
+    ".stzc-head-actions{gap:10px}.stzc-action{font-size:var(--fs-body)}.stzc-compose-status{font-size:var(--fs-body)}}";
   var styleEl = document.createElement("style");
   styleEl.textContent = css;
   document.head.appendChild(styleEl);
@@ -432,17 +506,26 @@ function bootWidget(ChatUI) {
   // blink while text streams past. At the very end of a page the footer keeps
   // its own room under its last line, so the button is back there.
   var ASIDE_MEDIA = /^(IMG|SVG|VIDEO|CANVAS|IFRAME|INPUT|SELECT|TEXTAREA|BUTTON|SUMMARY|PICTURE)$/;
+  // Clear ground kept around the button (usability round 28b, J13: a line
+  // that ended flush against its edge — «Lunes a viernes, de 7 a 14»,
+  // «Oído, nariz y garganta» at 390 — read as a line cut by the button). The
+  // probe is the button's box grown by this much, and its points stand closer
+  // than a short word or a line of text, so nothing slips between two of
+  // them. Smaller than the 16px room the page's end keeps above the button.
+  var ASIDE_CLEAR = 8, ASIDE_COLS = 7, ASIDE_ROWS = 5;
   var asideFrame = 0, asideTimer = 0;
   function overlaps(a, b) {
     return a.width > 0 && a.height > 0 && a.left < b.right - 1 && a.right > b.left + 1 &&
       a.top < b.bottom - 1 && a.bottom > b.top + 1;
   }
-  function contentUnder(r) {
+  function contentUnder(box) {
+    var r = { left: box.left - ASIDE_CLEAR, top: box.top - ASIDE_CLEAR, right: box.right + ASIDE_CLEAR,
+      bottom: box.bottom + ASIDE_CLEAR, width: box.width + 2 * ASIDE_CLEAR, height: box.height + 2 * ASIDE_CLEAR };
     var seen = [];
     var range = document.createRange();
-    for (var yi = 0; yi < 3; yi++) {
-      for (var xi = 0; xi < 4; xi++) {
-        var x = r.left + 2 + (r.width - 4) * xi / 3, y = r.top + 2 + (r.height - 4) * yi / 2;
+    for (var yi = 0; yi < ASIDE_ROWS; yi++) {
+      for (var xi = 0; xi < ASIDE_COLS; xi++) {
+        var x = r.left + 2 + (r.width - 4) * xi / (ASIDE_COLS - 1), y = r.top + 2 + (r.height - 4) * yi / (ASIDE_ROWS - 1);
         var els = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [];
         for (var i = 0; i < els.length; i++) {
           var el = els[i];
@@ -490,6 +573,22 @@ function bootWidget(ChatUI) {
   window.addEventListener("resize", queueLauncherAside);
   window.setTimeout(queueLauncherAside, 0);
   document.addEventListener("toggle", queueLauncherAside, true);
+  // Content that arrives after the first paint (a service's hours, a list's
+  // rows) can land under the button with no scroll or resize: re-check on
+  // DOM growth too (demo review 2026-11-16: «8:00–20:00» sat under it at 390).
+  window.addEventListener("load", queueLauncherAside, { once: true });
+  // Debounced: a list render is many mutations, one check after it settles.
+  var mutationTimer = 0;
+  if (window.MutationObserver) {
+    new MutationObserver(function () {
+      if (document.body.classList.contains("stzc-chat-open")) return;
+      if (mutationTimer) window.clearTimeout(mutationTimer);
+      mutationTimer = window.setTimeout(function () {
+        mutationTimer = 0;
+        queueLauncherAside();
+      }, 200);
+    }).observe(document.body, { childList: true, subtree: true });
+  }
 
   var panel = document.createElement("div");
   panel.id = "stz-chat-panel";
@@ -505,7 +604,7 @@ function bootWidget(ChatUI) {
     HISTORIAL_LABEL + '</button></div>' +
     '<button type="button" class="stzc-close hr-x" aria-label="' +
     T("chat.close", null, "Cerrar Chat con IA") + '"></button></div></div>' +
-    '<p style="font-size:16px;color:var(--text);margin:8px 20px;">' + T("ai.notice.chat", null, "Este chat usa inteligencia artificial. Puede equivocarse. Los turnos los confirma el equipo de salud.") + '</p>' +
+    '<p style="font-size:var(--fs-body);color:var(--text);margin:8px 20px;">' + T("ai.notice.chat", null, "Este chat usa inteligencia artificial. Puede equivocarse. Vos confirmás el horario; las reglas del servicio y el equipo de salud gestionan el turno.") + '</p>' +
     '<section class="stzc-history" id="stzc-history" aria-label="' +
     T("chat.history_aria", null, "Historial de chats") + '" hidden>' +
     '<div class="stzc-thread-list" id="stzc-thread-list"></div></section>' +
@@ -541,6 +640,25 @@ function bootWidget(ChatUI) {
       page.appendChild(node);
     }
   });
+  // Chrome drops the sheet of a <link> or <style> an atomic move carries
+  // once that sheet is already in (a reload or a second visit, the listing
+  // sheet from the cache): the element stays, document.styleSheets loses it
+  // and every list draws as a bare table (2026-11-18). A plain re-insert in
+  // the same place takes the sheet back; the cascade order does not change.
+  // Only an element missing from document.styleSheets: one that kept its
+  // sheet is not touched (el.sheet alone still answers right after the move).
+  if (typeof page.moveBefore === "function" && page.querySelectorAll) {
+    var active = [];
+    Array.prototype.forEach.call(document.styleSheets || [], function (s) { active.push(s.ownerNode); });
+    Array.prototype.forEach.call(page.querySelectorAll('link[rel~="stylesheet"],style'), function (el) {
+      if (active.indexOf(el) >= 0) return;
+      // removed first: an insert right before its own next sibling is a
+      // no-op the engine may skip, and the sheet would stay lost
+      var parent = el.parentNode, next = el.nextSibling;
+      parent.removeChild(el);
+      parent.insertBefore(el, next);
+    });
+  }
   // Older browsers lack atomic moves. Restore only the page control that
   // this wrap blurred, without scrolling or changing the person's value.
   if (focused && page.contains(focused) && document.activeElement !== focused) {
@@ -574,7 +692,7 @@ function bootWidget(ChatUI) {
     formEl.hidden = true;
     var avisoCarga = document.createElement("p");
     avisoCarga.setAttribute("role", "alert");
-    avisoCarga.style.cssText = "font-size:16px;color:var(--text-2);margin:14px 20px 8px;";
+    avisoCarga.style.cssText = "font-size:var(--fs-body);color:var(--text-2);margin:14px 20px 8px;";
     avisoCarga.textContent = T("chat.connect_error", null, "No pudimos conectar. Probá de nuevo en un rato.");
     msgsEl.appendChild(avisoCarga);
     var retryCarga = document.createElement("button");
@@ -594,6 +712,9 @@ function bootWidget(ChatUI) {
       document.body.classList.add("stzc-chat-open");
       document.documentElement.classList.add("stzc-chat-open-root");
       marcarBoton(true);
+      // The open panel narrows the page column: let nav.mjs re-measure it,
+      // as actualizarLayout() does for the working widget.
+      window.dispatchEvent(new Event("resize"));
     }
     function cerrarDegradado() {
       panel.hidden = true;
@@ -601,6 +722,7 @@ function bootWidget(ChatUI) {
       document.body.classList.remove("stzc-chat-open");
       document.documentElement.classList.remove("stzc-chat-open-root");
       marcarBoton(false);
+      window.dispatchEvent(new Event("resize"));
     }
     closeBtn.addEventListener("click", cerrarDegradado);
     if (!reusedLauncher) launcher.addEventListener("click", abrirDegradado);
@@ -812,14 +934,50 @@ function bootWidget(ChatUI) {
     actualizarAcciones();
   }
 
+  // A turno the chat just booked, cancelled or changed tells the page: «Mis
+  // turnos», open beside the chat, reads its list again and shows the card as
+  // it is now without a reload (usability round 31, J2). The server flags
+  // such a turn with `turnos_cambiados` (review of round 31, finding 7);
+  // `recibo_href` is a booking's own receipt.
+  // What a message posts: the text, the conversation and the page it was
+  // written on — the service page's service and the request just created on
+  // it, which the page writes on its root element (`data-chat-servicio`,
+  // `data-chat-solicitud`). Before usability round 39 (D1) the page was never
+  // sent, and the chat opened on one service's page answered for the service
+  // the conversation had been about.
+  function cuerpoDelMensaje(texto, conversationId, adjunto) {
+    var body = { mensaje: texto, session_id: conversationId };
+    if (adjunto) body.adjunto = adjunto;
+    var raiz = typeof document !== "undefined" && document.documentElement;
+    var servicio = raiz && raiz.getAttribute("data-chat-servicio");
+    if (servicio) {
+      body.pagina = { servicio_id: String(servicio) };
+      var solicitud = parseInt(raiz.getAttribute("data-chat-solicitud") || "", 10);
+      if (solicitud > 0) body.pagina.solicitud_id = solicitud;
+    }
+    return body;
+  }
+
+  function avisarCambioDeTurnos(cuerpo) {
+    if (!cuerpo || !(cuerpo.turnos_cambiados || cuerpo.recibo_href)) return;
+    try {
+      window.dispatchEvent(new CustomEvent("stz:turnos-changed",
+        { detail: { href: cuerpo.recibo_href ? String(cuerpo.recibo_href) : "" } }));
+    } catch (e) {}
+  }
+
   function pedirEnlaceWhatsapp() {
     if (waEl.getAttribute("href")) return; // ya hay uno (con código o sin él)
+    // The code-less link rides on `/api/ai-status` (`whatsapp`, present only
+    // where the installation has a line), the answer the header already reads:
+    // an installation without WhatsApp answers 200 with no link, never a 404 on
+    // every chat open (usability round 31, J13).
     window
-      .fetch("/api/chat/whatsapp", { credentials: "same-origin" })
+      .fetch("/api/ai-status", { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
         // El enlace con código pudo llegar mientras esto viajaba: no lo pisa.
-        if (data && data.link && !waEl.getAttribute("href")) ponerWhatsapp(data.link);
+        if (data && data.whatsapp && !waEl.getAttribute("href")) ponerWhatsapp(data.whatsapp);
       })
       .catch(function () {});
   }
@@ -921,7 +1079,82 @@ function bootWidget(ChatUI) {
     return lista.addOpciones(etiquetas, onPick);
   }
 
-  function addTurnosEnRespuesta(turnos, masHref) {
+  // [head, tail] when a line of the answer ends with «:» and text follows
+  // it (the slots belong between the two); null otherwise.
+  function partirEnDosPuntos(texto) {
+    var lineas = String(texto || "").replace(/\s+$/, "").split("\n");
+    var anuncia = /[:：]\s*(\*\*|__)?\s*$/;
+    // The answer itself ends announcing the times: they go under the whole
+    // text. Split at an earlier colon, the bubble after the times ended at
+    // «…es:» with nothing under it (usability round 28b, J3).
+    if (anuncia.test(lineas[lineas.length - 1])) return null;
+    // The LAST line that ends in a colon introduces the times: an earlier
+    // one («Hay dos lugares:») opens a list of its own. «**Turnos:**» too.
+    for (var i = lineas.length - 2; i >= 0; i--) {
+      if (!anuncia.test(lineas[i])) continue;
+      var cabeza = lineas.slice(0, i + 1).join("\n").trim();
+      var cola = lineas.slice(i + 1).join("\n").trim();
+      return cabeza && cola ? [cabeza, cola] : null;
+    }
+    return null;
+  }
+
+  // The words around the slot cards: the server's, in the conversation's
+  // language (`turnos_textos`, usability round 30 J8), else the page's own
+  // catalog. The server sends raw templates; the placeholders are filled here.
+  function textoDeTurnos(textos, nombre, clave, vars, fallback) {
+    var propio = textos && typeof textos[nombre] === "string" ? textos[nombre] : null;
+    if (propio === null) return T(clave, vars, fallback);
+    return propio.replace(/\{(\w+)\}/g, function (todo, k) {
+      return vars && vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : todo;
+    });
+  }
+
+  function plegarNombre(texto) {
+    return String(texto || "").normalize("NFD").replace(/[̀-ͯ]/g, "")
+      .toLowerCase().replace(/\s+/g, " ").trim();
+  }
+
+  // One service whose name the text right above the cards already says: its
+  // name is not printed a second time over them (usability round 30, J17).
+  // Only the WHOLE name counts, bounded by non-letters, and not where a longer
+  // catalog name that contains it is said (`otros`, sent by the server:
+  // «Medicina general - Salud de la mujer no tiene turnos» above cards of
+  // «Medicina general» does not name them). `otros` null = the server could
+  // not read them: then only a last line that ends at the name, punctuation
+  // aside, counts (code review of round 30, 9).
+  function servicioYaNombrado(servicios, encima, otros) {
+    if (servicios.length !== 1 || !servicios[0].nombre) return false;
+    var nombre = plegarNombre(servicios[0].nombre);
+    if (!nombre) return false;
+    var esLetra = function (c) { return !!c && /[\p{L}\p{N}]/u.test(c); };
+    if (otros === null) {
+      var lineas = String(encima || "").split("\n").map(plegarNombre).filter(Boolean);
+      var ultima = (lineas[lineas.length - 1] || "").replace(/[\s\p{P}]+$/u, "");
+      var antes = ultima.length - nombre.length;
+      return antes >= 0 && ultima.slice(antes) === nombre && !esLetra(ultima.charAt(antes - 1));
+    }
+    var texto = plegarNombre(encima);
+    var largos = (Array.isArray(otros) ? otros : []).map(plegarNombre).filter(function (o) {
+      return o && o !== nombre && o.indexOf(nombre) !== -1;
+    });
+    var cubierto = function (i) {
+      return largos.some(function (largo) {
+        for (var j = texto.indexOf(largo); j !== -1; j = texto.indexOf(largo, j + 1)) {
+          if (j <= i && j + largo.length >= i + nombre.length) return true;
+        }
+        return false;
+      });
+    };
+    for (var i = texto.indexOf(nombre); i !== -1; i = texto.indexOf(nombre, i + 1)) {
+      if (!esLetra(texto.charAt(i - 1)) && !esLetra(texto.charAt(i + nombre.length)) && !cubierto(i)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function addTurnosEnRespuesta(turnos, masHref, textos, encima, otros) {
     // Agrupa servicio -> día -> centro: el día se dice UNA sola vez (no una
     // vez por centro), y el servicio queda arriba de todo — sin eso, un
     // paciente que preguntó por traumatología no puede saber si los horarios
@@ -954,15 +1187,19 @@ function bootWidget(ChatUI) {
     if (!servicios.length) return null;
     var wrap = document.createElement("div");
     wrap.className = "stzc-slot-days";
+    var yaNombrado = servicioYaNombrado(servicios, encima, otros);
     servicios.forEach(function (srv) {
-      // El nombre del servicio se muestra SIEMPRE, aunque haya uno solo —
-      // es lo que aclara a qué especialidad pertenecen los horarios de abajo.
-      var esLink = String(srv.href || "").charAt(0) === "/";
-      var nombreEl = document.createElement(esLink ? "a" : "strong");
-      nombreEl.className = esLink ? "stzc-slot-service stzc-slot-time" : "stzc-slot-service";
-      if (esLink) nombreEl.href = srv.href;
-      nombreEl.textContent = srv.nombre;
-      wrap.appendChild(nombreEl);
+      // El nombre del servicio aclara a qué especialidad pertenecen los
+      // horarios de abajo; se omite sólo cuando hay uno solo y el texto de
+      // arriba ya lo dice (ronda 30, J17: el nombre salía dos veces).
+      if (!yaNombrado) {
+        var esLink = String(srv.href || "").charAt(0) === "/";
+        var nombreEl = document.createElement(esLink ? "a" : "strong");
+        nombreEl.className = esLink ? "stzc-slot-service stzc-slot-time" : "stzc-slot-service";
+        if (esLink) nombreEl.href = srv.href;
+        nombreEl.textContent = srv.nombre;
+        wrap.appendChild(nombreEl);
+      }
 
       srv.dias.forEach(function (diaGrupo) {
         var diaP = document.createElement("p");
@@ -975,19 +1212,19 @@ function bootWidget(ChatUI) {
         diaGrupo.centros.forEach(function (centroGrupo) {
           var linea = document.createElement("p");
           linea.className = "stzc-slot-center";
-          var plantilla = T("chat.slot_center_times",
+          var plantilla = textoDeTurnos(textos, "centro_horas", "chat.slot_center_times",
             { centro: centroGrupo.centro }, "{centro} a las {horas}");
           var partes = plantilla.split("{horas}");
           linea.appendChild(document.createTextNode(partes[0]));
           centroGrupo.turnos.forEach(function (turno, index) {
             if (index) linea.appendChild(document.createTextNode(
               index === centroGrupo.turnos.length - 1
-                ? T("chat.slot_join_and", null, " y ") : ", "));
+                ? textoDeTurnos(textos, "y", "chat.slot_join_and", null, " y ") : ", "));
             var link = document.createElement("a");
             link.className = "stzc-slot-time";
             link.href = turno.href;
             link.textContent = turno.hora;
-            link.setAttribute("aria-label", T("chat.slot_aria",
+            link.setAttribute("aria-label", turno.aria || textoDeTurnos(textos, "aria", "chat.slot_aria",
               { fecha: diaGrupo.fecha, hora: turno.hora }, "Sacar turno el {fecha} a las {hora}"));
             linea.appendChild(link);
           });
@@ -1000,7 +1237,7 @@ function bootWidget(ChatUI) {
       var mas = document.createElement("a");
       mas.className = "stzc-more-times";
       mas.href = masHref;
-      mas.textContent = T("chat.more_times", null, "Otros horarios");
+      mas.textContent = textoDeTurnos(textos, "mas", "chat.more_times", null, "Otros horarios");
       wrap.appendChild(mas);
     }
     msgsEl.appendChild(wrap);
@@ -1094,7 +1331,7 @@ function bootWidget(ChatUI) {
         },
       });
     }).catch(function () {
-      authWrap.innerHTML = '<p style="font-size:14px;color:var(--text-2);">' +
+      authWrap.innerHTML = '<p style="font-size:var(--fs-body);color:var(--text-2);">' +
         T("chat.auth_unavailable_pre", null, "No pudimos cargar el inicio de sesión acá. Podés entrar desde ") +
         '<a class="stz-link" href="/account">' +
         T("chat.auth_unavailable_link", null, "Mi cuenta") + '</a>.</p>';
@@ -1147,8 +1384,7 @@ function bootWidget(ChatUI) {
 
     var conversationId = activeId;
     var chatHeaders = { "Content-Type": "application/json", "X-Turnos-Client": clientId() };
-    var body = { mensaje: texto, session_id: conversationId };
-    if (adjunto) body.adjunto = adjunto;
+    var body = cuerpoDelMensaje(texto, conversationId, adjunto);
 
     function terminar(cuerpo) {
       var turnos = Array.isArray(cuerpo.turnos) ? cuerpo.turnos : [];
@@ -1156,16 +1392,36 @@ function bootWidget(ChatUI) {
       // vez (chat_agent._strip_slot_restatements) para todos los canales, y
       // acá se pinta como enlaces reales.
       var respuesta = cuerpo.respuesta || "…";
+      // The slot list goes right under the line that introduces it, and the
+      // model's closing question after the slots (usability study
+      // 2026-11-28, round 7 J99): «…disponibles ahí son:» · slots · «Decime
+      // cuál preferís».
+      var partes = turnos.length ? partirEnDosPuntos(respuesta) : null;
       // Última pasada con el texto YA COMPLETO: markdown + enlaces reales,
       // reemplazando el texto plano que se fue revelando de a partes.
       lista.updateBubble(
         esperando, "asst",
-        respuesta || T("chat.default_answer", null, "Estos son los primeros turnos disponibles:"),
+        (partes ? partes[0] : respuesta) || T("chat.default_answer", null, "Estos son los primeros turnos disponibles:"),
         { enlaces: cuerpo.enlaces }
       );
       var active = conversacionesActiva();
       if (active) active.updatedAt = Date.now();
-      if (turnos.length) addTurnosEnRespuesta(turnos, cuerpo.mas_horarios_href);
+      // The order read here goes on to the wizard (round 4 J59): the booking
+      // links carry ?order=<token> and the wizard takes the order it finds
+      // under that token instead of asking for the photo again.
+      // No `ts`: only an exact ?order=<token> link may pick this up, never the
+      // half-hour fallback of «Subí tu orden».
+      if (cuerpo.orden && cuerpo.orden.token) {
+        try {
+          sessionStorage.setItem("st_order_pending", JSON.stringify({
+            token: cuerpo.orden.token, ai: cuerpo.orden.ai || null,
+            filename: (adjunto && adjunto.filename) || null
+          }));
+        } catch (e) {}
+      }
+      if (turnos.length) addTurnosEnRespuesta(turnos, cuerpo.mas_horarios_href, cuerpo.turnos_textos,
+        partes ? partes[0] : respuesta, cuerpo.turnos_otros_nombres);
+      if (partes) addMsg(partes[1], "asst", cuerpo.enlaces);
       aplicarTituloBackend(cuerpo.titulo, conversationId);
       addFuentes(cuerpo.fuentes);
       // Tappable options under the assistant's message (shared component,
@@ -1180,6 +1436,7 @@ function bootWidget(ChatUI) {
       // traspaso, que es lo que se lo lleva a WhatsApp. Reemplaza al enlace
       // sin código que el control mostraba desde que se abrió el panel.
       if (cuerpo.whatsapp && cuerpo.whatsapp.link) ponerWhatsapp(cuerpo.whatsapp.link);
+      avisarCambioDeTurnos(cuerpo);
       guardarEstado();
     }
 
@@ -1445,6 +1702,23 @@ function bootWidget(ChatUI) {
         typeof activo.blur === "function") {
       activo.blur();
     }
+  });
+
+  // A link inside an answer shows where it leads (usability round 5 J72, then
+  // usability round 26, J8 — every page of the site, not only a service). On
+  // a phone the open chat IS the screen, so it folds away first; cerrar()
+  // stores open:false and the next page does not reopen it over itself. On a
+  // wide screen the chat is a rail beside the page, which stays in view, so
+  // the rail stays. The handler only folds: it never cancels the click, so a
+  // hash link switches the tab it names and a link to the page already shown
+  // loads it again with what the chat just booked or cancelled.
+  panel.addEventListener("click", function (ev) {
+    var a = ev.target.closest && ev.target.closest(".stzc-msgs a[href]");
+    if (!a || ev.defaultPrevented || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    var narrow = window.matchMedia ? window.matchMedia("(max-width:700px)").matches : false;
+    var plan = planDeEnlace(a.getAttribute("href"), a.target, window.location.href, narrow);
+    if (!plan) return;
+    if (plan.cerrar && opened) cerrar();
   });
 
   panel.addEventListener("click", function (ev) {

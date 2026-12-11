@@ -18,33 +18,36 @@ test('390px phone: the chosen doctor line starts on the page edge, no inset of i
   assert.doesNotMatch(QUEUE_CSS, /queue-doctors-table/);
   assert.match(QUEUE_CSS, /\.queue-doctor-head\{display:flex;[^}]*margin:0 0 12px;\}/);
   assert.doesNotMatch(QUEUE_CSS, /\.queue-doctor-head\{[^}]*padding/);
-  assert.match(DIRECT_CSS, /#sec-cola \.queue-controls,#sec-cola \.queue-doctor-head,#sec-cola>\.adm-empty\{padding-left:var\(--adm-gutter\);padding-right:var\(--adm-gutter\);\}/);
+  assert.match(DIRECT_CSS, /#sec-cola \.queue-controls,#sec-cola \.queue-doctor-head,#sec-cola>\.adm-empty,#cola-results>\.adm-empty\{padding-left:var\(--adm-gutter\);padding-right:var\(--adm-gutter\);\}/);
 });
 
 test('640px phone: the day\'s rows start on the page edge, no inset of their own', () => {
   assert.match(QUEUE_CSS, /@media\(max-width:640px\)/, 'has 640px media query');
-  assert.match(QUEUE_CSS, /\.queue-table tr\{border-bottom:1px solid var\(--border\);padding:10px 0;\}/);
+  // 2026-11-28: no rule between patients — air separates them.
+  assert.match(QUEUE_CSS, /\.queue-table tr\{border-bottom:0;padding:11px 0;\}/);
   assert.match(QUEUE_CSS, /\.queue-table td\{border-bottom:0;padding:2px 0;white-space:normal;\}/);
 });
 
 test('390px phone: users table converts to block layout without clipping Email column', () => {
-  // The users table should have responsive CSS to convert to block layout at 640px
-  assert.match(DIRECT_CSS, /#sec-usuarios \.cnt-table-wrap\{overflow:visible;contain:none;\}/,
-    'users table wrap should have overflow:visible on phone');
-  assert.match(DIRECT_CSS, /#sec-usuarios \.cnt-table thead\{display:none;\}/,
-    'users table thead should be hidden on phone');
-  assert.match(DIRECT_CSS, /#sec-usuarios \.cnt-table tr\{border-bottom:1px solid var\(--border\);padding:10px 0;\}/,
-    'users table rows add no inset of their own: the section already sits on the gutter');
-  assert.match(DIRECT_CSS, /#sec-usuarios \.cnt-table td\{border:0;padding:3px 0 3px 0;/,
-    'users table cells should not clip on phone');
+  // 2026-11-30: Usuarios is a card of the panel's one phone card rule (tbl-cards):
+  // the wrap stops clipping, the header goes and the cells wrap, for every table at once.
+  const USERS_JS = readFileSync(join(ROOT, 'static/platform/admin-users.mjs'), 'utf8');
+  assert.match(USERS_JS, /"cnt-table tbl-cards"/, 'users table opts into the shared card');
+  assert.match(USERS_JS, /key: "usuario",[^\n]*card: "title"/, 'the user name is the card title');
+  // The wrap is the list's size container: it stops clipping where it is named
+  // tbl-card (window ≤760 before the engine runs, then the engine's switch).
+  assert.match(DIRECT_CSS, /@media\(max-width:760px\)\{\.cnt-table-wrap:has\(>table\.tbl-cards\)\{container-name:tbl-card;overflow:visible;\}\}/);
+  assert.match(DIRECT_CSS, /\.cnt-table-wrap\.tbl-as-cards:has\(>table\.tbl-cards\)\{container-name:tbl-card;overflow:visible;\}/);
+  assert.match(DIRECT_CSS, /table\.cnt-table\.tbl-cards thead,table\.cnt-table\.tbl-cards colgroup\{display:none;\}/);
+  assert.match(DIRECT_CSS, /table\.cnt-table\.tbl-cards td\[data-col\]\{[^}]*overflow-wrap:anywhere/);
+  assert.doesNotMatch(DIRECT_CSS, /#sec-usuarios \.cnt-table thead\{display:none;\}/, 'no own stacking rule');
 });
 
-test('390px phone: settings Ctrl/Cmd+click instruction is hidden', () => {
-  // The settings module should have the class set-chain-hint on the instruction
-  assert.match(SETTINGS_JS, /class="set-lede set-chain-hint"/,
-    'settings chain hint paragraph should have set-chain-hint class');
-
-  // The CSS injection should include a rule to hide it on pointer:coarse
-  assert.match(SETTINGS_JS, /\.set-chain-hint\{display:none;\}/,
-    'settings should hide chain hint on pointer:coarse (touch devices)');
+test('390px phone: settings asks for no Ctrl/Cmd+click', () => {
+  // The pack chain is a list of checkboxes (one place per line), so there is
+  // no keyboard instruction to hide on a phone and no native multi-select.
+  assert.doesNotMatch(SETTINGS_JS, /set-chain-hint|<select multiple/,
+    'the chain must not need a keyboard instruction');
+  assert.match(SETTINGS_JS, /<div class="set-checks set-chain">/,
+    'the chain is the panel checkbox list');
 });

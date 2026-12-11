@@ -43,9 +43,9 @@ var ACCOUNT_CSS = [
   "#sec-cuenta :is(input,select,button,.cnt-in){font-family:var(--font);}",
   "#sec-cuenta .cnt-in{font-size:16px;line-height:1.3;min-height:44px;padding:9px 12px;}",
   ".acct-card{margin:0 0 16px;background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow:hidden;}",
-  ".acct-card-head{display:flex;align-items:center;gap:12px;min-height:44px;padding:12px 20px;border-bottom:1px solid var(--border);}",
-  ".acct-card-head h2{margin:0;font-size:18px;line-height:1.3;font-weight:700;letter-spacing:-.01em;}",
-  ".acct-card-head .btn{margin-left:auto;}",
+  // The card's head bar: the heading and its «Editar» come from the panel's
+  // one group heading (admin-title.mjs groupHtml); the bar keeps its padding.
+  ".acct-card-head{min-height:44px;margin:0;padding:12px 20px;border-bottom:1px solid var(--border);}",
   ".acct-alert{margin:0;padding:14px 20px;background:var(--warn-soft);border-bottom:1px solid var(--border);}",
   ".acct-alert p{margin:0 0 8px;}",
   ".acct-alert p:last-child{margin-bottom:0;}",
@@ -170,6 +170,7 @@ export function mount(host, options) {
   var Session = null;
   var I18n = null;
   var Passkeys = null;
+  var Title = null;
 
   var DIRECT_PATH = "/admin/account";
   var DIRECT_SETUP = DIRECT_PATH + "?setup=2fa";
@@ -476,7 +477,7 @@ export function mount(host, options) {
   function cardHtml(id, title, headAction, inner, extraClass) {
     return '<section class="acct-card' + (extraClass ? " " + extraClass : "") + '"' + (id ? ' id="' + id + '"' : "") + ">"
       + inner.before
-      + '<div class="acct-card-head"><h2>' + esc(title) + "</h2>" + (headAction || "") + "</div>"
+      + Title.groupHtml({ text: title, action: headAction || "", cls: "acct-card-head" })
       + inner.body + "</section>";
   }
 
@@ -555,7 +556,7 @@ export function mount(host, options) {
 
   function renderLoadError() {
     if (!alive()) return;
-    host.innerHTML = '<p class="adm-empty">' + esc(T("admin.system.account.load_error", null, "No se pudo cargar la cuenta.")) + "</p>";
+    host.innerHTML = window.sanaEmptyState({ kind: "error", title: T("admin.system.account.load_error", null, "No se pudo cargar la cuenta.") });
   }
 
   function keysList(keys, restricted) {
@@ -710,7 +711,7 @@ export function mount(host, options) {
     if (opts) body += '<ul class="acct-rows"' + (pending ? ' id="acct-sec-opts"' : "") + ">" + opts + "</ul>";
     if (pending) {
       body += '<div class="acct-sec-foot">'
-        + (portal ? "" : '<p class="acct-sec-shared">' + esc(T("admin.system.account.security.shared_hint", null, "¿Computadora compartida del hospital? Podés crear la passkey con tu teléfono: al tocar «Crear passkey», si el navegador ofrece usar otro dispositivo, elegí tu teléfono y escaneá con su cámara el código QR que aparezca.")) + "</p>")
+        + (portal ? "" : '<p class="acct-sec-shared">' + esc(T("admin.system.account.security.shared_hint", null, "¿Computadora compartida? Podés crear la passkey con tu teléfono: al tocar «Crear passkey», si el navegador ofrece usar otro dispositivo, elegí tu teléfono y escaneá con su cámara el código QR que aparezca.")) + "</p>")
         + (data["2fa_vencido"] ? ""
           : '<p class="acct-sec-skip"><button class="btn btn-quiet btn-sm" type="button" id="acct-sec-skip">'
             + esc(T("admin.system.account.security.skip", null, "Configurar más tarde")) + "</button></p>")
@@ -1449,6 +1450,15 @@ export function mount(host, options) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ filename: file.name, mime: file.type, data_b64: String(reader.result || "") })
       }).then(function (r) {
+        // Where the heavy-queue worker processes the photo (core/admin_jobs.py) the answer is the job's
+        // id: wait for it; its answer is the one the upload gave before.
+        if (!(r.ok && r.json && r.json.estado === "trabajando")) return r;
+        return importStatic("platform/admin-jobs.mjs").then(function (Jobs) {
+          return Jobs.esperarTrabajo(r.json, Jobs.pedirJson);
+        }).then(function (j) { return { ok: true, json: j }; }, function (e) {
+          return { ok: false, json: { error: e && e.message } };
+        });
+      }).then(function (r) {
         if (!ownsRoute(gen)) return;
         if (!r.ok || !mutationAck(r.json)) {
           setStatus(status, errText(r.json, T("admin.content.catalog.common.photo_upload_failed", null, "No se pudo subir la foto.")), true);
@@ -1604,6 +1614,7 @@ export function mount(host, options) {
     importStatic("platform/admin-session.mjs"),
     importStatic("platform/i18n.mjs"),
     importStatic("platform/passkeys.mjs"),
+    importStatic("platform/admin-title.mjs"),
   ]);
   // The page's load deadline ends when the dependencies are in; the first
   // reads after that are the screen's own waiting and failure states.
@@ -1617,6 +1628,7 @@ export function mount(host, options) {
         && typeof m.cancelado === "function" && typeof m.mensaje === "function"
         && typeof m.disponibleEnEsteEquipo === "function";
     });
+    Title = take(mods[3], "platform/admin-title.mjs", function (m) { return typeof m.groupHtml === "function"; });
     return bind();
   }).catch(function (error) {
     if (!alive()) return;

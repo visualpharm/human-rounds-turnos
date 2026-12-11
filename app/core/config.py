@@ -45,6 +45,7 @@ de todos modos (`os.environ.get(key)` -> "" -> sigue buscando). Con
 uno inexistente), el `.env` real del checkout nunca se abre — no hace falta
 que el desarrollador lo blanquee a mano. Ver `tests/test_config.py`."""
 
+import contextlib
 import os
 import stat
 import tempfile
@@ -185,15 +186,24 @@ def government_installation():
     start on it and the remote purge of backups stays off on it. Read from
     the process environment and the .env file only (never the database
     overrides), so nothing edited from the admin panel can move it."""
+    host = public_host()
+    if host is None:
+        return True
+    return host == "gob.ar" or host.endswith(".gob.ar")
+
+
+def public_host():
+    """The host of the installation's public origin (environment and .env
+    only), lower case, without a trailing dot; '' when none is set, None when
+    the origin cannot be parsed."""
     from urllib.parse import urlsplit
-    origin = _settings.InstallationSettings.current().public_origin
+    origin = _settings.InstallationSettings.current().public_origin or ""
     if "//" not in origin:  # «salud.pinamar.gob.ar» without a scheme still names a host
         origin = "//" + origin
     try:
-        host = (urlsplit(origin).hostname or "").rstrip(".")
+        return (urlsplit(origin).hostname or "").rstrip(".")
     except ValueError:
-        return True
-    return host == "gob.ar" or host.endswith(".gob.ar")
+        return None
 
 
 def _lock_path_matches_fd(lockpath, lockfd):
@@ -760,6 +770,18 @@ def get_int(key, default):
         return default
 
 
+@contextlib.contextmanager
+def reading_overrides(doc):
+    """Within the block every reader of this thread/task sees `doc` as the database overrides (the
+    environment, .env and TURNOS_CONFIG_LOCK still apply as usual): how a setting would resolve
+    before or after a save, without writing it."""
+    token = _WRITE_OVERLAY.set(dict(doc or {}))
+    try:
+        yield
+    finally:
+        _WRITE_OVERLAY.reset(token)
+
+
 def guardar(overrides):
     """Persiste (merge parcial) los overrides de DB. `overrides` es un dict
     key->value; un valor None o "" borra esa clave. Invalida el cache local
@@ -788,11 +810,8 @@ def guardar(overrides):
         events = ai_register.setting_events(before, actual)
         db_ai.ai_register_append(events, connection=conn)
         if events:
-            token = _WRITE_OVERLAY.set(actual)
-            try:
+            with reading_overrides(actual):
                 ai_register.observe_inventory(ai_register.inventory(), connection=conn, record_changes=False)
-            finally:
-                _WRITE_OVERLAY.reset(token)
     _invalidate_db_cache()
     return actual
 

@@ -1,4 +1,6 @@
 {
+  "admin.settings.doctors_may_book": "I medici possono prenotare appuntamenti",
+  "admin.settings.doctors_edit_schedule": "I medici modificano il proprio calendario",
   "admin.settings.horizon_days": "Giorni di anticipo",
   "admin.settings.opening_time": "Orario di apertura appuntamenti",
   "admin.settings.horizon_range": "I giorni di anticipo devono essere compresi tra 1 e 365.",
@@ -17,5 +19,7 @@
   "admin.settings.holidays.bad_date": "Ogni giorno festivo deve avere una data valida.",
   "admin.settings.holidays.no_name": "Ogni giorno festivo deve avere un nome.",
   "admin.settings.holidays.long_name": "Il nome di un giorno festivo può contenere fino a {max} caratteri.",
-  "admin.settings.holidays.too_many": "Si possono caricare fino a {max} giorni festivi."
+  "admin.settings.holidays.too_many": "Si possono caricare fino a {max} giorni festivi.",
+  "admin.settings.doctors_book_invalid": "Configurazione delle prenotazioni dei medici non valida.",
+  "admin.settings.doctors_schedule_invalid": "Configurazione degli orari dei medici non valida."
 }

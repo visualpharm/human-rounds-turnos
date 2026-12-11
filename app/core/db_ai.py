@@ -113,8 +113,9 @@ def prompt_history(clave, limit=20):
 # traduce a 503 con su propio _db_guard, igual que reports.py.
 
 def log_ai_cost(operacion, costo_usd=0.0, ip=None, usuario_dni=None,
-                 modelo=None, reconocido=None):
-    """Registra el costo de UNA llamada de IA. Nunca lanza (analytics)."""
+                 modelo=None, reconocido=None, window_key=None):
+    """Registra el costo de UNA llamada de IA. Nunca lanza (analytics).
+    `window_key`: the key the fair-use window counts the call under (ai_costs.window_key)."""
     try:
         c = float(costo_usd or 0.0)
     except (TypeError, ValueError):
@@ -125,21 +126,37 @@ def log_ai_cost(operacion, costo_usd=0.0, ip=None, usuario_dni=None,
             sqlcore.run(cur, sa.insert(sm.ai_costs).values(
                 operation=str(operacion or "")[:40], cost_usd=c, ip=(ip or None),
                 user_dni=(str(usuario_dni)[:20] if usuario_dni else None),
-                model=(str(modelo)[:80] if modelo else None), recognized=rec))
+                model=(str(modelo)[:80] if modelo else None), recognized=rec,
+                window_key=(str(window_key)[:200] if window_key else None)))
     except Exception:  # noqa: BLE001  (analytics: nunca debe tumbar el request)
         pass
 
 
+def ai_cost_window(window_key, seconds=3600):
+    """(calls with a verdict, unrecognized, recognized) recorded under `window_key` in the last `seconds`
+    — the fair-use window as every process wrote it (ai_costs.blocked where the worker reads)."""
+    t = sm.ai_costs
+    with db._connect() as conn, conn.cursor() as cur:
+        row = sqlcore.run(cur, sa.select(
+            sa.func.count().label("total"),
+            sa.func.count().filter(t.c.recognized.is_(False)).label("fails"),
+            sa.func.count().filter(t.c.recognized.is_(True)).label("ok")).where(
+            t.c.window_key == str(window_key), t.c.recognized.is_not(None),
+            t.c.ts > sa.func.now() - sa.func.make_interval(0, 0, 0, 0, 0, 0, int(seconds)))).fetchone()
+    return row["total"], row["fails"], row["ok"]
+
+
 def blank_old_ai_cost_ips(days=180, limit=2000):
-    """Retention of the only personal datum of the cost ledger: the IP of a call
-    older than `days` goes NULL (the cost, operation and model stay: the reports
-    need the money, not the address). Same window and batch contract as
-    `db_analytics.purge_old_searches`."""
+    """Retention of the only personal data of the cost ledger: the IP of a call
+    older than `days` goes NULL, and the fair-use key with it (the cost, operation
+    and model stay: the reports need the money, not the address). Same window and
+    batch contract as `db_analytics.purge_old_searches`."""
     t = sm.ai_costs
     with db._connect() as conn, conn.cursor() as cur:
         stale = sa.select(t.c.id).where(
-            t.c.ts < db_values._days_ago(int(days)), t.c.ip.is_not(None)).limit(int(limit))
-        return sqlcore.run(cur, sa.update(t).where(t.c.id.in_(stale)).values(ip=None)).rowcount
+            t.c.ts < db_values._days_ago(int(days)),
+            sa.or_(t.c.ip.is_not(None), t.c.window_key.is_not(None))).limit(int(limit))
+        return sqlcore.run(cur, sa.update(t).where(t.c.id.in_(stale)).values(ip=None, window_key=None)).rowcount
 
 
 def mcp_ai_reserve(limite, dia=None):

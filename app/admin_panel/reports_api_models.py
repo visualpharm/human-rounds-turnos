@@ -328,6 +328,7 @@ class CostRecoveryKpis(ResponseModel):
     pacientes_con_cobertura: int
     presentes: int
     ausentes: int
+    sin_marca: int
 
 
 class InsurerRow(ResponseModel):
@@ -405,6 +406,26 @@ class StatisticsReportOut(ResponseModel):
     por_especialidad: list[StatisticsSpecialtyRow]
     edades: list[AgeBucket]
     por_centro: list[CenterCount]
+
+
+# ---- GET /api/admin/reports/desk-count -----------------------------------------
+
+class DeskCountService(ResponseModel):
+    id: str
+    nombre: str
+    meses: list[int]
+    total: int
+
+
+class DeskCountReportOut(ResponseModel):
+    """Approved turnos of a year (`anio`) per service and month; `cerrado` is a
+    past year. Only the centers the account may see."""
+    anio: int
+    cerrado: bool
+    hero: list[HeroPhrase]
+    total: int
+    meses: list[int]
+    servicios: list[DeskCountService]
 
 
 # ---- GET /api/admin/reports/capacity -------------------------------------------
@@ -512,8 +533,10 @@ class PatientPathStepsOut(ResponseModel):
 
 class StatusItem(ResponseModel):
     """One line of a «Sistema» card: `estado` "ok", "warn", "error" or "na";
-    `campo` names the setting a «Configurar →» link opens; `cuando` an instant
-    with the installation's offset; `backup` the evidence of the last copy."""
+    `campo` names the setting a «Configurar» link opens; `cuando` an instant
+    with the installation's offset; `backup` the evidence of the last copy;
+    `centros` ({slug, nombre, institucion}) the HSI centers row's list and
+    `marcar` whether a missing number there is a warning."""
     label: str
     valor: str | None = None
     estado: str
@@ -523,6 +546,8 @@ class StatusItem(ResponseModel):
     cuando: str | None = None
     backup: dict | None = None
     ai_register: bool | None = None
+    centros: list[dict] | None = None
+    marcar: bool | None = None
 
 
 class StatusCluster(ResponseModel):

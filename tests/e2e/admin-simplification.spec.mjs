@@ -110,11 +110,12 @@ async function fixture(context, screen, pathname, options = {}) {
             // pageerror collector instead of degrading silently.
             ? `<script type="module">import("/${controller}").then(m=>m.mount(document).ready)</script>`
           : `<script type="module">import("/${controller}").then(m=>{window.__editorialController=m;return m.mount()})</script>`;
-      return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><html><head><meta charset="utf-8"><script>
+      return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><html><head><meta charset="utf-8"><script src="/admin-shell.js"></script><script>
         window.SANA_ADMIN_SCREEN=${JSON.stringify(screen)};window.CURRENT_ROLE="admin";window.SANA_COUNTRY_PHONE=${JSON.stringify(phone)};        window.SANA_STATIC=${JSON.stringify(modules)};window.sanaImportStatic=n=>window.SANA_STATIC[n]?import(window.SANA_STATIC[n]):Promise.reject(new Error("Missing static manifest key: "+n));window.toast=()=>{};window.confirm=()=>true;
         window.__toasts=[];window.toast=message=>window.__toasts.push(message);
       </script></head><body><h1 id="adm-h1"></h1><p id="adm-sub"></p><nav id="adm-nav"></nav><main class="adm-content-wrap"><section id="sec-${screen}"></section></main>${controllerTag}</body></html>` });
     }
+    if (url.pathname === "/admin-shell.js") return route.fulfill({ contentType: "text/javascript", body: js("static/root/admin-shell.js") });
     if (url.pathname === "/platform/i18n.mjs") return route.fulfill({ contentType: "text/javascript", body: js("static/platform/i18n.mjs") });
     if (url.pathname === "/platform/search.mjs") return route.fulfill({ contentType: "text/javascript", body: js("static/platform/search.mjs") });
     if (url.pathname === "/platform/admin-hours-editor.mjs") return route.fulfill({ contentType: "text/javascript", body: js("static/platform/admin-hours-editor.mjs") });

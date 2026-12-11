@@ -1,4 +1,6 @@
 {
+  "admin.settings.doctors_may_book": "Doctors can book appointments",
+  "admin.settings.doctors_edit_schedule": "Doctors edit their own schedule",
   "admin.settings.horizon_days": "Booking horizon (days)",
   "admin.settings.opening_time": "Appointment opening time",
   "admin.settings.horizon_range": "The booking horizon must be between 1 and 365 days.",
@@ -17,5 +19,7 @@
   "admin.settings.holidays.bad_date": "Each holiday needs a valid date.",
   "admin.settings.holidays.no_name": "Each holiday needs a name.",
   "admin.settings.holidays.long_name": "A holiday name can be up to {max} characters.",
-  "admin.settings.holidays.too_many": "Up to {max} holidays can be loaded."
+  "admin.settings.holidays.too_many": "Up to {max} holidays can be loaded.",
+  "admin.settings.doctors_book_invalid": "Invalid doctors-may-book setting.",
+  "admin.settings.doctors_schedule_invalid": "Invalid doctors-edit-schedule setting."
 }

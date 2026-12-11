@@ -15,17 +15,15 @@ running the in-process pilot today) see zero behavior change.
 Nothing here decides WHICH jobs run or WHERE the worker lives — that's the
 caller's business (`waitlist_queue.start()` for the in-process pilot,
 `worker.py` for the supervised-process topology). This module only knows how
-to (a) turn "every N minutes" into cron, (b) apply procrastinate's
-non-idempotent schema exactly once, and (c) build the async-connector App
-a worker loop requires.
+to (a) turn "every N minutes" into cron, (b) check that procrastinate's
+schema is there (Alembic applies it since 2026-11-30), and (c) build the
+async-connector App a worker loop requires.
 """
 import os
 import sys
 
 from app.core import launch_signals
 from app.core import settings
-
-SCHEMA_LOCK_KEY = "turnos:procrastinate_schema"
 
 # The fixed extra margin the OUTER supervisor (asgi_main.py's `_terminar`,
 # `TURNOS_QUEUE_WORKER=1` topology) grants after every bounded shutdown
@@ -126,22 +124,95 @@ def _log(msg):
 
 def worker_mode():
     """THE one parse of TURNOS_QUEUE_WORKER — returns "1" (the worker runs as
-    the supervised child of the web process) or "" (off: the sweeps are
-    daemon threads of the web process). Every consumer (waitlist.start,
+    the supervised child of the web process), "service" (the worker is its
+    own service, app/worker_service.py, and the web spawns nothing; the web
+    side behaves as with "1": the sweeps and the heavy jobs go to the queue)
+    or "" (off: the sweeps are daemon threads of the web process). Every consumer (waitlist.start,
     reminders.start, asgi_main._start_queue_worker_supervisor) calls this
     instead of reading the env itself: the Fable review (2026-08-08)
     reproduced a real mutual-exclusion hole when asgi_main stripped
     whitespace and the web modules compared the raw value — a Coolify paste
     of "1 " made the supervisor spawn the worker while both web modules
     started their threads too. One parser, one truth. Any other value
-    (including the retired "external") is off."""
+    (including the retired "external") is off. A caller that only asks "is
+    there a worker" tests the value's truth; only the spawner asks for "1"."""
     # Topology is process placement, not an installation setting: it is
     # decided before the worker may open Postgres.  DB-backed `config.get()`
     # would make that gate circular, so this one parser is intentionally
     # process-environment-only; every web module, supervisor, and worker
     # imports this exact function.
     valor = (settings.ProcessSettings.current().queue_worker or "").strip()
-    return valor if valor == "1" else ""
+    return valor if valor in ("1", "service") else ""
+
+
+# The worker's processes (TURNOS_WORKER_GROUPS, owner 2026-11-30: heavy work in processes of its own). procrastinate
+# sets the concurrency per worker, not per queue, so keeping a minute of OCR from holding back the reminders means a
+# process per group: `periodic` consumes every sweep queue and the maintenance queue, `heavy` only the queue of the
+# on-demand jobs (core/jobs.py), `bulk` only the long staff jobs' (jobs.BULK_KINDS: a translation, a group move,
+# the invitations, an import — minutes to an hour), so they never hold the heavy slots an order's or a DNI's reading
+# waits for. The order fixes each group's health port: TURNOS_WORKER_HEALTH_PORT + its index.
+GROUPS = ("periodic", "heavy", "bulk")
+WORKER_GROUPS_DEFAULT = (("periodic", 1), ("heavy", 2), ("bulk", 1))
+MAX_GROUP_CONCURRENCY = 8
+_BAD_GROUPS_SAID = set()
+
+
+def parse_worker_groups(raw):
+    """`"periodic:1,heavy:2"` -> `(("periodic", 1), ("heavy", 2))`, in the order of `GROUPS`. None when the text
+    is not that: an unknown or repeated group, a concurrency that is not a whole number in 1..8, no `periodic`
+    (the sweeps and the maintenance always have their process)."""
+    seen = {}
+    for part in (raw or "").split(","):
+        name, sep, n = part.strip().partition(":")
+        name = name.strip()
+        if name not in GROUPS or name in seen:
+            return None
+        try:
+            concurrency = int(n.strip()) if sep else 1
+        except ValueError:
+            return None
+        if not 1 <= concurrency <= MAX_GROUP_CONCURRENCY:
+            return None
+        seen[name] = concurrency
+    if "periodic" not in seen:
+        return None
+    return tuple((g, seen[g]) for g in GROUPS if g in seen)
+
+
+def worker_groups():
+    """THE one parse of TURNOS_WORKER_GROUPS, read by the supervisor (which processes to run), the worker (its
+    own concurrency) and the web (`jobs.queued_mode`: is there a `heavy` process to queue for). Unset: both
+    groups. A value that does not parse: `periodic:1` alone, the worker as it ran before the groups — the heavy
+    jobs then run in the request — and one line saying so."""
+    raw = settings.ProcessSettings.current().worker_groups
+    if raw is None or not raw.strip():
+        return WORKER_GROUPS_DEFAULT
+    groups = parse_worker_groups(raw)
+    if groups is None:
+        if raw not in _BAD_GROUPS_SAID:
+            _BAD_GROUPS_SAID.add(raw)
+            _log(f"TURNOS_WORKER_GROUPS={raw!r} no es válido (grupos: {', '.join(GROUPS)}, "
+                 f"concurrencia 1..{MAX_GROUP_CONCURRENCY}, periodic obligatorio) — sólo periodic:1")
+        return (("periodic", 1),)
+    return groups
+
+
+def heavy_group():
+    """Whether a `heavy` process is configured (its concurrency, or 0)."""
+    return dict(worker_groups()).get("heavy", 0)
+
+
+def bulk_group():
+    """Whether a `bulk` process is configured (its concurrency, or 0). Without one the long staff jobs go to
+    `heavy`, as before the group existed."""
+    return dict(worker_groups()).get("bulk", 0)
+
+
+def group_health_port(group):
+    """The health port of `group`'s process: TURNOS_WORKER_HEALTH_PORT plus the group's index (0 stays 0, the
+    tests' ephemeral port)."""
+    base = settings.ProcessSettings.current().worker_health_port
+    return base + GROUPS.index(group) if base else 0
 
 
 def cron_for_interval(interval_min):
@@ -384,62 +455,34 @@ def chain_alive(task_name, cur=None):
 
 
 def ensure_schema():
-    """Applies procrastinate's bundled schema.sql exactly once. Returns True
-    if it just applied it (first time ever against this database), False if
-    it was already present.
+    """Makes sure procrastinate's schema is in this database. Returns True if
+    this call is the one that created it, False if it was already there.
 
-    The schema is NOT idempotent DDL — confirmed by reading the bundled
-    `schema.sql`: bare `CREATE TABLE`/`CREATE TYPE`, no `IF NOT EXISTS`
-    guard on either — a second apply against an already-migrated database
-    raises. Guarded two ways: a cheap `to_regclass` existence check first,
-    then (only if that says "absent") the SAME keyed
-    `pg_advisory_xact_lock(hashtext(...))` idiom `db_booking.create_booking_request`
-    already uses for a check-then-act race (db.py:3749), re-checking
-    existence AFTER acquiring the lock so two processes booting at once (a
-    Coolify rolling redeploy, or the web process racing the worker process)
-    can't both see "absent" and both try to `CREATE TYPE`.
-
-    Deliberately never called from `db._connect()`'s boot path — nothing
-    here runs unless a queue mode was explicitly chosen (the in-process
-    pilot's `waitlist._start_queue()`, or `worker.py` starting up). Every
-    existing Alembic zero-DDL proof (test_alembic_revisions.py) exercises
-    `db._connect()` alone and is untouched; see tests/test_waitlist_queue.py
-    ::TestZeroDDLWhenFlagOff for the matching proof for this schema."""
+    Since 2026-11-30 the schema is part of the Alembic chain (revisions
+    0063_procrastinate_schema and 0064_procrastinate_312_pre run procrastinate's
+    own migration files): the normal boot, `db._connect()` -> Alembic to head,
+    creates and upgrades it on every installation, with or without a queue
+    worker, under the same cross-process migrations lock as the rest of the
+    schema. This function only triggers that boot and checks the result; it
+    no longer applies anything itself (the old `schema.sql` apply, its own
+    advisory lock and its "never on a normal boot" rule are gone with it —
+    docs/decisions/2026-11.md). Absent after the boot is an installation the
+    chain did not reach: raised, so the worker exits and its supervisor
+    retries."""
+    import psycopg
+    from psycopg.rows import dict_row
     from app.core import db
-    from app.core import db_values
-    from app.core import db_locks
+    # A plain connection, not `db._connect()`: that one would run the very boot being observed.
+    with psycopg.connect(db._db_url(), autocommit=True, connect_timeout=5,
+                         row_factory=dict_row) as raw, raw.cursor() as cur:
+        before = _schema_present(cur)
     with db._connect() as conn, conn.cursor() as cur:
-        if _schema_present(cur):
-            return False
-        db_locks._advisory_xact_lock(cur, db_values._text_value(SCHEMA_LOCK_KEY))
-        if _schema_present(cur):
-            return False
-        # Still holding the advisory lock on THIS connection's transaction
-        # (released at commit/rollback below) while a SEPARATE, throwaway
-        # procrastinate connector actually applies the schema on its own
-        # connection — same reasoning Tier 4 slice 4 already used for
-        # Alembic's own connection vs. the outer pg_advisory_lock (db.py's
-        # `_run_alembic_upgrade` docstring): every OTHER process racing to
-        # reach this point blocks on `pg_advisory_xact_lock` itself, before
-        # it ever opens its own connection, so cross-process serialization
-        # holds without the two connections needing to be the same one.
-        _apply_schema_standalone()
-        conn.commit()
-        _log("esquema de procrastinate aplicado (primera vez)")
-        return True
-
-
-def _apply_schema_standalone():
-    import procrastinate
-    from app.core import db
-    connector = procrastinate.SyncPsycopgConnector(conninfo=db._db_url(),
-                                                     min_size=1, max_size=1)
-    app = procrastinate.App(connector=connector)
-    app.open()
-    try:
-        app.schema_manager.apply_schema()
-    finally:
-        app.close()
+        present = _schema_present(cur)
+    if not present:
+        raise RuntimeError("procrastinate's schema is missing after the Alembic boot")
+    if not before:
+        _log("esquema de procrastinate aplicado por Alembic (primera vez)")
+    return not before
 
 
 def build_app(max_pool_size=3):

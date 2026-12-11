@@ -19,13 +19,13 @@ Every statement whose structure never changes is built ONCE, at import (`sqlcore
 reads and writes that run on every panel or patient-site request (the day queue, the slot holds, the
 booking limit, the «Mis turnos» probe of `/api/account/me`). A prepared statement keeps the old meaning of
 a `None` parameter — `col = NULL`, which finds nothing — so the `IS NULL` trap of `col == None` cannot
-arise there. Only the nightly chat purge and `interviews_by_dni` (a non-empty text, a NOT NULL comparison)
+arise there. Only the nightly purges (chat, day-queue events) and `interviews_by_dni` (a non-empty text, a NOT NULL comparison)
 are built per call with `sqlcore.run`; a nullable comparison with a value that can be `None` must never be
 written there with `==` (bind it: `col == sa.literal(value, col.type)`).
 """
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql as _pg
@@ -36,6 +36,7 @@ from app.core import db_wire
 from app.core import db_values
 from app.core import schema_model as sm
 from app.core import sqlcore
+from app.core import tz as _tz
 
 
 _BR = sm.booking_requests
@@ -76,9 +77,32 @@ _EVENTS = sm.day_queue_events
 _EVENT_HIGH_WATER = sqlcore.prepare(sa.select(
     sa.func.coalesce(sa.func.max(_EVENTS.c.id), sa.literal_column("0")).label("id")))
 
+
+def _utc_bounds_sql(local_day):
+    """First and last UTC date the installation's local day covers, in SQL (`_utc_days_of`)."""
+    def instant(local_ts):
+        return sqlcore.at_zone(local_ts.self_group(), db_values._ART_SQL)
+
+    def utc_date(ts):
+        return sa.cast(sqlcore.at_zone(ts.self_group(), "UTC"), sa.Date)
+    start = sa.cast(local_day, sa.DateTime)
+    end = instant(start + sa.literal_column("interval '1 day'"))
+    return (utc_date(instant(start)),
+            utc_date(end - sa.literal_column("interval '1 microsecond'")))
+
+
+# The local day of an invalidation: of the instant the trigger stores (Alembic 0048), or the day a
+# row written before it carries.
+_EVENT_DAY = sa.func.coalesce(db_values._local_date(_EVENTS.c.appointment_at),
+                              _EVENTS.c.appointment_day)
+
 _EVENTS_AFTER = sqlcore.prepare(
-    sa.select(_EVENTS.c.id, _EVENTS.c.appointment_day, _EVENTS.c.center_slug,
-              _EVENTS.c.assigned_doctor_id, _EVENTS.c.assigned_doctor)
+    sa.select(_EVENTS.c.id, _EVENTS.c.appointment_day, _EVENTS.c.appointment_at,
+              _EVENTS.c.center_slug, _EVENTS.c.assigned_doctor_id, _EVENTS.c.assigned_doctor,
+              _EVENT_DAY.label("day"),
+              sa.select(sa.func.coalesce(sa.func.sum(sm.day_queue_revisions.c.revision), 0))
+              .where(sm.day_queue_revisions.c.utc_day.between(*_utc_bounds_sql(_EVENT_DAY)))
+              .scalar_subquery().label("revision"))
     .where(_EVENTS.c.id > _p("after", _EVENTS.c.id))
     .order_by(_EVENTS.c.id.asc())
     .limit(sa.bindparam("max_rows", type_=sa.Integer)))
@@ -91,11 +115,71 @@ def day_queue_event_high_water():
 
 
 def day_queue_events_after(event_id, limit=128):
-    """Durable, non-PHI queue invalidations after an SSE cursor."""
+    """Durable, non-PHI queue invalidations after an SSE cursor, each with its local `day` and
+    that day's `revision` (as `day_revision`), all read in ONE statement: one snapshot, so the
+    revision counts every row the read returns, and one round trip however many days it names."""
     after = max(0, int(event_id or 0))
     bounded_limit = max(1, min(int(limit or 128), 512))
     with db._connect() as conn, conn.cursor() as cur:
         return list(_EVENTS_AFTER.run(cur, after=after, max_rows=bounded_limit).fetchall())
+
+
+def purge_old_day_queue_events(days=2, limit=2000):
+    """Queue invalidations older than `days`, oldest first, at most `limit` rows. A live feed reads
+    a row within seconds of its commit, and every (re)connection starts with `ready`, on which the
+    screen rereads the day, so an old row is never needed to converge. Ids are a sequence and are
+    never reused: a cursor from before the purge only reads newer rows."""
+    stale = (sa.select(_EVENTS.c.id).where(_EVENTS.c.created < db_values._days_ago(int(days)))
+             .order_by(_EVENTS.c.id.asc()).limit(int(limit)))
+    with db._connect() as conn, conn.cursor() as cur:
+        return sqlcore.run(cur, sa.delete(_EVENTS).where(_EVENTS.c.id.in_(stale))).rowcount
+
+
+# ---- day revisions (Alembic 0047) ---------------------------------------------------------------
+
+_REVISIONS = sm.day_queue_revisions
+
+_DAY_REVISION = sqlcore.prepare(
+    sa.select(sa.func.coalesce(sa.func.sum(_REVISIONS.c.revision), 0).label("revision"))
+    .where(_REVISIONS.c.utc_day.between(_p("first", _REVISIONS.c.utc_day),
+                                        _p("last", _REVISIONS.c.utc_day))))
+
+
+def _utc_days_of(dia_iso):
+    """First and last UTC date the installation's local day `dia_iso` covers."""
+    local = _tz.tzinfo()
+    start = datetime.combine(date.fromisoformat(dia_iso), datetime.min.time(), local)
+    end = start + timedelta(days=1)
+    return (start.astimezone(timezone.utc).date(),
+            (end - timedelta(microseconds=1)).astimezone(timezone.utc).date())
+
+
+def day_revision(dia_iso):
+    """Revision of the local day `dia_iso`: the sum of the counters the database bumps with every
+    write of an appointment on the UTC dates that day covers. It only grows, and a read that sees
+    a value sees every write counted in it — read it BEFORE the day's rows (an answer may then
+    claim less than it shows, never more). A malformed day is 0."""
+    try:
+        first, last = _utc_days_of(dia_iso)
+    except (TypeError, ValueError):
+        return 0
+    with db._connect() as conn, conn.cursor() as cur:
+        return int(_DAY_REVISION.run(cur, first=first, last=last).fetchone()["revision"])
+
+
+def day_revision_answer(turno_dt):
+    """`revision` and `revision_dia` for the answer of a write the desk just committed: the
+    `day_revision` of the local day of the appointment instant, and that day — the turno's own,
+    not necessarily the one on the desk's screen. Read after the commit, it counts the write
+    (and maybe a later one: the screen then rereads once more, never less). Empty without an
+    instant or when it cannot be read: the write stands, the screen raises no floor."""
+    if not isinstance(turno_dt, datetime):
+        return {}
+    try:
+        dia = _tz.local_date(turno_dt).isoformat()
+        return {"revision": day_revision(dia), "revision_dia": dia}
+    except Exception:  # noqa: BLE001 — an answer to a saved write never fails on its revision
+        return {}
 
 
 # ---- lista de espera (waitlist.py) --------------------------------------------------------------
@@ -127,6 +211,19 @@ def waitlist_active(solicitud_id):
         return _WAITLIST_ACTIVE.run(cur, solicitud_id=solicitud_id).fetchone() is not None
 
 
+def waitlist_active_ids(solicitud_ids):
+    """The ids, out of `solicitud_ids`, that have an active waitlist opt-in —
+    the same question as `waitlist_active`, asked once for a whole list (Mis
+    turnos shows the checkbox on every card, usability round 23 J1)."""
+    ids = sorted({int(i) for i in solicitud_ids or () if isinstance(i, int)})
+    if not ids:
+        return set()
+    with db._connect() as conn, conn.cursor() as cur:
+        rows = sqlcore.run(cur, sa.select(_WAIT.c.request_id).where(
+            _WAIT.c.request_id.in_(ids), _WAIT.c.active)).fetchall()
+    return {r["request_id"] for r in rows}
+
+
 # ---- holds de turno (soft-lock, slot_holds.py) --------------------------------------------------
 #
 # Mismo contrato "nunca romper el sitio" que el resto de db.py, con UNA
@@ -147,24 +244,34 @@ def _hold_statements():
     # the opportunistic sweep of expired loose holds of ANY token
     sweep = sa.delete(h).where(h.c.request_id.is_(None), h.c.expires < sa.func.now())
     # one statement decides the race: the row comes back only for the token that owns the slot now
-    take = _pg.insert(h).values(
-        service_id=service, day=day, time=time_, token=token,
-        expires=sa.func.now() + sa.bindparam("ttl_min", type_=sa.Integer)
-        * sa.literal_column("interval '1 minute'", sa.Interval))
-    take = take.on_conflict_do_update(
-        index_elements=[h.c.service_id, h.c.day, h.c.time],
-        # A hold linked to a pending request keeps its expiry (the
-        # appointment's own time) even when its token takes it again — a
-        # repeated submit of the same booking, or the account's token, which
-        # spans every device and request of the patient. Only a loose hold is
-        # refreshed to the new TTL.
-        set_={"token": take.excluded.token,
-              "expires": sa.case((sa.or_(h.c.request_id.is_(None), h.c.expires < sa.func.now()),
-                                  take.excluded.expires),
-                                 else_=h.c.expires)},
-        where=sa.or_(h.c.expires < sa.func.now(), h.c.token == take.excluded.token),
-    ).returning(h.c.id)
+    def taking(expires, request_id):
+        ins = _pg.insert(h).values(service_id=service, day=day, time=time_, token=token,
+                                   expires=expires, request_id=request_id)
+        return ins.on_conflict_do_update(
+            index_elements=[h.c.service_id, h.c.day, h.c.time],
+            # Only an expired hold or the token's own LOOSE hold changes hands. A
+            # live hold linked to a request stands for that appointment and is
+            # taken by nobody, its own token included: the account's token spans
+            # every device and request of the patient, so «same token» is not
+            # «same booking» (a repeated submit is answered by its idem_key before
+            # it gets here). The row that changes hands takes the new owner's
+            # request (none for a loose take): an expired linked hold must not
+            # stay tied to the old request, whose closing would free the slot
+            # under its new owner.
+            set_={"token": ins.excluded.token, "expires": ins.excluded.expires,
+                  "request_id": ins.excluded.request_id},
+            where=sa.or_(h.c.expires < sa.func.now(),
+                         sa.and_(h.c.token == ins.excluded.token, h.c.request_id.is_(None))),
+        ).returning(h.c.id)
+
+    take = taking(sa.func.now() + sa.bindparam("ttl_min", type_=sa.Integer)
+                  * sa.literal_column("interval '1 minute'", sa.Interval), sa.null())
+    # The same decision, taken for a request inside the transaction that
+    # creates it: the row that comes back is already that request's hold.
+    bound = taking(sa.bindparam("expira_dt", type_=h.c.expires.type),
+                   sa.bindparam("sid", type_=h.c.request_id.type))
     release = sa.delete(h).where(h.c.token == _p("tok", h.c.token), h.c.request_id.is_(None))
+    release_slot = release.where(h.c.service_id == service, h.c.day == day, h.c.time == time_)
     active = sa.select(h.c.service_id, _to_char(h.c.day, "YYYY-MM-DD").label("day"),
                        _to_char(h.c.time, "HH24:MI").label("time"), h.c.token,
                        h.c.request_id).where(h.c.expires > sa.func.now())
@@ -174,20 +281,52 @@ def _hold_statements():
     release_request = sa.delete(h).where(h.c.request_id == _p("sid", h.c.request_id))
     of_request = (sa.select(_to_char(h.c.day, "YYYY-MM-DD").label("day"), _to_char(h.c.time, "HH24:MI").label("time"))
                   .where(h.c.request_id == _p("sid", h.c.request_id)).limit(sa.literal_column("1")))
-    return tuple(sqlcore.prepare(s) for s in (move, sweep, take, release, active, link, release_request, of_request))
+    return tuple(sqlcore.prepare(s) for s in (move, sweep, take, release, active, link, release_request, of_request,
+                                              bound, release_slot))
 
 
 (_HOLD_MOVE, _HOLD_SWEEP, _HOLD_TAKE, _HOLD_RELEASE, _HOLDS_ACTIVE, _HOLD_LINK,
- _HOLD_RELEASE_REQUEST, _HOLD_OF_REQUEST) = _hold_statements()
+ _HOLD_RELEASE_REQUEST, _HOLD_OF_REQUEST, _HOLD_TAKE_BOUND, _HOLD_RELEASE_SLOT) = _hold_statements()
+
+
+class SlotTaken(Exception):
+    """`create_booking_request_with_limit` created nothing: the slot the
+    request asked for is held by another token, or is already the hold of
+    another request. Its transaction rolled back whole."""
+
+
+def hold_take_for_request_cur(cur, sid, hold, approved_at):
+    """Take the slot AND bind it to request `sid` in ONE statement, on the
+    cursor of the transaction that just inserted that request. `hold` is
+    (servicio_id, dia, hora, token, expira_dt). The slot is ours when it is
+    free, expired, or the token's own loose hold (the wizard's pick); a hold
+    already bound to a request is nobody's — the account token is the same
+    on every device, and two of them sending the same slot at once both
+    passed the loose take before this existed (two requests on one slot).
+    The statement's row lock orders them: the second sees the first's bound
+    row. Raises `SlotTaken`, which undoes the request with it.
+
+    `approved_at` is the caller's count of OTHER approved requests at
+    (service, when): the winner may have been auto-confirmed meanwhile, and
+    approval deletes its hold after it commits — the row is gone, the slot is
+    not free. Read after the take, so one of the two always shows."""
+    servicio_id, dia, hora, token, expira_dt = hold
+    key, when = slot_key(dia, hora), db_values._coerce_dt(expira_dt)
+    if key is None or _HOLD_TAKE_BOUND.run(
+            cur, servicio_id=servicio_id, dia=key[0], hora=key[1], tok=token, sid=sid,
+            expira_dt=when).fetchone() is None or approved_at.run(
+            cur, service=servicio_id, when=when, sid=sid).fetchone()["n"] > 0:
+        raise SlotTaken("%s %s %s" % (servicio_id, dia, hora))
 
 
 def hold_acquire(servicio_id, dia, hora, token, ttl_min=15):
     """Intenta tomar (o renovar) el slot (servicio_id, dia, hora) para `token`.
 
     Race-free en una sola sentencia: INSERT ... ON CONFLICT (servicio_id, dia,
-    hora) DO UPDATE ... WHERE expira < now() OR token = EXCLUDED.token
-    RETURNING id — fila devuelta = lo consiguió (estaba libre, vencido, o ya
-    era suyo); sin fila = lo tiene OTRO token vigente.
+    hora) DO UPDATE ... WHERE expira < now() OR (token = EXCLUDED.token AND
+    solicitud_id IS NULL) RETURNING id — fila devuelta = lo consiguió (estaba
+    libre, vencido, o era su hold suelto); sin fila = lo tiene OTRO token
+    vigente, o es el hold de una solicitud (que no retoma nadie, ni su token).
 
     Semántica "un cliente, un slot" (move semantics): antes de intentar,
     libera los OTROS holds sueltos (sin solicitud_id) de ESE mismo token —
@@ -218,12 +357,21 @@ def hold_acquire(servicio_id, dia, hora, token, ttl_min=15):
         return False
 
 
-def hold_release(token):
+def hold_release(token, slot=None):
     """Libera los holds sueltos (sin solicitud vinculada) de `token`. No-op si
-    la base no está disponible o el token no tenía nada tomado."""
+    la base no está disponible o el token no tenía nada tomado. `slot`
+    (servicio_id, dia, hora): only the loose hold of that slot goes — the
+    account's token is one on every device, so «the token's holds» may be the
+    slot another device moved to a moment ago."""
+    key = slot and slot_key(slot[1], slot[2])
+    if slot and key is None:
+        return
     try:
         with db._connect() as conn, conn.cursor() as cur:
-            _HOLD_RELEASE.run(cur, tok=token)
+            if slot:
+                _HOLD_RELEASE_SLOT.run(cur, tok=token, servicio_id=slot[0], dia=key[0], hora=key[1])
+            else:
+                _HOLD_RELEASE.run(cur, tok=token)
     except db.DbUnavailable:
         pass
 
@@ -240,7 +388,8 @@ def holds_active():
 
 
 def hold_link_booking_request(token, sid, expira_dt):
-    """Liga el hold suelto de `token` a la solicitud `sid` recién creada y
+    """Liga el hold suelto de `token` a la solicitud `sid` (la reprogramación
+    del paciente; una solicitud nueva lo toma ya ligado, `hold_take_for_request_cur`) y
     extiende `expira` a la fecha/hora del propio turno (un slot ya pasado no
     bloquea nada — `expira_dt` en el pasado hace que `holds_active()` lo deje
     de contar de inmediato). No-op si la base no está disponible: la
@@ -371,8 +520,14 @@ DOCTOR_ID_COLUMNS = (
     ("interviews", "doctor_id"),
     ("consultations", "doctor_id"),
     ("patient_summaries", "doctor_id"),
-    ("day_queue_events", "assigned_doctor_id"),
     ("operators", "doctor_id"),
+)
+
+# Columnas con el id de un médico que NO lo conservan (2026-11-20): los avisos de la cola del día
+# son ruteo efímero de la pantalla (a qué puesto despertar), no un turno suyo, y el barrido de
+# housekeeping los borra a los dos días. Un turno pasado a otro médico deja uno con el viejo.
+DOCTOR_ID_ROUTING_COLUMNS = (
+    ("day_queue_events", "assigned_doctor_id"),
 )
 
 
@@ -407,6 +562,29 @@ _COUNT_OF = {
 _DOCTOR_UPCOMING = {named: sqlcore.prepare(_doctor_upcoming(named)) for named in (False, True)}
 _DOCTOR_REFERENCES = sqlcore.prepare(_doctor_references())
 _ON_DATES = sqlcore.prepare(_on_dates_statement())
+
+
+def _day_counts_statement():
+    day = db_values._local_date(_BR.c.appointment_at)
+    doctor = sa.func.coalesce(_BR.c.assigned_doctor_id, _BR.c.slot_doctor_id)
+    return (sa.select(day.label("dia"), _BR.c.service_id.label("servicio_id"),
+                      doctor.label("medico_id"), sa.func.count().label("n"))
+            .where(_BR.c.status.in_(_states("pendiente", "aprobada")), _BR.c.appointment_at.is_not(None),
+                   _BR.c.appointment_at >= sa.func.now() - sa.literal_column("interval '1 day'"))
+            .group_by(day, _BR.c.service_id, doctor))
+
+
+_DAY_COUNTS = sqlcore.prepare(_day_counts_statement())
+
+
+def day_counts():
+    """`{(servicio_id, medico_id, "AAAA-MM-DD"): n}` de los turnos que ocupan un lugar —
+    pendientes con horario y aprobados— de ayer en adelante, en UNA consulta. Es lo que
+    cuenta el tope «Turnos por día» (daily_cap.py); `medico_id` es el asignado o, si
+    todavía no hay, el de la agenda donde el paciente reservó (puede ser None)."""
+    with db._connect() as conn, conn.cursor() as cur:
+        rows = _DAY_COUNTS.run(cur).fetchall()
+    return {(r["servicio_id"], r["medico_id"], r["dia"].isoformat()): int(r["n"] or 0) for r in rows}
 
 
 def count_appointments_of(tipo, id_, nombre=None):

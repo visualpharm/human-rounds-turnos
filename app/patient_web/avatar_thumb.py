@@ -69,11 +69,27 @@ def _open(path):
     return Image.open(path).convert("RGB")
 
 
+def _draw(cargar):
+    """(hash, bytes) of the thumbnail of the image `cargar()` opens."""
+    from PIL import Image, ImageOps
+    # Centred square crop = what `background-size:cover` +
+    # `background-position:center` did: same framing, lighter delivery.
+    cara = ImageOps.fit(cargar(), (SIZE, SIZE), Image.LANCZOS,
+                        centering=(0.5, 0.5))
+    buf = io.BytesIO()
+    cara.save(buf, "WEBP", quality=QUALITY, method=6)
+    datos = buf.getvalue()
+    return hashlib.sha1(datos).hexdigest()[:16], datos
+
+
 def _get(mid):
     """(hash, bytes) of the current thumbnail, or None. Never raises."""
     if not mid or not _NAME_RE.match(f"{mid}.{'0' * 16}"):
         return None
     try:
+        from app.core import jobs
+        if jobs.queued_mode():
+            return _published(mid)
         src = _source(mid)
         if not src:
             return None
@@ -81,20 +97,60 @@ def _get(mid):
         c = _cache.get(mid)
         if c and c[0] == huella:
             return c[1], c[2]
-        from PIL import Image, ImageOps
-        # Centred square crop = what `background-size:cover` +
-        # `background-position:center` did: same framing, lighter delivery.
-        cara = ImageOps.fit(cargar(), (SIZE, SIZE), Image.LANCZOS,
-                            centering=(0.5, 0.5))
-        buf = io.BytesIO()
-        cara.save(buf, "WEBP", quality=QUALITY, method=6)
-        datos = buf.getvalue()
-        h = hashlib.sha1(datos).hexdigest()[:16]
+        h, datos = _draw(cargar)
         with _lock:
             _cache[mid] = (huella, h, datos)
         return h, datos
     except Exception:
         return None
+
+
+# Where the heavy-queue worker runs, the job `avatar.assets` draws every thumbnail (`publish`, called by
+# avatar_sprite.publish) into the atlases' store area, `thumb-<id>.<hash>.webp`, and lists them in
+# `thumbs.json`; a request only reads them (avatar_sprite.py, «the job of the heavy queue»).
+
+def stored_name(mid, h):
+    return f"thumb-{mid}.{h}.webp"
+
+
+def publish(ids):
+    """The job: {id: hash} of every doctor in `ids` with a portrait, each thumbnail written once."""
+    from app.patient_web import avatar_sprite
+    area = avatar_sprite._area()
+    out = {}
+    for mid in ids:
+        if not mid or not _NAME_RE.match(f"{mid}.{'0' * 16}"):
+            continue
+        try:
+            src = _source(mid)
+            if not src:
+                continue
+            h, datos = _draw(src[1])
+            if not area.exists(stored_name(mid, h)):
+                area.put(stored_name(mid, h), datos, "image/webp")
+        except Exception:  # noqa: BLE001 — one unreadable portrait costs that doctor his thumbnail only
+            continue
+        out[mid] = h
+    return out
+
+
+def _published(mid):
+    """(hash, bytes) of the thumbnail the job published for `mid`, or None (the page falls back)."""
+    from app.patient_web import avatar_sprite
+    index = avatar_sprite._manifest("thumbs.json")
+    if index is None:
+        avatar_sprite.ask()
+        return None
+    h = index.get(mid)
+    if not h:
+        return None
+    c = _cache.get(mid)
+    if c and c[0] == ("published", h):
+        return c[1], c[2]
+    datos = avatar_sprite._area().get(stored_name(mid, h))
+    with _lock:
+        _cache[mid] = (("published", h), h, datos)
+    return h, datos
 
 
 def url(mid):

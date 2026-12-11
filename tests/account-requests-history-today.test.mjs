@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runtime} from './lineage/runtime.mjs';
+import {cardGlobals, CARD_WRAPPERS} from './lineage/appointment-card.mjs';
 
 const file = 'static/platform/account-requests.mjs';
 const TODAY = '2026-11-10';
@@ -22,16 +23,15 @@ function list(items) {
   let html = '';
   const host = {style: {}, getAttribute: () => true, querySelectorAll: () => [],
     get innerHTML() { return html; }, set innerHTML(v) { html = v; }};
-  const c = runtime(file, ['renderList', 'richCardHtml', 'mutedCardHtml', 'wireCards', 'avisoHtml', 'diaTurno', 'turnoDt',
-    'esAprob', 'horaDe', 'horaTurno', 'pedidaTexto', 'turnoTexto', 'fechaAmigable', 'cancelledLabel'], {
-    // platform/i18n.mjs fills {vars} into the Spanish fallback the same way.
-    T: (_key, vars, fallback) => String(fallback).replace(/\{(\w+)\}/g, (_, name) => vars?.[name] ?? ''),
-    host, Dates, alive: () => true, injectCardsStyle() {}, renderFeed() {}, titleRowHtml: () => '<h1>Mis turnos</h1>',
-    esPasado: it => it.turno_pasado === true || /cancel/.test(it.estado), esActivo: it => it.turno_pasado !== true,
-    fechaConcreta: () => false, richAvatarHtml: () => '', mutedAvatarHtml: () => '', prepBoxHtml: () => '',
-    centroInfo: {}, nombreServicio: it => it.servicio_id, esc: String,
-    statusLabels: () => ({pendiente: ['', 'Pendiente']}), MTC_ICO_XS: '', MTC_ICO_REPRO: '', MTC_ICO_CHEV: '',
-    MT_CAL_ICON: '', MTC_ICO_DIR: '',
+  // platform/i18n.mjs fills {vars} into the Spanish fallback the same way.
+  const T = (_key, vars, fallback) => String(fallback).replace(/\{(\w+)\}/g, (_, name) => vars?.[name] ?? '');
+  // The list is the production renderList; the cards are the real
+  // platform/appointment-card.mjs, reading the stand-in calendar above.
+  const c = runtime(file, ['renderList', 'wireCards', 'avisoHtml', ...CARD_WRAPPERS], {
+    T, host, alive: () => true, injectCardsStyle() {}, renderFeed() {}, titleRowHtml: () => '<h1>Mis turnos</h1>',
+    ...cardGlobals({T, dates: Dates, prep: null, esc: String, serviceName: it => it.servicio_id,
+      centers: {hospital: {name: 'Hospital', address: 'Av. Shaw 250'}}}),
+    nombreServicio: it => it.servicio_id, esc: String,
   }, 'var avisoLista = ""; var lastItems = null;');
   c.renderList(items);
   return html;
@@ -52,8 +52,31 @@ test('today\'s visits — the one to come and the one already past — sit under
   assert.equal(html.split('HoyPasado').length, 2, 'today\'s past visit is not repeated under «Anteriores»');
   // Bajo «Hoy» la tarjeta dice sólo la hora: el encabezado ya dijo el día.
   assert.doesNotMatch(html, /Hoy, \d\d:/);
-  assert.match(html, /req-when">08:00</);
+  // …and the one whose hour passed says so (2026-11-30).
+  assert.match(html, /pt-cuando">Fue a las 08:00</);
   assert.match(html, /pt-cuando">17:00</);
+});
+
+// 2026-11-30: a turno of today whose hour already passed is still today's
+// card — someone running late needs where to go — with nothing left to move.
+test('today\'s visit after its hour keeps the place, the room and «Cómo llegar», and offers no cancel or change', () => {
+  const html = list([
+    {id: 'b', estado: 'aprobada', servicio_id: 'HoyPasado', servicio_id_real: 1, centro_slug: 'hospital', consultorio: 'Consultorio 4',
+      turno_dt: TODAY + 'T08:00:00-03:00', turno_pasado: true},
+    {id: 'd', estado: 'aprobada', servicio_id: 'Viejo', centro_slug: 'hospital', consultorio: 'Consultorio 9',
+      turno_dt: '2026-10-02T10:00:00-03:00', turno_pasado: true},
+  ]);
+  const card = id => new RegExp('<section[^>]*id="turno-' + id + '">[^]*?</section>').exec(html)[0];
+  const hoy = card('b'), viejo = card('d');
+  assert.match(hoy, /^<section class="req req-rich req-st-today req-today-after" data-state="today" data-phase="after"/);
+  assert.match(hoy, /class="pt-centro" href="\/center\/hospital">Hospital</);
+  assert.match(hoy, /class="req-addr">[^]*?Av\. Shaw 250, Consultorio 4</);
+  assert.match(hoy, /<a class="req-btn" data-llegar href="\/center\/hospital">[^]*?Cómo llegar<\/a>/);
+  assert.doesNotMatch(hoy, /data-cancel|data-cambiar|\.ics|data-again/);
+  // The history names the center and nothing about getting there.
+  assert.match(viejo, /^<section class="req req-muted req-st-previous" data-state="previous"/);
+  assert.match(viejo, /class="pt-centro"/);
+  assert.doesNotMatch(viejo, /req-addr|Consultorio 9|data-llegar|data-cancel/);
 });
 
 test('without a visit today there is no «Hoy» and no «Próximos» heading', () => {
@@ -78,7 +101,19 @@ test('a cancelled request offers the way back to the same service, like a reject
   const html = list([
     {id: 'x', estado: 'cancelada', servicio_id: 'kinesiologia', cancelada_por: 'paciente', created: '2026-11-03T12:00:00-03:00'},
   ]);
-  assert.match(html, /<a class="req-btn" href="\/service\/kinesiologia\/book">Volver a solicitar<\/a>/);
+  assert.match(html, /<a class="req-btn" data-again href="\/service\/kinesiologia\/book">(?:<span[^>]*><\/span>)?Volver a solicitar<\/a>/);
+});
+
+// 2026-11-30: the history is never a dead end — a visit that happened offers
+// the same service again too; a row imported from the EMR has no service of ours.
+test('every row of the history with a service of ours offers «Volver a solicitar»', () => {
+  const html = list([
+    {id: 'd', estado: 'aprobada', servicio_id: 'clinica', turno_dt: '2026-10-02T10:00:00-03:00', turno_pasado: true},
+    {id: 'h', estado: 'aprobada', servicio_id: 'importado', hsi_imported: true, turno_dt: '2026-09-02T10:00:00-03:00', turno_pasado: true},
+    {id: 'n', estado: 'aprobada', servicio_nombre: 'Sin servicio', turno_dt: '2026-08-02T10:00:00-03:00', turno_pasado: true},
+  ]);
+  assert.match(html, /data-again href="\/service\/clinica\/book"/);
+  assert.equal(html.split('data-again').length, 2, 'only the row with a service of ours');
 });
 
 // Review 2026-11-15 (items 11-12): unconfirmed requests are not mixed into
@@ -93,8 +128,8 @@ test('unconfirmed requests get their own heading with ONE note, after the confir
   ]);
   const at = s => html.indexOf(s);
   assert.ok(at('Próximos</h2>') >= 0 && at('Próximos</h2>') < at('Futuro'), 'confirmed ones under «Próximos»');
-  assert.ok(at('Futuro') < at('Esperan confirmación del hospital</h2>'), 'then the unconfirmed heading');
-  assert.ok(at('Esperan confirmación del hospital</h2>') < at('PendUno') && at('PendUno') < at('PendDos'));
+  assert.ok(at('Futuro') < at('Esperan confirmación</h2>'), 'then the unconfirmed heading');
+  assert.ok(at('Esperan confirmación</h2>') < at('PendUno') && at('PendUno') < at('PendDos'));
   assert.equal(html.split('class="mt-sec-note"').length, 2, 'the note is said once');
   assert.doesNotMatch(html, /asigne profesional|pt-pending-status|class="pt-note"/);
   assert.match(html, /class="pt-medico">Dra\. Pérez</, 'a known doctor is named on a pending card');
@@ -106,16 +141,16 @@ test('history: the request date goes left with the status, the right column only
       turno_pedido: {fecha: '2026-11-07', hora: '10:00'}},
     {id: 'y', estado: 'cancelada', servicio_id: 'SinTurno', cancelada_por: 'paciente', created: '2026-11-04T12:00:00-03:00'},
   ]);
-  assert.match(html, /req-left">[^]*?ConTurno[^]*?Pedida el día 2026-11-03[^]*?req-right"><div class="req-when">[^<]*2026-11-07/);
-  assert.doesNotMatch(html, /req-when">Pedida/, 'the request date never sits in the appointment column');
+  assert.match(html, /pt-txt">[^]*?ConTurno[^]*?Pedida el día 2026-11-03[^]*?<div class="pt-when"><div class="pt-when-row"><div class="pt-cuando">[^<]*2026-11-07/);
+  assert.doesNotMatch(html, /pt-cuando">Pedida/, 'the request date never sits in the appointment column');
 });
 
 test('a past request the hospital never confirmed offers to ask again', () => {
   const html = list([
     {id: 'z', estado: 'pendiente', servicio_id: 'ecografia', turno_pasado: true, created: '2026-11-01T12:00:00-03:00'},
   ]);
-  assert.match(html, /El hospital no llegó a confirmarla/);
-  assert.match(html, /<a class="req-btn" href="\/service\/ecografia\/book">Volver a solicitar<\/a>/);
+  assert.match(html, /No llegó a confirmarse/);
+  assert.match(html, /<a class="req-btn" data-again href="\/service\/ecografia\/book">(?:<span[^>]*><\/span>)?Volver a solicitar<\/a>/);
 });
 
 function confirm(estado) {

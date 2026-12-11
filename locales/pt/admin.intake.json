@@ -36,5 +36,5 @@
   "admin.intake.explainer.privacy": "antes de enviar o texto para a IA, o nome, o DNI, o telefone e o endereço são substituídos por etiquetas. Se o paciente anexar uma foto, ela é enviada como está.",
   "admin.intake.explainer.privacy_link": "Política de privacidade",
   "admin.intake.explainer.privacy_strong": "Dados:",
-  "admin.intake.explainer.summary": "O que é a captura de sintomas"
+  "admin.intake.explainer.summary": "O que é a entrevista prévia"
 }

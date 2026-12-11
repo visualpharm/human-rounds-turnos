@@ -133,7 +133,18 @@ def _emergency(historial):
 
 _TIMING = (
     ("alta", r"\b(?:esta semana|hoy|manana|ya mismo|cuanto antes|urgente|this week|today|asap)\b"),
-    ("media", r"\b(?:este mes|proximo mes|en unas semanas|this month)\b"),
+    ("media", r"\b(?:este mes|fin de mes|proximo mes|en unas semanas|dos semanas|fin de ano|this month|two weeks)\b"),
+    # «dentro de las proximas 3 semanas» (usability round 19, J6); after
+    # «en / dentro de» only — «hace 3 semanas» is when it started
+    # a count of days within a week, or one week, is this week; more days,
+    # weeks or one month is this month; months can wait — the same counts the
+    # patient's card prints («En diez días»), so the desk and the card agree
+    ("alta", r"\b(?:en|dentro de)(?: (?:los|unos|la))?(?: (?:proximos|proxima))? "
+             r"(?:(?:[1-7]|un|uno|dos|tres|cuatro|cinco|seis|siete) dias?|una semana)\b"),
+    ("media", r"\b(?:en|dentro de)(?: (?:las|los|unas|unos|el))?(?: (?:proximas|proximos|proximo))? "
+              r"(?:(?:\d{1,2}|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez) semanas"
+              r"|(?:[89]|\d{2}|ocho|nueve|diez|quince|veinte|treinta) dias|(?:un|1) mes)\b"),
+    ("baja", r"\b(?:en|dentro de)(?: (?:los|unos))?(?: proximos)? (?:\d{1,2}|dos|tres|cuatro|cinco|seis) meses\b"),
     ("baja", r"\b(?:puede esperar|no es urgente|sin apuro|can wait|no rush)\b"),
 )
 
@@ -223,15 +234,42 @@ def summarize(historial, usuario=None):
 
 
 def finish(token, usuario=None):
-    """Computes (once) and stores the summary of a case chat."""
+    """Computes (once) and stores the summary of a case chat. Where the heavy worker runs the summary is
+    the job `case.finish` (a model call): the answer is `{"ok": true, "estado": "preparando"}` until it is
+    stored, and asking again neither asks a second job nor waits; the wizard asks again for the same
+    15 s it waited before sending the request. A full queue answers done: the request takes the
+    deterministic summary, as it did when the wait ran out."""
     historial = _history(token)
-    from app.core import db_chat
+    from app.core import db_chat, jobs
     guardado = db_chat.chat_metadata_get(interview_agent.CANAL_CASO, _clave(token), "case_summary")
     if guardado and guardado.get("resumen"):
         return {"ok": True}
+    if not jobs.queued_mode():
+        _store_summary(token, historial, usuario)
+        return {"ok": True}
+    dni = (usuario or {}).get("dni")
+    state = jobs.submit("case.finish", token, {"dni": dni} if dni else {})["state"]
+    return {"ok": True} if state in ("done", "failed") else {"ok": True, "estado": "preparando"}
+
+
+def _store_summary(token, historial, usuario=None):
+    from app.core import db_chat
     resumen = summarize(historial, usuario)
     db_chat.chat_save_message(interview_agent.CANAL_CASO, _clave(token),
                               {"role": "case_summary", "resumen": resumen})
+
+
+from app.core import jobs as _jobs  # noqa: E402
+
+
+@_jobs.body("case.finish")
+def _finish_job(token, dni=None):
+    """The job: the summary of the chat as it is now. A chat already bound to its request (the wizard sent
+    it before the summary was ready: the request took the deterministic one) is left alone. The DNI only
+    seeds the scrubber (`core/pii`) and is gone from the row once it ends."""
+    historial = interview_agent._load_history(_clave(token))
+    if historial:
+        _store_summary(token, historial, {"dni": dni} if dni else None)
     return {"ok": True}
 
 

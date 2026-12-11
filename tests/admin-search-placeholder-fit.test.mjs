@@ -28,6 +28,7 @@ const SEARCHES = [
   ["Usuarios", "admin.system.users.search_placeholder", "admin.system.json", "static/platform/admin-users.mjs", 225],
   ["Entrevistas", "admin.reports.entrevistas.buscar", "admin.reports.json", "app/modules/intake/admin-entrevistas.mjs", 244],
   ["Wiki", "admin.content.knowledge.buscar_placeholder", "admin.content.json", "static/platform/admin-knowledge.mjs", 149],
+  ["Animales", "admin.animals.search", "admin.animals.json", "static/platform/admin-animals.mjs", 192],
 ];
 
 // Width of a string in the panel's 16px sans, in px.
@@ -96,8 +97,10 @@ test("Solicitudes and Pacientes say the same thing in their search", () => {
   assert.equal(catalog("es", sol[2])[sol[1]], "Paciente o médico");
   // A doctor sees only its own requests, so «o médico» finds nothing there:
   // it reads «Paciente o DNI», as in its Pacientes de hoy.
-  assert.match(read(sol[3]), /id="q" class="adm-search" type="search" autocomplete="off"\s+placeholder="\{% if rol == 'medico' %\}\{\{ t\('admin\.queue\.filters\.buscar_placeholder_medico', 'Paciente o DNI'\) \}\}\{% else %\}\{\{ t\('admin\.queue\.filters\.buscar_placeholder', 'Paciente o médico'\) \}\}\{% endif %\}"/);
-  assert.match(read(pac[3]), /id="pac-q" type="search" placeholder="' \+ esc\(T\("admin\.queue\.filters\.buscar_placeholder"/);
+  // The field itself comes from the Toolbar's Jinja mirror; the screen passes the words.
+  assert.match(read(sol[3]), /\{% set sol_search = t\('admin\.queue\.filters\.buscar_placeholder_medico', 'Paciente o DNI'\) if rol == 'medico' else t\('admin\.queue\.filters\.buscar_placeholder', 'Paciente o médico'\) %\}/);
+  assert.match(read(sol[3]), /toolbar\(name='sol-toolbar', search=\{'id': 'q', 'placeholder': sol_search\}/);
+  assert.match(read(pac[3]), /search: \{ id: "pac-q", value: Q, placeholder: T\("admin\.queue\.filters\.buscar_placeholder"/);
   assert.match(read("static/platform/admin-queue.mjs"), /"admin\.queue\.filters\.buscar_placeholder",\s+null, propio \? "Paciente o DNI" : "Paciente o médico"/);
 });
 
@@ -109,14 +112,15 @@ test("an empty list search gives its placeholder the clear button's place", () =
 test("every screen that renders a list search is in SEARCHES", () => {
   const listed = new Set(SEARCHES.map((s) => s[3]));
   // Pacientes de hoy is held by its own e2e; the consult form's pickers are not lists.
-  const elsewhere = new Set(["static/platform/admin-queue.mjs", "app/modules/intake/admin-consult.mjs"]);
+  // The Toolbar itself (admin-filter-controls.mjs) emits the input for the screens that name their search in a spec.
+  const elsewhere = new Set(["static/platform/admin-queue.mjs", "app/modules/intake/admin-consult.mjs", "static/platform/admin-filter-controls.mjs"]);
   for (const dir of ["static/platform", "templates/admin", "app/modules/intake", "app/modules/chat", "app/modules/turnos"]) {
     const abs = new URL("../" + dir + "/", import.meta.url);
     if (!fs.existsSync(abs)) continue;
     for (const name of fs.readdirSync(abs)) {
       if (!/^admin-.*\.mjs$/.test(name) && !(dir === "templates/admin" && name.endsWith(".html"))) continue;
       const rel = dir + "/" + name;
-      if (!/<input[^>]*type=["']?search/.test(read(rel))) continue;
+      if (!/<input[^>]*type=["']?search|Filters\.toolbarHtml\(\{[\s\S]{0,400}?search: /.test(read(rel))) continue;
       assert.ok(listed.has(rel) || elsewhere.has(rel), rel + " renders a search: add its placeholder key and its room at 320 to SEARCHES");
     }
   }

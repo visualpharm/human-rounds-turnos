@@ -24,6 +24,7 @@ from app.patient_web import (
     site_schedule,
 )
 from _packtest import reference_pack_test
+import _clock
 
 
 @contextlib.contextmanager
@@ -71,8 +72,23 @@ class TestApiCentros(unittest.TestCase):
 
     @reference_pack_test
     def test_caps_movil_direccion(self):
+        # The mobile unit's place holds only until a date: the page reads
+        # «<place>, hasta el <day>» and keeps the plain place for the map link.
+        import datetime
+        raw = next(c for c in (site_base._load("centros-salud.json") or {}).get("centros", [])
+                   if c.get("slug") == "caps-movil")
+        lugar = raw["address"]
+        until = str(raw.get("location_until") or "")[:10]
+        if not until:
+            by = {c["slug"]: c for c in site_centers._centers()}
+            self.assertEqual(by["caps-movil"].get("address"), lugar)
+            return
+        antes = datetime.date.fromisoformat(until) - datetime.timedelta(days=1)
+        _clock.freeze(self, f"{antes.isoformat()}T12:00:00-03:00")
         by = {c["slug"]: c for c in site_centers._centers()}
-        self.assertEqual(by["caps-movil"].get("address"), "Víctor Hugo y Anspach")
+        c = by["caps-movil"]
+        self.assertEqual(c.get("address_place"), lugar)
+        self.assertEqual(c.get("address"), f'{lugar}, hasta el {site_schedule._day_month(until)}')
 
     def test_la_foto_subida_desde_el_panel_se_ve(self):
         # Un centro creado en el panel sólo tiene la foto que se le subió ahí
@@ -195,27 +211,16 @@ class TestDireccionConFecha(unittest.TestCase):
 
 
 class TestListaCompactaDeLaPortada(unittest.TestCase):
-    """/api/centers feeds the home's compact list: the route to each center,
-    the shared-address key and the area (the product owner, 2026-10-25)."""
+    """/api/centers feeds the home's compact list: the shared-address key and
+    the area (the product owner, 2026-10-25); no Google Maps link (2026-11-19)."""
 
-    def test_ruta_por_texto_o_por_coordenadas(self):
-        with patch.object(site_identity, "get",
-                          side_effect=lambda k, *a, **kw: {"city": "Pinamar", "province": "Buenos Aires"}.get(k, "")):
-            por_texto = site_centers._directions_url({"address": "Guanca 300."})
-            self.assertEqual(
-                por_texto,
-                "https://www.google.com/maps/dir/?api=1&destination=Guanca%20300%2C%20Pinamar%2C%20Buenos%20Aires")
-            por_coords = site_centers._directions_url({"address": "Mons y Gaona", "lat": -37.1262603, "lng": -56.9021814})
-            self.assertEqual(por_coords,
-                             "https://www.google.com/maps/dir/?api=1&destination=-37.126260,-56.902181")
-
-    def test_sin_lugar_fijo_no_hay_ruta(self):
-        self.assertEqual(site_centers._directions_url({"address": ""}), "")
-        self.assertEqual(site_centers._directions_url({}), "")
-        # the mobile unit: an address that moves is not a destination
-        self.assertEqual(site_centers._directions_url(
-            {"address": "Escuela N°5 en Apolo y Lenguado hasta el 23/10/2026", "location_note": "Unidad móvil"}), "")
-        self.assertEqual(site_centers._place_key({"address": "Escuela N°5", "location_note": "Unidad móvil"}), "")
+    def test_un_lugar_que_cambia_no_comparte_lugar_pero_tiene_calle(self):
+        movil = {"address": "Víctor Hugo y Anspach, hasta el 30 de noviembre",
+                 "address_place": "Víctor Hugo y Anspach", "location_note": "Unidad móvil"}
+        self.assertEqual(site_centers._place_key(movil), "")
+        self.assertEqual(site_centers._street_key(movil), "victor hugo y anspach")
+        self.assertEqual(site_centers._street_key({"address": "Escuela N°5, hasta el 23"}), "escuela n°5")
+        self.assertEqual(site_centers._street_key({}), "")
 
     def test_misma_calle_misma_clave_de_lugar(self):
         a = site_centers._place_key({"address": "Av. Shaw 255"})
@@ -242,9 +247,10 @@ class TestListaCompactaDeLaPortada(unittest.TestCase):
             self.assertEqual(z({"name": "CAPS DiabetPin", "address": "Av. del Parque entre Misiones y Central"}), "")
             self.assertEqual(z({"name": "CAPS Móvil", "address": "Escuela N°5"}), "")
 
-    def test_la_api_trae_ruta_lugar_y_zona_y_hereda_la_del_vecino(self):
+    def test_la_api_trae_lugar_y_zona_y_hereda_la_del_vecino_sin_google_maps(self):
         datos = [
-            {"slug": "hospital-x", "name": "Hospital X", "address": "Av. Shaw 255", "bookable": True},
+            {"slug": "hospital-x", "name": "Hospital X", "address": "Av. Shaw 255", "bookable": True,
+             "maps_url": "https://maps.google.com/?q=x"},
             {"slug": "hemo-x", "name": "Hemoterapia", "address": "Av. Shaw 255, Hospital X.", "bookable": True},
             {"slug": "caps-x", "name": "CAPS Ostende", "address": "Calle 1", "bookable": True},
             {"slug": "movil-x", "name": "Móvil", "address": "Escuela", "location_note": "varía", "bookable": True},
@@ -262,8 +268,10 @@ class TestListaCompactaDeLaPortada(unittest.TestCase):
         self.assertNotIn("place_main", por["hemo-x"])
         self.assertEqual(por["caps-x"]["locality"], "Ostende")
         self.assertEqual(por["hospital-x"]["locality"], "")  # nothing names an area: untitled, not guessed
-        self.assertTrue(por["hospital-x"]["directions_url"].startswith("https://www.google.com/maps/dir/?api=1&destination="))
-        self.assertEqual(por["movil-x"]["directions_url"], "")
+        for c in por.values():
+            self.assertNotIn("directions_url", c)
+            self.assertNotIn("maps_url", c)
+            self.assertNotIn("google", json.dumps(c))
         self.assertNotIn("place", por["movil-x"])
 
     @reference_pack_test
@@ -274,7 +282,7 @@ class TestListaCompactaDeLaPortada(unittest.TestCase):
         self.assertEqual(por["servicio-de-hemoterapia"]["locality"], "Pinamar")
         self.assertEqual(por["caps-ostende"]["locality"], "Ostende")
         self.assertEqual(por["caps-valeria"]["locality"], "Valeria del Mar")
-        self.assertEqual(por["caps-movil"]["directions_url"], "")
+        self.assertNotIn("place", por["caps-movil"])
 
     def test_el_panel_valida_coordenadas(self):
         from app.patient_web import catalog
@@ -297,23 +305,32 @@ class TestMapaDeLaPortada(unittest.TestCase):
             "width": 1000.0, "height": 1000.0, "areas": [], "attribution": "© OpenStreetMap",
             "attribution_url": "https://www.openstreetmap.org/copyright",
             "pins": {"norte": {"place": "av. shaw 255", "lat": -37.1, "lng": -56.9}}}
-    RUTA = "https://www.google.com/maps/dir/?api=1&destination=x"
-
     def _punto(self, c):
-        return site_centers._map_point({"slug": "norte", "directions_url": self.RUTA, **c}, self.SPEC)
+        return site_centers._map_point({"slug": "norte", **c}, self.SPEC)
 
     def test_el_pin_del_paquete_vale_mientras_el_centro_siga_en_su_puerta(self):
         self.assertEqual(self._punto({"address": "Av. Shaw 255, Pinamar"}), (0.5, 0.5))
         # moved in the panel: off the map (the list under it), not at its old door
         self.assertIsNone(self._punto({"address": "Bunge 1200"}))
-        # the mobile unit has no fixed place, so no pin applies to it
-        self.assertIsNone(self._punto({"address": "Av. Shaw 255", "location_note": "Unidad móvil"}))
+
+    def test_un_centro_que_cambia_de_lugar_va_al_pin_de_su_parada_actual(self):
+        # CAPS Móvil (the product owner, 2026-11-19): the dot sits at the stop
+        # the card names, moves with it, and leaves when the date has passed
+        movil = {"address": "Av. Shaw 255, hasta el 30 de noviembre", "address_place": "Av. Shaw 255",
+                 "location_note": "Unidad móvil"}
+        self.assertEqual(self._punto(movil), (0.5, 0.5))
+        # moved to another stop the pack has no pin for yet: off the map, never at the old stop
+        self.assertIsNone(self._punto({**movil, "address": "Bunge 1200, hasta el 5", "address_place": "Bunge 1200"}))
+        # the panel's coordinates do not say for which stop they were typed: the pin wins
+        self.assertEqual(self._punto({**movil, "lat": -37.05, "lng": -56.85}), (0.5, 0.5))
+        # past its date the catalog drops the address, and the dot goes with it
+        self.assertIsNone(self._punto({"location_note": "Unidad móvil"}))
 
     def test_las_coordenadas_del_panel_ganan_al_pin(self):
         self.assertEqual(self._punto({"address": "Bunge 1200", "lat": -37.05, "lng": -56.85}), (0.75, 0.25))
 
-    def test_sin_ruta_o_fuera_del_dibujo_no_hay_punto(self):
-        self.assertIsNone(site_centers._map_point({"slug": "norte", "address": "Av. Shaw 255"}, self.SPEC))
+    def test_sin_direccion_o_fuera_del_dibujo_no_hay_punto(self):
+        self.assertIsNone(self._punto({"address": "", "lat": -37.05, "lng": -56.85}))
         self.assertIsNone(self._punto({"address": "Bunge 1200", "lat": -36.5, "lng": -56.85}))
         self.assertIsNone(self._punto({"address": "Bunge 1200", "lat": -37.05, "lng": -58.0}))
 
@@ -350,12 +367,12 @@ class TestMapaDeLaPortada(unittest.TestCase):
         with patch.object(site_centers, "_map_spec", return_value=None):
             self.assertNotIn("mapa", site_centers._centers_api())
 
-    def test_el_pueblo_de_ejemplo_tiene_mapa_y_cada_centro_con_ruta_cae_en_el(self):
+    def test_el_pueblo_de_ejemplo_tiene_mapa_y_cada_centro_con_lugar_fijo_cae_en_el(self):
         api = site_centers._centers_api()
         self.assertIn("mapa", api)
-        con_ruta = [c for c in api["centros"] if c.get("directions_url")]
-        self.assertTrue(con_ruta)
-        for c in con_ruta:
+        fijos = [c for c in api["centros"] if c.get("place")]
+        self.assertTrue(fijos)
+        for c in fijos:
             self.assertTrue(0 <= c.get("map_x", -1) <= 1 and 0 <= c.get("map_y", -1) <= 1, c["slug"])
 
 
@@ -375,6 +392,34 @@ class TestPageCentros(unittest.TestCase):
         self.assertIn('type="module"', self.html)
         self.assertNotIn("/tiles.js", self.html)
         self.assertNotIn("ccard", self.html)
+
+    def test_la_lista_de_links_no_se_pinta_antes_que_el_mosaico(self):
+        # The plain link list stays for crawlers and for a browser without
+        # scripts; with scripts it is not painted (it flashed before the
+        # photos), and a tiles.mjs that fails to load gives it back
+        # (no-flash, 2026-11-19).
+        self.assertIn('<ul class="lst-ssr">', self.html)
+        self.assertIn("@media(scripting:enabled){[data-tiles]>.lst-ssr{visibility:hidden;}}", self.html)
+        self.assertIn(".tiles-off [data-tiles]>.lst-ssr{visibility:visible;}", self.html)
+        from app.core import static_fingerprint
+        self.assertIn(f'src="{static_fingerprint.url("platform/tiles.mjs")}" '
+                      "onerror=\"document.documentElement.classList.add('tiles-off')\"", self.html)
+
+    def test_el_mapa_de_centros_va_bajo_el_mosaico_y_solo_con_mapa(self):
+        # Usability round 2, J28: «Centros» and one center's page draw the
+        # home's map; the mosaic stays first (it is the page's LCP).
+        self.assertLess(self.html.index("data-tiles"), self.html.index('<div data-centers-map="all">'))
+        from app.core import static_fingerprint
+        self.assertIn(static_fingerprint.url("platform/centers-map.mjs"), self.html)
+        fijo = next(c for c in site_centers._centers_web() if "map_x" in c)
+        uno = site_page_centers._centers_map_html([fijo], one=True)
+        self.assertIn('<div data-centers-map="one">', uno)
+        self.assertIn(fijo["slug"], uno)
+        # No point on the map, or no map in the pack: nothing (the module
+        # would otherwise draw a second plain list).
+        self.assertEqual(site_page_centers._centers_map_html([{"slug": "x"}]), "")
+        with patch.object(site_centers, "_map_spec", return_value=None):
+            self.assertEqual(site_page_centers._centers_map_html([fijo]), "")
 
     def test_sin_texto_muerto_en_acento(self):
         # el viejo contador "N servicios disponibles" en color de acento está prohibido
@@ -464,7 +509,13 @@ class TestPageCentroDetalle(unittest.TestCase):
         html = site_page_centers._page_center("hospital-pinamar").decode("utf-8")
         body = html.split("</style>", 1)[1]
         facts = self._facts(html)
-        self.assertTrue(any("Hospital Comunitario de Pinamar" in f for f in facts), facts)
+        # Every job of the center and every «more» line is a row of the one
+        # visible list (the 27.10 edits emptied the hospital's «more»).
+        info = (site_base._load("centros-info.json") or {}).get("hospital-pinamar") or {}
+        c = site_centers._centers_by_slug()["hospital-pinamar"]
+        for linea in list(c.get("jobs") or []) + list(info.get("more") or []):
+            self.assertTrue(any(linea.strip().rstrip(".") in f for f in facts), (linea, facts))
+        self.assertTrue(facts)
         self.assertNotIn("ci-src", body)
         self.assertNotIn(">Fuente", body)
 
@@ -485,12 +536,17 @@ class TestPageCentroDetalle(unittest.TestCase):
         body = html.split("</style>", 1)[1]
         m = re.search(r'<p class="c-contact">(.*?)</p>', body, re.S)
         self.assertIsNotNone(m)
-        self.assertIn("Av. Shaw 255", m.group(1))
-        self.assertIn('href="tel:', m.group(1))
+        c = site_centers._centers_by_slug()["hospital-pinamar"]
+        self.assertIn(site_base._esc(c.get("address_place") or c["address"]), m.group(1))
+        # The number the pack has: a phone is a tel: link, the WhatsApp line
+        # (the hospital's since the 27.10 edits) a wa.me link.
+        llamada = 'href="tel:' if c.get("phone") else 'href="https://wa.me/'
+        self.assertIn(llamada, m.group(1))
         self.assertLess(body.index("c-contact"), body.index("<details"))
         # y no se repiten más abajo: el <details> ya no lleva teléfono
         det = re.search(r'more-body">(.*?)</details>', body, re.S).group(1)
         self.assertNotIn("tel:", det)
+        self.assertNotIn("wa.me/", det)
 
     @reference_pack_test
     def test_tres_pliegues_con_nombre_propio(self):
@@ -508,7 +564,11 @@ class TestPageCentroDetalle(unittest.TestCase):
         self.assertIn("triage", dets[2])
         self.assertNotIn("q-meta", body)  # sin "★ n" por cita
         # ni card ni barra de acento en las citas (ui-rules 2026-06-28)
-        self.assertNotIn("border-left", html)
+        # (the shared stylesheet's agenda grid draws its column rules with
+        # border-left, so the check is on the quotes themselves)
+        for citas in dets[1:3]:
+            self.assertNotIn("border-left", citas)
+            self.assertNotIn('class="q-card', citas)
         self.assertNotIn('<blockquote', html)
         # orden: los pliegues van ARRIBA, antes de las tablas
         self.assertLess(body.index("Lo que dicen los vecinos"), body.index("data-listado"))
@@ -523,9 +583,13 @@ class TestPageCentroDetalle(unittest.TestCase):
         # y "vacunarte/vacunatorio" aparece UNA vez en la lista (responsable del producto, 2026-07-16)
         facts = self._facts(html)
         self.assertEqual(sum("vacun" in f.lower() for f in facts), 1, facts)
-        # el edificio nuevo vive en la lede, no en la lista
-        self.assertIn("edificio nuevo", re.search(r'<p class="lede">(.*?)</p>', body, re.S).group(1))
-        self.assertFalse(any("Edificio nuevo" in f for f in facts), facts)
+        # what the center is for lives in the lede, never again in the list
+        c = site_centers._centers_by_slug()["caps-pinamar"]
+        lede = re.search(r'<p class="lede">(.*?)</p>', body, re.S).group(1)
+        # the lede names a specialty or service as a link to its page (2026-11-24): the text is the same
+        self.assertEqual(re.sub(r"<[^>]+>", "", lede), site_base._esc(c.get("jtbd") or c.get("description")))
+        para = site_base._esc(c.get("jtbd") or c.get("description")).rstrip(".")
+        self.assertFalse(any(para in f for f in facts), facts)
 
     @reference_pack_test
     def test_hero_abre_el_visor_con_la_galeria(self):
@@ -613,12 +677,14 @@ class TestProximoTurno(unittest.TestCase):
         # los estados sin fecha no llevan dia (el cliente muestra texto)
         self.assertNotIn("dia", site_availability._next_from("walkin", None))
 
-    @reference_pack_test
     def test_walkin_mensual_cae_al_cartel_no_a_veni_en_el_dia(self):
         # 'El primer día hábil de cada mes' NO es "Vení en el día": sin JS el
         # fallback honesto es el cartel; con JS hours.mjs pone la fecha
         # concreta de la próxima ocurrencia (responsable del producto, 2026-07-10).
-        s = next(x for x in site_catalog._services() if x["id"] == "psicologia-admision-valeria")
+        # A synthetic service: the reference pack's monthly walk-in left with
+        # the 27.10 edits, the rule did not.
+        s = {"id": "admision-mensual", "nombre": "Admisión", "centro": "caps-x",
+             "modo": "walkin", "horario": "El primer día hábil de cada mes a las 8 h"}
         px = site_availability._service_next(s)
         self.assertEqual(px["kind"], "walkin")
         self.assertEqual(px["v"], s["horario"])

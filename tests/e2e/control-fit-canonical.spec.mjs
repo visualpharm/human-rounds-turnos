@@ -14,7 +14,8 @@
 //   for the measured `--control-fit-width` custom property is `expect.poll` (5 s) on the same
 //   value test. The «filters start folded» guard, the no-global/module-requested checks, the
 //   overflow check and the failures list stay point-in-time reads.
-// - Locators: `#adm-filter-toggle` and `#f-estado` stay CSS - the ids and the
+// - Locators: the Toolbar's `[data-filter-toggle]` (Solicitudes has no toggle of its own
+//   since 2026-11-30) and `#f-estado` stay CSS - the hook, the id and the
 //   `--control-fit-width` property are what the module under test is measured on.
 import { test, expect, loginAdmin } from "./lib/fixtures.mjs";
 
@@ -46,7 +47,7 @@ test("Solicitudes measures filters through canonical admin-control-fit.mjs", asy
   // On the phone (<=640px) the selects fold behind the one filter button
   // with a counter (110fbc13, 2026-09-15): they must stay hidden until it
   // is pressed, and then be measured like any other select.
-  const toggle = page.locator("#adm-filter-toggle");
+  const toggle = page.locator("#sec-solicitudes [data-filter-toggle]");
   await expect(toggle).toBeVisible({ timeout: 10_000 });
   expect(await page.locator("#f-estado").isVisible(), "phone filters start folded").toBe(false);
   await toggle.click();

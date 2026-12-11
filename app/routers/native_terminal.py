@@ -178,7 +178,8 @@ async def terminal(full_path: str, request: Request):
             result,
             head=(method == "HEAD"),
             request=request,
-            conditional=(fingerprint is None),
+            # an immutable hashed URL never revalidates; the un-hashed passthrough does (304)
+            conditional=(fingerprint is None or static_fingerprint.is_passthrough(path)),
         )
     if isinstance(result, static_assets.StaticDenied):
         body = _error_body(403)

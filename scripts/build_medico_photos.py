@@ -200,6 +200,10 @@ def edit() -> None:
 
 def pack() -> None:
     ids = [mid for mid in _medico_ids() if (TILE_OUT_DIR / f"{mid}.webp").exists()]
+    # Tiles of ids absent from medicos.json (doctors created in the panel,
+    # aliases) stay in the sprite: dropping them would blank their portraits.
+    known = set(ids)
+    ids += sorted(p.stem for p in TILE_OUT_DIR.glob("*.webp") if p.stem not in known)
     rows = math.ceil(len(ids) / SPRITE_COLS)
     sprite = Image.new("RGB", (SPRITE_COLS * SPRITE_TILE, rows * SPRITE_TILE), "#f4f4f2")
     entries = {}

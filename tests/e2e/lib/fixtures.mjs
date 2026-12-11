@@ -148,8 +148,10 @@ export const test = base.extend({
   },
 });
 
-export async function loginAdmin(page, baseUrl, user = ADMIN_USER, pass = ADMIN_PASS, next = "/admin/account") {
-  await page.goto(baseUrl + "/admin/login?next=" + next);
+// `ownerForm`: the demo opens its own account at once instead of drawing the password
+// form; `?password=1` is the way to the owner's form there.
+export async function loginAdmin(page, baseUrl, user = ADMIN_USER, pass = ADMIN_PASS, next = "/admin/account", { ownerForm = false } = {}) {
+  await page.goto(baseUrl + "/admin/login?next=" + next + (ownerForm ? "&password=1" : ""));
   await page.fill("#gate-user", user);
   await page.fill("#gate-pass", pass);
   await page.click("#gate-btn");

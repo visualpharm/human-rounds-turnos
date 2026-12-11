@@ -32,6 +32,9 @@ _STORE_FUNCTIONS = [
     # date, sex) and the account gains what it was missing.
     "update_booking_patient_data",
     "user_admin_update",
+    # 2026-11-25: the log of those edits, read and restored from the turno card.
+    "patient_changes_history",
+    "patient_change_get",
     "get_booking_request_by_idem_key",
     "set_referral",
     "save_ai",
@@ -40,6 +43,7 @@ _STORE_FUNCTIONS = [
     "purged_file_record",
     "purged_file_paths",
     "assign_pending_booking_request",
+    "assign_approved_without_doctor",
     "approve",
     "reject",
     "cancel",
@@ -57,14 +61,18 @@ _STORE_FUNCTIONS = [
     "list_by_dni",
     "approved_in_range",
     "list_approved_future",
+    # 2026-11: Mis turnos names whom each turno is for (a dependent's own turnos).
+    "list_dependents",
     "overbooking_count",
     "attendance_summary_dni",
     "attendance_summary_by_dnis",
+    "attendance_world",  # which side of the Zoonosis / hospital split a center's attendance counts in
     "hold_link_booking_request",
     "holds_release_booking_request",
     "hold_of_booking_request",
     "hold_release",
     "waitlist_active",
+    "waitlist_active_ids",
     "get_user",
     "operator_doctor_id",
     "get_dependent",
@@ -76,7 +84,8 @@ _STORE_FUNCTIONS = [
     "refeps_set",
 ]
 
-_STORE_EXCEPTIONS = ["DbUnavailable", "LimitReached", "AlreadyProcessed", "SlotConflict", "OverbookingCapacityReached"]
+_STORE_EXCEPTIONS = ["DbUnavailable", "LimitReached", "AlreadyProcessed", "SlotConflict", "OverbookingCapacityReached",
+                     "SlotTaken", "NotMovable"]
 
 
 class TestImportDirectionGuard(unittest.TestCase):
@@ -118,14 +127,14 @@ class TestImportDirectionGuard(unittest.TestCase):
 
 
 class TestStoreIdentityGuard(unittest.TestCase):
-    """The five re-exported exceptions must be the exact core.db_booking objects."""
+    """The re-exported exceptions must be the exact objects of the module that owns them."""
 
     def test_exceptions_are_reexports_not_copies(self):
-        from app.core import db, db_booking
+        from app.core import db, db_booking, db_slots
         from app.modules.turnos import booking_requests_store as store
 
         for name in _STORE_EXCEPTIONS:
-            owner = db if name == "DbUnavailable" else db_booking
+            owner = {"DbUnavailable": db, "SlotTaken": db_slots}.get(name, db_booking)
             with self.subTest(exception=name):
                 self.assertIs(
                     getattr(store, name),
@@ -135,7 +144,7 @@ class TestStoreIdentityGuard(unittest.TestCase):
 
 
 class TestStoreSurfaceGuard(unittest.TestCase):
-    """The store exposes exactly the audited inventory (37 functions + the two `purged_file_*`
+    """The store exposes exactly the audited inventory (38 functions + the two `purged_file_*`
     journal calls of the referral retention, schema review №11)."""
 
     def test_overbooking_count_preserves_all_scope_arguments(self):

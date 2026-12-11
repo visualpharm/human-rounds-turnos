@@ -1,5 +1,6 @@
 {
   "_comment": "Doctor directory and doctor profile page (/doctors, /doctor/<id>) and Grupos y talleres (/d/grupos).",
+  "doctor.agenda_also_on": "Also {when}",
   "doctor.agenda_heading": "When they see patients",
   "doctor.close_photo": "Close photo",
   "doctor.cta_see_centers": "See the centers",

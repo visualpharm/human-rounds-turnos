@@ -20,9 +20,13 @@ es una persona del hospital, no alguien que sabe HTML):
     **negrita**  `código`  [texto](/ruta)    -> <b> <code> <a>
 
 Idiomas: el cuerpo canónico está en el idioma del paquete de datos (español
-en las instalaciones argentinas) y se traduce a pedido con
-`translate.localized_text`, la misma caché de contenido de paquete que usan
-las preparaciones. Si la traducción vuelve sin los `{{sitio.*}}` que tenía el
+en las instalaciones argentinas) y la página lo lee traducido de la caché de
+contenido de paquete (`translate.cached_text`), nunca con una llamada al
+modelo dentro del pedido: una traducción tarda hasta 60 s y, si el proveedor
+está caído, se repetiría en cada visita. La caché la llena de antemano el
+precalentamiento de traducciones (`translate_warmup`, con `warm_entries()` de
+acá); hasta entonces, o si se editó el texto después, se lee el original en
+español. Si la traducción vuelve sin los `{{sitio.*}}` que tenía el
 original, se descarta y se sirve el canónico: preferimos una página en
 español a una página que dice "el hospital" donde debería decir el nombre
 real.
@@ -102,7 +106,9 @@ Enviar una solicitud desde la app **no garantiza** un turno. El hospital revisa 
 
 {{sitio.brand}} usa inteligencia artificial para **leer la orden de derivación**, **responder en el chat**, **resumir tu historia clínica** y las funciones enumeradas al final de este documento. Esa lista se genera desde el registro del producto.
 
-La instalación configura dónde se procesa: puede usar un servicio alojado o un modelo local. Cuando usa servidores de proveedores externos, pueden estar fuera de la Argentina. Antes de mandar texto hacemos un esfuerzo razonable por sacarle los datos que te identifican; las imágenes completas y el audio del dictado son las excepciones indicadas en la [política de privacidad](/privacy.html). Un asistente externo que conectes con tu token MCP puede recibir tu identidad y los datos autorizados de tu cuenta sin ese filtro; elegí y revisá ese cliente antes de conectarlo.
+La instalación configura dónde se procesa: puede usar un servicio alojado o un modelo local. Cuando usa servidores de proveedores externos, pueden estar fuera de la Argentina. Antes de mandar texto hacemos un esfuerzo razonable por sacarle los datos que te identifican; en las imágenes de órdenes y laboratorio tapamos los datos antes de enviar y, si no se puede, según la configuración del centro, se envía igual; la foto del DNI, la foto de la entrevista y el audio del dictado son las excepciones indicadas en la [política de privacidad](/privacy.html). Un asistente externo que conectes con tu token MCP puede recibir tu identidad y los datos autorizados de tu cuenta sin ese filtro; elegí y revisá ese cliente antes de conectarlo.
+
+**Modelo y proveedor.** La lectura de la orden, la entrevista previa y el chat usan el modelo GLM 5.3 Flash, alojado por Fireworks AI y contratado a través de OpenRouter. Cada pedido va primero a ese proveedor y, si no responde, sólo puede pasar a Together AI o DeepInfra, nunca a otro; en los tres exigimos retención cero y que no usen los datos para entrenar: según su política, Fireworks AI no guarda los textos ni las respuestas de los modelos abiertos. El filtro de datos personales se aplica como se describe en este documento.
 
 > **La inteligencia artificial no diagnostica ni decide turnos.** Las lecturas son preliminares y pueden equivocarse: consultalas con el equipo de salud. El profesional confirma los documentos de atención; el paciente confirma las cancelaciones en la web. No tomes una decisión médica a partir de lo que dice la app.
 
@@ -167,9 +173,13 @@ La orden médica y el motivo de tu solicitud son datos sensibles de salud. Se co
 
 La instalación configura el proveedor y el modelo. Cuando usa un servicio alojado, el texto o la imagen **sale del hospital y se procesa en servidores de proveedores externos**, que **pueden estar fuera de la Argentina**. También admite inferencia local. Las funciones se enumeran al final de este documento desde el registro del producto; no se garantiza la jurisdicción de un proveedor sin verificar su contrato.
 
+**Modelo y proveedor.** La lectura de la orden, la entrevista previa y el chat usan el modelo GLM 5.3 Flash, alojado por Fireworks AI y contratado a través de OpenRouter. Cada pedido va primero a ese proveedor y, si no responde, sólo puede pasar a Together AI o DeepInfra, nunca a otro; en los tres exigimos retención cero y que no usen los datos para entrenar: según su política, Fireworks AI no guarda los textos ni las respuestas de los modelos abiertos. El filtro de datos personales se aplica como se describe en este documento.
+
 **Qué sale sin tus datos personales.** Antes de mandar texto a un proveedor externo lo pasamos por un filtro automático que reemplaza lo que te identifica por etiquetas genéricas: el nombre y el apellido quedan como `[nombre]`, el DNI como `[documento]`, y lo mismo con el teléfono, el email, el CUIL y el domicilio. Ese filtro se aplica al **chat**, a la **entrevista previa**, a la conversación en la que **contás tu caso** cuando no hay turnos y a su síntesis para la mesa, al **resumen de tu historia clínica**, al texto de laboratorio, al borrador de perfil y a la redacción de documentos de consulta. El resumen y la prioridad sugerida de esa entrevista también se seudonimizan con el mismo filtro. Las traducciones e instrucciones son contenido institucional/público, no deben incluir datos de pacientes; se envían sin ese filtro para conservar los contactos públicos.
 
-**Qué sale tal cual.** La **imagen o el PDF de la orden de derivación** se envía **sin modificar**, igual que la foto del DNI, las imágenes/PDF de laboratorio y una foto adjunta a la entrevista. Pueden contener tu nombre, DNI, diagnóstico, domicilio y datos del profesional. La lectura utiliza el documento completo; el filtro de texto no borra datos dentro de una imagen.
+**Imágenes de la orden de derivación y de laboratorio.** Antes de enviarlas, un programa que corre en el propio servidor del hospital lee el texto impreso de la imagen y **tapa con negro** tu nombre, DNI, teléfono, email, domicilio y fecha de nacimiento; quedan a la vista el profesional, la práctica pedida y el diagnóstico. **Si no se puede tapar los datos, según la configuración del centro, la imagen se envía igual** (así una falla no frena la atención); si el centro lo desactivó, la imagen no se envía y la revisa una persona del personal. El texto escrito a mano no se lee y no se tapa. Cada vez que una imagen sale sin tapar queda anotado en el registro del sistema, sin tus datos.
+
+**Qué sale sin modificar.** La foto del DNI con la que te registrás (se lee justamente para tomar esos datos) y una foto adjunta a la entrevista previa. Pueden contener tu nombre, DNI, diagnóstico, domicilio y datos del profesional. El filtro de texto no borra datos dentro de una imagen.
 
 **Dictado por voz.** El audio completo se envía al proveedor de transcripción Fal y a su almacenamiento temporal; puede incluir tu identidad y lo que contás sobre tu salud. No se puede filtrar lo que identifica dentro del audio antes de transcribirlo. La app no conserva ese archivo como un registro de voz; no podemos garantizar la eliminación o retención del proveedor.
 
@@ -390,13 +400,13 @@ _ORIGINALES = {
         "cuerpo": _TERMINOS,
         # Fecha del original. Una edición desde el panel la reemplaza por la
         # fecha real del guardado (la fila de la base manda).
-        "actualizado": "2026-10-14",
+        "actualizado": "2026-12-02",
         "titulo": "Términos y condiciones",
         "pagina": _PAGINA["terminos"],
     },
     "privacidad": {
         "cuerpo": _PRIVACIDAD,
-        "actualizado": "2026-10-25",
+        "actualizado": "2026-12-02",
         "titulo": "Política de privacidad",
         "pagina": _PAGINA["privacidad"],
     },
@@ -404,9 +414,9 @@ _ORIGINALES = {
 
 _INSTITUCIONALES = {
     "terminos": dict(_ORIGINALES["terminos"], cuerpo=_TERMINOS_INSTITUCIONAL,
-                     actualizado="2026-10-27"),
+                     actualizado="2026-12-02"),
     "privacidad": dict(_ORIGINALES["privacidad"], cuerpo=_PRIVACIDAD_INSTITUCIONAL,
-                       actualizado="2026-10-27"),
+                       actualizado="2026-12-02"),
 }
 
 
@@ -593,14 +603,27 @@ def markdown_html(cuerpo):
 # idioma
 # =============================================================================
 
+def _clave_traduccion(doc):
+    return "legal." + doc
+
+
+def warm_entries():
+    """[(clave, texto)] de lo que la página pide traducido, exactamente: el
+    precalentamiento traduce estos textos y `_traducido` los busca con esta
+    misma clave y este mismo texto (la caché empareja por hash del texto)."""
+    return [(_clave_traduccion(doc), sin_marcas(document(doc)["cuerpo"])) for doc in DOCS]
+
+
 def _traducido(doc, cuerpo, lang):
-    """`cuerpo` en `lang`, o el canónico si la traducción perdió algún
-    `{{sitio.*}}` (un documento legal que pierde el nombre de la institución
-    a mitad de camino es peor que un documento en el idioma equivocado)."""
+    """`cuerpo` en `lang` si la caché ya lo tiene, o el canónico: sin
+    traducción todavía, con el texto editado después, o si la traducción perdió
+    algún `{{sitio.*}}` (un documento legal que pierde el nombre de la
+    institución a mitad de camino es peor que un documento en el idioma
+    equivocado). No llama al modelo: ver el docstring del módulo."""
     if not lang:
         return cuerpo
     try:
-        salida = translate.localized_text("legal." + doc, cuerpo, lang)
+        salida = translate.cached_text(_clave_traduccion(doc), cuerpo, lang)
     except Exception:  # noqa: BLE001 — el traductor nunca voltea la página
         return cuerpo
     if not salida or not salida.strip():

@@ -63,6 +63,35 @@ def _drop_fake_rows(lang):
         return 0
 
 
+def _warm_legal(lang, stop=None):
+    """Translate the two legal documents (terms, privacy) that are stale for `lang`.
+    Returns (documents, translated).
+
+    A document is one long text, not a catalog string: it goes through
+    `translate.translate` one by one (the batch call wants one line per item and would
+    fall back to this anyway after a wasted call). The public page only reads this cache
+    (`legal._traducido`), so this is the one place the model is called for them: a
+    provider that does not answer skips the document until the next pass — one try per
+    document per pass, never one per visitor."""
+    from app.core import translate, worker_stop
+    from app.patient_web import legal
+
+    pack_lang = translate.pack_language()
+    entries = legal.warm_entries()
+    done = 0
+    for key, text in entries:
+        if worker_stop.halted(stop):
+            break
+        if not translate.needs_translation(key, text, lang, pack_lang=pack_lang):
+            continue
+        try:
+            translate.translate(key, text, lang)
+            done += 1
+        except translate.TranslationUnavailable:
+            _log(f"{lang}: {key} not translated (no AI available); the Spanish text stays until the next pass")
+    return len(entries), done
+
+
 def sweep(lang, stop=None):
     """Fill the cache for one language. Returns (strings, translated).
 
@@ -103,7 +132,12 @@ def sweep(lang, stop=None):
         if nombre:
             entries.append((pack_l10n.key("especialidades", nombre, "nombre"),
                             nombre))
-    entries.extend(site_identity.sitio_entries())
+    entries.extend(site_identity.sitio_entries(lang))
+    # Named rooms («Servicio de imágenes»), keyed by the name (round 23 J5).
+    from app.patient_web import site_centers
+    entries.extend(site_catalog.room_entries())
+    # Neighbour quotes and tips of each center page (resenas.<center>.…).
+    entries.extend(site_centers.review_entries())
     # Las lecturas de IA de «Resultados de laboratorio» (frases cautelosas, sin
     # DNI): se guardan en castellano y el paciente las lee en su idioma.
     from app.ai import lab_language
@@ -121,10 +155,11 @@ def sweep(lang, stop=None):
                       if translate.needs_translation(
                           k, t, lang, pack_lang=site_news.NEWS_SOURCE_LANG)]
 
-    if not stale:
-        return len(entries), 0
-    done = translate.translate_batch(stale, lang, stop=stop)
-    return len(entries), len(done)
+    translated = len(translate.translate_batch(stale, lang, stop=stop)) if stale else 0
+    # After the catalog: the legal documents take up to a minute each and the catalog is
+    # what most pages read. They are not part of `entries` (they are not batched).
+    legal_total, legal_done = _warm_legal(lang, stop=stop)
+    return len(entries) + legal_total, translated + legal_done
 
 
 def _loop():

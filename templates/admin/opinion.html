@@ -1,0 +1,34 @@
+{#
+  templates/admin/opinion.html — `/admin/opinion`: «Tu opinión», one field for the staff.
+  Extends the shared admin shell; static/platform/admin-opinion.mjs draws the form.
+#}
+{% extends "admin/base.html" %}
+
+{% block title %}{{ t('admin.opinion.title', 'Tu opinión') }}{% endblock %}
+
+{% block screen_title %}{{ t('admin.opinion.title', 'Tu opinión') }}{% endblock %}
+
+{% block content %}
+<div class="adm-content-wrap">
+  <div id="sec-opinion"></div>
+  <p id="opinion-status" class="cnt-save-msg" role="status" aria-live="polite" hidden></p>
+  <button id="opinion-module-retry" type="button" class="btn" hidden>{{ t('admin.opinion.retry', 'Reintentar') }}</button>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+  var host = document.getElementById("sec-opinion");
+  var retry = document.getElementById("opinion-module-retry");
+  retry.addEventListener("click", function () { location.reload(); });
+  try {
+    var controller = await import({{ static('platform/admin-opinion.mjs') | tojson }});
+    await controller.mount(host).ready;
+  } catch (error) {
+    var status = document.getElementById("opinion-status");
+    status.textContent = {{ t('admin.system.common.load_error_retry', 'No se pudo cargar. Reintentá.') | tojson }};
+    status.hidden = false;
+    retry.hidden = false;
+  }
+</script>
+{% endblock %}

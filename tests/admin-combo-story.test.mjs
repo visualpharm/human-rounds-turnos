@@ -1,6 +1,6 @@
 // Focused unit contract for the AdminCombo catalog slice. Rendered Storybook
-// acceptance lives in tests/storybook/admin-combo-browser.mjs and requires an
-// explicit URL.
+// acceptance lives in tests/storybook/admin-combo.browser.mjs (the frontend gate
+// runs it; it builds and serves the catalog itself).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";

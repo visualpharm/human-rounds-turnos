@@ -39,11 +39,12 @@ from app.core import i18n
 from app.core import usernames
 from app.core import permissions
 from app.core import text_fold
+from app.core import staff_access_email
 from app.core.staff_access_email import send_access_link as _send_reset
 from app.auth import staff_portal
 from app.admin_panel.native_json import ApiError
 
-USER_ACTIONS = frozenset(("invite", "link", "create", "disable", "reset-password", "reset-2fa", "reset-calendar"))
+USER_ACTIONS = frozenset(("invite", "invite-link", "link", "create", "disable", "reset-password", "reset-2fa", "reset-calendar"))
 
 # La regla del nombre de usuario vive en core/usernames.py — la comparten esta
 # pantalla y el asistente de instalación.
@@ -224,10 +225,60 @@ def _owner_item():
 
 # ---- GET /api/admin/users --------------------------------------------
 
-def list_users():
+def _zoo_world(identity):
+    """``("zoo", scope)`` for a Zoonosis account, ``("hospital", zoo)`` for hospital
+    staff on an installation that has a Zoonosis center, else None (owner, or no
+    Zoonosis center). Zoonosis and the hospital never manage each other's accounts."""
+    if not identity:
+        return None
+    zoo = admin_auth.zoonosis_center_ids()
+    if not zoo or identity.get("usuario") == admin_auth.owner_usuario():
+        return None
+    scope = admin_auth.centros_permitidos(identity)
+    if scope is None:
+        return None
+    if scope and scope <= zoo:
+        return ("zoo", set(scope))
+    return ("hospital", zoo)
+
+
+def _in_world(world, centros):
+    """True when an account with `centros` belongs to the caller's world."""
+    if world is None:
+        return True
+    kind, ids = world
+    mine = {c for c in (centros or []) if c}
+    if kind == "zoo":
+        return bool(mine) and mine <= ids
+    return not (mine & ids)
+
+
+def _role_in_world(world, slug):
+    """Zoonosis offers its own roles plus the doctor; the hospital never offers them."""
+    if world is None:
+        return True
+    zoo_only = slug in ("zoonosis_admin", "zoonosis_mesa")
+    return (slug in permissions.ZOONOSIS_ROLES) if world[0] == "zoo" else not zoo_only
+
+
+def _guard_target(usuario, identity):
+    """404 when the account named belongs to the other world."""
+    world = _zoo_world(identity)
+    if world is None:
+        return
+    row = db_operators.operator_get(usuario) or {}
+    if not _in_world(world, row.get("centros")):
+        raise ApiError({"error": i18n.t_or("admin.srv.users.no_encontrado", "no encontrado",
+                                           i18n.active())}, status=404)
+
+
+def list_users(identity=None):
     """Build the user list after the native router has authorized the request."""
-    items = [_owner_item()] + [
+    world = _zoo_world(identity)
+    skip = 0 if world and world[0] == "zoo" else 1
+    items = ([] if skip == 0 else [_owner_item()]) + [
         dict(_with_2fa_status(it), es_dueno=False) for it in db_operators.operators_list()
+        if _in_world(world, it.get("centros"))
     ]
     # Los agregados de permiso por persona y el catálogo de roles salen del
     # almacén de permisos. Si ese almacén no se puede leer, la pantalla se
@@ -235,19 +286,20 @@ def list_users():
     # 2026-09-12: el portón degrada, nunca deja al personal afuera) — ver
     # `_rol_asignable()`, misma regla.
     try:
-        for item in items[1:]:  # Skip owner (no overrides)
+        for item in items[skip:]:  # Skip owner (no overrides)
             granted, denied = permissions.get_overrides(item["usuario"])
             item["permisos_agregados"] = granted
             item["permisos_quitados"] = denied
         all_roles = permissions.list_roles(lang=i18n.active())
-        enabled_roles = [role for role in all_roles if role.get("enabled", True)]
+        enabled_roles = [role for role in all_roles if role.get("enabled", True)
+                         and _role_in_world(world, role.get("slug"))]
         role_names = {role["slug"]: role.get("name") or role.get("nombre") for role in all_roles}
         for item in items:
             item["rol_nombre"] = role_names.get(item.get("rol"))
         permisos = permissions.permissions_payload(i18n.active())
     except db.DbUnavailable:
         _log_permisos_degradado("list_users")
-        for item in items[1:]:
+        for item in items[skip:]:
             item["permisos_agregados"] = []
             item["permisos_quitados"] = []
         enabled_roles = [{"slug": r, "nombre": r} for r in _ROLES]
@@ -275,7 +327,21 @@ def _operator_conflict(exc):
     return ApiError({"error": i18n.t_or("admin.srv.users." + key, messages[key], i18n.active())}, status=409)
 
 
-def create_user(body):
+def _doctor_in_world(world, medico_id):
+    """A doctor belongs to the Zoonosis world when it attends at a Zoonosis center."""
+    try:
+        from app.patient_web import catalog
+        m = next((d for d in catalog.doctors(incluir_incompletos=True) if d.get("id") == medico_id), {})
+    except Exception:  # noqa: BLE001
+        return False
+    suyos = {c.get("centro") for c in (m.get("centros") or []) if c.get("centro")}
+    if m.get("centro"):
+        suyos.add(m["centro"])
+    inside = bool(suyos & world[1])
+    return inside if world[0] == "zoo" else not inside
+
+
+def create_user(body, identity=None):
     """Create a user or raise ``ApiError`` for a validation failure."""
     lang = i18n.active()
     usuario = (body.get("usuario") or "").strip()
@@ -337,6 +403,18 @@ def create_user(body):
     # todos. El alcance es para quien trabaja en UN centro.
     if rol == "admin":
         centros = []
+    world = _zoo_world(identity)
+    if world:
+        if not _role_in_world(world, rol) or (
+                world[0] == "hospital" and set(centros) & world[1]):
+            raise ApiError({"error": i18n.t_or("admin.srv.users.rol_invalido", "rol inválido", lang),
+                            "field": "rol"}, status=400)
+        if world[0] == "zoo":
+            centros = sorted(world[1])
+            if medico_id and not _doctor_in_world(world, medico_id):
+                raise ApiError({"error": i18n.t_or("admin.srv.users.medico_invalido",
+                                                    "Elegí un médico del catálogo para esta cuenta.",
+                                                    lang), "field": "medico_id"}, status=400)
     if db_operators.operator_get(usuario):
         raise ApiError({"error": i18n.t_or("admin.srv.users.nombre_ya_existe",
                                             "Ya existe un usuario con ese nombre.", lang)}, status=409)
@@ -564,6 +642,14 @@ def edit_user(usuario, body, identity=None):
     if not existente:
         raise ApiError({"error": i18n.t_or("admin.srv.users.no_encontrado", "no encontrado", lang)},
                         status=404)
+    _guard_target(usuario, identity)
+    world = _zoo_world(identity)
+    if world and body.get("rol") is not None and not _role_in_world(world, body.get("rol")):
+        raise ApiError({"error": i18n.t_or("admin.srv.users.rol_invalido", "rol inválido", lang),
+                        "field": "rol"}, status=400)
+    if world and body.get("centros") is not None:
+        # The world of an account never changes from the panel.
+        body = {k: v for k, v in body.items() if k != "centros"}
     _edit_own_credentials_check(usuario, body, identity, lang)
 
     rol = body.get("rol")
@@ -618,8 +704,9 @@ def edit_user(usuario, body, identity=None):
     return out
 
 
-def disable_user(usuario):
+def disable_user(usuario, identity=None):
     lang = i18n.active()
+    _guard_target(usuario, identity)
     if _is_owner(usuario):
         raise ApiError({"error": i18n.t_or("admin.srv.users.dueno_no_desactivable",
                                             "El usuario dueño no se puede desactivar.", lang)}, status=400)
@@ -794,9 +881,53 @@ def invite_account(item, medico, email=None):
     return fila
 
 
-def bulk_action(action, body):
+_TITLES = frozenset(("dr", "dra", "doctor", "doctora", "lic", "licenciado", "licenciada"))
+
+
+def _first_name(medico):
+    """The doctor's first name for the greeting of the invitation message."""
+    first = str(medico.get("nombre_pila") or "").strip()
+    if not first:
+        words = [w for w in str(medico.get("nombre") or "").split()
+                 if w.strip(".").lower() not in _TITLES]
+        first = words[0] if words else ""
+    return first.split()[0] if first else ""
+
+
+def invite_link(item, medico):
+    """The doctor's invitation as a link ONLY: nothing is emailed, whatever
+    email is on file (the product owner, 2026-11-25: the admin copies the link
+    and sends it however he likes). Activates the account, marks it invited
+    and retires any earlier unused link; the doctor types their own email on
+    the link's page. Where staff sign in through the portal there is no link."""
+    from app.core.staff_access_email import access_link
+    lang = i18n.active()
+    if staff_portal.enabled():
+        raise ValueError(_portal_without_password(lang))
+    if item.get("cuenta_estado") in ("ingreso", "perfil_completo"):
+        # Somebody already entered with this account: a new link would be a
+        # password reset in disguise; that has its own action.
+        raise ValueError(i18n.t_or("admin.srv.users.ya_ingreso",
+                                   "Este médico ya ingresó. Usá «Restablecer contraseña».", lang))
+    item = db_operators.operator_update(item["usuario"], activo=True, invited=True)
+    db_auth.admin_security_ensure_deadline(item["usuario"], bool(item.get("tiene_2fa")))
+    return {"usuario": item["usuario"], "email_enviado": False,
+            "cuenta_estado": item.get("cuenta_estado"),
+            "enlace": access_link(item["usuario"], invitacion=True),
+            "solo_enlace": True, "nombre_pila": _first_name(medico),
+            "dias": staff_access_email.INVITE_HOURS // 24}
+
+
+def bulk_action(action, body, identity=None):
     """Run one validated action for a selected set of doctors."""
     lang = i18n.active()
+    world = _zoo_world(identity)
+    if world:
+        # Only the doctors of the caller's own world; the rest read as not found.
+        body = dict(body, medico_ids=[m for m in (body.get("medico_ids") or [])
+                                      if _doctor_in_world(world, str(m).strip())])
+        if action == "link":
+            _guard_target(str(body.get("usuario") or "").strip(), identity)
     ids = list(dict.fromkeys(str(x).strip() for x in (body.get("medico_ids") or [])
                              if str(x).strip()))[:200]
     if not ids:
@@ -818,7 +949,9 @@ def bulk_action(action, body):
     medicos = _doctors_by_ids(ids)
     by_id = {str(m.get("id")): m for m in medicos}
     resultados = []
-    for medico_id in ids:
+    from app.core import admin_jobs
+    for hecho, medico_id in enumerate(ids):
+        admin_jobs.progress(hecho, len(ids))  # inside the staff job: how far it got
         medico = by_id.get(medico_id)
         if not medico:
             resultados.append({"medico_id": medico_id, "ok": False,
@@ -887,7 +1020,14 @@ def bulk_action(action, body):
                 resultados.append({"medico_id": medico_id, "ok": True,
                                    "usuario": usuario_creado,
                                    "password": password})
-            elif action == "invite":
+            elif action == "invite-link" and not staff_portal.enabled():
+                if not item:
+                    item = provision_doctor_account(dict(medico))
+                fila = dict(invite_link(item, medico), medico_id=medico_id, ok=True)
+                resultados.append(fila)
+            elif action in ("invite", "invite-link"):
+                # (invite-link on a portal installation lands here: no link
+                # exists there, the old invitation by email is what remains.)
                 if not item:
                     # A doctor from before the backfill: give it its account now.
                     item = provision_doctor_account(dict(medico, email=email or medico.get("email")))
@@ -921,7 +1061,7 @@ def bulk_action(action, body):
                 resultados.append({"medico_id": medico_id, "ok": True,
                                    "usuario": item["usuario"]})
         except ApiError as exc:
-            if action != "invite":
+            if action not in ("invite", "invite-link"):
                 raise
             resultados.append({"medico_id": medico_id, "ok": False, "error": exc.body["error"]})
         except db_operators.OperatorConflict as exc:
@@ -936,3 +1076,30 @@ def bulk_action(action, body):
         "completados": sum(1 for r in resultados if r.get("ok")),
         "errores": sum(1 for r in resultados if not r.get("ok")),
     }
+
+
+def bulk_action_request(action, body, identity=None):
+    """POST /api/admin/users/<action>: (status, body). The invitation by email of a selection (up to 200
+    doctors, one email each, 8 s apiece) is, where the heavy-queue worker runs, the staff job
+    `invites.send` (core/admin_jobs.py) and answers «trabajando»; every other action, and every action
+    without the worker, answers here as before."""
+    from app.core import admin_jobs
+    if action != "invite":
+        return _bulk(action, body, identity)
+    args = {"action": action, "body": body, "identity": admin_jobs.staff_identity(identity)}
+    return admin_jobs.run("invites.send", action, args, identity, lambda: _bulk(action, body, identity))
+
+
+def _bulk(action, body, identity=None):
+    try:
+        return 200, bulk_action(action, body, identity)
+    except ApiError as err:
+        return err.status, err.body
+
+
+def _register_jobs():
+    from app.core import admin_jobs
+    admin_jobs.body("invites.send")(_bulk)
+
+
+_register_jobs()

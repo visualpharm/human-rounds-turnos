@@ -28,13 +28,16 @@ from app.core import config  # noqa: E402
 _minted = []
 
 
-def _http_error(code):
+def _http_error(code, retry_after=None):
     """An HTTPError is file-like: unclosed it surfaces as ignored-deallocator
     shutdown noise under `-W error::ResourceWarning` (Python 3.14). The ones
     raised here into propagating paths end up swallowed by assertRaises, so
     the factory tracks every instance and tearDown closes them (idempotent —
     ai_client's own failover close is fine to repeat)."""
-    err = urllib.error.HTTPError("http://x", code, "msg", {}, io.BytesIO(b""))
+    headers = Message()
+    if retry_after is not None:
+        headers["Retry-After"] = str(retry_after)
+    err = urllib.error.HTTPError("http://x", code, "msg", headers, io.BytesIO(b""))
     _minted.append(err)
     return err
 
@@ -45,10 +48,90 @@ class AiClientTestCase(unittest.TestCase):
         self.addCleanup(ai_client.reset_sticky_for_tests)
         _env.set_env(self, OPENROUTER_API_KEY="sk-primary", OPENROUTER_API_KEY_BACKUP="sk-backup")
         ai_client.reset_sticky_for_tests()
+        self.slept = []
+        patcher = patch.object(ai_client, "_sleep", side_effect=self.slept.append)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         while _minted:
             _minted.pop().close()
+
+    # ---- 429/5xx: short retry on the same key, then the error as before ----
+
+    def test_429_se_reintenta_con_espera_y_responde(self):
+        calls = []
+
+        def fake_post(body, api_key, timeout, headers_extra=None, base_url=None):
+            calls.append(api_key)
+            if len(calls) < 3:
+                raise _http_error(429)
+            return {"ok": True}
+
+        with patch.object(ai_client, "_post", side_effect=fake_post):
+            self.assertEqual(ai_client.call({"model": "x"}), {"ok": True})
+        self.assertEqual(calls, ["sk-primary"] * 3)
+        self.assertEqual(self.slept, list(ai_client._RETRY_DELAYS))
+
+    def test_429_persistente_se_rinde_tras_los_reintentos(self):
+        calls = []
+
+        def fake_post(body, api_key, timeout, headers_extra=None, base_url=None):
+            calls.append(api_key)
+            raise _http_error(429)
+
+        with patch.object(ai_client, "_post", side_effect=fake_post):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                ai_client.call({"model": "x"})
+        self.assertEqual(ctx.exception.code, 429)
+        self.assertEqual(len(calls), len(ai_client._RETRY_DELAYS) + 1)
+
+    def _fail_twice_with(self, *retry_afters):
+        """call() against a provider answering 429 with each Retry-After in turn, then 200; returns the waits."""
+        calls = []
+
+        def fake_post(body, api_key, timeout, headers_extra=None, base_url=None):
+            calls.append(api_key)
+            if len(calls) <= len(retry_afters):
+                raise _http_error(429, retry_afters[len(calls) - 1])
+            return {"ok": True}
+
+        with patch.object(ai_client, "_post", side_effect=fake_post):
+            self.assertEqual(ai_client.call({"model": "x"}), {"ok": True})
+        waits = list(self.slept)
+        del self.slept[:]
+        return waits
+
+    def test_retry_after_manda_sobre_la_espera_por_defecto(self):
+        self.assertEqual(self._fail_twice_with(2, 4), [2.0, 4.0])
+
+    def test_retry_after_se_topa_en_5_segundos(self):
+        self.assertEqual(self._fail_twice_with(120, 5), [5.0, 5.0])
+
+    def test_retry_after_ilegible_o_ausente_usa_la_espera_por_defecto(self):
+        self.assertEqual(self._fail_twice_with("pronto", None), list(ai_client._RETRY_DELAYS))
+        self.assertEqual(self._fail_twice_with(-3, "Wed, 21 Oct 2026 07:28:00 GMT"), list(ai_client._RETRY_DELAYS))
+
+    def test_400_no_se_reintenta(self):
+        calls = []
+
+        def fake_post(body, api_key, timeout, headers_extra=None, base_url=None):
+            calls.append(api_key)
+            raise _http_error(400)
+
+        with patch.object(ai_client, "_post", side_effect=fake_post):
+            with self.assertRaises(urllib.error.HTTPError):
+                ai_client.call({"model": "x"})
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.slept, [])
+
+    def test_glm_cae_solo_a_proveedores_de_la_lista_con_retencion_cero(self):
+        pin = ai_client.provider_pin("cloud_shared", "z-ai/glm-5.3-flash")
+        self.assertTrue(pin["allow_fallbacks"])
+        self.assertEqual(pin["order"][0], "fireworks")
+        self.assertEqual(pin["order"], pin["only"])
+        self.assertIs(pin["zdr"], True)
+        self.assertEqual(pin["data_collection"], "deny")
 
     # ---- 402/403 fail over to the backup key -----------------------------
 
@@ -90,7 +173,8 @@ class AiClientTestCase(unittest.TestCase):
         with patch.object(ai_client, "_post", side_effect=fake_post):
             with self.assertRaises(urllib.error.HTTPError):
                 ai_client.call({"model": "x"})
-        self.assertEqual(calls, ["sk-primary"])  # un solo intento, no dos
+        # reintenta la misma key (espera corta), nunca pasa a la de respaldo
+        self.assertEqual(calls, ["sk-primary"] * (len(ai_client._RETRY_DELAYS) + 1))
 
     def test_429_no_reintenta_con_otra_key(self):
         def fake_post(body, api_key, timeout, headers_extra=None, base_url=None):

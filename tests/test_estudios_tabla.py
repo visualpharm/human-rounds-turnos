@@ -17,6 +17,15 @@ from app.patient_web import site_availability, site_catalog, site_listing, site_
 from app.connectors.msd import msd_data
 from app.core import sitedata
 from _packtest import reference_pack_case, reference_pack_test
+import datetime
+import _clock
+from app.patient_web import site_base
+
+
+def _snapshot_time(dump):
+    """The instant an MSD snapshot was taken (its ``generado``, the hospital's wall clock)."""
+    at = datetime.datetime.fromisoformat(str(dump.get("generado")))
+    return at if at.tzinfo else at.replace(tzinfo=site_base._ART)
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -36,6 +45,11 @@ class TestClasificacion(unittest.TestCase):
         self.assertEqual(site_catalog._study_sex("Mamografía"), "F")
         self.assertEqual(site_catalog._study_sex("Ecografía de próstata"), "M")
         self.assertIsNone(site_catalog._study_sex("Ecografía"))
+        # abbreviations are whole words
+        self.assertEqual(site_catalog._study_sex("PAP"), "F")
+        self.assertEqual(site_catalog._study_sex("Consejería (IVE/ILE)"), "F")
+        self.assertIsNone(site_catalog._study_sex("Nivel de glucosa"))
+        self.assertIsNone(site_catalog._study_sex("Apto físico universitario"))
 
     def test_publico(self):
         self.assertEqual(site_catalog._study_audience([{"nombre": "Ecografía infantil"}]), "ninos")
@@ -97,6 +111,144 @@ class TestProximoHonesto(unittest.TestCase):
                         site_availability._next_from("solicitud_con_orden", None)["sort"])
 
 
+class TestStudiesByCenter(unittest.TestCase):
+    """The studies table cut by center (the product owner, 2026-11-29)."""
+
+    @staticmethod
+    def _row(nombre, lugar, orden=True, n=1, horas=1):
+        return {"nombre": nombre, "lugar": lugar, "lugar_href": "/center/" + lugar.lower(),
+                "orden": orden, "n_centros": n, "horas": horas}
+
+    def test_groups_by_center_larger_first_and_order_in_heading(self):
+        rows = [self._row("A", "Uno", horas=1), self._row("B", "Dos", horas=5),
+                self._row("C", "Dos", horas=9), self._row("D", "Dos", horas=2)]
+        out, cols = site_studies._by_center(rows)
+        self.assertEqual([r["nombre"] for r in out], ["C", "B", "D", "A"])
+        self.assertEqual([c["t"] for c in cols], ["link", "proximo"])
+        g = out[0]["grupo"]
+        self.assertEqual((g["primary"], g["href"], g["secondary"]), ("Dos", "/center/dos", "Con orden"))
+
+    def test_mixed_center_keeps_the_order_column(self):
+        rows = [self._row("A", "Uno", orden=True), self._row("B", "Uno", orden=False)]
+        out, cols = site_studies._by_center(rows)
+        self.assertEqual([c["t"] for c in cols], ["link", "orden", "proximo"])
+        self.assertNotIn("secondary", out[0]["grupo"])
+
+    def test_center_without_order_has_a_bare_heading(self):
+        # only the presence of an order is said, never «Sin orden» (2026-12-01)
+        out, cols = site_studies._by_center([self._row("A", "Uno", orden=False)])
+        self.assertNotIn("secondary", out[0]["grupo"])
+        self.assertEqual([c["t"] for c in cols], ["link", "proximo"])
+
+    def test_center_without_a_page_is_still_a_heading(self):
+        row = dict(self._row("A", "Uno"), lugar_href="")
+        g = site_studies._by_center([row])[0][0]["grupo"]
+        self.assertIs(g["head"], True)
+        self.assertNotIn("href", g)
+
+    def test_results_pickup_leaves_whatever_the_language(self):
+        # `nombre` arrives translated; the rule reads the pack-language name
+        from unittest import mock
+        sv = {"id": "entrega-x", "nombre": "Lab results pickup", "cluster": "dx"}
+        with mock.patch.object(site_studies.site_catalog, "_services", return_value=[sv]), \
+             mock.patch.object(site_studies.site_preparation, "_service_canonical_name",
+                               return_value="Entrega de resultados de laboratorio"):
+            self.assertEqual(site_studies._studies_table_data("dx"), [])
+
+    def test_area_sex_and_audience_read_the_pack_language_name(self):
+        # `nombre` arrives translated: «Obstetric ultrasound» still is for
+        # women, adults and an imaging study; «Children's ultrasound» for children
+        from unittest import mock
+        svs = [{"id": "eco-obs", "nombre": "Pregnancy scan", "cluster": "dx", "centro": "h"},
+               {"id": "eco-inf", "nombre": "Scan for kids", "cluster": "dx", "centro": "h"},
+               {"id": "ecg", "nombre": "Heart tracing", "cluster": "dx", "centro": "h"}]
+        canon = {"eco-obs": "Ecografía obstétrica", "eco-inf": "Ecografía infantil",
+                 "ecg": "Electrocardiograma"}
+        with mock.patch.object(site_studies.site_catalog, "_services", return_value=svs), \
+             mock.patch.object(site_studies.site_preparation, "_service_canonical_name",
+                               side_effect=canon.get):
+            rows = {r["nombre"]: r for r in site_studies._studies_table_data("dx")}
+        obs, inf, ecg = rows["Pregnancy scan"], rows["Scan for kids"], rows["Heart tracing"]
+        self.assertEqual((obs["sexo"], obs["publico"], obs["area"]), ("F", "adultos", "Imagen"))
+        self.assertEqual((inf["sexo"], inf["publico"], inf["area"]), (None, "ninos", "Imagen"))
+        self.assertEqual((ecg["sexo"], ecg["publico"], ecg["area"]), (None, "todos", "Cardiología"))
+
+    def test_the_area_filter_names_its_areas_in_the_visitors_language(self):
+        _lang, token = i18n.bind_lang("en")
+        try:
+            self.assertEqual(site_studies._study_area_label("Imagen"), "Imaging")
+            self.assertEqual(site_studies._study_area_label("Otros estudios"), "Other tests")
+        finally:
+            i18n.unbind(token)
+        self.assertEqual(site_studies._study_area_label("Imagen"), "Imagen")
+
+    def test_a_service_row_of_a_center_reads_the_pack_language_name_too(self):
+        from unittest import mock
+        s = {"id": "eco-obs", "nombre": "Pregnancy scan", "cluster": "dx", "centro": "h"}
+        with mock.patch.object(site_listing.site_catalog, "canonical_rows",
+                               return_value=[{"id": "eco-obs", "nombre": "Ecografía obstétrica"}]):
+            row = site_listing._service_area_row(s)
+        self.assertEqual((row["nombre"], row["sexo"], row["publico"]), ("Pregnancy scan", "F", "adultos"))
+
+    def test_abbreviated_studies_get_their_glyph(self):
+        from unittest import mock
+        def icon(canon):
+            with mock.patch.object(site_studies.site_preparation, "_service_canonical_name",
+                                   return_value=canon):
+                return site_studies._study_icon([{"id": "x", "nombre": "Translated"}])
+        self.assertEqual(icon("Rx de tórax"), "/static/icons/studies/xray.png")
+        self.assertEqual(icon("RX"), "/static/icons/studies/xray.png")
+        self.assertEqual(icon("ECG"), "/static/icons/studies/heart-with-pulse.png")
+        self.assertEqual(icon("ECG de 12 derivaciones"), "/static/icons/studies/heart-with-pulse.png")
+        self.assertEqual(icon("Eco abdominal"), "/static/icons/studies/stomach.png")
+        self.assertEqual(icon("Eco de partes blandas"), "/static/icons/studies/ultrasound.png")
+        self.assertEqual(icon("TAC de cráneo"), "/static/icons/studies/body-scan.png")
+        self.assertEqual(icon("RMN de rodilla"), "/static/icons/studies/body-scan.png")
+        # punctuation around the abbreviation does not hide it
+        self.assertEqual(icon("Placa (Rx)"), "/static/icons/studies/xray.png")
+        self.assertEqual(icon("Control (TAC/RMN)"), "/static/icons/studies/body-scan.png")
+        self.assertEqual(site_studies._study_group("Control (ECG)"), "Cardiolog\u00eda")
+        self.assertEqual(site_studies._study_group("Placa. Rx."), "Imagen")
+        # an abbreviation is a whole word: «marxismo» is no X-ray, «ecografía» keeps its own
+        self.assertEqual(icon("Curso de marxismo"), "/static/icons/studies/lab-items.png")
+        self.assertEqual(icon("Ecografía renal"), "/static/icons/studies/kidney.png")
+
+    def test_each_study_gets_its_own_glyph_by_its_pack_language_name(self):
+        # Icons8 glyph in a chip before the name (the product owner, 2026-11-29);
+        # the name arrives translated, the keyword reads the pack-language one
+        from unittest import mock
+        def icon(canon, **sv):
+            with mock.patch.object(site_studies.site_preparation, "_service_canonical_name",
+                                   return_value=canon):
+                return site_studies._study_icon([dict({"id": "x", "nombre": "Translated"}, **sv)])
+        self.assertEqual(icon("Ecografía obstétrica"), "/static/icons/studies/embryo.png")
+        self.assertEqual(icon("Ecografía general"), "/static/icons/studies/ultrasound.png")
+        self.assertEqual(icon("Mamografía"), "/static/icons/studies/cancer-ribbon.png")
+        self.assertEqual(icon("Monitoreo fetal"), "/static/icons/studies/heart-monitor.png")
+        self.assertEqual(icon("Something new"), "/static/icons/studies/lab-items.png")
+        self.assertEqual(icon("Radiografía", icon="xray"), "/static/icons/studies/xray.png")
+        self.assertEqual(icon("Radiografía", icon="xray.png"), "/static/icons/studies/xray.png")
+        self.assertEqual(icon("Radiografía", icon="/static/icons/clinica.png"), "/static/icons/clinica.png")
+        self.assertEqual(icon("Testeo rápido de VIH, sífilis y hepatitis"), "/static/icons/studies/lab-items.png")
+        for _kw, name in site_studies._STUDY_ICONS + (("", site_studies._STUDY_ICON_DEFAULT),):
+            self.assertTrue(os.path.isfile(os.path.join(_ROOT, "static", "icons", "studies", name + ".png")), name)
+
+    def test_the_glyph_rides_the_name_cell_in_the_server_twin(self):
+        from app.patient_web import site_listing_render
+        col = site_listing._cols("estudio")[0]
+        self.assertEqual(col.get("ico"), "icono")
+        row = {"nombre": "Mamografía", "href": "/service/m", "icono": "/static/icons/studies/cancer-ribbon.png"}
+        html = site_listing_render.Listing.__new__(site_listing_render.Listing)._link_html(col, row, "", True)
+        self.assertIn('<a class="lst-glyph" href="/service/m" tabindex="-1" aria-hidden="true"><img src="/static/icons/studies/cancer-ribbon.png"', html)
+        self.assertIn(">Mamografía</a>", html)
+
+    def test_a_study_with_a_choice_of_centers_keeps_the_flat_table(self):
+        self.assertIsNone(site_studies._by_center([self._row("A", "Uno"), self._row("B", "3 centros", n=3)]))
+        self.assertIsNone(site_studies._by_center([]))
+        self.assertEqual([c["t"] for c in site_studies._studies_cols()],
+                         ["link", "lugar", "orden", "proximo"])
+
+
 class TestListadoBuilder(unittest.TestCase):
     def _payload(self, block_html):
         # extrae el JSON incrustado del <script class="lst-data"> y lo revierte
@@ -108,22 +260,29 @@ class TestListadoBuilder(unittest.TestCase):
         self.assertIn("data-listado", html)
         p = self._payload(html)
         self.assertTrue(p["cols"] and p["rows"])
-        # orden canónico entidad-primero (responsable del producto, 2026-07-12): Estudio | Centro |
-        # Orden | Próxima — sin "Área" (columna, sigue siendo dato de filtro) ni
-        # "Turno". "Centro" (preset `lugar`) entró el 2026-07-12 (sin el DÓNDE
-        # la tabla no contesta "¿en qué centro me lo hago?") y el 2026-07-18
-        # pasó de texto plano a link (t:"lugar") — mismo lenguaje que
-        # Especialidad/Centro en Médicos.
-        self.assertEqual([c["t"] for c in p["cols"]],
-                         ["link", "lugar", "orden", "proximo"])
+        # The pack's studies are each done in ONE center, so the center is a
+        # heading over its studies, never a column on every row, and «Con
+        # orden» rides that heading when each center is uniform (the product
+        # owner, 2026-11-29). The ungrouped shape (Estudio | Centro | Orden |
+        # Proxima) is pinned by TestStudiesByCenter below.
+        self.assertEqual([c["t"] for c in p["cols"]], ["link", "proximo"])
         self.assertEqual(p["cols"][0]["label"], "Estudio")
-        self.assertEqual(p["cols"][1]["label"], "Centro")
+        self.assertIs(p["options"]["groupHeads"], True)
+        self.assertNotIn("rank", p["options"])
+        self.assertNotIn("title", p["options"])
+        self.assertTrue(all(r["grupo"]["primary"] == r["lugar"] for r in p["rows"]))
+        # the headings come in one run each: larger center first
+        orden = [r["grupo"]["id"] for r in p["rows"]]
+        self.assertEqual(len([1 for a, b in zip(orden, orden[1:]) if a != b]) + 1, len(set(orden)))
+        # collecting results is an errand, not a study
+        self.assertFalse([r["nombre"] for r in p["rows"] if "resultados" in r["nombre"].lower()])
         # filtros perfilados presentes (área/público/sexo)
         tipos = {f["t"] for f in p["options"]["filters"]}
         self.assertTrue({"publico", "sexo", "facet"} <= tipos)
 
     def test_estudios_titulo_y_facet_area_se_traducen(self):
-        """El título ("Estudios") y el label del facet ("Área") eran
+        """(The table has had no title since 2026-11-29: the page's h1 says it.)
+        El título ("Estudios") y el label del facet ("Área") eran
         literales en castellano — en /d/diagnostico con el sitio en inglés
         quedaban sin traducir arriba del buscador (bug real, demo,
         2026-08-05). Ahora reusan nav.studies / listing.col.area, las mismas
@@ -131,7 +290,6 @@ class TestListadoBuilder(unittest.TestCase):
         i18n.bind_lang("en")
         try:
             p = self._payload(site_studies._studies_listing("diagnostico"))
-            self.assertEqual(p["options"]["title"], "Studies")
             area = next(f for f in p["options"]["filters"] if f["t"] == "facet")
             self.assertEqual(area["label"], "Area")
         finally:
@@ -139,7 +297,6 @@ class TestListadoBuilder(unittest.TestCase):
         # castellano (instalación de un solo idioma, el default): byte a
         # byte igual que siempre.
         p = self._payload(site_studies._studies_listing("diagnostico"))
-        self.assertEqual(p["options"]["title"], "Estudios")
         area = next(f for f in p["options"]["filters"] if f["t"] == "facet")
         self.assertEqual(area["label"], "Área")
 
@@ -226,6 +383,10 @@ class TestMsdAliasExpansion(unittest.TestCase):
         with open(ref, encoding="utf-8") as f:
             self.dump = json.load(f)
         self.svs = site_catalog._services()
+        # The public boundary drops connector slots already in the past, and
+        # every slot of the reference snapshot is: the public clock reads the
+        # snapshot's own capture time.
+        _clock.freeze(self, _snapshot_time(self.dump))
 
     def tearDown(self):
         from app.connectors.msd import msd_data
@@ -269,9 +430,24 @@ class TestProximoPorMedico(unittest.TestCase):
 
     @reference_pack_test
     def test_medico_proximo_real(self):
-        arias = next((m for m in site_catalog._doctors() if m["nombre"] == "Matias Arias"), None)
-        self.assertIsNotNone(arias)
-        self.assertEqual(site_availability._doctor_next(arias)["kind"], "turno")
+        # A catalog doctor with an MSD slot of the reference snapshot, chosen by
+        # shape: the snapshot's names move with the pack.
+        ref = sitedata.path("msd_turnos.json")
+        with open(ref, encoding="utf-8") as f:
+            dump = json.load(f)
+        con_turno = [m.get("medico") for c in dump.get("centros", [])
+                     for e in c.get("especialidades", []) for m in e.get("medicos", [])
+                     if m.get("turnos")]
+        doctor = next((d for d in site_catalog._doctors()
+                       if any(msd_data._name_matches(n, d.get("nombre") or "") for n in con_turno)),
+                      None)
+        self.assertIsNotNone(doctor, "no catalog doctor has a slot in the reference snapshot")
+        dumps, cache = msd_data._DUMPS, msd_data._CACHE
+        msd_data._DUMPS, msd_data._CACHE = [ref], None
+        self.addCleanup(setattr, msd_data, "_CACHE", cache)
+        self.addCleanup(setattr, msd_data, "_DUMPS", dumps)
+        _clock.freeze(self, _snapshot_time(dump))
+        self.assertEqual(site_availability._doctor_next(doctor)["kind"], "turno")
 
 
 if __name__ == "__main__":

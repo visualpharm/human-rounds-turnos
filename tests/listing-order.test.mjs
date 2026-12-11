@@ -18,7 +18,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const L = await import("../static/platform/listing.mjs");
-const LISTING_SOURCE = readFileSync(new URL("../static/platform/listing.mjs", import.meta.url), "utf8");
+const LISTING_SOURCE = readFileSync(new URL("../static/platform/listing.mjs", import.meta.url), "utf8") +
+  "\n" + readFileSync(new URL("../static/platform/listing.css", import.meta.url), "utf8");
 
 // sort de un turno reservable, como lo emite site_availability._next_from
 const reservable = (iso, hora) => "0" + iso + hora;
@@ -61,7 +62,7 @@ test("color por lejanía: un solo verde que vira de a poco al azul (responsable 
 
 test("el CSS del listado no tiene dorado/ámbar ni rojo en los turnos", () => {
   assert.ok(!/#8a6d1f|#9a7b1f|#faf3df|lst-time--semana|lst-time--lejos/.test(LISTING_SOURCE));
-  assert.ok(LISTING_SOURCE.includes('".lst-time--w" + i'), "los pasos w0..w10 se generan");
+  for (let i = 0; i <= 10; i++) assert.ok(LISTING_SOURCE.includes(".lst-time--w" + i + "{"), "paso w" + i);
 });
 
 test("expandCols reordena al orden canónico entidad-primero", () => {
@@ -77,8 +78,12 @@ test("expandCols reordena al orden canónico entidad-primero", () => {
 
 // ---- colapso de columnas uniformes (responsable del producto, 2026-07-12) ----------------------
 const COLS_SERV = L.expandCols(["servicio", "centro", "orden", "proximo"]);
-const solicitud = (v) => ({ proximo: { v: v || "Te confirma el centro", kind: "solicitud", sort: "2" } });
-const conFecha = () => ({ proximo: { v: "Lunes 14", kind: "turno", dia: "2026-07-14", sort: "02026-07-14" } });
+// each row at its own centre: a Centro column no row fills is not drawn
+// (usability round 50, J4), and these cases are about «Próxima disponibilidad»
+let centros = 0;
+const enCentro = (r) => ({ centro: "Centro " + (++centros), ...r });
+const solicitud = (v) => enCentro({ proximo: { v: v || "Te confirma el centro", kind: "solicitud", sort: "2" } });
+const conFecha = () => enCentro({ proximo: { v: "Lunes 14", kind: "turno", dia: "2026-07-14", sort: "02026-07-14" } });
 
 test("colapso: 'Te confirma el centro' uniforme esconde próximo y turno queda (acción)", () => {
   const rows = [solicitud(), solicitud(), solicitud()];
@@ -95,8 +100,8 @@ test("colapso: una fila con fecha real corta el colapso (lista mixta, todo por f
 });
 
 test("colapso: lista toda walk-in esconde sólo próximo, deduplica en UNA nota", () => {
-  const w = { proximo: { v: "Por orden de llegada", kind: "walkin", sort: "1b" } };
-  const u = L.colapso(COLS_SERV, [w, w]);
+  const w = () => enCentro({ proximo: { v: "Por orden de llegada", kind: "walkin", sort: "1b" } });
+  const u = L.colapso(COLS_SERV, [w(), w()]);
   const skipped = COLS_SERV.filter((c, i) => u.skip[i]).map((c) => c.t);
   assert.deepEqual(skipped, ["proximo"]);
   assert.deepEqual(u.tipos, ["walkin"]);
@@ -147,15 +152,15 @@ test("timePill: one date format, «Sacar jue 19 nov, 08:00» (review D9/D20)", (
 });
 
 test("openText: walk-in es <span>, nunca <a>", () => {
-  const html = L.openText("Abre mañana, 08:00", "por orden de llegada");
+  const html = L.openText("Mañana de 8 a 12", "por orden de llegada");
   assert.ok(!html.includes("<a "));
-  assert.match(html, /^<span class="lst-open">Abre mañana, 08:00<\/span>/);
+  assert.match(html, /^<span class="lst-open">Mañana de 8 a 12<\/span>/);
   assert.match(html, /por orden de llegada/);
 });
 
-test("openText: 'Atiende ahora' para abierto, 'Abre' para futuro", () => {
+test("openText: 'Atiende ahora' para abierto, la ventana para futuro", () => {
   assert.match(L.openText("Atiende ahora hasta las 12:00", ""), /Atiende ahora/);
-  assert.match(L.openText("Abre el jueves, 08:00", ""), /^<span class="lst-open">Abre el jueves/);
+  assert.match(L.openText("Jue 3 dic de 8 a 12", ""), /^<span class="lst-open">Jue 3 dic de 8 a 12/);
 });
 
 test("moreLink: suprimido cuando info_href === href o vacío", () => {
@@ -164,28 +169,21 @@ test("moreLink: suprimido cuando info_href === href o vacío", () => {
   assert.match(L.moreLink("/servicio/x", "/servicio/x/turno"), /Más horarios/);
 });
 
-// ---- «con orden»: la acción es «Subí tu orden», no «Sacar turno» (contraparte técnica 19/10) --
-test("orderPill: botón «Subí tu orden» con el color de su lejanía y el turno como nota", () => {
-  const html = L.orderPill("w3", "/service/x/book?slot=2026-10-22T09:00", "Jue 22 oct, 09:00");
-  assert.match(html, /^<a class="lst-time lst-time--w3" href="\/service\/x\/book\?slot=/);
-  assert.match(html, />Subí tu orden<\/a>/);
-  assert.ok(!html.includes("Sacar"));
-  // the date alone, no «Primer turno:» prefix (review D25)
-  assert.match(html, /class="lst-time-note lst-time-note--when">Jue 22 oct, 09:00<\/span>$/);
-  assert.ok(!html.includes("Primer turno"));
-  // sin fecha (la confirma el centro): botón en tinta, sin nota de turno
-  const sinFecha = L.orderPill("pedir", "/service/x/book", "");
-  assert.match(sinFecha, /lst-time--pedir/);
-  assert.ok(!sinFecha.includes("Primer turno"));
-});
-
-test("la celda próximo usa orderPill cuando la fila es «con orden»", () => {
-  assert.match(LISTING_SOURCE, /r\.orden[^\n]*\n?[^\n]*orderPill\(/);
-  assert.ok((LISTING_SOURCE.match(/orderPill\(/g) || []).length >= 3, "dos ramas + definición");
+// ---- «con orden»: el botón es el horario, como en toda fila; la orden se
+// sube en el paso siguiente (responsable del producto, 2026-11-16; reemplaza
+// el botón «Subí tu orden» del 19/10) ---------------------------------------
+test("la celda próximo de una fila «con orden» ofrece su horario, no «Subí tu orden»", () => {
+  assert.equal(L.orderPill, undefined);
+  assert.doesNotMatch(LISTING_SOURCE, /orderPill\(|listing\.upload_order/);
+  // ninguna rama de la celda mira `r.orden` para cambiar el botón
+  const m = /function proximoCell\(col, r\) \{[\s\S]*?\n      \}\n/.exec(LISTING_SOURCE);
+  assert.ok(m, "la celda próximo existe");
+  assert.doesNotMatch(m[0], /r\.orden/);
+  assert.match(m[0], /timePill\(/);
 });
 
 // ---- sin turnos habilitados: mensaje, nunca «Sacar turno» (contraparte técnica 19/10) -------
-test("habilitaCell: «No hay turnos disponibles» over «Se habilitan desde el …», no button", () => {
+test("habilitaCell: «No hay turnos» and one link that opens the date, no button", () => {
   // Fecha relativa a hoy (+30 días): una fija pasa a ser «Mañana»/«Hoy» con el tiempo.
   const apertura = new Date(Date.now() + 30 * 864e5);
   const diaApertura = apertura.getFullYear() + "-" + String(apertura.getMonth() + 1).padStart(2, "0") +
@@ -193,19 +191,23 @@ test("habilitaCell: «No hay turnos disponibles» over «Se habilitan desde el �
   const html = L.habilitaCell({ estado: "fecha", dia: diaApertura, hora: "08:00" });
   assert.ok(!html.includes("<a "), "no es un enlace ni un botón");
   assert.ok(!html.includes("Sacar"));
-  assert.match(html, /No hay turnos disponibles/);
-  // the column's one short date, no colon (review 2026-11-15, P21)
-  assert.match(html, /Se habilitan desde el [a-zé]{3} \d{1,2} [a-z]{3}, 08:00/);
-  assert.doesNotMatch(html, /a partir de:/);
+  // the column's one short date, no colon (review 2026-11-15, P21); «sáb» and,
+  // when today + 30 days is next year, the year after the month («ene 2027»).
+  // «No hay turnos» alone in the row and ONE dotted link that opens the date in
+  // place (product owner, 2026-12-01; replaces the one phrase of 2026-11-19)
+  assert.match(html, /^<span class="lst-closed"><span class="lst-closed-head">No hay turnos<\/span><details class="lst-closed-more"><summary class="link-more">Cuándo hay<\/summary>/);
+  assert.match(html, /<span class="lst-closed-when">Se habilitan desde el [a-záé]{3} \d{1,2} [a-z]{3}(?: \d{4})?, 08:00<\/span><\/span><\/details><\/span>$/);
+  assert.equal((html.match(/<summary/g) || []).length, 1);
+  assert.doesNotMatch(html, /a partir de:|No hay turnos disponibles|Sin turnos|No hay turnos, /);
   assert.match(html, new RegExp("\\b" + apertura.getDate() + "\\b"));
-  // two facts on two lines (product owner, 2026-11-13): the date is its own line, so
-  // no « · » joiner is left to start it
-  assert.match(html, /<span class="lst-closed-when">Se habilitan/);
+  // only a way on: the link reads «Alternativas»
+  const otra = L.habilitaCell({ estado: "sin_fechas" }, { esp_otros_href: "/specialty/x" });
+  if (otra.includes("<details")) assert.match(otra, /<summary class="link-more">Alternativas<\/summary>/);
   const sin = L.habilitaCell({ estado: "sin_fechas" });
-  assert.match(sin, /No hay turnos disponibles/);
-  // sin fecha de apertura: una sola frase, sin repetirla con otras palabras (responsable del producto, 20/10)
-  assert.doesNotMatch(sin, /fechas nuevas|lst-closed-when|·/);
-  assert.equal((sin.match(/No hay turnos disponibles/g) || []).length, 1);
+  // sin fecha de apertura ni salida: una sola frase, sin enlace (responsable del producto, 20/10)
+  assert.equal(sin, '<span class="lst-closed"><span class="lst-closed-head">No hay turnos</span></span>');
+  assert.doesNotMatch(sin, /fechas nuevas|habilitan|·/);
+  assert.equal((sin.match(/No hay turnos/g) || []).length, 1);
 });
 
 test("la celda próximo muestra habilitaCell antes que cualquier botón de solicitud", () => {
@@ -220,7 +222,7 @@ test("la celda próximo muestra habilitaCell antes que cualquier botón de solic
 // contraste con la variante turnos se prueba con la pastilla exportada.
 test("campaña: p.action pinta el CTA del enlace como pastilla 'ya' + nota, sin fechas", () => {
   const m = LISTING_SOURCE.match(
-    /if \(p\.action && href\) \{\s*return '<span class="lst-timecell">' \+\s*'<a class="lst-time lst-time--ya" href="' \+ esc\(href\) \+ '">' \+\s*esc\(p\.action\) \+ '<\/a>' \+\s*\(p\.nota \? '<span class="lst-time-note">' \+ esc\(p\.nota\) \+ '<\/span>' : ''\) \+\s*'<\/span>';\s*\}/);
+    /if \(p\.action && href\) \{\s*return '<span class="lst-timecell">' \+\s*'<a class="lst-time lst-time--ya" href="' \+ esc\(href\) \+ '"' \+ nofollow\(href\) \+ ">" \+\s*esc\(p\.action\) \+ '<\/a>' \+\s*\(p\.nota \? '<span class="lst-time-note">' \+ esc\(p\.nota\) \+ '<\/span>' : ''\) \+\s*'<\/span>';\s*\}/);
   assert.ok(m, "la rama p.action existe con esa forma exacta");
   // sin fecha, sin bucket, sin "Sacar": el label ES el CTA de la campaña
   const rama = m[0];
@@ -254,14 +256,17 @@ test("campaña y turno reservable son ramas distintas de la MISMA celda: action 
 test("controles de listado usan peso regular y búsqueda empata con filtros", () => {
   assert.match(LISTING_SOURCE, /\.lst-time\{[^}]*font-weight:400/);
   assert.match(LISTING_SOURCE, /\.lst-time-h\{font-weight:400/);
-  assert.match(LISTING_SOURCE, /\.lst-more\{[^}]*font-weight:400/);
+  // «Más horarios» lleva el botón secundario común de human-rounds.css, de peso regular.
+  const shared = readFileSync(new URL("../static/root/human-rounds.css", import.meta.url), "utf8");
+  assert.match(shared, /:is\([^)]*\.lst-more[^)]*\)\{[^}]*font-weight:400/);
   assert.match(LISTING_SOURCE, /\.lst-orden\{[^}]*font-weight:400/);
+  // La altura es la de listing.css; el servidor pinta la misma tabla, sin reserva.
   assert.match(LISTING_SOURCE,
     /\.lst-tools--filters \.lst-searchbox,\.lst-tools--filters \.lst-select\{height:44px/);
   assert.match(LISTING_SOURCE,
     /\.lst-tools--filters \.lst-searchbox\{[^}]*border-color:var\(--border-strong\)/);
   // 16px es el piso: menos dispara el zoom automático de iOS Safari (eval 9).
-  assert.match(LISTING_SOURCE, /\.lst-tools--filters \.lst-search\{font-size:16px/);
+  assert.match(LISTING_SOURCE, /\.lst-tools--filters \.lst-search\{font-size:var\(--fs-body\)/);
 });
 
 test("especialidad va en columna ancha y junto al nombre en pantallas angostas", () => {
@@ -281,18 +286,21 @@ test("especialidad va en columna ancha y junto al nombre en pantallas angostas",
   assert.match(LISTING_SOURCE,
     /\.lst-person-specialty\{display:none;/);
   assert.match(LISTING_SOURCE,
-    /@media\(min-width:901px\) and \(max-width:1120px\).*?\.lst-table td\{padding:11px 7px;\}.*?\.lst-name\{font-size:17px;\}.*?\.lst-person-copy\{flex-direction:row;.*?\.lst-person-specialty\{display:inline;\}.*?\.lst-col-especialidad\{display:none;\}/s);
+    /@media\(min-width:901px\) and \(max-width:1120px\).*?\.lst-table td\{padding:11px 7px;\}.*?\.lst-name\{font-size:var\(--fs-body\);\}.*?\.lst-person-copy\{flex-direction:row;.*?\.lst-person-specialty\{display:inline;\}.*?\.lst-col-especialidad\{display:none;\}/s);
+  // Phone (the product owner, 2026-11-16, replaces the same day's review
+  // items 24/32): «Name, Specialty» is one line of text that wraps only
+  // when it does not fit; a comma, never «·» (2026-12-01).
   assert.match(LISTING_SOURCE,
-    /@media\(max-width:900px\).*?\.lst-person-copy\{flex-direction:row;.*?\.lst-person-specialty\{display:inline;/s);
-  assert.match(LISTING_SOURCE,
-    /@media\(max-width:360px\)\{\.lst-person-copy\{flex-direction:column;.*?\.lst-person-specialty\{display:block;/s);
+    /@media\(max-width:900px\).*?\.lst-person-copy\{display:block;.*?\.lst-person-specialty\{display:inline;\}.*?\.lst-person-copy>span:first-child:has\(\+ \.lst-person-specialty\)::after\{content:","/s);
+  assert.doesNotMatch(LISTING_SOURCE, /content:"·"|content:"\\00a0·"/);
+  assert.doesNotMatch(LISTING_SOURCE, /@media\(max-width:360px\)\{\.lst-person-copy/);
   assert.match(LISTING_SOURCE,
     /\.lst-td-proximo\{margin-top:2px;\}/);
   // The old fixed negative offset covered wrapped doctor specialties.
   // Browser geometry also requires the action to follow the identity block.
   assert.doesNotMatch(LISTING_SOURCE, /lst-row-av--pegado|avPegado/);
   assert.match(LISTING_SOURCE,
-    /\.lst-table tr\.lst-row-av \.lst-name\{font-size:17px/);
+    /\.lst-table tr\.lst-row-av \.lst-name\{font-size:var\(--fs-body\)/);
 });
 
 // The theme's footer rule carries an id; a margin shorthand there beat the

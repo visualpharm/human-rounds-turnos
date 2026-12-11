@@ -14,6 +14,7 @@
   "admin.doctor_import.row_email": "Invalid email.",
   "admin.doctor_import.row_center": "Unknown or repeated center.",
   "admin.doctor_import.row_specialty": "Unknown specialty.",
+  "admin.doctor_import.row_name_person": "Enter the professional's first name and surname.",
   "admin.doctor_import.row_email_taken": "That email belongs to another doctor.",
   "admin.doctor_import.row_portal_email": "This installation needs the email: it is the portal account.",
   "admin.doctor_import.row_duplicate": "It is repeated in the list.",

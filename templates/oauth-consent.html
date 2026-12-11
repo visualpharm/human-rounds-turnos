@@ -12,27 +12,25 @@
 <style>
   .wrap{max-width:1120px;margin:0 auto;padding:26px 24px 80px;}
   .oc-card{max-width:520px;margin:26px auto 0;background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:26px 28px;box-shadow:var(--shadow-card);}
-  .oc-h{margin:0 0 8px;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:-.01em;color:var(--text);}
-  .oc-host{display:inline-block;margin:0 0 18px;font:500 13.5px "JetBrains Mono",monospace;background:var(--panel-2,#faf9f6);border:1px solid var(--border);border-radius:6px;padding:2px 8px;color:var(--text);word-break:break-all;}
-  .oc-p{margin:0 0 12px;font-size:16px;line-height:1.5;color:var(--text);}
-  .oc-list{margin:0 0 18px;padding-left:22px;font-size:16px;line-height:1.6;color:var(--text);}
+  .oc-h{margin:0 0 8px;font-size:var(--fs-title);line-height:1.2;font-weight:700;letter-spacing:-.01em;color:var(--text);}
+  .oc-host{display:inline-block;margin:0 0 18px;font:500 var(--fs-body) "JetBrains Mono",monospace;background:var(--panel-2,#faf9f6);border:1px solid var(--border);border-radius:6px;padding:2px 8px;color:var(--text);word-break:break-all;}
+  .oc-p{margin:0 0 12px;font-size:var(--fs-body);line-height:1.5;color:var(--text);}
+  .oc-list{margin:0 0 18px;padding-left:22px;font-size:var(--fs-body);line-height:1.6;color:var(--text);}
   .oc-form{display:flex;flex-direction:column;gap:10px;margin-top:22px;}
-  .sc-cta{width:100%;display:inline-flex;align-items:center;justify-content:center;border:0;cursor:pointer;background:var(--accent,#0e8b50);color:#fff;font:500 16px var(--font);letter-spacing:-.01em;min-height:48px;padding:13px 20px;border-radius:11px;transition:filter .12s,transform .1s;}
-  .sc-cta:hover{background-image:var(--hover-fill);}.sc-cta:active{transform:translateY(1px);}
-  .sc-provider{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;border:1.5px solid var(--border-strong,#d6dad6);border-radius:10px;background:var(--panel,#fff);color:var(--text,#1f1f1f);font:650 16px var(--font);padding:11px 16px;cursor:pointer;}
-  .sc-provider:hover{border-color:var(--hover-bd-strong);background:var(--hover-bg-soft);}
+  .sc-cta{width:100%;display:inline-flex;align-items:center;justify-content:center;font-size:var(--fs-body);min-height:48px;padding:13px 20px;}
+  .sc-provider{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;font-size:var(--fs-body);padding:11px 16px;}
   a.stz-link{color:var(--link,var(--accent));}
   a.stz-link:hover{color:var(--accent-hover);}
-  footer.site{border-top:1px solid var(--border-strong);margin-top:52px;padding-top:24px;display:flex;flex-direction:column;gap:12px;}
-  footer.site .fmision{margin:0;font-size:13.5px;color:var(--text-3);line-height:1.55;}
+  footer.site{margin-top:52px;padding-top:24px;display:flex;flex-direction:column;gap:12px;}
+  footer.site .fmision{margin:0;font-size:var(--fs-body);color:var(--text-3);line-height:1.55;}
   footer.site .flinks{display:flex;flex-wrap:wrap;gap:8px 24px;}
-  footer.site a{display:inline-flex;align-items:center;min-height:24px;color:var(--link,var(--accent));font-size:14px;}
+  footer.site a{display:inline-flex;align-items:center;min-height:24px;color:var(--link,var(--accent));font-size:var(--fs-body);}
   footer.site a:hover{color:var(--link-hover,var(--accent-hover));}
   @media(max-width:600px){.wrap{padding:18px 16px 60px;}.oc-card{margin-top:12px;padding:22px 18px;}}
 </style>
 </head>
 <body>
-<header id="stznav" data-section=""></header>
+<header id="stznav" data-section="">{{ nav_brand() }}</header>
 <script type="module" src="{{ static('platform/nav.mjs') }}"></script>
 <main class="wrap">
   <section class="oc-card">

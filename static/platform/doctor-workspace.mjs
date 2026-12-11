@@ -4,7 +4,11 @@ const dep = name => inBrowser ? import(window.SANA_STATIC[name]) : import(new UR
 const I18n = await dep('platform/i18n.mjs');
 const Hours = await dep('platform/admin-hours-editor.mjs');
 const Format = await dep('platform/format.mjs');
+const Dates = await dep('platform/dates.mjs').catch(() => null);
 const Session = inBrowser ? await dep('platform/admin-session.mjs') : null;
+// Center headings are the panel's one group heading (admin-title.mjs groupHtml;
+// the template takes the same markup from admin/partials/group.html).
+const Title = await dep('platform/admin-title.mjs');
 const T = (key, vars, fallback) => I18n.t(key, vars, fallback);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Weekday order is always Lu..Do (id 0 is Sunday, as stored). `label` is the
@@ -49,9 +53,9 @@ export function slotEditor(slot = {}, services = []) {
     '<label>' + esc(T('admin.doctor.from', null, 'Desde')) + timeInput('desde', slot.desde || '08:00', '08:00') + '</label>' +
     '<label>' + esc(T('admin.doctor.to', null, 'Hasta')) + timeInput('hasta', slot.hasta || '12:00', '12:00') + '</label>' +
     '<label>' + esc(T('admin.doctor.interval', null, 'Cada (minutos)')) + Hours.stepperHtml('min="1" max="240" step="1" data-time="cada_min" required', slot.cada_min || 20, null, T('admin.doctor.interval', null, 'Cada (minutos)')) + '</label>' +
-    '<label>' + esc(T('admin.content.hours.col.service', null, 'Servicio')) + '<select data-service><option value="">' + esc(none) + '</option>' +
+    '<label>' + esc(T('admin.content.hours.col.service', null, 'Servicio')) + '<select class="adm-sel" data-service><option value="">' + esc(none) + '</option>' +
     (services || []).map(svc => '<option value="' + esc(svc.id) + '"' + (slot.servicio === svc.id ? ' selected' : '') + '>' +
-      esc(svc.nombre + (svc.consultorio ? ' · ' + svc.consultorio : '')) + '</option>').join('') + '</select></label>' +
+      esc(svc.nombre + (svc.consultorio ? ', ' + svc.consultorio : '')) + '</option>').join('') + '</select></label>' +
     '<button type="button" class="dw-x hr-x" data-remove-slot title="' + esc(quitar) + '" aria-label="' + esc(quitar) + '"></button></div></div>';
 }
 
@@ -84,8 +88,20 @@ function dayPicker(franjas = []) {
     '<label><input type="checkbox" data-day="' + day.id + '"' + (active.has(day.id) ? ' checked' : '') + '><span>' + esc(day.label) + '</span></label>').join('') + '</div>';
 }
 
+// Hours the desk scheduled from a date (usability I5): the doctor reads them, the desk cancels them.
+export function scheduledChanges(row) {
+  return (row.cambios || []).map(change => {
+    const day = (Dates && Dates.larga && Dates.larga(change.desde, null)) || change.desde;
+    const fecha = ['es','pt','fr','it','ru','uk'].includes(I18n.activeLang()) ? day.charAt(0).toLowerCase() + day.slice(1) : day;
+    const horario = (change.franjas || []).map(band => scheduleBand(band)).filter(Boolean).join('; ');
+    return '<p class="dw-summary">' + esc(horario
+      ? T('admin.content.hours.change.line', {fecha, horario}, 'Desde el {fecha}: {horario}')
+      : T('admin.content.hours.change.none', {fecha}, 'Desde el {fecha}: sin horarios')) + '</p>';
+  }).join('');
+}
+
 export function scheduleEditor(rows) {
-  return rows.map(row => '<section class="dw-center" data-center="' + esc(row.centro) + '"><h3>' + esc(row.center) + '</h3>' +
+  return rows.map(row => '<section class="dw-center" data-center="' + esc(row.centro) + '">' + Title.groupHtml({level: 3, text: row.center}) + scheduledChanges(row) +
     (row.editable ? dayPicker(row.franjas) + '<div data-days>' + dayRows(row.franjas).map(({day, slots}) => dayRowEditor(day, slots, row.servicios)).join('') + '</div>' :
       (row.franjas || []).map(band => '<p class="dw-summary">' + esc(scheduleBand(band)) + '</p>').join('') + '<p>' + esc(row.message || '') + '</p>') + '</section>').join('');
 }
@@ -175,12 +191,17 @@ export function requestOwner(transport = fetch) {
       if (Session && (response.status === 401 || response.status === 403)) {
         await Session.confirmar(response, body, () => alive); ensure();
       }
+      // A staff job (core/admin_jobs.py): the caller waits for its answer.
+      if (response.ok && body?.estado === 'trabajando' && body.lectura) return body;
       const acknowledged = typeof itemRequired === 'function' ? itemRequired(body)
         : !itemRequired || (body?.item && body.item.id === decodeURIComponent(url.split('/').pop()));
       if (!response.ok || body?.ok !== true || !acknowledged) {
         const message = body?.detalle || body?.error;
         // TASK-48: un código conocido (demo_solo_lectura) tiene su frase.
         const failed = T('admin.doctor.failed', null, 'No se pudo guardar. Volvé a intentar.');
+        // A job title as the name (catalog person-name rule, 2026-11-19) says what to type.
+        if (message === 'nombre_no_es_persona')
+          throw new Error(T('admin.doctor.name_person', null, 'Escribí tu nombre y tu apellido, no el cargo.'));
         throw new Error(humanMessage(message) ? message
           : (message === 'demo_solo_lectura' && I18n.apiError ? I18n.apiError(message, failed) : failed));
       }
@@ -264,6 +285,16 @@ export function mount(root, data, navigate = url => { location.href = url; }) {
     const url = '/api/admin/doctors/' + encodeURIComponent(doctor.id) + '/photo';
     const photoAck = body => typeof body?.foto_url === 'string' && body.foto_url.startsWith('/doctor-photo/' + encodeURIComponent(doctor.id) + '?')
       && body.has_original === true && ['original','procesada'].includes(body.status);
+    // Where the heavy-queue worker processes the photo (core/admin_jobs.py) the save answers the job's
+    // id: wait for it, then the same answer as before.
+    const savePhoto = async payload => {
+      const first = await owner.mutate(url, payload, 'POST', photoAck);
+      if (first?.estado !== 'trabajando') return first;
+      const Jobs = await dep('platform/admin-jobs.mjs');
+      const done = await Jobs.esperarTrabajo(first, Jobs.pedirJson);
+      if (!photoAck(done)) throw new Error(T('admin.doctor.failed', null, 'No se pudo guardar. Volvé a intentar.'));
+      return done;
+    };
     const initialGeneration=photoGeneration;
     if (data.photo) paint(data.photo);
     else owner.read(url).then(body=>{if(initialGeneration===photoGeneration)paint(body);}).catch(error=>{if(alive && initialGeneration===photoGeneration)status(photo,error.message,true);});
@@ -281,7 +312,7 @@ export function mount(root, data, navigate = url => { location.href = url; }) {
         readers.delete(reader);
         if (!alive || generation !== photoGeneration) return;
         mutation(photo,async()=>{
-          try { const result=await owner.mutate(url,{data_b64:reader.result},'POST',photoAck); if(alive && generation===photoGeneration)paint(result); }
+          try { const result=await savePhoto({data_b64:reader.result}); if(alive && generation===photoGeneration)paint(result); }
           finally { if(input)input.value=''; }
         });
       };
@@ -319,7 +350,7 @@ export function mount(root, data, navigate = url => { location.href = url; }) {
       }
       mutation(photo,async()=>{
         const body = action==='left' || action==='right' ? {action:'rotate',rotation:(rotation+(action==='left'?270:90))%360} : {action};
-        const result=await owner.mutate(url,body,'POST',photoAck); if(alive)paint(result);
+        const result=await savePhoto(body); if(alive)paint(result);
       });
     });
   }

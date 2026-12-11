@@ -55,6 +55,7 @@ const RUNTIME_SOURCES = {
   TURNOS_ASGI: 'app/core/settings.py',
   TURNOS_QUEUE_WORKER: 'app/core/settings.py',
   TURNOS_WORKER_HEALTH_PORT: 'app/core/settings.py',
+  TURNOS_WORKER_GROUPS: 'app/core/settings.py',
   TURNOS_OUTBOUND_KILL: 'app/core/settings.py',
   TURNOS_TIMEZONE: 'app/core/settings.py',
 };

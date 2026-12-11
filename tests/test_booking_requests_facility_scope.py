@@ -35,7 +35,6 @@ _env.process_defaults(TURNOS_SKIP_HSI="1")
 _env.process_defaults(TURNOS_ADMIN_USER="admin")
 _env.process_defaults(TURNOS_ADMIN_PASS="test-pass-123")
 _env.process_defaults(TURNOS_ADMIN_TOTP_SECRET="")
-_env.process_set(ENABLED_MODULES="turnos")
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -48,8 +47,14 @@ config.ENV_PATH = ""
 config._reset_cache_para_tests()
 
 
+def setUpModule():
+    # Only for this file's tests, put back when they are done: set at import it stayed in the process and
+    # switched modules off for every file run after it in the one-process run.
+    _env.set_env_for_module(ENABLED_MODULES="turnos")
+    config._reset_cache_para_tests()
+
+
 def tearDownModule():
-    _env.process_set(ENABLED_MODULES=None)   # undoes the import-time process_set above
     config._reset_cache_para_tests()
 
 

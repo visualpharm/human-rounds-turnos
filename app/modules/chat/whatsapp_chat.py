@@ -87,11 +87,22 @@ para adjuntos, así que el adjunto se resuelve ANTES de invocar al motor.
 Import-safe: nunca tumba el arranque del server. Best-effort en cada paso —
 el webhook SIEMPRE responde 200 rápido (Meta reintenta ante cualquier
 respuesta que no sea 2xx; WAHA también); el procesamiento real es best-effort
-después de ese 200 lógico (no async de verdad — corre inline, pero ningún
-paso levanta hacia afuera)."""
+después de ese 200 lógico, y ningún paso levanta hacia afuera.
+
+Un mensaje entregado dos veces (Meta reintenta cuando nuestro 200 tarda o se
+pierde) se procesa una sola: el webhook anota cada id de mensaje en
+`whatsapp_seen` y descarta los ya vistos. Donde corre el worker de la cola
+heavy (core.jobs.queued_mode; el dueño, 2026-11-30: lo pesado nunca en el
+proceso web) el pedido sólo hace eso, lee los `statuses` y deja la parte de
+cada remitente en el almacén de archivos (`whatsapp/<token>.json`) para el
+trabajo `whatsapp.message`: uno por remitente, en orden (el `lock` de
+procrastinate, con el HMAC del número). Sin worker el procesamiento corre en
+el pedido, como antes. Un almacén que no responde es un 503 y los ids se
+liberan: Meta vuelve a entregar."""
 
 import re
-from app.core import config
+import secrets
+from app.core import config, file_store, jobs, paths
 from app.core import log_pii
 import sys
 import time
@@ -246,6 +257,7 @@ def _normalizar_waha(body):
             media = {"provider": "waha", "url": url, "mime_type": m.get("mimetype"),
                      "filename": m.get("filename")}
     return [{
+        "id": _id_de(payload.get("id")),
         "from": _tel_de(wa_id),
         "from_me": bool(payload.get("fromMe")),
         "is_group": _es_grupo(wa_id),
@@ -254,12 +266,22 @@ def _normalizar_waha(body):
     }]
 
 
+def _id_de(valor):
+    """The provider's id of a message as text (WAHA sends it as a string or as {"_serialized": ...});
+    None without one."""
+    if isinstance(valor, dict):
+        valor = valor.get("_serialized") or valor.get("id")
+    valor = str(valor or "").strip()
+    return valor[:200] or None
+
+
 def _normalizar_meta(body):
     """[{...normalizado...}, ...] — un webhook de Meta puede traer varios
     `entry`/`changes`, y cada `changes[].value` puede traer varios mensajes.
-    Sólo se toman los `changes` con campo "messages" — un `value` con sólo
-    "statuses" (delivered/read/sent de un mensaje NUESTRO) se ignora entero,
-    y dentro de "messages" cualquier entrada sin "from" también (forma
+    Sólo se toman los `changes` con campo "messages" — los "statuses"
+    (sent/delivered/read/failed de un mensaje NUESTRO) no son mensajes: los
+    lee `_estados_meta` para el último código de verificación — y dentro de
+    "messages" cualquier entrada sin "from" también se ignora (forma
     inesperada = mejor ignorar que adivinar)."""
     out = []
     for entry in body.get("entry") or []:
@@ -284,12 +306,22 @@ def _normalizar_meta(body):
                              "filename": info.get("filename")}
                     texto = str(info.get("caption") or "").strip()
                 out.append({
+                    "id": _id_de(msg.get("id")),
                     "from": tel,
                     "from_me": False,   # Cloud API no ecoa mensajes propios acá
                     "is_group": False,  # no existen chats de grupo en Cloud API
                     "body": texto,
                     "media": media,
                 })
+    return out
+
+
+def _estados_meta(body):
+    """Every `statuses` entry of a Meta envelope (what became of messages we sent), in order."""
+    out = []
+    for entry in body.get("entry") or []:
+        for change in entry.get("changes") or []:
+            out.extend(s for s in (change.get("value") or {}).get("statuses") or [] if isinstance(s, dict))
     return out
 
 
@@ -473,10 +505,16 @@ def _mapear_opcion(texto, opciones):
 def _ultimas_opciones(clave):
     """Las opciones del ÚLTIMO mensaje de asistente persistido en esta
     conversación (chat_mensajes, canal 'whatsapp') — [] si no hay ninguna o
-    si la base no responde (best-effort, nunca rompe el turno)."""
+    si la base no responde (best-effort, nunca rompe el turno). The list is
+    the one that reply was SENT with, in its order (`chat_agent.chat` stores
+    it: the slots first, then the model's own options); a reply stored
+    without one (the answer to a reminder) is read by its own marker."""
     try:
         from app.modules.chat import chat_agent
         from app.core import db_chat
+        mostradas = db_chat.chat_shown_options("whatsapp", clave)
+        if mostradas is not None:
+            return mostradas
         historial = db_chat.chat_history("whatsapp", clave, chat_agent.MAX_CONTEXT_TURNS) or []
     except Exception:  # noqa: BLE001
         return []
@@ -524,7 +562,9 @@ def _procesar_mensaje(msg):
     def prior_notice(document=False):
         notices = [] if disclosed else [ai_register.notice("ai.notice.chat")]
         if document:
-            notices.append(ai_register.notice("ai.notice.order"))
+            from app.ai import ai_health
+            if ai_health.referral_reading_configured():
+                notices.append(ai_register.notice("ai.notice.order"))
         if not notices:
             return True
         if not otp_send.enviar_texto(tel, "\n\n".join(notices)):
@@ -711,14 +751,34 @@ def _demo_own_numbers():
     return _phones("TURNOS_WA_TEST_RECIPIENTS") or None
 
 
-def process_webhook_payload(body, forwarded=False):
-    """Normalize and process one provider envelope without transport I/O.
-    `forwarded`: the request came from the sibling installation (never forwarded again)."""
+def _mensajes_de(body):
     try:
-        mensajes = _normalizar_meta(body) if _es_meta(body) else _normalizar_waha(body)
+        return _normalizar_meta(body) if _es_meta(body) else _normalizar_waha(body)
     except Exception as exc:  # noqa: BLE001
         _log(f"webhook normalization failed: {log_pii.exc(exc)}")
-        mensajes = []
+        return []
+
+
+def _registrar_estados(body):
+    if _es_meta(body):
+        try:
+            from app.notifications import otp_send
+            otp_send.meta_registrar_estados(_estados_meta(body))
+        except Exception as exc:  # noqa: BLE001
+            _log(f"webhook statuses failed: {log_pii.exc(exc)}")
+
+
+def process_webhook_payload(body, forwarded=False, *, dedupe=True, statuses=True):
+    """Normalize and process one provider envelope without transport I/O.
+    `forwarded`: the request came from the sibling installation (never forwarded again).
+    `dedupe`: messages whose id was already seen are dropped (the job's part was deduplicated by the
+    webhook already); `statuses`: Meta's statuses are read (the webhook read them already)."""
+    mensajes = _mensajes_de(body)
+    if statuses:
+        _registrar_estados(body)
+    if dedupe:
+        nuevos = _marcar_vistos([m.get("id") for m in mensajes])
+        mensajes = [m for m in mensajes if not m.get("id") or m["id"] in nuevos]
 
     own = _demo_own_numbers()
     url, theirs = (None, set()) if forwarded or not _es_meta(body) else _forward_target()
@@ -741,3 +801,158 @@ def process_webhook_payload(body, forwarded=False):
             _procesar_mensaje(msg)
         except Exception as exc:  # noqa: BLE001
             _log(f"message processing failed: {log_pii.exc(exc)}")
+
+
+# ---- deliveries already seen ------------------------------------------------------------------
+
+_SEEN_DAYS = 7
+
+
+def _marcar_vistos(ids):
+    """The ids among `ids` never seen before, recorded now in one statement (two deliveries racing: one
+    wins). The database down: every id counts as new — processing twice beats losing a message."""
+    ids = [i for i in dict.fromkeys(ids) if i]
+    if not ids:
+        return set()
+    from sqlalchemy.dialects import postgresql as _pg
+    from app.core import db, sqlcore
+    from app.core import schema_model as sm
+    t = sm.whatsapp_seen
+    try:
+        with db._connect() as conn, conn.cursor() as cur:
+            rows = sqlcore.run(cur, _pg.insert(t).values([{"message_id": i} for i in ids]).on_conflict_do_nothing(
+                index_elements=[t.c.message_id]).returning(t.c.message_id)).fetchall()
+            conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        _log(f"webhook ids not recorded: {log_pii.exc(exc)}")
+        return set(ids)
+    return {r["message_id"] for r in rows}
+
+
+def _liberar_vistos(ids):
+    """Forgets `ids` (their envelope could not be queued): the provider's next delivery is processed."""
+    ids = [i for i in ids if i]
+    if not ids:
+        return
+    import sqlalchemy as sa
+    from app.core import db, sqlcore
+    from app.core import schema_model as sm
+    t = sm.whatsapp_seen
+    try:
+        with db._connect() as conn, conn.cursor() as cur:
+            sqlcore.run(cur, sa.delete(t).where(t.c.message_id.in_(ids)))
+            conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        _log(f"webhook ids not released: {log_pii.exc(exc)}")
+
+
+def purge_seen(days=_SEEN_DAYS):
+    """Removes the ids seen more than `days` ago (the housekeeping). Returns how many."""
+    import sqlalchemy as sa
+    from app.core import db, sqlcore
+    from app.core import schema_model as sm
+    t = sm.whatsapp_seen
+    with db._connect() as conn, conn.cursor() as cur:
+        n = sqlcore.run(cur, sa.delete(t).where(
+            t.c.seen_at < sa.func.now() - sa.func.make_interval(0, 0, 0, int(days)))).rowcount
+        conn.commit()
+    return n
+
+
+# ---- the webhook's part when the heavy worker processes the messages --------------------------
+
+WHATSAPP_DIR = paths.project_path("data", "whatsapp")
+_AREA = file_store.Area("whatsapp/", lambda: WHATSAPP_DIR)
+_LEFTOVER_S = 3600
+
+
+def _parte_de(body, tel, ids):
+    """The envelope reduced to the messages of `tel` whose ids are in `ids` (or have none): what one job
+    processes. A WAHA envelope carries one message."""
+    if not _es_meta(body):
+        return body
+    out = {k: v for k, v in body.items() if k != "entry"}
+    out["entry"] = []
+    for entry in body.get("entry") or []:
+        changes = []
+        for change in entry.get("changes") or []:
+            value = dict(change.get("value") or {})
+            kept = [m for m in value.get("messages") or []
+                    if _digits(m.get("from")) == tel and (_id_de(m.get("id")) is None or _id_de(m.get("id")) in ids)]
+            if kept:
+                value.pop("statuses", None)
+                value["messages"] = kept
+                changes.append({**change, "value": value})
+        if changes:
+            out["entry"].append({**entry, "changes": changes})
+    return out
+
+
+def _lock_de(tel):
+    from app.core import access_log
+    return "wa:" + access_log.keyed_hash("wa:" + tel)[:24]
+
+
+def accept_webhook(body, forwarded=False):
+    """What the webhook does inside the request; returns the HTTP status for the provider. Without the
+    heavy worker: the whole processing, as before (200). With it: the statuses, the new ids recorded, and
+    one job `whatsapp.message` per sender with that sender's part of the envelope, in the sender's order;
+    200 at once. A store that does not keep a part is 503, and the ids not queued are released so the
+    provider delivers them again. A full queue does not refuse a patient's message."""
+    if not jobs.queued_mode():
+        process_webhook_payload(body, forwarded)
+        return 200
+    mensajes = _mensajes_de(body)
+    _registrar_estados(body)
+    nuevos = _marcar_vistos([m.get("id") for m in mensajes])
+    pendientes = [m for m in mensajes if not m.get("id") or m["id"] in nuevos]
+    remitentes = list(dict.fromkeys(m.get("from") for m in pendientes if m.get("from")))
+    for n, tel in enumerate(remitentes):
+        token = secrets.token_urlsafe(16)
+        try:
+            _AREA.put(token + ".json", json.dumps(_parte_de(body, tel, nuevos), ensure_ascii=False).encode("utf-8"),
+                      "application/json")
+            jobs.submit("whatsapp.message", token, {"forwarded": bool(forwarded)}, lock=_lock_de(tel), limit=False)
+        except Exception as exc:  # noqa: BLE001 — the store or the database: the provider delivers again
+            _log(f"webhook message not queued: {log_pii.exc(exc)}")
+            _quitar(token)
+            _liberar_vistos([m.get("id") for m in pendientes if m.get("from") in remitentes[n:]])
+            return 503
+    return 200
+
+
+@jobs.body("whatsapp.message")
+def _mensaje_trabajo(token, forwarded=False):
+    """The job: one sender's part of an envelope, processed as the request did (the webhook already
+    deduplicated it and read its statuses), then removed."""
+    try:
+        body = json.loads(_AREA.get(token + ".json"))
+    except file_store.Missing:
+        raise jobs.Failed("archivo_ausente") from None
+    except file_store.Unavailable:
+        raise jobs.Transient("store") from None
+    try:
+        process_webhook_payload(body, forwarded, dedupe=False, statuses=False)
+        return {"ok": True}
+    finally:
+        _quitar(token)
+
+
+def _quitar(token):
+    try:
+        _AREA.delete(token + ".json")
+    except OSError:  # the store down: the sweep takes it later
+        pass
+
+
+def purge_leftovers(max_age_s=_LEFTOVER_S):
+    """Envelopes left in the store past `max_age_s` — a job that never ran to its end. Returns how many."""
+    cutoff, n = time.time() - max_age_s, 0
+    for name, when in _AREA.entries():
+        if when is not None and when < cutoff:
+            try:
+                _AREA.delete(name)
+                n += 1
+            except OSError:
+                continue
+    return n

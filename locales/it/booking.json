@@ -1,0 +1,12 @@
+{
+  "booking.error.animal_required": "Scegli il tuo animale, o aggiungilo al tuo account, per richiedere questo appuntamento.",
+  "booking.error.animal_required_action": "Aggiungi il mio animale",
+  "booking.error.animal_neutered": "{nombre} è già sterilizzato.",
+  "booking.error.animal_has_booking": "{nombre} ha già un appuntamento prenotato per questo servizio. Per modificarlo, cancellalo in I miei appuntamenti e richiedine uno nuovo.",
+  "booking.error.question_unanswered": "Devi rispondere a: {pregunta}",
+  "booking.error.question_unanswered_action": "Torna alle domande",
+  "booking.error.animal_neutered_f": "{nombre} è già sterilizzata.",
+  "booking.error.animal_wrong_species": "{servicio} non è per {nombre}.",
+  "booking.error.animal_wrong_species_action": "Richiedi {servicio}",
+  "booking.error.animal_choose_other_action": "Scegli un altro animale"
+}

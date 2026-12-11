@@ -1,0 +1,49 @@
+{
+  "prep": [
+    {"id": "eco", "match": ["ecografia"]},
+    {"id": "eco-abd", "match": ["ecografia abdominal", "eco abdominal"]},
+    {"id": "tac", "match": ["tac", "tomografia"]},
+    {"id": "perro", "animales": true, "match": ["vacuna antirrabica", "castracion"]},
+    {"id": "sangre", "match": ["analisis de sangre", "laboratorio"]}
+  ],
+  "pickup": [
+    {"text": "Entrega de resultados", "out": true},
+    {"text": "Retiro de resultados de laboratorio", "out": true},
+    {"text": "RETIRAR el resultado", "out": true},
+    {"text": "Retirada de estudios y resultados", "out": true},
+    {"text": "Ecografía abdominal", "out": false},
+    {"text": "Resultados", "out": false},
+    {"text": "", "out": false},
+    {"text": null, "out": false}
+  ],
+  "keyword": [
+    {"k": "tac", "t": "tac de cerebro", "out": true},
+    {"k": "tac", "t": "rehabilitacion y tac", "out": true},
+    {"k": "tac", "t": "kinesiologia y rehabilitacion", "out": false},
+    {"k": "ecografia", "t": "ecografias obstetricas", "out": true},
+    {"k": "tac", "t": "contacto y tac", "out": true},
+    {"k": "tac", "t": "contacto", "out": false},
+    {"k": "", "t": "tac", "out": false}
+  ],
+  "match": [
+    {"text": "Ecografía abdominal", "animales": false, "out": "eco-abd"},
+    {"text": "Ecografía ginecológica", "animales": false, "out": "eco"},
+    {"text": "Tomografía de cráneo", "animales": false, "out": "tac"},
+    {"text": "Kinesiología y rehabilitación", "animales": false, "out": null},
+    {"text": "Entrega de resultados de laboratorio", "animales": false, "out": null},
+    {"text": "Laboratorio central", "animales": false, "out": "sangre"},
+    {"text": "Vacuna antirrábica", "animales": true, "out": "perro"},
+    {"text": "Vacuna antirrábica", "animales": false, "out": null},
+    {"text": "Ecografía", "animales": true, "out": null},
+    {"text": "", "animales": false, "out": null}
+  ],
+  "title": [
+    {"nombre": "Ecografía (tipo no especificado)", "out": "Ecografía"},
+    {"nombre": "Tomografía / TAC (sin especificar contraste)", "out": "Tomografía / TAC"},
+    {"nombre": "Perfil lipídico (colesterol, triglicéridos)", "out": "Perfil lipídico (colesterol, triglicéridos)"},
+    {"nombre": "Estudio (Contraste NO ESPECIFICADO)", "out": "Estudio"},
+    {"nombre": "  Radiografía  ", "out": "Radiografía"},
+    {"nombre": "", "out": ""},
+    {"nombre": null, "out": ""}
+  ]
+}

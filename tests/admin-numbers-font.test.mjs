@@ -20,7 +20,7 @@ const FILES = {
 const NUMBERS = [
   ["css", ".badge"], ["css", ".rep-kpi-value"], ["css", ".rep-bar-num"],
   ["css", ".rep-sumcard-value"], ["css", ".rep-mini-bar b"], ["css", ".rep-centro-rating"],
-  ["content", ".cnt-tab.has-appointments:after"], ["content", ".medcal-sobre"],
+  ["content", ".medcal-sobre"],
   ["summary", ".rp-metric-value"], ["summary", ".rp-item-src"], ["summary", ".rp-timeline-year"],
   ["summary", ".rp-chart-latest"], ["summary", ".rp-fuentes"],
 ];

@@ -46,7 +46,10 @@ async function fixture(t, { lang = "es", nativeEntry = false, rejectFirstEntry =
     "platform/i18n.mjs": readFileSync(new URL("../static/platform/i18n.mjs", import.meta.url), "utf8"),
     "platform/admin-session.mjs": "export const confirmar=()=>Promise.resolve(false);",
     "platform/admin-patient-summary.mjs": "export function mount(host){window.summaryMounts++;host.textContent='Synthetic summary';}",
+    "platform/admin-filter-controls.mjs": readFileSync(new URL("../static/platform/admin-filter-controls.mjs", import.meta.url), "utf8"),
+    "platform/format.mjs": readFileSync(new URL("../static/platform/format.mjs", import.meta.url), "utf8"),
   };
+  const countryPhone = JSON.parse(readFileSync(new URL("../packs/ar/country.json", import.meta.url), "utf8")).phone;
   const manifest = Object.fromEntries(Object.keys(dependencies).map(name => [name, "/static/" + name]));
   const catalog = Object.assign({}, ...["admin.reports", "admin.queue"].map(namespace =>
     JSON.parse(readFileSync(new URL("../locales/" + lang + "/" + namespace + ".json", import.meta.url), "utf8"))));
@@ -55,7 +58,7 @@ async function fixture(t, { lang = "es", nativeEntry = false, rejectFirstEntry =
     if (path === "/admin/consult") return route.fulfill({ contentType: "text/html", body:
       `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
       <h1>Consultation fixture</h1><section id="sec-consulta"></section>
-      <p id="consult-status" role="status" hidden></p><script>window.summaryMounts=0;window.SANA_STATIC=${JSON.stringify(manifest)};window.SANA_I18N=${JSON.stringify({ lang, catalog })};${holdFonts ? 'Object.defineProperty(document,"fonts",{value:{ready:new Promise(resolve=>{window.releaseFonts=resolve})}});' : ''}</script>
+      <p id="consult-status" role="status" hidden></p><script>window.summaryMounts=0;window.SANA_COUNTRY_PHONE=${JSON.stringify(countryPhone)};window.SANA_STATIC=${JSON.stringify(manifest)};window.SANA_I18N=${JSON.stringify({ lang, catalog })};${holdFonts ? 'Object.defineProperty(document,"fonts",{value:{ready:new Promise(resolve=>{window.releaseFonts=resolve})}});' : ''}</script>
       <template id="consult-load-recovery"><p role="alert">Fixture load failure</p><button data-retry>Reload</button></template>
       <script type="module">${entry}</script></body></html>` });
     if (path === "/screen-boot.mjs") return route.fulfill({ contentType: "text/javascript",
@@ -74,6 +77,8 @@ async function fixture(t, { lang = "es", nativeEntry = false, rejectFirstEntry =
       assert.equal(route.request().method(), "POST"); posts.push(route.request().postDataJSON());
       return route.fulfill({ json: { ok: true, receta_url: "/r/fixture", orden_url: "/o/fixture" } });
     }
+    if (path === "/static/icons/info-sf-regular.svg") return route.fulfill({ contentType: "image/svg+xml",
+      body: readFileSync(new URL("../static/icons/info-sf-regular.svg", import.meta.url), "utf8") });
     unknown.push(path); return route.abort();
   });
   // The held step must be reached before the watchdog fires: the import is
@@ -194,14 +199,15 @@ test("a suggested exam stays unchecked until the clinician opts in; a manual des
   assert.equal(posts.length, 1); assert.deepEqual(posts[0].estudios, []);
 });
 
-test("a matching specific diagnosis keeps its parent context and exam categories stay grouped", async t => {
+test("a matching specific diagnosis keeps its parent context and each study row names its category", async t => {
   const { page } = await fixture(t);
   await page.locator("#cst-dx-search").fill("Unstable");
   assert.deepEqual(await page.locator("[data-dx]").evaluateAll(nodes => nodes.map(node => node.getAttribute("data-dx"))), ["angina", "unstable"]);
   assert.equal(await page.locator('[data-dx="unstable"]').evaluate(node => node.closest("label").classList.contains("cst-pick-row--hijo")), true);
-  assert.deepEqual(await page.locator(".cst-group-title").allTextContents(), ["Cardiology", "Laboratory"]);
+  const categories = () => page.locator("#cst-exam-search + .cst-pick-list .cst-pick-code").allTextContents();
+  assert.deepEqual([...new Set(await categories())], ["Cardiology", "Laboratory"]);
   await page.locator("#cst-exam-search").fill("Blood");
-  assert.deepEqual(await page.locator(".cst-group-title").allTextContents(), ["Laboratory"]);
+  assert.deepEqual([...new Set(await categories())], ["Laboratory"]);
 });
 
 test("custom Enter and click additions preserve other drafts, focus and summary ownership", async t => {
@@ -250,8 +256,11 @@ test("medication add, catalog defaults and removal never replace unrelated form 
 test("English consultation uses the real catalog for table, profile, transcript and input accessibility", async t => {
   const { page } = await fixture(t, { lang: "en" });
   assert.deepEqual(await page.locator(".cst-med-table th").allTextContents(), ["Medication", "Dose", "Frequency", "Duration", ""]);
-  assert.match(await page.locator("#sec-consulta").textContent(), /Allergies: Synthetic allergy/);
-  assert.equal(await page.locator(".cst-transcript summary").textContent(), "Interview transcript (0 messages)");
+  // The profile is a «label | value» list (review 16.11), not «Label: value».
+  assert.deepEqual(await page.locator(".cst-profile .cst-dl").evaluate(dl => [...dl.children].map(n => n.tagName + " " + n.textContent)), ["DT Allergies", "DD Synthetic allergy"]);
+  assert.equal(await page.locator(".cst-transcript h3").textContent(), "Interview");
+  assert.doesNotMatch(await page.locator("#sec-consulta").innerText(), /\bAI\b/, "the visit screen speaks medicine");
+  assert.equal(await page.locator("#cst-review").textContent(), "Submit");
   assert.match(await page.locator("#cst-dx-search").getAttribute("placeholder"), /^Search diagnosis/);
   assert.match(await page.locator("#cst-exam-search").getAttribute("placeholder"), /^Search/);
   for (const selector of ["#cst-dx-search", "#cst-exam-search", "#cst-dx-custom-input", "#cst-exam-custom-input", "#cst-notes"]) {
@@ -349,6 +358,44 @@ test("whole native entry held past the deadline shows the late copy, then mounts
 });
 
 
+// ui-expert review, 2026-11-16: on a phone a long diagnosis broke its pill over two
+// lines, and the diagnosis window cut the row under its edge through a line.
+test("phone: a long diagnosis is a full-width row and the diagnosis window ends on a whole row", async t => {
+  const long = "Diabetes mellitus tipo 2 sin complicaciones";
+  const diagnosticos = [{ id: "dm2", label: long, codigo: "E11.9" }, { id: "hta", label: "Hipertensión arterial esencial", codigo: "I10" }]
+    .concat(Array.from({ length: 10 }, (_, i) => ({ id: "dx" + i, label: "Infección aguda de las vías respiratorias superiores " + i, codigo: "J06." + i })));
+  const { page } = await fixture(t, { data: {
+    differential: [{ id: "dm2" }, { id: "hta" }], catalogos: { ...consultation.catalogos, diagnosticos },
+  } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  // The differential is the suggested rows of the diagnosis list, one radio
+  // each, never a row of pills (owner, 2026-11-30).
+  assert.equal(await page.locator(".cst-chips").count(), 0);
+  assert.equal(await page.locator('.cst-dx input[type="radio"][data-dx]').count(), diagnosticos.length);
+  const one = await page.evaluate(() => getComputedStyle(document.querySelector(".cst-grid")).display);
+  assert.equal(one, "flex", "one column on a phone");
+  // The window is re-fitted on the next frame after a change of width: its bottom edge is the bottom of a row.
+  await page.waitForFunction(() => {
+    const list = document.querySelector(".cst-pick-list"), edge = list.getBoundingClientRect().bottom;
+    return list.style.maxHeight !== "" && [...list.children].some(row => Math.abs(row.getBoundingClientRect().bottom - edge) <= 1);
+  }, null, { timeout: 5000 }).catch(() => null);
+  const fit = await page.locator(".cst-pick-list").first().evaluate(list => {
+    const box = list.getBoundingClientRect();
+    const bottoms = [...list.children].map(row => row.getBoundingClientRect().bottom);
+    return { scrolls: list.scrollHeight > list.clientHeight, edge: box.bottom, height: box.height,
+      onRow: bottoms.some(b => Math.abs(b - box.bottom) <= 1) };
+  });
+  assert.ok(fit.scrolls, "the catalog is longer than the window");
+  assert.ok(fit.height <= 280 && fit.height > 200, JSON.stringify(fit));
+  assert.ok(fit.onRow, "the window ends where a row ends: " + JSON.stringify(fit));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const wide = await page.evaluate(() => {
+    const main = document.querySelector(".cst-main").getBoundingClientRect(), side = document.querySelector(".cst-side").getBoundingClientRect();
+    return { display: getComputedStyle(document.querySelector(".cst-grid")).display, beside: side.left >= main.right, top: Math.abs(side.top - main.top) < 2 };
+  });
+  assert.deepEqual(wide, { display: "grid", beside: true, top: true }, "two columns on a desk screen");
+});
+
 test("explicit clinical choices omit model percentages and review a manual study before drafting", async t => {
   const { page, posts } = await fixture(t, { data: {
     differential: [{ id: "angina", prob: 0.8 }, { id: "other" }], suggested_exams: ["ecg"]
@@ -356,7 +403,9 @@ test("explicit clinical choices omit model percentages and review a manual study
   assert.equal(await page.locator("[data-dx]:checked, [data-exam]:checked").count(), 0);
   assert.doesNotMatch(await page.locator("#sec-consulta").innerText(), /\b\d+%/);
   assert.equal(await page.locator(".cst-aviso").count(), 0, "un solo aviso de IA en la tarjeta");
-  assert.match(await page.locator("[data-ai-notice-inline]").innerText(), /no son un diagnóstico ni una recomendación de prescripción/);
+  assert.equal(await page.locator("#cst-ai-text").isVisible(), false, "the notice is a mark until it is opened");
+  await page.locator("[data-ai-notice-inline]").click();
+  assert.match(await page.locator("#cst-ai-text").innerText(), /inteligencia artificial[\s\S]*no son un diagnóstico ni una recomendación de prescripción/);
   await page.locator("#cst-exam-custom-input").fill("Manual synthetic study");
   await page.locator("[data-add-exam]").click();
   await page.locator("#cst-review").click();

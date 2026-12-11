@@ -1,0 +1,12 @@
+{
+  "booking.error.animal_required": "予約を申し込むには、動物を選ぶか、あなたのアカウントに追加してください。",
+  "booking.error.animal_required_action": "動物を追加する",
+  "booking.error.animal_neutered": "{nombre}はすでに去勢手術を受けています。",
+  "booking.error.animal_has_booking": "{nombre} はすでにこのサービスの予約が入っています。変更する場合は、「マイ予約」からキャンセルして、新しく予約を取り直してください。",
+  "booking.error.question_unanswered": "回答が必要です: {pregunta}",
+  "booking.error.question_unanswered_action": "質問に戻る",
+  "booking.error.animal_neutered_f": "{nombre}はすでに避妊手術を受けています。",
+  "booking.error.animal_wrong_species": "{servicio}は{nombre}を対象としていません。",
+  "booking.error.animal_wrong_species_action": "{servicio}を申し込む",
+  "booking.error.animal_choose_other_action": "別の動物を選ぶ"
+}

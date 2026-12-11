@@ -33,6 +33,12 @@
         ? import(window.SANA_STATIC["platform/i18n.mjs"])
         : import(new URL("./i18n.mjs", import.meta.url))
     );
+  // The table head's one source (headHtml), loaded the same way.
+  var Filters = await (
+      (typeof window !== "undefined" && window.SANA_STATIC && window.SANA_STATIC["platform/admin-filter-controls.mjs"])
+        ? import(window.SANA_STATIC["platform/admin-filter-controls.mjs"])
+        : import(new URL("./admin-filter-controls.mjs", import.meta.url))
+    );
     function T(key, vars, fallback) {
     return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
   }
@@ -95,7 +101,7 @@
       ".rp-kpi-v.rp-atencion{color:var(--warn);}",
       ".rp-kpi-u{font-size:13px;color:var(--hint-ink);}",
       ".rp-h4{font-size:13px;font-weight:700;margin:16px 0 4px;}",
-      ".rp-preguntas{margin:4px 0 0;padding:0 0 0 18px;font-size:13.5px;line-height:1.7;}",
+      ".rp-preguntas{margin:4px 0 0;padding:0 0 0 20px;font-size:16px;line-height:1.6;}",
       ".rp-med-estado{display:inline-flex;align-items:center;gap:6px;font-size:13px;}",
       ".rp-dot{width:8px;height:8px;border-radius:50%;display:inline-block;}",
       ".rp-dot-activo{background:var(--done);}",
@@ -116,11 +122,10 @@
       ".rp-chart-latest{font:700 14px/1 var(--font);white-space:nowrap;}",
       ".rp-chart-c{font-size:13px;line-height:1.45;color:var(--hint-ink);margin:4px 0 0;}",
       ".rp-chart svg{width:100%;height:auto;display:block;}",
-      ".rp-fuentes{font:13px/1.5 var(--font);color:var(--hint-ink);margin-top:14px;border-top:1px solid var(--border);padding-top:9px;}",
+      ".rp-fuentes{font:15px/1.5 var(--font);color:var(--hint-ink);margin-top:14px;border-top:1px solid var(--border);padding-top:9px;}",
       ".rp-fuentes-t{font-weight:700;color:var(--hint-ink);}",
       ".rp-fuentes ul{margin:4px 0 0;padding-left:17px;}",
       ".rp-fuentes li+li{margin-top:2px;}",
-      ".rp-vacio{color:var(--hint-ink);font-size:13px;margin:8px 0 0;}",
       ".rp-external{margin-top:16px;color:var(--text);font-size:16px;line-height:1.5;overflow-wrap:anywhere;text-wrap:pretty;}",
       ".rp-external summary{cursor:pointer;min-height:44px;align-content:center;font-weight:650;}",
       ".rp-external button{font:inherit;min-height:44px;max-width:100%;white-space:normal;}",
@@ -168,12 +173,12 @@
   }
 
   function fmtNum(v) {
-    return (Math.round(v * 10) / 10).toString().replace(".", ",");
+    return I18n && I18n.formatNumber ? I18n.formatNumber(Math.round(v * 10) / 10, 1) : (Math.round(v * 10) / 10).toString().replace(".", ",");
   }
 
   function fmtDelta(v) {
     var n = Math.abs(v) < 1 ? Math.round(v * 100) / 100 : Math.round(v * 10) / 10;
-    return n.toString().replace(".", ",");
+    return I18n && I18n.formatNumber ? I18n.formatNumber(n, 2) : n.toString().replace(".", ",");
   }
 
   function estadoValor(valor, rango) {
@@ -407,7 +412,7 @@
 
   // ---- solapas ------------------------------------------------------------
 
-  function pendientesHtml(r) {
+  function pendientesHtml(r, opts) {
     var out = metricasHtml(r.indicadores || r.tendencias);
     (r.advertencias || []).forEach(function (a) {
       out += '<div class="rp-adv">' + esc(a) + "</div>";
@@ -432,8 +437,10 @@
           (p.fuente ? '<div class="rp-item-src">' + esc(p.fuente) + "</div>" : "") + '</details>' : "") +
         "</div>" + kpi + "</div>";
     }).join("");
-    if (!pend.length && !(r.advertencias || []).length) {
-      out += '<p class="rp-vacio">' + esc(T("admin.reports.patient_summary.sin_pendientes", null, "Sin pendientes marcados para esta visita.")) + '</p>';
+    // `alerted`: the screen around already shows an alarm for this patient —
+    // «nothing pending» next to it would contradict it.
+    if (!pend.length && !(r.advertencias || []).length && !(opts && opts.alerted)) {
+      out += Filters.emptyStateHtml({ inline: true, title: T("admin.reports.patient_summary.sin_pendientes", null, "Sin pendientes marcados para esta visita.") });
     }
     var preguntas = r.preguntas || [];
     if (preguntas.length) {
@@ -465,11 +472,13 @@
     var meds = r.medicacion || [];
     if (meds.length) {
       out += '<h4 class="rp-h4">' + esc(T("admin.reports.patient_summary.medicacion_titulo", null, "Medicación registrada")) + '</h4>' +
-        '<table class="cst-med-table"><thead><tr><th>' + esc(T("admin.reports.patient_summary.col_medicamento", null, "Medicamento")) + '</th>'
-        + '<th>' + esc(T("admin.reports.patient_summary.col_dosis", null, "Dosis")) + '</th>'
-        + '<th>' + esc(T("admin.reports.patient_summary.col_desde", null, "Desde")) + '</th>'
-        + '<th>' + esc(T("admin.reports.patient_summary.col_estado", null, "Estado")) + '</th>'
-        + '<th class="rp-med-fuente">' + esc(T("admin.reports.patient_summary.col_fuente", null, "Fuente")) + '</th></tr></thead><tbody>' +
+        '<table class="cst-med-table"><thead><tr>' + Filters.headHtml([
+          { label: T("admin.reports.patient_summary.col_medicamento", null, "Medicamento") },
+          { label: T("admin.reports.patient_summary.col_dosis", null, "Dosis") },
+          { label: T("admin.reports.patient_summary.col_desde", null, "Desde") },
+          { label: T("admin.reports.patient_summary.col_estado", null, "Estado") },
+          { label: T("admin.reports.patient_summary.col_fuente", null, "Fuente"), cls: "rp-med-fuente" },
+        ], null, { sortable: false }) + '</tr></thead><tbody>' +
         meds.map(function (m) {
           return "<tr><td>" + esc(m.nombre) + "</td><td>" + esc(m.dosis || "—") + "</td><td>" + esc(m.desde || "—") + "</td>" +
             '<td><span class="rp-med-estado"><span class="rp-dot rp-dot-' + esc(m.estado || "verificar") + '"></span>'
@@ -488,7 +497,7 @@
           '<p class="rp-timeline-title">' + esc(nombre) + '</p><p class="rp-timeline-text">' + esc(a.texto) + '</p></div></li>';
       }).join("") + '</ol>';
     }
-    if (!out) out = '<p class="rp-vacio">' + esc(T("admin.reports.patient_summary.sin_historia", null, "Sin historia previa en los sistemas conectados.")) + '</p>';
+    if (!out) out = Filters.emptyStateHtml({ inline: true, title: T("admin.reports.patient_summary.sin_historia", null, "Sin historia previa en los sistemas conectados.") });
     return out;
   }
 
@@ -579,8 +588,8 @@
       '<p class="rp-titular">' + esc(r.titular || T("admin.reports.patient_summary.titulo_default", null, "Resumen del paciente")) + "</p>" +
       '<div class="rp-meta">' +
       (relativo ? "<span>" + esc(T("admin.reports.patient_summary.generado", { fecha: relativo }, "Generado " + relativo)) + "</span>" : "") +
-      (data.especialidad ? "<span>" + esc(T("admin.reports.patient_summary.filtrado_para", { especialidad: data.especialidad },
-        "Filtrado para " + data.especialidad)) + "</span>" : "") +
+      (data.especialidad ? "<span>" + esc(T("admin.reports.patient_summary.filtrado_para", { especialidad: data.especialidad_vista || data.especialidad },
+        "Filtrado para " + (data.especialidad_vista || data.especialidad))) + "</span>" : "") +
       '<button type="button" class="rp-refresh">' + esc(T("admin.reports.patient_summary.actualizar", null, "Actualizar")) + '</button>' +
       "</div>";
 
@@ -590,7 +599,7 @@
         (pendN ? '<span class="rp-tab-n">' + pendN + "</span>" : "") + "</button>" +
         '<button type="button" class="rp-tab" data-tab="hist" role="tab">' + esc(T("admin.reports.patient_summary.tab_historia", null, "Historia")) + '</button>' +
         "</div>" +
-        '<div data-panel="pend">' + pendientesHtml(r) + "</div>" +
+        '<div data-panel="pend">' + pendientesHtml(r, opts) + "</div>" +
         '<div data-panel="hist" style="display:none">' + historiaHtml(r) + "</div>";
     }
     if (r.fuentes && r.fuentes.length) {
@@ -626,7 +635,9 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ dni: opts.dni, medico: opts.medicoId || undefined })
       }).then(function (res) {
-        if (res.ok) {
+        return resumenListo(res, opts);
+      }).then(function (res) {
+        if (res.ok && res.j && res.j.resumen) {
           CACHE[opts.dni + "|" + (opts.medicoId || "")] = res.j;
           render(cont, res.j, opts);
           return;
@@ -649,17 +660,49 @@
   // de "Generando…" sobre contenido que ya se vio (regla de un solo paint).
   var CACHE = {};
 
+  /* The summary as a background job (the owner, 2026-11-30: heavy work never in the web process): where the
+     server answers «generando», the panel keeps its «Generando…» and asks the job's state (no patient
+     data: no access-log row per poll) every RESUMEN_CADA_MS, for at most RESUMEN_TOPE_MS; then it reads
+     the summary again. Resolves "listo", "sin_resumen" or "tiempo". */
+  var RESUMEN_CADA_MS = 3000, RESUMEN_TOPE_MS = 120000;
+  function esperarResumen(lectura) {
+    var hasta = Date.now() + RESUMEN_TOPE_MS;
+    function vuelta() {
+      if (Date.now() >= hasta) return Promise.resolve("tiempo");
+      return new Promise(function (ok) { setTimeout(ok, RESUMEN_CADA_MS); }).then(function () {
+        return api("/api/admin/patient-summary/estado/" + encodeURIComponent(lectura));
+      }).then(function (res) {
+        var estado = res && res.ok && res.j ? res.j.estado : "sin_resumen";
+        return estado === "generando" ? vuelta() : estado;
+      }, function () { return "sin_resumen"; });
+    }
+    return vuelta();
+  }
+
+  function qsDe(opts) {
+    return "?dni=" + encodeURIComponent(opts.dni) +
+      (opts.medicoId ? "&medico=" + encodeURIComponent(opts.medicoId) : "");
+  }
+
+  // The answer of GET/POST, or — when it is a job still generating — the summary read again once ready.
+  function resumenListo(res, opts) {
+    if (!(res && res.ok && res.j && res.j.estado === "generando")) return Promise.resolve(res);
+    return esperarResumen(res.j.lectura).then(function (estado) {
+      return estado === "listo" ? api("/api/admin/patient-summary" + qsDe(opts)) : { ok: false, j: {} };
+    });
+  }
+
   function montar(cont, opts) {
     if (!cont || !opts || !opts.dni) return;
     inyectarCss();
     var clave = opts.dni + "|" + (opts.medicoId || "");
     if (CACHE[clave]) { render(cont, CACHE[clave], opts); return; }
-    cont.innerHTML = avisoIA(opts) + '<div class="rp-card"><p class="rp-vacio">'
-      + esc(T("admin.reports.patient_summary.generando", null, "Generando el resumen del paciente…")) + '</p></div>';
-    var qs = "?dni=" + encodeURIComponent(opts.dni) +
-      (opts.medicoId ? "&medico=" + encodeURIComponent(opts.medicoId) : "");
-    api("/api/admin/patient-summary" + qs).then(function (res) {
-      if (!res.ok) { cont.innerHTML = ""; return; }
+    cont.innerHTML = avisoIA(opts) + '<div class="rp-card">'
+      + Filters.emptyStateHtml({ kind: "loading", inline: true, title: T("admin.reports.patient_summary.generando", null, "Generando el resumen del paciente…") }) + '</div>';
+    api("/api/admin/patient-summary" + qsDe(opts)).then(function (res) {
+      return resumenListo(res, opts);
+    }).then(function (res) {
+      if (!res.ok || !res.j || !res.j.resumen) { cont.innerHTML = ""; return; }
       CACHE[clave] = res.j;
       render(cont, res.j, opts);
     }).catch(function () { cont.innerHTML = ""; });

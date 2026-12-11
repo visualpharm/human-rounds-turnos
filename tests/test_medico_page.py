@@ -15,6 +15,7 @@ import _env
 from app.core import i18n
 from app.patient_web import (
     site_availability,
+    site_doctor_schedule,
     site_base,
     site_catalog,
     site_centers,
@@ -34,6 +35,44 @@ _ROOT = os.path.dirname(_HERE)
 def _meds():
     with open(sitedata.path("medicos.json"), encoding="utf-8") as f:
         return json.load(f)["medicos"]
+
+
+def _hospital_doctor(modo=None):
+    """A hospital doctor titled «Dr.», on a request service, whose schedule
+    this week is at the hospital only — taken from the reference pack by
+    shape. The public tree names no real doctor (public cut, 2026-11-15) and
+    the pack's agendas change week to week (vacations close a doctor for a
+    month), so a hand-picked id goes stale."""
+    for raw in sorted(_meds(), key=lambda x: x["id"]):
+        m = site_doctors._doctor_by_id(raw["id"])
+        if not m or m.get("centro") != "hospital-pinamar" or not m.get("especialidad"):
+            continue
+        s = site_doctors._doctor_service(m)
+        if not s or s.get("modo") not in ("solicitud", "solicitud_con_orden"):
+            continue
+        if modo and s.get("modo") != modo:
+            continue
+        sex = site_doctors._doctor_genero(m) or site_doctors._guess_sex(m.get("nombre") or "")
+        if sex != "m":
+            continue
+        lineas = site_doctor_schedule._schedule_lines(m)
+        if not lineas or {f["centro"] for f in lineas} != {"hospital-pinamar"}:
+            continue
+        return m
+    raise AssertionError(f"no hospital doctor of shape modo={modo!r} in the reference pack")
+
+
+def _two_center_doctor():
+    """A doctor whose week spans two or more centers with ONE office name."""
+    for raw in sorted(_meds(), key=lambda x: x["id"]):
+        m = site_doctors._doctor_by_id(raw["id"]) or raw
+        lineas = site_doctor_schedule._schedule_lines(m)
+        centros = {f["centro"] for f in lineas if f["centro_nombre"]}
+        oficinas = {site_base._norm_name(f["servicio_nombre"]) for f in lineas
+                    if f["servicio_nombre"]}
+        if len(centros) >= 2 and len(oficinas) == 1:
+            return m, lineas
+    raise AssertionError("no doctor with a two-center, one-office week in the reference pack")
 
 
 class TestDoctorsListingFilters(unittest.TestCase):
@@ -88,9 +127,10 @@ class TestPageMedico(unittest.TestCase):
 
     @reference_pack_test
     def test_contenido_clave(self):
-        html = site_page_doctors._page_doctor("luna-julian").decode("utf-8")
+        m = _hospital_doctor()
+        html = site_page_doctors._page_doctor(m["id"]).decode("utf-8")
         # nombre con título derivable
-        self.assertIn("Dr. Julian Luna", html)
+        self.assertIn("Dr. " + site_base._esc(m["nombre"]), html)
         # banda de próximo turno + acción primaria única (el CTA lleva la
         # variante de color de los listados: mp-cta--ya/semana/lejos/ink)
         self.assertIn("mp-band", html)
@@ -98,7 +138,7 @@ class TestPageMedico(unittest.TestCase):
         self.assertEqual(
             html.count('class="mp-cta"') + html.count('class="mp-cta '), 1)
         # especialidad y centro (link) en el subtítulo
-        self.assertIn("Cardiología", html)
+        self.assertIn(site_base._esc(m["especialidad"]), html)
         self.assertIn("/center/", html)
         # JSON-LD Physician
         self.assertIn('"@type": "Physician"', html)
@@ -113,14 +153,15 @@ class TestPageMedico(unittest.TestCase):
 
     @reference_pack_test
     def test_agenda_de_dos_centros_agrupa_los_dos_centros_y_omite_consultorio_comun(self):
-        m = next(x for x in _meds() if x["id"] == "roldan-martin")
-        html = site_availability._schedule_table_html(m)
-        self.assertEqual(html.count("CAPS Pinamar"), 1)
-        self.assertEqual(html.count("CAPS Ostende"), 1)
-        self.assertLess(html.index("CAPS Pinamar"), html.index("Lunes"))
-        self.assertLess(html.index("CAPS Ostende"), html.index("Miércoles"))
-        self.assertLess(html.index("CAPS Ostende"), html.index("Viernes"))
-        self.assertNotIn("Consultorio", html)
+        m, lineas = _two_center_doctor()
+        html = site_doctor_schedule._schedule_table_html(m)
+        nombres = {f["centro_nombre"] for f in lineas if f["centro_nombre"]}
+        # one card per center: each center named once, as that card's header
+        for nombre in nombres:
+            self.assertEqual(html.count(f">{site_base._esc(nombre)}</a></h3>"), 1, nombre)
+        self.assertEqual(html.count('<section class="mp-ag-group">'), len(nombres))
+        # one office in the whole week: it is never named
+        self.assertNotIn("mp-ag-office", html)
 
     @reference_pack_test
     def test_breadcrumb_no_repite_cluster_y_servicio_con_el_mismo_nombre(self):
@@ -144,17 +185,22 @@ class TestMedicoWalkin(unittest.TestCase):
 
     @reference_pack_test
     def test_hay_medicos_walkin(self):
-        # Odontología sin turno en CAPS Ostende (Detalle de turnos 12-07-26)
-        # es walk-in, y al menos uno de sus médicos lo muestra.
-        self.assertIn("odontologia-ostende", [s["id"] for _m, s in self._walkins()])
+        # Odontología sin turno (Detalle de turnos 12-07-26) es walk-in, y al
+        # menos uno de sus profesionales lo muestra — sin esto los tests de
+        # walk-in de abajo no prueban nada.
+        self.assertTrue(any(s["id"].startswith("odontologia-") for _m, s in self._walkins()),
+                        [s["id"] for _m, s in self._walkins()])
 
     def test_proximo_nunca_es_turno_de_agenda(self):
         for m, s in self._walkins():
             px = site_availability._doctor_next(m)
             self.assertEqual(px.get("kind"), "walkin", m["id"])
             self.assertNotIn("dia", px, m["id"])  # sin slot de agenda
-            if s.get("horario"):
-                self.assertEqual(px.get("horario"), s["horario"], m["id"])
+            # the doctor's own days and hours where the agenda has them,
+            # else the service's sign (2026-12-01)
+            horario = site_availability._walkin_hours(s, m)
+            if horario:
+                self.assertEqual(px.get("horario"), horario, m["id"])
 
     def test_pagina_sin_boton_sacar_turno(self):
         for m, s in self._walkins():
@@ -171,11 +217,11 @@ class TestMedicoWalkin(unittest.TestCase):
             # además de qué consultorio es cada horario — pedido del hospital,
             # 2026-07-24), o la grilla estilo "store hours" del cartel cuando
             # lo único que hay es el texto del horario.
-            if site_availability._schedule_lines(m):
+            if site_doctor_schedule._schedule_lines(m):
                 self.assertIn("mp-agenda", html, m["id"])
-                agenda_html = site_availability._schedule_table_html(m)
+                agenda_html = site_doctor_schedule._schedule_table_html(m)
                 servicios = {f["servicio_nombre"].casefold()
-                             for f in site_availability._schedule_lines(m)
+                             for f in site_doctor_schedule._schedule_lines(m)
                              if f["servicio_nombre"]}
                 if len(servicios) > 1:
                     self.assertIn("Consultorio", agenda_html, m["id"])
@@ -184,14 +230,15 @@ class TestMedicoWalkin(unittest.TestCase):
             else:
                 self.assertIn("data-semana", html, m["id"])
             self.assertIn(static_fingerprint.url("platform/week.mjs"), html, m["id"])
-            if s.get("horario"):
-                self.assertIn(site_base._esc(s["horario"]), html, m["id"])
+            horario = site_availability._walkin_hours(s, m)
+            if horario:
+                self.assertIn(site_base._esc(horario), html, m["id"])
 
     @reference_pack_test
     def test_solicitud_mantiene_cta(self):
         # un médico de servicio a solicitud conserva su única acción primaria
         # (con la variante de color de los listados en la clase)
-        html = site_page_doctors._page_doctor("luna-julian").decode("utf-8")
+        html = site_page_doctors._page_doctor(_hospital_doctor()["id"]).decode("utf-8")
         self.assertIn('class="mp-cta', html)
         self.assertNotIn("data-horario=", html)
 
@@ -200,7 +247,8 @@ class TestMedicoWalkin(unittest.TestCase):
         # En la página del SERVICIO la etiqueta murió (el cartel "Cómo
         # funciona" ya dice la orden), pero acá no hay cartel: la banda es la
         # única mención. Guarda contra una limpieza global de mp-band-badge.
-        html = site_page_doctors._page_doctor("luna-julian").decode("utf-8")
+        m = _hospital_doctor("solicitud_con_orden")
+        html = site_page_doctors._page_doctor(m["id"]).decode("utf-8")
         self.assertIn("mp-band-badge", html)
 
     def test_mas_horarios_lleva_a_elegir_el_turno(self):
@@ -209,7 +257,7 @@ class TestMedicoWalkin(unittest.TestCase):
         vistos = 0
         for m in _meds():
             html = site_page_doctors._page_doctor(m["id"]).decode("utf-8")
-            for href in re.findall(r'class="mp-more" href="([^"]+)"', html):
+            for href in re.findall(r'class="mp-more[^"]*" href="([^"]+)"', html):
                 vistos += 1
                 self.assertIn("?slots=1", href, (m["id"], href))
                 self.assertIn("medico=", href, (m["id"], href))
@@ -235,15 +283,20 @@ class TestPageMedicoIngles(unittest.TestCase):
         # traducción de datos de paquete, ajeno a esta unidad) — lo que se
         # prueba acá es el CONECTOR: "in", nunca "en", entre especialidad y
         # ciudad.
-        html = site_page_doctors._page_doctor("luna-julian").decode("utf-8")
-        self.assertIn("Dr. Julian Luna — ", html)
+        m = _hospital_doctor()
+        html = site_page_doctors._page_doctor(m["id"]).decode("utf-8")
+        self.assertIn("Dr. " + site_base._esc(m["nombre"]) + " — ", html)
         self.assertIn(" in Pinamar", html)
-        self.assertNotIn(" en Pinamar", html)
+        # The connector between specialty and city, not the site's own name:
+        # «Turnos de salud pública en Pinamar» is a brand and stays as written
+        # in every language (decision 2026-11-15).
+        self.assertIsNone(re.search(r"— [^|<\"]* en Pinamar", html))
 
     @reference_pack_test
     def test_meta_description_no_queda_con_el_conector_en_castellano(self):
-        html = site_page_doctors._page_doctor("luna-julian").decode("utf-8")
-        self.assertIn("Dr. Julian Luna, ", html)
+        m = _hospital_doctor()
+        html = site_page_doctors._page_doctor(m["id"]).decode("utf-8")
+        self.assertIn("Dr. " + site_base._esc(m["nombre"]) + ", ", html)
         self.assertIn(" in the public health system of Pinamar.", html)
         self.assertNotIn(" en el sistema público de salud de Pinamar.", html)
 
@@ -261,13 +314,15 @@ class TestPageMedicoIngles(unittest.TestCase):
         # ojo: "Cuándo atiende" también aparece en un COMENTARIO CSS del
         # <style> compartido (nunca visible) — se busca el <h2> real, no
         # cualquier aparición de la frase.
-        html = site_page_doctors._page_doctor("luna-julian").decode("utf-8")
+        m = _hospital_doctor()
+        html = site_page_doctors._page_doctor(m["id"]).decode("utf-8")
         self.assertIn('<h2 class="mp-agenda-h">When they see patients</h2>', html)
         self.assertNotIn('<h2 class="mp-agenda-h">Cuándo atiende</h2>', html)
 
     @reference_pack_test
     def test_atiende_en_traducido(self):
-        html = site_page_doctors._page_doctor("luna-julian").decode("utf-8")
+        m = _hospital_doctor()
+        html = site_page_doctors._page_doctor(m["id"]).decode("utf-8")
         self.assertNotIn(">Atiende en <", html)
 
 
@@ -277,21 +332,25 @@ class TestPageMedicoCastellanoSinCambios(unittest.TestCase):
     que seguir siendo BYTE A BYTE el de antes de esta extracción."""
 
     def test_titulo_y_descripcion_conservan_las_frases_originales(self):
-        html = site_page_doctors._page_doctor("luna-julian").decode("utf-8")
-        self.assertIn("Dr. Julian Luna — Cardiología en Pinamar", html)
+        m = _hospital_doctor()
+        html = site_page_doctors._page_doctor(m["id"]).decode("utf-8")
+        nombre = "Dr. " + site_base._esc(m["nombre"])
+        esp = site_base._esc(m["especialidad"])
+        self.assertIn(f"{nombre} — {esp} en Pinamar", html)
         self.assertIn(
-            "Dr. Julian Luna, Cardiología en el sistema público de salud de Pinamar.",
+            f"{nombre}, {esp} en el sistema público de salud de Pinamar.",
             html)
 
     def test_encabezado_cuando_atiende_sigue_en_castellano(self):
-        html = site_page_doctors._page_doctor("luna-julian").decode("utf-8")
+        m = _hospital_doctor()
+        html = site_page_doctors._page_doctor(m["id"]).decode("utf-8")
         self.assertIn('<h2 class="mp-agenda-h">Cuándo atiende</h2>', html)
 
     def test_centro_no_se_repite_despues_del_horario(self):
-        html = site_page_doctors._page_doctor("luna-julian").decode("utf-8")
+        m = _hospital_doctor()
+        html = site_page_doctors._page_doctor(m["id"]).decode("utf-8")
         self.assertNotIn("Atiende en <a", html)
-        agenda = site_availability._schedule_table_html(
-            next(x for x in _meds() if x["id"] == "luna-julian"))
+        agenda = site_doctor_schedule._schedule_table_html(m)
         self.assertEqual(agenda.count("Hospital de Pinamar"), 1)
 
 
@@ -486,8 +545,9 @@ class TestSecondSpecialty(unittest.TestCase):
         row = site_listing._doctor_listing_row(m)
         self.assertEqual(row["especialidad_todas"],
                          site_doctors._doctor_specialty_labels(m, gendered=False))
-        self.assertEqual(row["especialidad"], " · ".join(labels))
-        self.assertEqual(row["esp_href"], "/d/" + m["cluster"])
+        self.assertEqual(row["especialidad"], ", ".join(labels))
+        sv = site_doctors._doctor_service(m)
+        self.assertEqual(row["esp_href"], f'/service/{sv["id"]}' if sv else "/d/" + m["cluster"])
 
     def test_a_single_specialty_row_is_unchanged(self):
         m = next(m for m in _meds() if m.get("especialidad"))
@@ -505,7 +565,7 @@ class TestSecondSpecialty(unittest.TestCase):
         sub = re.search(r'<p class="mp-sub">(.*?)</p>', html).group(1)
         self.assertEqual(sub.count("<a "), 2)
         self.assertEqual(sub.count("/doctors?specialty="), 2)
-        self.assertIn(" · ", sub)
+        self.assertIn("</a>, <a ", sub)
 
     def test_the_second_cluster_counts_for_the_doctor(self):
         from app.patient_web import catalog
@@ -569,9 +629,10 @@ class TestGenderedTitle(unittest.TestCase):
 
 
 class TestRowNamesWhatItBooks(unittest.TestCase):
-    """A doctor's row whose booking is another area's service names it next to
-    the title: Pinamar's cardiologist who only does Ergometría read
-    «Cardiólogo» while the row booked an ergometry (demo review 2026-11-15, P4)."""
+    """A doctor's row whose booking is another area's service names that
+    service alone and links to it: «Ergometría» → /service/ergo, not
+    «Cardiólogo · Ergometría» → /d/cardiologia (product owner, 2026-11-24,
+    replacing P4 of the 2026-11-15 review)."""
 
     def _m(self):
         return {"id": "x", "nombre": "Ana Ruiz", "especialidad": "Cardiología",
@@ -579,9 +640,76 @@ class TestRowNamesWhatItBooks(unittest.TestCase):
 
     def test_other_area_service_is_named(self):
         sv = {"id": "ergo", "nombre": "Ergometría", "cluster": "diagnostico"}
-        self.assertEqual(site_doctors._doctor_row_specialty(self._m(), sv), "Cardiólogo · Ergometría")
+        self.assertEqual(site_doctors._doctor_row_specialty(self._m(), sv), "Ergometría")
+        self.assertEqual(site_doctors._doctor_row_specialty_href(self._m(), sv), "/service/ergo")
+
+    def test_one_specialty_column_still_folds_with_service_links(self):
+        """Two cardiologists of two services: two hrefs, one specialty — the
+        column says what the page title says and stays hidden."""
+        from app.patient_web import site_listing, site_listing_render
+        col = site_listing._COL_PRESETS["especialidad"]
+        rows = [{"especialidad": "Cardiólogo", "esp_href": "/service/a", "esp_otros_href": "/d/cardiologia"},
+                {"especialidad": "Cardióloga", "esp_href": "/service/b", "esp_otros_href": "/d/cardiologia"}]
+        self.assertEqual(site_listing_render.colapso_uniforme([col], rows, rows)[0], {0})
+        rows[1]["esp_otros_href"] = "/d/clinica"
+        self.assertEqual(site_listing_render.colapso_uniforme([col], rows, rows)[0], set())
+
+    def test_service_of_another_center_is_not_linked(self):
+        m = dict(self._m(), centro="hospital")
+        sv = {"id": "ergo-caps", "nombre": "Ergometría", "centro": "caps-norte"}
+        self.assertEqual(site_doctors._doctor_row_specialty_href(m, sv), "/d/cardiologia")
+        self.assertEqual(site_doctors._doctor_row_specialty_href(m, dict(sv, centro="hospital")),
+                         "/service/ergo-caps")
+
+    def test_link_without_a_service_is_the_specialty_page(self):
+        self.assertEqual(site_doctors._doctor_row_specialty_href(self._m()), "/d/cardiologia")
+        self.assertEqual(site_doctors._doctor_row_specialty_href({"id": "y"}), "")
 
     def test_own_area_service_is_not_repeated(self):
         sv = {"id": "cardio", "nombre": "Cardiología", "cluster": "cardiologia"}
         self.assertEqual(site_doctors._doctor_row_specialty(self._m(), sv), "Cardiólogo")
         self.assertEqual(site_doctors._doctor_row_specialty(self._m()), "Cardiólogo")
+
+
+class TestDoctorPlaceBlockFollowsShownSchedule(unittest.TestCase):
+    """The «where» block describes the center(s) of the schedule SHOWN, not the
+    doctor's primary center: a primary center closed this week (mirror
+    closure) must not lend its address to another center's schedule."""
+
+    _CENTERS = {
+        "hospital": {"slug": "hospital", "name": "Hospital Uno", "address": "Av. Uno 1"},
+        "caps": {"slug": "caps", "name": "CAPS Dos", "address": "Calle Dos 2"},
+    }
+
+    def _html(self, slugs):
+        from unittest import mock
+        lines = [{"centro": s} for s in slugs]
+        m = {"id": "x", "centro": "hospital"}
+        with mock.patch.object(site_centers, "_centers_by_slug", return_value=self._CENTERS), \
+                mock.patch.object(site_doctor_schedule, "_schedule_lines", return_value=lines):
+            return site_page_doctors._doctor_place_html(m, self._CENTERS["hospital"], "Hospital Uno")
+
+    def test_one_shown_center_uses_its_own_address_not_the_primary(self):
+        html = self._html(["caps"])
+        self.assertIn("Calle Dos 2", html)
+        self.assertNotIn("Av. Uno 1", html)
+        self.assertEqual(html.count('class="mp-lugar-c"'), 1)
+        self.assertNotIn("mp-lugar-h", html)
+
+    def test_unresolved_slug_does_not_make_a_second_venue(self):
+        html = self._html(["caps", "gone"])
+        self.assertEqual(html.count('class="mp-lugar-c"'), 1)
+        self.assertNotIn("mp-lugar-h", html)
+
+    def test_two_shown_centers_each_get_a_named_block_with_its_address(self):
+        html = self._html(["hospital", "caps", "hospital"])
+        self.assertEqual(html.count('class="mp-lugar"'), 1)
+        self.assertEqual(html.count('class="mp-lugar-c"'), 2)
+        self.assertLess(html.index("Av. Uno 1"), html.index("Calle Dos 2"))
+        self.assertIn(">Hospital Uno</a>", html)
+        self.assertIn(">CAPS Dos</a>", html)
+
+    def test_no_shown_windows_falls_back_to_the_primary_center(self):
+        html = self._html([])
+        self.assertIn("Av. Uno 1", html)
+        self.assertNotIn("Calle Dos 2", html)

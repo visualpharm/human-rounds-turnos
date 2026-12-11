@@ -28,6 +28,11 @@ function's own docstring):
     `lab_upload_retention_days()` — the file bytes go NULL, the transcription
     and the row stay (schema review №11). Follows the referral files' window
     unless TURNOS_LAB_UPLOAD_RETENTION_DAYS says otherwise; 0 = never.
+  - `day_queue_events` >2d (TURNOS_HOUSEKEEPING_DAY_QUEUE_EVENT_DAYS, 0 =
+    never) — the «Pacientes de hoy» feed's invalidations, one per side of
+    every write of a dated appointment (trigger of Alembic 0048). A feed reads
+    them seconds after the commit and every reconnection rereads the day
+    (`ready`), so an old row serves nothing. No person in them, no backup.
 
 Referral FILES (data/ordenes/) are a separate concern with their own
 daemon — see booking_referrals.sweep_referrals/start_referral_sweep: that
@@ -320,6 +325,81 @@ def check_disk():
     return resultado
 
 
+def _ask_lab_rereads():
+    from app.ai import lab_results
+    return lab_results.reread_unread()
+
+
+def _purge_feedback_screenshots():
+    from app.modules.turnos import feedback
+    return feedback.purge_old_screenshots()
+
+
+def _purge_job_results():
+    from app.core import jobs
+    return jobs.purge_expired()
+
+
+def _purge_dni_photos():
+    from app.cuentas import ocr_dni
+    return ocr_dni.purge_leftovers()
+
+
+def _purge_voice_recordings():
+    from app.modules.chat import voice
+    return voice.purge_leftovers()
+
+
+def _purge_whatsapp_envelopes():
+    from app.modules.chat import whatsapp_chat
+    return whatsapp_chat.purge_leftovers()
+
+
+def _purge_whatsapp_seen():
+    from app.modules.chat import whatsapp_chat
+    return whatsapp_chat.purge_seen()
+
+
+def _purge_notice_outbox():
+    from app.notifications import outbox
+    return outbox.purge()
+
+
+def _purge_doctor_import_lists():
+    from app.admin_panel import doctor_import
+    return doctor_import.purge_leftovers()
+
+
+def _purge_staff_job_files():
+    from app.core import admin_jobs
+    return admin_jobs.purge_files()
+
+
+def _purge_account_photo_uploads():
+    from app.cuentas import account_photo
+    return account_photo.purge_leftovers() + account_photo.purge_gravatars()
+
+
+def _purge_portrait_uploads():
+    from app.patient_web import doctor_photos
+    return doctor_photos.purge_leftovers()
+
+
+def _purge_lab_store_files(days):
+    """The same window for the lab files kept in core/file_store: each is journaled and removed, then its
+    key cleared. A file the store cannot remove now stays for the next pass. Returns how many."""
+    from app.core import db_clinical, lab_storage
+    n = 0
+    for upload_id, key in db_clinical.lab_upload_keys_due(days):
+        try:
+            lab_storage.remove(key, "retention")
+        except OSError:
+            continue
+        db_clinical.clear_lab_upload_key(upload_id)
+        n += 1
+    return n
+
+
 def lab_upload_retention_days():
     """Days a patient-uploaded lab file is kept: `TURNOS_LAB_UPLOAD_RETENTION_DAYS`
     when set, else the referral files' own window
@@ -333,6 +413,23 @@ def lab_upload_retention_days():
     return booking_referrals._referral_retention_days()
 
 
+_DAY_QUEUE_EVENT_DAYS = 2
+
+
+def day_queue_event_days():
+    """Days the day queue's invalidations are kept: TURNOS_HOUSEKEEPING_DAY_QUEUE_EVENT_DAYS,
+    default 2; `0` or less = never swept, as every other window here — the feed replays
+    seconds-old rows, a reconnection rereads the day."""
+    days = _int_env("TURNOS_HOUSEKEEPING_DAY_QUEUE_EVENT_DAYS", _DAY_QUEUE_EVENT_DAYS)
+    return days if days > 0 else None
+
+
+def _purge_day_queue_events():
+    from app.core import db_slots
+    days = day_queue_event_days()
+    return _purge_in_batches(db_slots.purge_old_day_queue_events, days) if days else 0
+
+
 def _purge_chat_retention_into(out):
     """Job de `tick_purges`: guarda los dos conteos en `out` y devuelve su
     suma (el nombre del job no es una clave de `out`)."""
@@ -343,7 +440,7 @@ def _purge_chat_retention_into(out):
 
 
 def tick_purges():
-    """Runs one purge sweep across the five tables — the DB-only half of
+    """Runs one purge sweep across the tables — the DB-only half of
     the housekeeping tick, and the ONLY half the queue worker runs
     (Codex gate, round 8: the disk check's advisory email is
     at-most-once and may legitimately deliver zero after a crash, which
@@ -362,7 +459,7 @@ def tick_purges():
            "ai_costs_ip": 0,
            "chat_messages": 0, "chat_retention_messages": 0, "chat_retention_summaries": 0,
            "alert_claims": 0, "clinical_access_log": 0,
-           "lab_upload_files": 0}
+           "lab_upload_files": 0, "day_queue_events": 0}
     jobs = (
         ("sessions", lambda: db_accounts.purge_idle_sessions(
             _int_env("TURNOS_HOUSEKEEPING_SESSION_IDLE_DAYS", 30))),
@@ -389,7 +486,33 @@ def tick_purges():
         # Archivos de resultados de laboratorio que subió el paciente (bytea):
         # vencen como las órdenes de derivación (revisión de esquema №11).
         ("lab_upload_files", lambda: db_clinical.purge_lab_upload_files(
-            lab_upload_retention_days())),
+            lab_upload_retention_days()) + _purge_lab_store_files(lab_upload_retention_days())),
+        # Avisos de la cola del día (Alembic 0048): una fila por lado de cada escritura de un
+        # turno con fecha; en la demo, miles por día. En tandas, como el plazo del chat.
+        ("day_queue_events", _purge_day_queue_events),
+        # The state of the on-demand background jobs (core/jobs.py): two days, then gone.
+        ("job_results", _purge_job_results),
+        # A picture sent with «Tu opinión» can show patients: 90 days, then gone (core/file_store).
+        ("feedback_screenshots", _purge_feedback_screenshots),
+        # A DNI photo waits in the store only while the heavy worker reads it: one left for an hour goes.
+        ("dni_photos", _purge_dni_photos),
+        # The same for a dictated message waiting for the worker's transcription.
+        ("voice_recordings", _purge_voice_recordings),
+        # And for a WhatsApp envelope waiting for the worker; the ids of the received messages, a week.
+        ("whatsapp_envelopes", _purge_whatsapp_envelopes),
+        ("whatsapp_seen", _purge_whatsapp_seen),
+        # The patient's notices that went through the outbox: 30 days, then gone (the text is blanked earlier).
+        ("notice_outbox", _purge_notice_outbox),
+        # A doctors' list waiting for the worker's import: one left for an hour goes.
+        ("doctor_import_lists", _purge_doctor_import_lists),
+        # A staff job's file (a patient-data zip, a door poster) nobody downloaded within the hour goes.
+        ("staff_job_files", _purge_staff_job_files),
+        # An account photo upload the worker never took (one left for an hour), a Gravatar past ten minutes.
+        ("account_photo_uploads", _purge_account_photo_uploads),
+        # A doctor's or center's photo upload the worker never took: one left for an hour goes.
+        ("portrait_uploads", _purge_portrait_uploads),
+        # A lab upload left unread (the AI was down) is asked to the heavy worker again.
+        ("lab_rereads", _ask_lab_rereads),
     )
     from app.modules.turnos import study_store
     jobs += (("study_sessions", study_store.purge),)
@@ -409,7 +532,8 @@ def tick_purges():
              f"{out['chat_retention_messages']} mensaje(s) y "
              f"{out['chat_retention_summaries']} resumen(es) de chat por plazo, "
              f"{out['clinical_access_log']} acceso(s) clínico(s) vencido(s), "
-             f"{out['lab_upload_files']} archivo(s) de laboratorio vencido(s)")
+             f"{out['lab_upload_files']} archivo(s) de laboratorio vencido(s), "
+             f"{out['day_queue_events']} aviso(s) de la cola del día")
     return out
 
 

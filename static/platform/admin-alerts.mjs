@@ -36,24 +36,44 @@ function css() {
     // A hidden bell leaves no empty flex item behind: its row gap pushed a
     // right-pinned title button 12px off the content's right edge.
     + ".alert-bell-wrap:has(> .alert-bell[hidden]){display:none;}"
-    + ".alert-bell{position:relative;display:inline-flex;align-items:center;justify-content:center;"
-    + "min-width:36px;height:36px;gap:7px;padding:0 11px;border-radius:8px;border:1px solid var(--danger);background:var(--danger);cursor:pointer;color:#fff;font-weight:650;font-size:var(--adm-btn-font,14px);}"
-    + ".alert-bell:hover{background-image:var(--hover-fill);}"
+    // An icon and a link, not a filled button: the title row keeps one button,
+    // the screen's own action. The count rides in the line, after the words.
+    + ".alert-bell{display:inline-flex;align-items:center;justify-content:center;"
+    + "min-height:36px;gap:6px;padding:0;border:0;background:none;cursor:pointer;color:var(--danger);font-weight:700;font-size:15px;font-family:inherit;}"
+    + ".alert-bell::before{content:\"\";flex:0 0 22px;width:22px;height:22px;background-color:currentColor;"
+    + "-webkit-mask:url(/static/icons/error-sf-regular.svg) center/contain no-repeat;mask:url(/static/icons/error-sf-regular.svg) center/contain no-repeat;}"
+    + ".alert-bell:hover{opacity:.8;}"
     + ".alert-bell[hidden]{display:none;}"
-    + ".alert-bell-label{font-size:var(--adm-btn-font,14px);white-space:nowrap;}"
-    + ".alert-bell-badge{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 4px;"
+    + ".alert-bell-label{white-space:nowrap;}"
+    + ".alert-bell-badge{min-width:18px;height:18px;padding:0 5px;"
     + "border-radius:9px;background:var(--danger);color:#fff;font:700 13px/18px var(--font);text-align:center;}"
-    + ".alert-bell-panel{position:absolute;top:44px;right:0;width:min(380px,90vw);max-height:70vh;overflow:auto;"
+    + ".alert-bell-panel{position:absolute;top:44px;right:0;width:min(560px,90vw);max-height:70vh;overflow:auto;"
     + "background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-pop);z-index:40;}"
-    + ".alert-bell-head{padding:12px 14px;border-bottom:1px solid var(--border);font-size:14px;}"
-    + ".alert-bell-body{padding:6px;}"
-    + ".alert-row{padding:10px 8px;border-bottom:1px solid var(--border);}"
+    // Beside the screen's title, before the demo stamp (the product owner, 2026-11-29).
+    + ".alert-bell-wrap:has(+ .queue-demo-stamp){margin-left:16px;}"
+    + ".alert-bell-wrap:has(+ .queue-demo-stamp) .alert-bell-panel{right:auto;left:0;}"
+    + "@media(max-width:640px){.alert-bell-panel{position:fixed;top:auto;left:8px!important;right:8px!important;width:auto;margin-top:8px;}}"
+    // The menu: no heading (the button already says what it is), one row per
+    // alert, the whole row a link, the × at its end. Three sizes: 15 the row,
+    // 13 the time, the count's 13 on the button.
+    + ".alert-bell-head{display:none;}"
+    + ".alert-bell-body{padding:4px 0;}"
+    + ".alert-row{display:flex;align-items:flex-start;border-bottom:1px solid var(--border);}"
     + ".alert-row:last-child{border-bottom:0;}"
-    + ".alert-row-top{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;}"
-    + ".alert-row-pac{font-weight:650;}"
-    + ".alert-row-meta{color:var(--hint-ink);font-size:13px;margin-top:2px;}"
-    + ".alert-row-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;}"
-    + ".alert-empty{padding:16px;color:var(--hint-ink);font-size:13px;}";
+    + ".alert-row-link{flex:1 1 auto;min-width:0;display:block;padding:10px 4px 10px 14px;color:var(--text);text-decoration:none;font-size:15px;line-height:1.4;}"
+    + ".alert-row-link:hover{background:var(--hover-bg);}"
+    + ".alert-row-top{display:flex;align-items:baseline;gap:8px;}"
+    + ".alert-row-pac{flex:1 1 auto;min-width:0;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
+    + ".alert-row-age{font-weight:400;}"
+    + ".alert-row-when{flex:none;color:var(--hint-ink);font-size:13px;white-space:nowrap;}"
+    // The whole text, never cut (the product owner, 2026-11-30: «plenty of room to write
+    // the notification whole»): the menu grows and scrolls inside itself.
+    + ".alert-row-sum{display:block;margin-top:2px;text-wrap:pretty;}"
+    + ".alert-mark{padding:0 2px;border-radius:3px;font-weight:650;color:var(--text);background:color-mix(in srgb,var(--danger) 22%,transparent);}"
+    // the x is the shared close (.hr-x, human-rounds.css); only its place here
+    + ".alert-row-ack{margin:2px 2px 0 0;}"
+    + ".alert-row-ack::before{width:18px;height:18px;}"
+    + ".alert-empty{padding:16px;color:var(--hint-ink);font-size:15px;}";
 }
 
 export function mountAlerts(options) {
@@ -136,6 +156,9 @@ export function mountAlerts(options) {
     if (I18n && I18n.tn) return I18n.tn(key, n, vars, one, other);
     var single = Number(n) === 1 && typeof one === "string", all = Object.assign({ n: n }, vars), text = T(single ? key + "_one" : key, null, single ? one : other);
     return Object.keys(all).reduce(function (s, k) { return s.split("{" + k + "}").join(String(all[k])); }, text);
+  }
+  function applyVars(text, vars) {
+    return Object.keys(vars || {}).reduce(function (s, k) { return s.split("{" + k + "}").join(String(vars[k])); }, String(text));
   }
   var Format = null;
   var formatReady = importStatic("platform/format.mjs").then(function (m) { Format = m; return m; });
@@ -245,7 +268,9 @@ export function mountAlerts(options) {
     panel.appendChild(body);
     wrap.appendChild(bell);
     wrap.appendChild(panel);
-    host.appendChild(wrap);
+    // Right after the screen's title, before the demo stamp (2026-11-29).
+    var stamp = host.querySelector ? host.querySelector(":scope > .queue-demo-stamp") : null;
+    if (stamp) host.insertBefore(wrap, stamp); else host.appendChild(wrap);
     bell.addEventListener("click", togglePanel);
   }
 
@@ -280,21 +305,69 @@ export function mountAlerts(options) {
     }).then(function () { pollPendiente = false; });
   }
 
+  // The summary with its key phrases marked (the same phrases the day's queue
+  // marks): each phrase, found verbatim in the text, over the red marker.
+  function resumenMarcado(texto, claves) {
+    var s = String(texto || "");
+    var trozos = [];
+    (Array.isArray(claves) ? claves : []).forEach(function (c) {
+      c = String(c || "").split(/\s+/).filter(Boolean).join(" ");
+      var i = c ? s.indexOf(c) : -1;
+      if (i >= 0 && !trozos.some(function (t) { return i < t[1] && i + c.length > t[0]; })) trozos.push([i, i + c.length]);
+    });
+    trozos.sort(function (x, y) { return x[0] - y[0]; });
+    var out = "", desde = 0;
+    trozos.forEach(function (t) {
+      out += esc(s.slice(desde, t[0])) + '<mark class="alert-mark">' + esc(s.slice(t[0], t[1])) + "</mark>";
+      desde = t[1];
+    });
+    return out + esc(s.slice(desde));
+  }
+
+  // One row per alert (the product owner, 2026-11-29): who («Name, age»),
+  // what happened (the summary, its key phrases marked, at most two lines)
+  // and when (quiet, at the end of the name's line); the whole row opens the
+  // interview, the × at its end marks it seen. The triage word, the doctor,
+  // the service and the buttons went: the menu is red triage by its name,
+  // and the doctor reading it is the doctor named.
+  // The row's «when» stays a quiet relative time (2026-11-29): past six hours
+  // Dates.relativo() spells the whole date, which outweighed the row.
+  function cuandoCorto(iso) {
+    var d = new Date(String(iso == null ? "" : iso).replace(" ", "T"));
+    var h = isNaN(d.getTime()) ? 0 : Math.round((Date.now() - d.getTime()) / 3600000);
+    if (h >= 6 && h < 48) return Tn("date.hours_ago", h, { h: h }, "hace {n} hora", "hace {h} horas");
+    return (Dates && Dates.relativo && Dates.relativo(iso)) || "";
+  }
+
   function filaHtml(a) {
-    var wa = Format.telWa(a.contacto);
-    var telE164 = Format.telE164(a.contacto);
     var consultaHref = "/admin/consult?interview=" + encodeURIComponent(a.id);
-    var acciones = "";
-    if (wa) acciones += '<a class="btn btn-quiet btn-sm" href="https://wa.me/' + esc(wa) + '" target="_blank" rel="noopener">WhatsApp</a>';
-    if (telE164) acciones += '<a class="btn btn-quiet btn-sm" href="tel:' + esc(telE164) + '">' + esc(T("admin.system.alerts.call", null, "Llamar")) + "</a>";
-    if (a.request_id || a.id) acciones += '<a class="btn btn-quiet btn-sm" href="' + consultaHref + '">' + esc(T("admin.system.alerts.view_interview", null, "Ver entrevista")) + "</a>";
-    acciones += '<button type="button" class="btn btn-quiet btn-sm" data-ack="' + esc(a.id) + '">' + esc(T("admin.system.alerts.mark_seen", null, "Marcar como visto")) + "</button>";
-    var meta = [a.servicio, a.medico, (Dates && Dates.relativo(a.fecha)) || ""].filter(Boolean).join(" · ");
+    var nombre = a.dni && a.paciente === "DNI " + a.dni
+      ? applyVars(T("admin.system.alerts.dni", { dni: a.dni }, "DNI {dni}"), { dni: a.dni })
+      : (Format.nombre(a.paciente) || T("admin.system.alerts.sin_nombre", null, "Sin nombre"));
+    // «Name, 45» as the day's queue says it (admin-queue.mjs nombreEdad): the
+    // bare years, under one year the months with their unit; the name bold.
+    var cumplidos = a.nacimiento && Format.edad ? Format.edad(a.nacimiento) : 0;
+    var anios = cumplidos > 0 ? String(cumplidos)
+      : (a.nacimiento && Format.edadFrase ? Format.edadFrase(a.nacimiento) : "");
+    var junto = anios ? applyVars(T("admin.queue.table.nombre_edad", { nombre: nombre, edad: anios }, "{nombre}, {edad}"),
+      { nombre: nombre, edad: anios }) : nombre;
+    var donde = junto.indexOf(nombre);
+    var quien = donde >= 0 && junto.length > donde + nombre.length
+      ? esc(junto.slice(0, donde + nombre.length)) + '<span class="alert-row-age">' + esc(junto.slice(donde + nombre.length)) + "</span>"
+      : esc(junto);
+    var aviso = T("ai.notice.clinical", null,
+      "Contenido elaborado con inteligencia artificial. Revisá las fuentes antes de confirmar o usarlo en la atención.");
+    var cuando = cuandoCorto(a.fecha);
+    var visto = T("admin.system.alerts.mark_seen", null, "Marcar como visto");
     return '<div class="alert-row" data-alert-row="' + esc(a.id) + '">'
-      + '<div class="alert-row-top"><span class="queue-triage queue-triage--rojo">' + esc(T("admin.system.alerts.rojo", null, "Rojo")) + "</span>"
-      + '<span class="alert-row-pac">' + esc(Format.nombre(a.paciente) || T("admin.system.alerts.sin_nombre", null, "Sin nombre")) + "</span></div>"
-      + (meta ? '<div class="alert-row-meta">' + esc(meta) + "</div>" : "")
-      + '<div class="alert-row-actions">' + acciones + "</div>"
+      + '<a class="alert-row-link" href="' + consultaHref + '">'
+      + '<span class="alert-row-top"><span class="alert-row-pac">' + quien + "</span>"
+      + (cuando ? '<span class="alert-row-when">' + esc(cuando) + "</span>" : "") + "</span>"
+      // The AI wrote the summary: its notice rides on the text (Decreto 742/2026).
+      + (a.resumen ? '<span class="alert-row-sum" data-ai-notice="clinical" title="'
+        + esc(String(a.resumen) + "\n\n" + aviso) + '">' + resumenMarcado(a.resumen, a.resumen_claves) + "</span>" : "")
+      + "</a>"
+      + '<button type="button" class="alert-row-ack hr-x" data-ack="' + esc(a.id) + '" aria-label="' + esc(visto) + '" title="' + esc(visto) + '"></button>'
       + "</div>";
   }
 

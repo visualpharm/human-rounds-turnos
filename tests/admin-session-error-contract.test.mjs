@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mountMyAppointments } from "../static/platform/admin-my-appointments.mjs";
+import { installEmptyState } from "./helpers/shell-empty-state.mjs";
 
 // Execute the complete shipped native controller, doubling only external
 // boundaries (deps, fetch, DOM). The module is imported whole and unchanged;
@@ -30,12 +31,14 @@ async function runRoute(response, confirmar) {
       if (name === "platform/i18n.mjs") return Promise.resolve({ t: (key, vars, fallback) => fallback });
       if (name === "platform/admin-session.mjs") return Promise.resolve({ confirmar });
       if (name === "platform/admin-table.mjs") return Promise.resolve({ crear: () => ({ programarFit() {}, dispose() {} }), columnas: () => ({ activas: () => [], gearHtml: () => "", dispose() {} }) });
+      if (name === "platform/admin-title.mjs") return import("../static/platform/admin-title.mjs");
+      if (name === "platform/admin-filter-controls.mjs") return import("../static/platform/admin-filter-controls.mjs");
       return Promise.reject(new Error("unexpected module " + name));
     },
   };
   const saved = Object.fromEntries(["window", "document", "fetch"]
     .map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
-  globalThis.window = window;
+  globalThis.window = installEmptyState(window);
   globalThis.document = document;
   globalThis.fetch = () => Promise.resolve(response);
   let dispose = null;

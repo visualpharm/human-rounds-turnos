@@ -87,6 +87,11 @@ def enqueue_appointment(row, turno_dt=None):
     second clinical appointment: the earlier one is returned instead, and
     `_replay_one` lands it on the request's current slot."""
     from app.core import db_hsi
+    from app.patient_web import catalog
+    if catalog.center_hsi_off(row.get("centro_slug")):
+        # A center with the «no enviar a HSI» switch (Zoonosis) never queues
+        # a create, whichever path got here.
+        return None
     outstanding = db_hsi.hsi_outbox_outstanding("appointment", str(int(row["id"])), "create")
     if outstanding:
         return outstanding
@@ -175,6 +180,49 @@ def replay_unlinked_move(row):
     follow = db_hsi.hsi_outbox_outstanding("appointment", str(int(row["id"])), "reassign")
     if follow and follow.get("state") == "pending":
         replay_item(follow["id"])
+
+
+def first_attempt(item_id=None, *, move_row=None):
+    """The first attempt at a change the caller just wrote to the journal («pendiente»): the item `item_id`,
+    the unlinked move of `move_row`, or else the oldest item due (`replay(limit=1)`). Without the heavy-queue
+    worker it is made now, as it always was (returns what the replay returns). Where the worker runs (the
+    owner, 2026-11-30: heavy work never in the web process) the job `hsi.attempt` makes it — one live job
+    per item, move or «next due» — and this returns None at once: the request answers with the change
+    pending, and the journal's own retry and the panel's sync status take it from there."""
+    from app.core import jobs
+    if not jobs.queued_mode():
+        if move_row is not None:
+            return replay_unlinked_move(move_row)
+        return replay_item(item_id) if item_id is not None else replay(limit=1)
+    if move_row is not None:
+        subject = f"move:{int(move_row['id'])}"
+    else:
+        subject = f"item:{int(item_id)}" if item_id is not None else "replay"
+    jobs.submit("hsi.attempt", subject, limit=False)
+    return None
+
+
+def _attempt_job(subject):
+    """The job `hsi.attempt`: the attempt `first_attempt` would have made in the request."""
+    kind, _, ref = str(subject).partition(":")
+    if kind == "item":
+        replay_item(int(ref))
+    elif kind == "move":
+        from app.modules.turnos import booking_requests_store as store
+        row = store.get_booking_request(int(ref))
+        if row:
+            replay_unlinked_move(row)
+    else:
+        replay(limit=1)
+    return {"ok": True}
+
+
+def _register_job():
+    from app.core import jobs
+    jobs.body("hsi.attempt")(_attempt_job)
+
+
+_register_job()
 
 
 def enqueue_and_replay_row(row):
@@ -408,6 +456,16 @@ def _replay_one(item):
     from app.core import db_hsi
     payload = item["payload"]
     try:
+        if item.get("operation") == "create":
+            # A create queued before the center got the «no enviar a HSI»
+            # switch is settled as skipped, never sent (Zoonosis).
+            from app.patient_web import catalog
+            queued = _local_row(payload)
+            if (queued and not queued.get("hsi_appointment_id")
+                    and catalog.center_hsi_off(queued.get("centro_slug"))):
+                return _settle(item, "confirmed",
+                               result={"estado": "skip", "reason": "center sends nothing to HSI"},
+                               booking_status="skip", first_local_create_status=queued["estado"])
         connector_id, _source = connectors.resolve(connectors.EMR_SYNC)
         adapter = connectors.adapter_for(connectors.EMR_SYNC)
         if adapter is None:
@@ -757,6 +815,80 @@ def _link_unlinked_request(appt, patient, source_key, retry=False):
     return "conflict"
 
 
+def _cancel_from_hsi(local):
+    """HSI removed this turno (Ivan, 2026-11-25): cancel it here as the desk would — slot freed, event
+    «cancelada» by actor «HSI», waitlist re-offer, the patient's cancellation email — and write nothing
+    back to HSI. Only an approved turno still ahead, with no attendance and no local intent in flight
+    (an in-flight one is a real concurrent edit: the conflict stays for the desk). True when it is
+    cancelled now; False leaves the caller to open the conflict. Idempotent: the update only matches an
+    active row, so a repeated tick finds it cancelled and sends nothing."""
+    from app.core import db_hsi
+    from app.modules.turnos import booking_patient, booking_requests as bkr, booking_requests_store as store
+    # The caller's row may be the raw table row (wire shape): judge the same enriched row the desk sees.
+    local = store.get_booking_request(local["id"]) or {}
+    if local.get("estado") != "aprobada" or local.get("asistencia"):
+        return False
+    when = local.get("turno_dt")
+    if not when or when <= clock.utcnow():
+        return False
+    try:
+        if db_hsi.hsi_outbox_inflight("appointment", local["id"]):
+            return False
+    except Exception:
+        return False
+    # emr_selected=False: HSI already holds the cancellation, so no cancel is queued towards it.
+    updated = store.cancel(local["id"], actor=bkr.HSI_CANCEL_ACTOR, skip_hsi_without_connector=False,
+                           pending_hsi_with_connector=False)
+    if updated is None:
+        return True  # cancelled meanwhile by someone else: nothing left to do, no second email
+    updated = booking_patient._after_cancel(local["id"], "aprobada", when, updated, False) or updated
+    try:
+        from app.notifications import send as notifications
+        notifications.notify_cancelled(updated, None)
+    except Exception as exc:  # noqa: BLE001 — the cancellation is already persisted
+        _log(f"cancellation email of {local['id']} failed: {log_pii.exc(exc)}")
+    return True
+
+
+_CANCELLED_REASON = "remote_appointment_cancelled_or_blocked"
+
+
+def _close_cancelled_conflicts(sid):
+    try:
+        from app.core import db_hsi
+        db_hsi.hsi_resolve_open_conflicts("appointment", sid, _CANCELLED_REASON,
+                                          {"accion": "cancelado_en_hsi"})
+    except Exception as exc:  # noqa: BLE001 — a stale row on the desk, never a failed tick
+        _log(f"closing the cancelled-in-HSI conflict of {sid} failed: {log_pii.exc(exc)}")
+
+
+def _sweep_cancelled_conflicts():
+    """Conflicts opened BEFORE the automatic cancellation existed (and not seen again, since their
+    appointment has not changed): re-judge each by the same rule; the ones that qualify are cancelled
+    and closed, the rest stay for the desk. Bounded by the open conflicts."""
+    from app.core import db_hsi
+    from app.modules.turnos import booking_requests_store as store
+    done = 0
+    for conflict in db_hsi.hsi_open_conflicts():
+        if conflict.get("reason") != _CANCELLED_REASON or conflict.get("entity_type") != "appointment":
+            continue
+        remote = conflict.get("remote_payload") or {}
+        if remote.get("state") != "cancelled" or not remote.get("scheduled_at"):
+            continue
+        try:
+            local = store.get_booking_request(int(conflict["entity_id"]))
+            # A stored payload only speaks for the turno it described: another id or time = stale.
+            if (not local or str(remote.get("id")) != str(local.get("hsi_appointment_id"))
+                    or not _same_local_time(local.get("turno_dt"), remote.get("scheduled_at"))):
+                continue
+            if _cancel_from_hsi(local):
+                _close_cancelled_conflicts(local["id"])
+                done += 1
+        except Exception as exc:  # noqa: BLE001
+            _log(f"sweep of conflict {conflict.get('id')} failed: {log_pii.exc(exc)}")
+    return done
+
+
 def _reconcile_appointment(appt, source_key, source_new=True, relink_pool=None):
     """Mirror a normalized EMR appointment and update the local request safely. `relink_pool`
     is the tick's shared `_RelinkPool`."""
@@ -799,6 +931,12 @@ def _reconcile_appointment(appt, source_key, source_new=True, relink_pool=None):
     if appt.get("state") == "cancelled" and local.get("estado") == "cancelada":
         db_hsi.hsi_inbox_finish(source_key, "confirmed")
         return "confirmed"
+    if appt.get("state") == "cancelled" and remote and _cancel_from_hsi(local):
+        _close_cancelled_conflicts(local["id"])
+        db_hsi.hsi_inbox_finish(source_key, "confirmed")
+        return "cancelled"
+    # «blocked» stays a conflict: a blocked diary slot does not say the turno is gone (the slot may be
+    # blocked while the patient is still expected), so a human decides.
     if appt.get("state") in ("cancelled", "blocked") or not remote:
         reason = "remote_appointment_cancelled_or_blocked"
         db_hsi.hsi_conflict("appointment", local["id"], "inbound", reason, local, appt)
@@ -899,6 +1037,12 @@ def reconcile(client=None, from_date=None, to_date=None):
                 counts["patients"] += 1
         except Exception as exc:  # one inaccessible historic ID must not stop appointments
             _log(f"patient {patient_id} poll failed: {log_pii.exc(exc)}")
+    try:
+        swept = _sweep_cancelled_conflicts()
+        if swept:  # the counts dict stays as it was: only a non-empty sweep is worth a line
+            _log(f"{swept} old cancelled-in-HSI conflict(s) cancelled here")
+    except Exception as exc:  # noqa: BLE001
+        _log(f"cancelled-in-HSI sweep failed: {log_pii.exc(exc)}")
     return counts
 
 

@@ -1,6 +1,6 @@
 {
- "doctors": 152,
- "inputs_sha256": "cc80cec31dd7744b1847260db222fb1ffc0ff7357f9b279c85093e70f10ab4be",
+ "doctors": 156,
+ "inputs_sha256": "81946c64253eb041a51e7fe23c3b10d40b0a991505140f1e6eef43b84239ee47",
  "outputs": {
   "belongs": {
    "adulto-mayor-lakeview-clinic": [
@@ -13,6 +13,10 @@
     "rol-clinica-lakeview-clinic"
    ],
    "agudeza-visual-escolar-hospital": [],
+   "antirrabica-zoonosis": [
+    "demo-zoonosis-sampleton-zoonosis",
+    "rol-zoonosis-sampleton-zoonosis"
+   ],
    "audiometria-anexo": [
     "demo-otorrino-fono-diagnostic-center",
     "rol-otorrino-fono-diagnostic-center"
@@ -28,6 +32,14 @@
     "acosta-florencia",
     "demo-cardiologia-sampleton-hospital",
     "rol-cardiologia-sampleton-hospital"
+   ],
+   "castracion-gato-zoonosis": [
+    "demo-zoonosis-sampleton-zoonosis",
+    "rol-zoonosis-sampleton-zoonosis"
+   ],
+   "castracion-perro-zoonosis": [
+    "demo-zoonosis-sampleton-zoonosis",
+    "rol-zoonosis-sampleton-zoonosis"
    ],
    "cesacion-tabaquica-hospital": [],
    "control-prenatal-maternity": [
@@ -79,6 +91,9 @@
    ],
    "ecografia-general-anexo": [
     "herrero-monica"
+   ],
+   "ecografia-mamaria-maternity": [
+    "bravo-lorena"
    ],
    "ecografia-obstetrica-maternity": [
     "quiroga-belen"
@@ -210,6 +225,9 @@
     "katz-laura",
     "demo-clinica-riverside-clinic",
     "rol-clinica-riverside-clinic"
+   ],
+   "monitoreo-fetal-maternity": [
+    "varela-tomas"
    ],
    "nino-sano-maternity": [
     "sanchez-pablo",
@@ -394,9 +412,12 @@
   "desk_grid": {
    "adulto-mayor-lakeview-clinic": {},
    "agudeza-visual-escolar-hospital": {},
+   "antirrabica-zoonosis": {},
    "audiometria-anexo": {},
    "calendario-vacunacion-riverside-clinic": {},
    "cardiologia-sampleton-hospital": {},
+   "castracion-gato-zoonosis": {},
+   "castracion-perro-zoonosis": {},
    "cesacion-tabaquica-hospital": {},
    "control-prenatal-maternity": {},
    "curaciones-riverside-clinic": {},
@@ -408,6 +429,7 @@
    "ecocardiograma-anexo": {},
    "ecografia-abdominal-anexo": {},
    "ecografia-general-anexo": {},
+   "ecografia-mamaria-maternity": {},
    "ecografia-obstetrica-maternity": {},
    "electrocardiograma-hospital": {},
    "endocrinologia-hospital": {},
@@ -451,26 +473,6 @@
        {
         "dia": "2026-10-13",
         "hora": "09:30"
-       },
-       {
-        "dia": "2026-10-13",
-        "hora": "09:50"
-       },
-       {
-        "dia": "2026-10-13",
-        "hora": "10:10"
-       },
-       {
-        "dia": "2026-10-13",
-        "hora": "10:30"
-       },
-       {
-        "dia": "2026-10-13",
-        "hora": "10:50"
-       },
-       {
-        "dia": "2026-10-13",
-        "hora": "11:10"
        }
       ]
      }
@@ -481,6 +483,7 @@
    "medicina-general-lakeview-clinic": {},
    "medicina-general-maternity": {},
    "medicina-general-riverside-clinic": {},
+   "monitoreo-fetal-maternity": {},
    "nino-sano-maternity": {},
    "nutricion-infantil-maternity": {},
    "nutricion-lakeview-clinic": {},
@@ -705,11 +708,23 @@
     "09:00"
    ],
    "agudeza-visual-escolar-hospital": null,
+   "antirrabica-zoonosis": [
+    "2026-10-13",
+    "09:00"
+   ],
    "audiometria-anexo": null,
    "calendario-vacunacion-riverside-clinic": null,
    "cardiologia-sampleton-hospital": [
     "2026-10-13",
     "08:20"
+   ],
+   "castracion-gato-zoonosis": [
+    "2026-10-13",
+    "09:00"
+   ],
+   "castracion-perro-zoonosis": [
+    "2026-10-13",
+    "09:00"
    ],
    "cesacion-tabaquica-hospital": null,
    "control-prenatal-maternity": [
@@ -736,6 +751,10 @@
    "ecografia-general-anexo": [
     "2026-10-13",
     "08:20"
+   ],
+   "ecografia-mamaria-maternity": [
+    "2026-10-13",
+    "14:00"
    ],
    "ecografia-obstetrica-maternity": [
     "2026-10-13",
@@ -811,6 +830,10 @@
    "medicina-general-riverside-clinic": [
     "2026-10-13",
     "08:20"
+   ],
+   "monitoreo-fetal-maternity": [
+    "2026-10-14",
+    "09:00"
    ],
    "nino-sano-maternity": null,
    "nutricion-infantil-maternity": [
@@ -929,9 +952,24 @@
     "hora": ""
    },
    "agudeza-visual-escolar-hospital": null,
+   "antirrabica-zoonosis": {
+    "dia": "2026-10-14",
+    "estado": "fecha",
+    "hora": ""
+   },
    "audiometria-anexo": null,
    "calendario-vacunacion-riverside-clinic": null,
    "cardiologia-sampleton-hospital": {
+    "dia": "2026-10-14",
+    "estado": "fecha",
+    "hora": ""
+   },
+   "castracion-gato-zoonosis": {
+    "dia": "2026-10-14",
+    "estado": "fecha",
+    "hora": ""
+   },
+   "castracion-perro-zoonosis": {
     "dia": "2026-10-14",
     "estado": "fecha",
     "hora": ""
@@ -963,6 +1001,11 @@
     "hora": ""
    },
    "ecografia-general-anexo": {
+    "dia": "2026-10-14",
+    "estado": "fecha",
+    "hora": ""
+   },
+   "ecografia-mamaria-maternity": {
     "dia": "2026-10-14",
     "estado": "fecha",
     "hora": ""
@@ -1052,6 +1095,11 @@
    },
    "medicina-general-riverside-clinic": {
     "dia": "2026-10-14",
+    "estado": "fecha",
+    "hora": ""
+   },
+   "monitoreo-fetal-maternity": {
+    "dia": "2026-10-19",
     "estado": "fecha",
     "hora": ""
    },
@@ -1375,6 +1423,306 @@
     ]
    },
    "agudeza-visual-escolar-hospital": {},
+   "antirrabica-zoonosis": {
+    "fuente": "agenda",
+    "medicos": [
+     {
+      "medico": "",
+      "medico_href": "",
+      "medico_id": "",
+      "turnos": [
+       {
+        "dia": "2026-10-13",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "09:15"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "09:45"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "10:15"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "10:45"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "11:15"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "11:45"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "09:15"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "09:45"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "10:15"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "10:45"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "11:15"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "11:45"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "09:15"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "09:45"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "10:15"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "10:45"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "11:15"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "11:45"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "09:15"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "09:45"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "10:15"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "10:45"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "11:15"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "11:45"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "09:15"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "09:45"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "10:15"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "10:45"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "11:15"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "11:45"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "09:15"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "09:45"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "10:15"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "10:45"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "11:15"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "11:45"
+       }
+      ]
+     }
+    ]
+   },
    "audiometria-anexo": {},
    "calendario-vacunacion-riverside-clinic": {},
    "cardiologia-sampleton-hospital": {
@@ -1668,6 +2016,414 @@
        {
         "dia": "2026-10-20",
         "hora": "11:40"
+       }
+      ]
+     }
+    ]
+   },
+   "castracion-gato-zoonosis": {
+    "fuente": "agenda",
+    "medicos": [
+     {
+      "medico": "",
+      "medico_href": "",
+      "medico_id": "",
+      "turnos": [
+       {
+        "dia": "2026-10-13",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "12:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "12:30"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "12:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "12:30"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "12:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "12:30"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "12:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "12:30"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "12:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "12:30"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "12:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "12:30"
+       }
+      ]
+     }
+    ]
+   },
+   "castracion-perro-zoonosis": {
+    "fuente": "agenda",
+    "medicos": [
+     {
+      "medico": "",
+      "medico_href": "",
+      "medico_id": "",
+      "turnos": [
+       {
+        "dia": "2026-10-13",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "12:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "12:30"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "12:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "12:30"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "12:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "12:30"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "12:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "12:30"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "12:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "12:30"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "09:30"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "10:30"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "11:30"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "12:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "12:30"
        }
       ]
      }
@@ -2978,6 +3734,306 @@
        {
         "dia": "2026-10-20",
         "hora": "11:40"
+       }
+      ]
+     }
+    ]
+   },
+   "ecografia-mamaria-maternity": {
+    "fuente": "agenda",
+    "medicos": [
+     {
+      "medico": "",
+      "medico_href": "",
+      "medico_id": "",
+      "turnos": [
+       {
+        "dia": "2026-10-13",
+        "hora": "14:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "14:20"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "14:40"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "15:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "15:20"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "15:40"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "16:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "16:20"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "16:40"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "17:00"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "17:20"
+       },
+       {
+        "dia": "2026-10-13",
+        "hora": "17:40"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "14:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "14:20"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "14:40"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "15:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "15:20"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "15:40"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "16:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "16:20"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "16:40"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "17:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "17:20"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "17:40"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "14:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "14:20"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "14:40"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "15:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "15:20"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "15:40"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "16:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "16:20"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "16:40"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "17:00"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "17:20"
+       },
+       {
+        "dia": "2026-10-15",
+        "hora": "17:40"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "14:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "14:20"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "14:40"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "15:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "15:20"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "15:40"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "16:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "16:20"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "16:40"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "17:00"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "17:20"
+       },
+       {
+        "dia": "2026-10-16",
+        "hora": "17:40"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "14:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "14:20"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "14:40"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "15:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "15:20"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "15:40"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "16:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "16:20"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "16:40"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "17:00"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "17:20"
+       },
+       {
+        "dia": "2026-10-19",
+        "hora": "17:40"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "14:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "14:20"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "14:40"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "15:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "15:20"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "15:40"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "16:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "16:20"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "16:40"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "17:00"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "17:20"
+       },
+       {
+        "dia": "2026-10-20",
+        "hora": "17:40"
        }
       ]
      }
@@ -5621,26 +6677,6 @@
        {
         "dia": "2026-10-13",
         "hora": "09:30"
-       },
-       {
-        "dia": "2026-10-13",
-        "hora": "09:50"
-       },
-       {
-        "dia": "2026-10-13",
-        "hora": "10:10"
-       },
-       {
-        "dia": "2026-10-13",
-        "hora": "10:30"
-       },
-       {
-        "dia": "2026-10-13",
-        "hora": "10:50"
-       },
-       {
-        "dia": "2026-10-13",
-        "hora": "11:10"
        }
       ]
      }
@@ -7128,6 +8164,198 @@
        },
        {
         "dia": "2026-10-19",
+        "hora": "11:40"
+       }
+      ]
+     }
+    ]
+   },
+   "monitoreo-fetal-maternity": {
+    "fuente": "agenda",
+    "medicos": [
+     {
+      "medico": "",
+      "medico_href": "",
+      "medico_id": "",
+      "turnos": [
+       {
+        "dia": "2026-10-14",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "09:20"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "09:40"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "10:20"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "10:40"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "11:20"
+       },
+       {
+        "dia": "2026-10-14",
+        "hora": "11:40"
+       },
+       {
+        "dia": "2026-10-21",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-21",
+        "hora": "09:20"
+       },
+       {
+        "dia": "2026-10-21",
+        "hora": "09:40"
+       },
+       {
+        "dia": "2026-10-21",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-21",
+        "hora": "10:20"
+       },
+       {
+        "dia": "2026-10-21",
+        "hora": "10:40"
+       },
+       {
+        "dia": "2026-10-21",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-21",
+        "hora": "11:20"
+       },
+       {
+        "dia": "2026-10-21",
+        "hora": "11:40"
+       },
+       {
+        "dia": "2026-10-28",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-10-28",
+        "hora": "09:20"
+       },
+       {
+        "dia": "2026-10-28",
+        "hora": "09:40"
+       },
+       {
+        "dia": "2026-10-28",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-10-28",
+        "hora": "10:20"
+       },
+       {
+        "dia": "2026-10-28",
+        "hora": "10:40"
+       },
+       {
+        "dia": "2026-10-28",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-10-28",
+        "hora": "11:20"
+       },
+       {
+        "dia": "2026-10-28",
+        "hora": "11:40"
+       },
+       {
+        "dia": "2026-11-04",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-11-04",
+        "hora": "09:20"
+       },
+       {
+        "dia": "2026-11-04",
+        "hora": "09:40"
+       },
+       {
+        "dia": "2026-11-04",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-11-04",
+        "hora": "10:20"
+       },
+       {
+        "dia": "2026-11-04",
+        "hora": "10:40"
+       },
+       {
+        "dia": "2026-11-04",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-11-04",
+        "hora": "11:20"
+       },
+       {
+        "dia": "2026-11-04",
+        "hora": "11:40"
+       },
+       {
+        "dia": "2026-11-11",
+        "hora": "09:00"
+       },
+       {
+        "dia": "2026-11-11",
+        "hora": "09:20"
+       },
+       {
+        "dia": "2026-11-11",
+        "hora": "09:40"
+       },
+       {
+        "dia": "2026-11-11",
+        "hora": "10:00"
+       },
+       {
+        "dia": "2026-11-11",
+        "hora": "10:20"
+       },
+       {
+        "dia": "2026-11-11",
+        "hora": "10:40"
+       },
+       {
+        "dia": "2026-11-11",
+        "hora": "11:00"
+       },
+       {
+        "dia": "2026-11-11",
+        "hora": "11:20"
+       },
+       {
+        "dia": "2026-11-11",
         "hora": "11:40"
        }
       ]
@@ -12413,6 +13641,7 @@
     "singh-silvia"
    ],
    "agudeza-visual-escolar-hospital": [],
+   "antirrabica-zoonosis": [],
    "audiometria-anexo": [],
    "calendario-vacunacion-riverside-clinic": [],
    "cardiologia-sampleton-hospital": [
@@ -12421,6 +13650,8 @@
     "levin-camila",
     "acosta-florencia"
    ],
+   "castracion-gato-zoonosis": [],
+   "castracion-perro-zoonosis": [],
    "cesacion-tabaquica-hospital": [],
    "control-prenatal-maternity": [
     "molina-emiliano",
@@ -12458,6 +13689,9 @@
    ],
    "ecografia-general-anexo": [
     "herrero-monica"
+   ],
+   "ecografia-mamaria-maternity": [
+    "bravo-lorena"
    ],
    "ecografia-obstetrica-maternity": [
     "quiroga-belen"
@@ -12551,6 +13785,9 @@
     "gonzalez-juan",
     "kowalski-miguel",
     "katz-laura"
+   ],
+   "monitoreo-fetal-maternity": [
+    "varela-tomas"
    ],
    "nino-sano-maternity": [
     "sanchez-pablo",
@@ -12691,6 +13928,23 @@
     ]
    ],
    "agudeza-visual-escolar-hospital": [],
+   "antirrabica-zoonosis": [
+    [
+     "2026-10-13",
+     "09:00",
+     null
+    ],
+    [
+     "2026-10-13",
+     "09:15",
+     null
+    ],
+    [
+     "2026-10-13",
+     "09:30",
+     null
+    ]
+   ],
    "audiometria-anexo": [],
    "calendario-vacunacion-riverside-clinic": [],
    "cardiologia-sampleton-hospital": [
@@ -12707,6 +13961,40 @@
     [
      "2026-10-13",
      "09:00",
+     null
+    ]
+   ],
+   "castracion-gato-zoonosis": [
+    [
+     "2026-10-13",
+     "09:00",
+     null
+    ],
+    [
+     "2026-10-13",
+     "09:30",
+     null
+    ],
+    [
+     "2026-10-13",
+     "10:00",
+     null
+    ]
+   ],
+   "castracion-perro-zoonosis": [
+    [
+     "2026-10-13",
+     "09:00",
+     null
+    ],
+    [
+     "2026-10-13",
+     "09:30",
+     null
+    ],
+    [
+     "2026-10-13",
+     "10:00",
      null
     ]
    ],
@@ -12798,6 +14086,23 @@
     [
      "2026-10-13",
      "09:00",
+     null
+    ]
+   ],
+   "ecografia-mamaria-maternity": [
+    [
+     "2026-10-13",
+     "14:00",
+     null
+    ],
+    [
+     "2026-10-13",
+     "14:20",
+     null
+    ],
+    [
+     "2026-10-13",
+     "14:40",
      null
     ]
    ],
@@ -13094,6 +14399,23 @@
     [
      "2026-10-13",
      "09:00",
+     null
+    ]
+   ],
+   "monitoreo-fetal-maternity": [
+    [
+     "2026-10-14",
+     "09:00",
+     null
+    ],
+    [
+     "2026-10-14",
+     "09:20",
+     null
+    ],
+    [
+     "2026-10-14",
+     "09:40",
      null
     ]
    ],
@@ -13528,6 +14850,7 @@
     "singh-silvia"
    ],
    "agudeza-visual-escolar-hospital": [],
+   "antirrabica-zoonosis": [],
    "audiometria-anexo": [],
    "calendario-vacunacion-riverside-clinic": [],
    "cardiologia-sampleton-hospital": [
@@ -13536,6 +14859,8 @@
     "acosta-florencia",
     "ruiz-sergio"
    ],
+   "castracion-gato-zoonosis": [],
+   "castracion-perro-zoonosis": [],
    "cesacion-tabaquica-hospital": [],
    "control-prenatal-maternity": [
     "molina-emiliano",
@@ -13556,7 +14881,11 @@
     "ledesma-facundo"
    ],
    "ecografia-general-anexo": [
-    "herrero-monica"
+    "herrero-monica",
+    "greco-milagros"
+   ],
+   "ecografia-mamaria-maternity": [
+    "bravo-lorena"
    ],
    "ecografia-obstetrica-maternity": [
     "quiroga-belen"
@@ -13636,6 +14965,9 @@
     "gonzalez-juan",
     "katz-laura",
     "kowalski-miguel"
+   ],
+   "monitoreo-fetal-maternity": [
+    "varela-tomas"
    ],
    "nino-sano-maternity": [],
    "nutricion-infantil-maternity": [
@@ -13743,12 +15075,15 @@
     "slot_iso": "2026-10-14T09:00:00-03:00"
    },
    "agudeza-visual-escolar-hospital": null,
+   "antirrabica-zoonosis": null,
    "audiometria-anexo": null,
    "calendario-vacunacion-riverside-clinic": null,
    "cardiologia-sampleton-hospital": {
     "nombre": "Camila Levin",
     "slot_iso": "2026-10-13T08:20:00-03:00"
    },
+   "castracion-gato-zoonosis": null,
+   "castracion-perro-zoonosis": null,
    "cesacion-tabaquica-hospital": null,
    "control-prenatal-maternity": {
     "nombre": "Emiliano Molina",
@@ -13775,6 +15110,7 @@
    "ecocardiograma-anexo": null,
    "ecografia-abdominal-anexo": null,
    "ecografia-general-anexo": null,
+   "ecografia-mamaria-maternity": null,
    "ecografia-obstetrica-maternity": null,
    "electrocardiograma-hospital": {
     "nombre": "Camila Levin",
@@ -13844,6 +15180,7 @@
     "nombre": "Juan González",
     "slot_iso": "2026-10-13T08:20:00-03:00"
    },
+   "monitoreo-fetal-maternity": null,
    "nino-sano-maternity": {
     "nombre": "Luis Diallo",
     "slot_iso": "2026-10-17T09:00:00-03:00"
@@ -13961,5 +15298,5 @@
    }
   }
  },
- "services": 77
+ "services": 82
 }

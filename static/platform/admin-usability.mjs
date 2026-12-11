@@ -206,7 +206,7 @@ export function mount(host) {
       for (const f of rows) {
         const li = node('li'), more = node('details');
         more.append(node('summary', f.source === 'auto' ? signal(f.kind) : f.title),
-          node('p', roleName(f.role) + ' · ' + taskName(f.role, f.task_id)));
+          node('p', roleName(f.role) + ', ' + taskName(f.role, f.task_id)));
         const proof = evidence(f); if (proof) more.append(node('p', proof));
         if (f.fix_note) more.append(node('p', f.fix_note));
         if (f.live_url) more.append(node('a', T('study.admin.story_live', {}, 'Verlo en el sitio'), {href:f.live_url, rel:'noreferrer'}));

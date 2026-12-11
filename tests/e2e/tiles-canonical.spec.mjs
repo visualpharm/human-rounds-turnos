@@ -89,7 +89,7 @@ function apart(a, b) {
 }
 
 for (const width of [390, 1280]) {
-  test(`home centers are a black-and-white map whose names open the route at ${width}px`, async ({ page }) => {
+  test(`home centers are a black-and-white map whose names open the center's own page at ${width}px`, async ({ page }) => {
     const seen = observe(page);
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/", { waitUntil: "load", timeout: 15_000 });
@@ -108,23 +108,26 @@ for (const width of [390, 1280]) {
     expect(await credit.getAttribute("href")).toBe("https://www.openstreetmap.org/copyright");
     expect((await credit.innerText()).trim()).toMatch(/OpenStreetMap/);
 
-    // Every center with a point and a route is named on the map, once, as the link to its route.
+    // Every center with a point is named on the map, once, as the link to our
+    // own page of it — never Google Maps (the product owner, 2026-11-19).
     const centros = (await (await page.request.get("/api/centers")).json()).centros
-      .filter((c) => typeof c.map_x === "number" && typeof c.map_y === "number" && c.directions_url);
+      .filter((c) => typeof c.map_x === "number" && typeof c.map_y === "number");
     expect(centros.length).toBeGreaterThan(1);
     const names = page.locator("#centros .cmap-name");
     expect(await names.count()).toBe(centros.length);
     for (const c of centros) {
-      const link = page.locator(`#centros .cmap-name[aria-label=${JSON.stringify(`Cómo llegar a ${c.name}`)}]`);
+      const link = page.locator(`#centros .cmap-name[href=${JSON.stringify(c.href || `/center/${c.slug}`)}]`);
       expect(await link.count(), `${c.name} is named once`).toBe(1);
-      expect(await link.getAttribute("title")).toBe(`Cómo llegar a ${c.name}`);
-      expect(await link.getAttribute("href")).toMatch(/^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/);
-      expect(await link.getAttribute("target")).toBe("_blank");
+      expect(await link.getAttribute("target")).toBe(null);
     }
-    // Large type for the eldest reader: 17 px for a center, 16 px for a service under
-    // it, a service on one line (a break after its comma reads as two places).
+    for (const a of await page.locator("#centros a").all()) {
+      const href = await a.getAttribute("href");
+      expect(href, "no Google Maps link on the home's map").not.toMatch(/google/);
+    }
+    // Large type for the eldest reader: the body size of the scale (16 px) for a center and
+    // for a service under it, a service on one line (a break after its comma reads as two places).
     for (const n of await page.locator("#centros .cmap-name--main").all()) {
-      expect(await n.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(17);
+      expect(await n.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
     }
     for (const sub of await page.locator("#centros .cmap-name--sub").all()) {
       expect((await sub.innerText()).trim()).not.toMatch(/^Servicio de|^-/i);
@@ -178,13 +181,15 @@ for (const width of [390, 1280]) {
 // services in its building, a clinic 40 m from another one (two addresses,
 // too close for any zoom), two centers 300 m apart (never one dot).
 function crowd(body) {
+  // The example town's animal-health center (added 2026-11-26) is a sixth dot on the phone's
+  // map and pushes both new centers under it: this fixture is the human centers' crowd.
+  body.centros = body.centros.filter((x) => x.slug !== "sampleton-zoonosis");
   const c = body.centros;
   const by = Object.fromEntries(c.map((x) => [x.slug, x]));
   const h = by["sampleton-hospital"], r = by["riverside-clinic"], d = by["diagnostic-center"];
-  const route = (q) => "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(q + ", Sampleton");
   const center = (o) => ({ phone: "", email: "", description: "", foto: "", bookable: false, locality: "", place_main: false, ...o });
-  const at = (p, dx, dy, address) => ({ address, place: address.toLowerCase(), map_x: p.map_x + dx, map_y: p.map_y + dy, directions_url: route(address) });
-  const building = { address: h.address, place: h.place, map_x: h.map_x, map_y: h.map_y, directions_url: h.directions_url };
+  const at = (p, dx, dy, address) => ({ address, place: address.toLowerCase(), map_x: p.map_x + dx, map_y: p.map_y + dy });
+  const building = { address: h.address, place: h.place, map_x: h.map_x, map_y: h.map_y };
   c.push(
     center({ slug: "blood-bank", name: "Blood Bank", ...building }),
     center({ slug: "oncology-day", name: "Oncology, Day Hospital", ...building }),
@@ -217,7 +222,7 @@ for (const [width, maxLine] of [[390, 36], [1440, 60]]) {
           href: el.tagName === "A" ? el.getAttribute("href") : null,
           groups: [...li.querySelectorAll(".cmap-group")].map((g) => [...g.querySelectorAll(".cmap-name")].map((n) => {
             const r = n.getBoundingClientRect();
-            return { name: n.getAttribute("aria-label").replace(/^Cómo llegar a /, ""), href: n.getAttribute("href"),
+            return { name: n.textContent.trim(), href: n.getAttribute("href"),
               r: { left: r.left, top: r.top, right: r.right, bottom: r.bottom } };
           })),
         };
@@ -262,12 +267,13 @@ for (const [width, maxLine] of [[390, 36], [1440, 60]]) {
       }
     }
     for (const len of m.lines) expect(len, "a short line").toBeLessThanOrEqual(maxLine + 8);
-    // A dot leads where all its names lead: one place, its route; two
-    // addresses at one dot, no link at all (the names are the links).
+    // A dot leads where its place's main name leads: one place, its main
+    // center's page; two addresses at one dot, no link at all (the names are
+    // the links).
     const placeOf = (name) => m.places.find((p) => p.groups.some((g) => g.some((n) => n.name === name)));
     for (const p of m.places) {
-      const routes = [...new Set(p.groups.map((g) => g[0].href))];
-      expect(p.href, `the dot of ${p.groups[0][0].name}`).toBe(routes.length === 1 ? routes[0] : null);
+      const pages = [...new Set(p.groups.map((g) => g[0].href))];
+      expect(p.href, `the dot of ${p.groups[0][0].name}`).toBe(pages.length === 1 ? pages[0] : null);
     }
     const river = placeOf("Riverside Clinic");
     expect(river, "the clinic 40 m away shares the dot").toBe(placeOf("Riverside Diabetes Center"));

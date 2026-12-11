@@ -66,6 +66,8 @@ async function doctorPage(role) {
 async function startFromQueue(page, visit) {
   const start = page.locator(`[data-iniciar-consulta="${visit.interview_id}"]`);
   await gotoUntil(page, "/admin/cola", () => expect(start).toBeVisible({ timeout: 2000 }));
+  // On a wide screen with a pointer the button shows when the row is hovered (admin-queue.css): the desk hovers first.
+  await start.locator("xpath=ancestor::tr").hover();
   await start.click();
   await page.waitForURL(`**/admin/consult?interview=${visit.interview_id}`);
 }
@@ -111,12 +113,12 @@ test("J12 — a confirmed visit reopens showing what was issued, and the queue s
 
   await test.step("3. the day queue no longer offers to start this visit", async () => {
     await page.goto("/admin/cola", { waitUntil: "load" });
+    // The queue keeps attended visits behind its «N atendido» fold (nobody left to attend: the
+    // fold is the only thing it paints); open it and the visit is listed there.
+    await page.getByRole("button", { name: /\d+ atendid/ }).click();
     const row = page.locator("#sec-cola table tbody tr", { hasText: "Ana Reabre" }).first();
     await expect(row).toBeVisible();
-    // The row paints first and the visit's state a moment later: wait until the queue has said
-    // something about this visit (its entry exists) before asserting the offer is gone -- an
-    // absent button alone proves nothing.
-    await expect(row.locator(`[data-iniciar-consulta="${visit.interview_id}"]`)).toBeVisible();
+    await expect(page.locator(`[data-iniciar-consulta="${visit.interview_id}"]`), "the queue does not invite the doctor to start a visit already confirmed").toHaveCount(0);
     await expect(row, "the queue does not invite the doctor to start a visit already confirmed").not.toContainText(/Iniciar consulta/, { useInnerText: true });
     await expect(row, "…it says the visit was attended (and still opens it, read-only)").toContainText(/Atendido/, { useInnerText: true });
   });

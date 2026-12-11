@@ -155,6 +155,28 @@ def percent(n, lang=None):
     return i18n.format_percent(n, lang)
 
 
+def words_match(text, q):
+    """Does `text` answer what was typed in a search box? Every word of `q` is the START of some word of
+    `text` (any order, no case, accents or ñ, punctuation as a space); a word of digits also matches the
+    digits of `text` wherever they sit; a single word also matches inside a word. The twin of format.mjs
+    coincide() (parity-tested) and of the patients' SQL search (db_accounts._search_conditions)."""
+    from app.core import text_fold
+    words = text_fold.fold_words(q).split()
+    if not words:
+        return True
+    h = " " + text_fold.fold_words(text) + " "
+    hd = re.sub(r"\D", "", h)
+    for w in words:
+        if (" " + w) in h:
+            continue
+        if len(w) >= 7 and w.isdigit() and w in hd:
+            continue
+        if len(words) == 1 and w in h:
+            continue
+        return False
+    return True
+
+
 def _digits(v):
     return re.sub(r"\D", "", str(v if v is not None else ""))
 
@@ -267,6 +289,15 @@ def tel_href(v):
     return ("+" if crudo.startswith("+") else "") + _digits(crudo)
 
 
+def area_code(v):
+    """The area code of a complete domestic number («2254» of «2254 60-2222»,
+    «11» of «(011) 4000-0001»), '' for anything else — a short code, an 0800,
+    a foreign or incomplete number. Server-only: the patient forms get the
+    phone hint built from it (`site_identity.phone_hint`), not the rule."""
+    d, _, ok = parts(_first(v))
+    return d[:_area_length(d)] if ok else ""
+
+
 def tel_national(v):
     """Just the national digits — the key for comparing two numbers written
     in different forms."""
@@ -326,6 +357,29 @@ def _name_word(w):
     return "".join(out)
 
 
+def _fold(v):
+    return " ".join(str(v or "").casefold().split())
+
+
+def service_short_names(services):
+    """{service id: label} for a list that shows many services together.
+
+    A service the pack files under a group (`grupo`) with a sub-type (`variante`) is listed by its
+    sub-type, so «Medicina General - Anticoncepción» reads «Anticoncepción» and the group is not
+    repeated on every row. Two services of one center that would end up with the same label keep
+    their full names. Mirrors `serviceShortNames` in format.mjs (parity test)."""
+    short = {}
+    for s in services:
+        group, sub = _fold(s.get("grupo")), _fold(s.get("variante"))
+        short[s.get("id")] = (str(s["variante"]).strip() if group and sub and group != sub
+                              and _fold(s.get("nombre")) != group else s.get("nombre") or "")
+    seen = {}
+    for s in services:
+        seen.setdefault((_fold(short[s.get("id")]), s.get("centro") or ""), []).append(s.get("id"))
+    clash = {sid for ids in seen.values() if len(ids) > 1 for sid in ids}
+    return {s.get("id"): (s.get("nombre") or "") if s.get("id") in clash else short[s.get("id")] for s in services}
+
+
 def person_name(v):
     """A person's name in normal capitalization. See the note above."""
     s = " ".join(str(v or "").split())
@@ -352,12 +406,31 @@ def person_name(v):
     return " ".join(out)
 
 
-def resolved_by_text(value, resolver_name=None, short=False):
+# Titles that are not part of a name: «Dra. Lucía Martín» is LM, not DL.
+_INITIALS_TITLES = {"dr", "dra", "dr/dra", "lic", "prof", "esp", "od", "enf", "klgo", "klga",
+                    "psic", "nutr", "bioq", "mg", "fga", "fgo", "obst", "farm"}
+
+
+def initials(v):
+    """The two letters a portrait without a photo shows: first and last word
+    of the name, titles skipped, "" when no word starts with a letter.
+    Mirrored by `iniciales` in listing.mjs and `initialsOf` in
+    appointment-card.mjs (tests/doctor-initials.test.mjs)."""
+    words = [w for w in str(v or "").split()
+             if w[:1].isalpha() and w.lower().rstrip(".").replace("./", "/") not in _INITIALS_TITLES]
+    if not words:
+        return ""
+    return (words[0][0] + (words[-1][0] if len(words) > 1 else "")).upper()
+
+
+def resolved_by_text(value, resolver_name=None, short=False, lang=None):
     """Who resolved a request (`solicitudes.resuelta_por`): the stored
     «auto:web» / «mesa:<user>» / «medico:<user>» as a phrase a person reads.
     `resolver_name` is the doctor's (or desk operator's) name when known, else
     the login; `short` is the narrow-column wording. An unknown prefix shows
-    without it, empty shows nothing. Mirror of format.mjs:resueltaPor."""
+    without it, empty shows nothing. `lang`: the language, when the caller
+    resolved it once for many rows (a CSV); else the active one. Mirror of
+    format.mjs:resueltaPor."""
     from app.core import i18n
     v = str(value if value is not None else "").strip()
     if not v:
@@ -367,7 +440,7 @@ def resolved_by_text(value, resolver_name=None, short=False):
         pref, rest = "", v
     pref = pref.lower()
     who = person_name(resolver_name) if resolver_name else rest
-    lang = i18n.active()
+    lang = lang or i18n.active()
     if pref == "auto":
         if rest == "web":
             if short:
@@ -376,9 +449,9 @@ def resolved_by_text(value, resolver_name=None, short=False):
                              "Automática: el paciente sacó el turno en la página", lang)
         return i18n.t_or("admin.queue.resuelta_por.auto", "Automática", lang)
     if pref == "mesa":
-        return i18n.t_or("admin.queue.resuelta_por.mesa", "Mesa de entrada · {nombre}", lang, nombre=who)
+        return i18n.t_or("admin.queue.resuelta_por.mesa", "Mesa de entrada: {nombre}", lang, nombre=who)
     if pref == "medico":
-        return i18n.t_or("admin.queue.resuelta_por.medico", "Médico · {nombre}", lang, nombre=who)
+        return i18n.t_or("admin.queue.resuelta_por.medico", "Médico: {nombre}", lang, nombre=who)
     return rest
 
 
@@ -425,6 +498,25 @@ def age_text(birth, today=None):
     return f"{months} mes" if months == 1 else f"{months} meses"
 
 
+def age_phrase(birth, today=None, lang=None):
+    """The age with its unit: "48 años", "1 año", and under a year the months —
+    "7 meses", "1 mes", never "0 años". Mirror of format.mjs:edadFrase."""
+    from app.core import i18n
+    a = age_years(birth, today)
+    if a is None:
+        return ""
+    lang = lang or i18n.active()
+    if a > 0:
+        return i18n.tn_or("admin.queue.table.edad_anios", a, "{n} año", "{n} años", lang)
+    b, t = _birth_and_today(birth, today)
+    months = (t.year - b.year) * 12 + (t.month - b.month)
+    if t.day < b.day:
+        months -= 1
+    if months <= 0:
+        return i18n.t_or("admin.queue.table.edad_recien", "recién nacido", lang)
+    return i18n.tn_or("admin.queue.table.edad_meses", months, "{n} mes", "{n} meses", lang)
+
+
 def person_age(first, last, birth, today=None):
     """A person as people write it: "Ilya Belov, 48" (first name, last name,
     comma, age; no comma without a birth date). Mirror of format.mjs:personaEdad
@@ -464,21 +556,69 @@ def country_phone_json():
     return json.dumps(PHONE, ensure_ascii=False).replace("<", "\\u003c")
 
 
+def hour_text(minutes):
+    """«09:00» for minutes since midnight — the server twin of hours.mjs
+    `hora`, so a server-drawn schedule (a doctor's week strip) prints the hour
+    exactly as the client grids, slot buttons and lists do."""
+    m = int(minutes)
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def hour_window(a, b):
+    """«de 7 a 10», «de 7:30 a 9:15» for minutes since midnight: a window of
+    hours as the lists say it. Twin of hours.mjs `ventana`."""
+    from app.core import i18n
+    d, h = _hour_short(hour_text(a)), _hour_short(hour_text(b))
+    return i18n.t_or("listing.hours.window", "de {desde} a {hasta}", i18n.active(),
+                      desde=d, hasta=h, desde_hm=hour_text(a), hasta_hm=hour_text(b))
+
+
+def _hour_short(value):
+    """«08:00» → «8», «08:30» → «8:30»: clock times as the hospital writes them."""
+    text = str(value if value is not None else '').strip()
+    m = re.fullmatch(r'(\d{1,2}):(\d{2})', text)
+    if not m:
+        return text
+    return str(int(m.group(1))) if m.group(2) == '00' else f'{int(m.group(1))}:{m.group(2)}'
+
+
+# Languages that write a weekday in lower case inside a phrase (the catalog
+# keeps «Lunes» for a heading); English and German capitalise it.
+_DAYS_LOWER_CASE = ('es', 'pt', 'fr', 'it', 'ru', 'uk')
+
+
+def _same_minutes(a, b):
+    try:
+        return float(a) == float(b)
+    except (TypeError, ValueError):
+        return False
+
+
 def schedule_band(band, *, common=None):
-    """Compact schedule line; no IDs or fabricated schedule defaults.
-    ``common`` is the appointment length the page already said once: a band
-    of that length drops its «turnos de N min» tail (the product owner, 02.11)."""
+    """A doctor's hours as the hospital writes a service's hours («Lunes a
+    viernes de 8 a 12 h», critical review 2026-11-08, B15): whole day names,
+    three or more days in a row as a span, times without «:00»; no IDs or
+    fabricated schedule defaults. ``common`` is the appointment length the
+    page already said once: a band of that length drops its «turnos de N
+    min» tail (the product owner, 02.11). Mirrors format.mjs scheduleBand()."""
     from app.core import i18n
     keys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
-    labels = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb']
-    days = [i18n.t_or('date.day_short.' + keys[d], labels[d], i18n.active()) for d in [1, 2, 3, 4, 5, 6, 0] if d in (band.get('dias') or [])]
-    if i18n.active() == 'es':
+    labels = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado']
+    dias = [d for d in [1, 2, 3, 4, 5, 6, 0] if d in (band.get('dias') or [])]
+    days = [i18n.t_or('date.day.' + keys[d], labels[d], i18n.active()) for d in dias]
+    if i18n.active() in _DAYS_LOWER_CASE:
         days = [label.lower() for label in days]
     if not days:
         return ''
-    joined = i18n.t_or('admin.doctor.days_join', '{first} y {last}', i18n.active(), first=', '.join(days[:-1]), last=days[-1]) if len(days) > 1 else days[0]
-    if common and (band.get('cada_min') or 20) == common:
-        return i18n.t_or('admin.doctor.schedule_line_short', '{days}, {from} a {to}', i18n.active(),
-            days=joined[:1].upper() + joined[1:], **{'from': band.get('desde') or '', 'to': band.get('hasta') or ''})
-    return i18n.t_or('admin.doctor.schedule_line', '{days}, {from} a {to} · turnos de {minutes} min', i18n.active(),
-        days=joined[:1].upper() + joined[1:], **{'from': band.get('desde') or '', 'to': band.get('hasta') or '', 'minutes': band.get('cada_min') or 20})
+    orden = [7 if d == 0 else d for d in dias]
+    if len(days) >= 3 and orden[-1] - orden[0] == len(orden) - 1:
+        joined = i18n.t_or('admin.doctor.days_span', '{first} a {last}', i18n.active(), first=days[0], last=days[-1])
+    elif len(days) > 1:
+        joined = i18n.t_or('admin.doctor.days_join', '{first} y {last}', i18n.active(), first=', '.join(days[:-1]), last=days[-1])
+    else:
+        joined = days[0]
+    values = {'days': joined[:1].upper() + joined[1:], 'from': _hour_short(band.get('desde') or ''),
+              'to': _hour_short(band.get('hasta') or ''), 'minutes': band.get('cada_min') or 20}
+    if common and _same_minutes(values['minutes'], common):
+        return i18n.t_or('admin.doctor.schedule_line_short', '{days} de {from} a {to} h', i18n.active(), **values)
+    return i18n.t_or('admin.doctor.schedule_line', '{days} de {from} a {to} h, turnos de {minutes} min', i18n.active(), **values)

@@ -86,8 +86,9 @@ class TestSchemaPresent(DbCase):
             with _conn(_MAINT_URL) as c:
                 c.execute('DROP DATABASE IF EXISTS "%s" WITH (FORCE)' % name)
 
-    def test_applying_the_schema_waits_for_whoever_holds_the_schema_lock(self):
-        """Two processes booting at once: the second takes the same key and must wait."""
+    def test_ensure_schema_waits_for_whoever_holds_the_migrations_lock(self):
+        """Two processes booting at once: the schema (procrastinate's included, since 2026-11-30)
+        is migrated under the one cross-process migrations lock, so the second waits."""
         name = _dbtest.run_scoped("sana_turnos_test_queue_sql_lock")
         with _conn(_MAINT_URL) as c:
             c.execute('CREATE DATABASE "%s"' % name)
@@ -95,16 +96,15 @@ class TestSchemaPresent(DbCase):
         try:
             with _env.patched_env({"DATABASE_URL": url}):
                 db_schema._ensured.clear()
-                db._connect().close()    # Alembic head first, so only the queue schema is missing
                 holder = _conn(url)
-                holder.execute("SELECT pg_advisory_lock(hashtext(%s)::bigint)", (queue_infra.SCHEMA_LOCK_KEY,))
+                holder.execute("SELECT pg_advisory_lock(hashtext('turnos:migrations')::bigint)")
                 done = {}
                 worker = threading.Thread(target=lambda: done.update(applied=queue_infra.ensure_schema()))
                 worker.start()
                 worker.join(1.0)
                 self.assertTrue(worker.is_alive(), "ensure_schema did not wait for the lock holder")
-                holder.execute("SELECT pg_advisory_unlock(hashtext(%s)::bigint)", (queue_infra.SCHEMA_LOCK_KEY,))
-                worker.join(30)
+                holder.execute("SELECT pg_advisory_unlock(hashtext('turnos:migrations')::bigint)")
+                worker.join(60)
                 self.assertEqual(done, {"applied": True})
                 holder.close()
                 with _conn(url) as c, c.cursor() as cur:

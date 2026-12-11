@@ -366,7 +366,7 @@ Format:
 - 2026-10-26 · «Solicitud enviada» and «Mis solicitudes»: one button, the patient's name, the appointment asked for
 - 2026-10-28 · Coverage card after booking: one full-width field with its hint, one button
 
-## 2026-11 · [decisions/2026-11.md](decisions/2026-11.md) · 260 entries
+## 2026-11 · [decisions/2026-11.md](decisions/2026-11.md) · 565 entries
 
 - 2026-11-02 · Pacientes: the «Turnos» column counts the appointments granted, the ficha lists them, and an account with no name and no requests stays off the default list
 - 2026-11-02 · Médicos: a list of professionals is loaded from the panel, a portal email already in use is refused before anything is written, and the month calendar marks the days a doctor attends
@@ -628,3 +628,424 @@ Format:
 - 2026-11-15 · Demo pack: one doctor in one office at a time, centre copy from its services, /doctors without profile filters
 - 2026-11-16 · Slot holds: a hold linked to a request is never the account's free pick; the account key never falls back to a constant
 - 2026-11-16 · Meta WhatsApp: a rate limit pauses every Meta send, an error code reads as words, the code goes as the approved Authentication template
+- 2026-11-16 · Verification code: closed behind the portal, a per-address limit, and what became of the last one
+- 2026-11-16 · Reference-pack tests: their own managed profile and local-ci surface; subjects chosen by data shape
+- 2026-11-16 · Page snapshots: the inline catalog is masked, checked against i18n instead
+- 2026-11-16 · «Pacientes de hoy»: the server's first rows are the table the controller draws
+- 2026-11-16 · Public pages, demo review tail: one chat button, phone rows, sort label, schedule card
+- 2026-11-16 · A hold bound to a request is nobody's to retake; wild provider values never break a send
+- 2026-11-16 · Public lists: no «Sin orden» in a row; the doctor's week strip prints the shared hour
+- 2026-11-16 · A request takes its slot and binds it in one statement, inside its own transaction
+- 2026-11-16 · Public top bar: the server paints the brand, no empty band before nav.mjs mounts
+- 2026-11-16 · A time that already passed is not requestable; the limit refusal frees only its own slot
+- 2026-11-16 · Public top bar: the full menu paints from the inline catalog, without waiting for i18n.mjs
+- 2026-11-16 · The slot grid's six-day cut counts days with a free hour, and the desk has no cut
+- 2026-11-16 · Every slot refusal in the wizard says its own reason; a grid on screen drops an hour that passes
+- 2026-11-16 · A walk-in service can say «the admission desk gives the appointment»
+- 2026-11-16 · «Crear turno» fits the screen with the month open, lights one hour, names each doctor's hours, and a press before the screen is ready is held
+- 2026-11-16 · Listing cards read in lines; the one action button is the time, the referral is the wizard's next step
+- 2026-11-16 · «El próximo libre: hoy, 17:00»: the next free time reads inside the sentence, and the wizard drops it when the grid shows it
+- 2026-11-16 · «Cuándo atiende» lists only the days a doctor works
+- 2026-11-16 · «Crear turno»: one-line button under its hint on a phone, the panel's combo for «Médico», chosen rows read name then detail
+- 2026-11-16 · Panel regressions of the before/after review, fixed as design blocks: list rows, one disclosure, quiet by ink, a phone sheet, «Más» for the doctor's tabs
+- 2026-11-16 · The full gate on main 5db765b91: the red tests were expectations behind intended changes, each realigned without weakening a check
+- 2026-11-16 · Two components without a story get one, instead of a place on the story gap baseline
+- 2026-11-16 · The rest of the package-4 gate: the AI notice test renders the real queue, three layer inversions closed, the tablet booking screen holds its height
+- 2026-11-16 · Public cards read their pieces with «·»; the admission desk links its center; a request with a referral keeps its door
+- 2026-11-16 · Undesigned admin blocks brought to design: one HSI centers list, honest report axes, tables instead of prose, phone cards from the engine, an empty day that offers its own action
+- 2026-11-16 · The booking button says a day of this week without the month and keeps 16px inside on a phone; the grid's day headers read in the full text ink
+- 2026-11-16 · The booking screen draws a skeleton of its own grid while the hours load; the fixed 540px place under a ready grid is gone
+- 2026-11-16 · One month rule for every appointment date of the public site; «Más horarios» is one outline button; the page keeps room for the chat button
+- 2026-11-16 · From 600px a day's hours fill the hours card's full width in equal columns
+- 2026-11-16 · The panel's disclosure chevron stands on the left; Mis pacientes shows its dates whole
+- 2026-11-16 · One whole keyboard focus ring in every public list; a place column takes its longest name on one line when the table has room
+- 2026-11-17 · Panel polish after the ui review: the report switch is a menu button, a running day is drawn dashed, a visit arrives from one place once
+- 2026-11-16 · Three reds of the salud package 4 gate: one Estado card per cluster, the doctors' account column holds its state, the area page is found from /doctors
+- 2026-11-17 · A place a few pixels short of its line gets it with the doctor table's 10px gutters
+- 2026-11-17 · On a phone the band button says the list's short date
+- 2026-11-17 · Two reds of the salud package 4 candidate: the listing-metrics log line says the exception type, the screen contract runs on a frozen clock
+- 2026-11-17 · The launcher regression case of booking-first-paint runs on an app whose clock starts at a fixed hour
+- 2026-11-17 · Panel tables at 1180: no sideways scroll, a fixed value never cut, a width saved by hand gives way
+- 2026-11-17 · The panel's typeable combo is an ARIA combobox; Escape on its open list stops at the list
+- 2026-11-17 · Public lists are drawn by the server, in the same markup as listing.mjs, and listing.mjs adopts it
+- 2026-11-17 · A date in a panel table wraps to two lines, never three
+- 2026-11-17 · A short date in a panel table stays on one line
+- 2026-11-17 · «Crear turno» says when its catalog did not load and offers «Recargar»
+- 2026-11-17 · «Crear turno» says when its hours did not load; the panel's early module loads carry a side catch
+- 2026-11-17 · The short date in Japanese and Chinese: month, day, weekday; the band button says «today» in lower case
+- 2026-11-17 · A panel screen whose modules fail to load leaves nothing unhandled — one browser check over seventeen screens
+- 2026-11-17 · One «could not load» line with «Recargar» for the whole panel, and it no longer says «Reintentá»
+- 2026-11-17 · Four test contracts follow the server-drawn listings
+- 2026-11-17 · The listing fit specs wait for the listing's stylesheet
+- 2026-11-17 · A place column's one-line class is measured on the styled table and dropped when the table spills
+- 2026-11-17 · Every public table has 10px gutters on a desktop window; the measured `lst-nw-tight` is gone
+- 2026-11-18 · The order reader's and the chat's limits count a signed-in patient, not the gateway's IP
+- 2026-11-18 · A minute two doctors hold goes to the one whose window reaches it; the horizon refusal offers the next free hour, never the desk
+- 2026-11-18 · Every window a signed-in patient meets counts her, not the gateway's IP
+- 2026-11-18 · A portal binding follows the CUIT the portal asserts now; every change is audited
+- 2026-11-18 · The server's listing table is measured before its first paint, by the module's own place-column fit
+- 2026-11-18 · A site holiday closes the walk-in sign wherever its hours are read
+- 2026-11-18 · The time and «Más horarios» share one row at every width; «Más horarios» opens the calendar first; the listing sheet survives the chat widget's move
+- 2026-11-18 · Per-patient AI ceilings only where a portal made the account; the window and the queue ask the same resolver
+- 2026-11-18 · The demo seed books only patients a service admits; the panel shows service and specialty names in its language
+- 2026-11-18 · A panel module that did not load gets one retry, then a line with «Recargar»; platform modules never import a sibling by a relative path
+- 2026-11-18 · The walk-in sign reads the site holidays from its own layer; comments inlined into pages name no visible copy
+- 2026-11-18 · The patient wizard gets wz-upload by its fingerprinted URL; a wizard module that did not load gets one retry, then one line with «Recargar la página»
+- 2026-11-18 · «Más horarios» is short in every language; each label of the time pair keeps to one line at 390 in all ten
+- 2026-11-18 · What every visible row shares is said once: the queue names its one doctor and its one service above the list, the table engine factors any shared column
+- 2026-11-18 · On a 320px phone the tight band also gives up the date's size and the card's right padding
+- 2026-11-18 · The shared-value line reads the table's own text, keeps an identical link a link, and starts where the rows' text starts
+- 2026-11-18 · The time-pair spec is strict at 320 again, and the band's evening labels are tested at any hour
+- 2026-11-18 · The shared-value line says the values; a label only where the value needs one; the queue header names the service the cell carries
+- 2026-11-19 · A doctor with no free turnos takes two lines; «Hay turno con …» books with that doctor, named in the title
+- 2026-11-19 · A failed schema upgrade waits before the next attempt; container logs are capped
+- 2026-11-19 · The test site takes the live installation's availability picture as catalog blocks, never as bookings
+- 2026-11-19 · The patient site paints the answer, never a placeholder that the answer contradicts
+- 2026-11-19 · A read-only request resolves the pack chain once; merged/compose stat before parsing
+- 2026-11-19 · CAPS Móvil on the home map at its current stop; every center link of the patient site opens our center page
+- 2026-11-19 · A client-drawn listing is never painted before its stylesheet; home with a query keeps the cards below the results
+- 2026-11-19 · A doctor's name must read as a person's: the panel and the import refuse a job title
+- 2026-11-19 · A home query typed or clicked before the search can draw hides what its results replace
+- 2026-11-19 · Every GET/HEAD response carries a Server-Timing header: app, db, pool, outbound
+- 2026-11-19 · tokens.css and unversioned icons revalidate in the background; the header's account photo is one request
+- 2026-11-19 · An area page's services come in groups: «Medicina general» once, its centers under it, its kinds as sub-headings
+- 2026-11-19 · OpenRouter pinned to Google Vertex with zero retention; Fal stores nothing; the AI register says what really runs
+- 2026-11-20 · A day read still out when the desk's own write answers is restarted, never applied
+- 2026-11-20 · The AI follow-ups: reading off hides the order reader, the register states what really runs
+- 2026-11-20 · «Pacientes de hoy» reads carry a revision of the day from the database; the open appointment card follows each reread
+- 2026-11-20 · Every write of a day's appointment is announced to the other desks, from the trigger that counts the day's revision
+- 2026-11-20 · The day queue's notices are swept after two days and never keep a doctor
+- 2026-11-20 · Solicitudes works by keyboard and screen reader: the count first, every pending request on the page, focus never lost
+- 2026-11-20 · The one-process backend run: a file without a database of its own stubs the reads it makes; module switches are set per module, never for the whole process
+- 2026-11-20 · The day queue counts only what it shows; one read per feed wake; the desk's floor is the turno's day
+- 2026-11-20 · Heard with NVDA: a message that enters the page with its text is silent; a failed action gives the focus back to its button
+- 2026-11-21 · A record edited in the panel still takes from the pack the fields no panel form has: a doctor's genero, a service's grupo and variante
+- 2026-11-22 · Sistema › Captura de síntomas opens on the list; «what is it» is an icon on the title's line
+- 2026-11-22 · Sistema › Datos e idiomas has one «Guardar», at the end of the screen
+- 2026-11-22 · Solicitudes: the doctor is found by the search, the doctor select shows only when a doctor is already set
+- 2026-11-22 · The pre-visit interview has one name: «Entrevista previa» / «Pre-visit interview»
+- 2026-11-22 · An open request: the reject reason follows the agenda, the contact is said once
+- 2026-11-22 · Nobody in charge: «Agregar persona a cargo» joins the patient's title line
+- 2026-11-22 · Solicitudes: «Rechazar» is drawn as «Aprobar», no red
+- 2026-11-22 · Solicitudes: «Elegir columnas» ends the search row
+- 2026-11-22 · Solicitudes: Servicio and Centro as wide as their content
+- 2026-11-22 · Mis agendas: a doctor's center said once per run of rows
+- 2026-11-22 · A doctor's hours read as the hospital writes a service's hours
+- 2026-11-22 · A report's select is as wide as the option it shows, with no caption
+- 2026-11-22 · Every figure of a report once: the headline says it, the tiles and titles do not repeat it
+- 2026-11-22 · The Gestión funnel starts where Recorrido starts, at «Pidieron turno»
+- 2026-11-22 · Recorrido's headline names its denominator: «de las N ya resueltas»
+- 2026-11-22 · A doctor's hours write the weekday the way each language does inside a phrase
+- 2026-11-23 · A short catalog list with no search puts its two icons on the title's line
+- 2026-11-23 · Browser specs run in the frontend gate; the scatter reads a point at its own height
+- 2026-11-24 · «No está en HSI» is dark text, like «En HSI»
+- 2026-11-24 · Mis turnos: the menu and the title come in the first HTML, the cards fill in place
+- 2026-11-24 · «Ayuda» in the staff panel: a Chatwoot support chat, off on salud
+- 2026-11-24 · Public site: the rest of the review round
+- 2026-11-25 · Support chat: identity validation (identifier_hash) and the live inbox
+- 2026-11-25 · Smoke of the public lists: a list with no open slots is not a broken page
+- 2026-11-25 · Support chat: review fixes (key sources, session mark, wrong-key stance)
+- 2026-11-25 · Reschedule from the appointment card; an appointment cannot lose its patient name
+- 2026-11-25 · Log of the desk's edits of a patient's data, with Restore
+- 2026-11-25 · HSI Humanizador 0.8.0: «Cargar todos en HSI (N)», and why one press «only copies»
+- 2026-11-25 · Patient search by first name and surname, in any order
+- 2026-11-25 · Restore and desk move check under the row lock; the move answers with the old day's revision
+- 2026-11-25 · Sex filled from the given name, one rule for every place that asks it
+- 2026-11-25 · The doctor-calendar card names the service itself; no single-turno read yet
+- 2026-11-25 · The doctor-calendar card reads its turno by id
+- 2026-11-25 · HSI Humanizador searches HSI with the name-guessed sex, and once with the other
+- 2026-11-25 · A turno removed in HSI is cancelled here by itself and the patient is told
+- 2026-11-25 · Review leftovers: history in installation time, restores that match, literal search, same-minute move
+- 2026-11-25 · Desk: quick registration with the DNI barcode gun and the ID photo
+- 2026-11-25 · The patient also gets a WhatsApp when the desk cancels or moves a turno
+- 2026-11-25 · A desk booking no longer stores the name-guessed sex as real
+- 2026-11-25 · One word-prefix search rule across the panel and the public lists
+- 2026-11-25 · Group reschedule of the turnos under a closed agenda, and the «Pendientes» strip
+- 2026-11-25 · The day queue trigger also announces the HSI push result
+- 2026-11-25 · «Invitar» a doctor is a one-use link the admin copies; the doctor registers with own email + password and books own patients
+- 2026-11-25 · Group reschedule: never into a doctorless minute, a database guard on the old minute, a plainer confirm dialog
+- 2026-11-25 · «Tu opinión»: a feedback form for patients, read in the panel
+- 2026-11-26 · Doctor invitation polish: first «Invitar» gives the message, the doctor lands on Pacientes de hoy, one-line 2FA strip
+- 2026-11-26 · Panel buttons: one radius, «Libre» removed beside the button
+- 2026-11-26 · «Tu opinión» is for the hospital's staff, in the panel; patients have no form
+- 2026-11-26 · Zoonosis is a center the desk books, with its own agenda, no HSI and an optional pet
+- 2026-11-26 · Zoonosis: the year's count of turnos is automatic (report "Turnos del año")
+- 2026-11-26 · Zoonosis: «no HSI» closed on every path, the animal shown everywhere, the desk-only services hidden from online booking
+- 2026-11-26 · A service books without a stand-in "technician": function rows hand their hours to the service
+- 2026-11-26 · Zoonosis: people book the service online with their own animal; animals live on the account, apart from people
+- 2026-11-26 · A group's subtype is listed by the subtype, never by a compound name
+- 2026-11-26 · Zoonosis online: text, icon and the animal step
+- 2026-11-26 · «Novedades» in the panel: told only to the staff it touches, read marks on the server
+- 2026-11-26 · Zoonosis and the hospital are separate worlds
+- 2026-11-26 · Sub-type labels of three child-care services reach salud through a data revision
+- 2026-11-26 · The patient site speaks as "we", searches the patient's own sentence, names a sub-type as its center lists it
+- 2026-11-26 · Four panel fixes from the first staff usability round
+- 2026-11-26 · Closing days: one wizard, a doctor's own closures on a shared service, the nearest same-doctor day first, and what the patient will hear said before the button
+- 2026-11-26 · Zoonosis: castration questions, staff decides, the animal is named everywhere
+- 2026-11-26 · Second public usability round: the shortened search keeps the word that names a service, the child form names the missing field, sign-in from the home lands on Mis turnos
+- 2026-11-27 · The Zoonosis role rows seeded earlier gain `animales` through a data revision
+- 2026-11-27 · Second staff usability round: «Crear turno» stays open while it saves, the confirmation names the centre, a new patient's phone, doctors by every centre, a link to the public page
+- 2026-11-27 · Demo: the animals center gets its own one-click entries and seed
+- 2026-11-27 · Zoonosis: a refusal names the animal's own form and the center's contact; species comes from the catalog
+- 2026-11-27 · Third staff usability round: a doctor's empty «Mis agendas» says what to do, «Crear turno» keeps the keyboard focus, the public notice before «Cartel»
+- 2026-11-27 · Fourth staff usability round: a «Cartel» nobody rewrote follows the service's mode
+- 2026-11-27 · Zoonosis: «Corregir» is offered only for a castration the owner declared
+- 2026-11-27 · Closing days, staff usability round 4: the outcome says who to call, the open screen re-reads, a service points to its doctors' closing
+- 2026-11-27 · Patient usability, second pass: a paper order photographed with the phone, centre services as links, weekday and morning/afternoon in «Más horarios», Madre/Padre in «Vínculo»
+- 2026-11-27 · Closing days, staff usability round 5: the preview is the message of what the desk chose, «llamar» only by a number
+- 2026-11-27 · Zoonosis: the two worlds are closed on every remaining path; one note for the animals already neutered
+- 2026-11-27 · Patient usability, round 5: the relationship is shown, a centre's text links by the centre's own services
+- 2026-11-27 · Fifth staff usability round: the order line follows the service, focus comes back to «Crear turno», «Ayuda» opens tips first, a guide names the services it reaches
+- 2026-11-27 · A service's «Cartel» that contradicts its mode: the mirror carries it and a data revision repairs the stock sentence
+- 2026-11-27 · Hours with a start date: the old hours hold until the day before, turnos left outside go through the closing wizard
+- 2026-11-27 · Zoonosis tails: the demo strip is one line at 320px, a past visit is «27 nov»
+- 2026-11-27 · «Cambiar día»: the patient moves a turno she already holds, in one step
+- 2026-11-27 · Hours editor: the start day sits under the hours it dates, as «Cambio válido a partir del», and a center the desk did not edit keeps its own scheduled change
+- 2026-11-27 · Staff usability round 6: «Ayuda» tips by role, «Cierres» of a service names only the doctors with hours there
+- 2026-11-27 · The wizard's subtitle is main-colour text, one gap above the step's card
+- 2026-11-27 · Patient usability, round 6: «Mis turnos» says who and that it is confirmed, a specialty opened from a centre leads with that centre
+- 2026-11-27 · Zoonosis, the owner's path: months of age, guides for animals, the agenda with a deadline
+- 2026-11-27 · Patient usability, round 7: the home search reads a sentence, short words match word starts, the holder's name step says it is the holder's
+- 2026-11-27 · Zoonosis, the owner's path, round 7z: a way to book from «Mis animales», the way back after «Corregir»
+- 2026-11-27 · Public tails: one status in the receipt, «Otras fechas» opens on the first free week, collecting results has no guide
+- 2026-11-27 · Zoonosis: «Mis animales» never offers a service under an active notice
+- 2026-11-27 · Keyboard: one module for modal windows and «Saltar al contenido»; the guide on «Subi tu orden»
+- 2026-11-27 · Zoonosis in the panel, round K: the menu obeys the gate, the day's search names the other day, no HSI and no interview for animals
+- 2026-11-27 · Staff usability tails: the week per center on top of a doctor, past closures folded, the first free day in the desk's service search
+- 2026-11-27 · Demo: five triage patients on the doctor's day; alarm signs in the visitor's interview without a model
+- 2026-11-28 · A doctor's phone: the row of tabs is the four work screens; Novedades and Tu opinión open from Cuenta
+- 2026-11-28 · The demo stores its clinical text in English; the visit screen follows SOAP, with referrals and exam findings
+- 2026-11-28 · The example pack carries its own copies of the intake catalogs; the red-triage demo patient has a prior history that matches the complaint
+- 2026-11-28 · A doctor's day is a table: triage, one-line summary, attendance, arrival and the visit button each in a column
+- 2026-11-28 · Visit screen: what the reading suggested leads the diagnosis and study lists
+- 2026-11-28 · Agent usability study of the patient's booking, round 1: eight fixes
+- 2026-11-28 · Visit screen: «Name, 62» in the header, the specialty in the panel language, no empty medication line, no study group headings
+- 2026-11-28 · Agent usability study of the patient's booking, round 2: seven fixes
+- 2026-11-28 · The doctor's day on the phone: settings behind one icon, the AI mark at each summary, a card per patient
+- 2026-11-28 · The doctor's day on a tablet: the summary column stays in the grid at zero width
+- 2026-11-28 · Agent usability study of the patient's booking, round 3: six fixes
+- 2026-11-28 · Agent usability study of the patient's booking, round 4: nine fixes
+- 2026-11-28 · The demo opened in English stays English (Ivan, voice 28.11)
+- 2026-11-28 · Agent usability study of the patient's booking, round 5: eight fixes
+- 2026-11-28 · A preparation keyword counts only at the start of a word
+- 2026-11-28 · Agent usability study of the patient's booking, round 6: eight fixes
+- 2026-11-28 · Agent usability study of the patient's booking, round 7: nine fixes
+- 2026-11-28 · Agent usability study of the patient's booking, round 8: ten fixes
+- 2026-11-28 · Agent usability study of the patient's booking, round 9: eight fixes
+- 2026-11-28 · A guide's order line lives in its own field in every pack
+- 2026-11-29 · Round 10 of the agent usability study: what the patient reads
+- 2026-11-29 · Round 11 of the agent usability study: what the patient reads
+- 2026-11-28 · Patient forms: big choice tiles with icons, registration in three short steps
+- 2026-11-29 · Zoonosis: one animal form, choice tiles, the center's gallery
+- 2026-11-29 · Round 12 of the agent usability study: names open pages, receipts land on the card
+- 2026-11-29 · Round 13 of the agent usability study: what the list and the pages say
+- 2026-11-29 · Round 14 of the agent usability study: sentences, empty searches, the case before the order
+- 2026-11-29 · Round 15 of the agent usability study: hours from the agenda, dates with their month, the child's service first
+- 2026-11-29 · Round 16 of the agent usability study: a typed timing reaches the request, the upload keeps the file, the optional order says so
+- 2026-11-29 · Round 17 of the agent usability study: the wizard calendar reaches every free day, a new step opens at its title
+- 2026-11-29 · Round 18 of the agent usability study: injury words reach Traumatología, a typed «fin de año» or «dos semanas» reaches the card
+- 2026-11-29 · Doctors edit their own schedule (a site setting, on by default)
+- 2026-11-29 · «Mis pacientes» follows «Mis turnos»: one line about the person, no triage
+- 2026-11-29 · «Pacientes de hoy» reads as a presentation: checkboxes and one group action, arrival and visit in one cell, a marker on the summary, one-colour attendance bars
+- 2026-11-29 · «Tu opinión» floats beside «Ayuda» on every panel screen, with the screen and its picture
+- 2026-11-29 · The studies table is cut by center; the demo's doctors all have a portrait
+- 2026-11-29 · Requests screen for the demo: the first request opens by itself, «2 hours ago», English says «ID»
+- 2026-11-29 · Round 19 of the agent usability study: which side and wanting are filler, a doctor's window names the doctor, a counted timing reaches the card
+- 2026-11-29 · «Tu opinión» window: the picture tick is on at every opening; the demo's shared logins get 30 an hour
+- 2026-11-29 · «Mis pacientes»: the attendance bars stay at 1440, the demo's line about the person is short and covers the agendas' people
+- 2026-11-29 · The demo's day is kept against the clock; the summary marks a key phrase, not a sentence
+- 2026-11-29 · Each study has its own glyph; the center over its studies is a grey band; row lines a neutral grey
+- 2026-11-29 · The demo shows no password form: its sign-in gates open the demo account by themselves
+- 2026-11-29 · The demo in English: breeds and service names in the patient account
+- 2026-11-29 · One login per role and test site in the password vault, checked live by the hub after every push and daily
+- 2026-11-29 · One Toolbar, one table render and one Form for the panel: inventory and plan
+- 2026-11-29 · Toolbar slice 1a: seven lists take their row from the one Toolbar
+- 2026-11-29 · «Pacientes de hoy» for the funders' recording: one arrival column, one-line rows, a quiet Red triage menu
+- 2026-11-29 · «Mis pacientes»: DNI hidden by default, short dates, filters; «Mis turnos» shows attendance as the three bars
+- 2026-11-29 · No divider lines between a block and the text beside it: the footer has no top rule
+- 2026-11-29 · Table slice 2a: the header cell and its sort come from one Table head
+- 2026-11-29 · «Pacientes de hoy»: the doctor's day opens on who is still to be seen, the row opens the visit
+- 2026-11-29 · Demo: the featured doctor's day follows the clock
+- 2026-11-30 · «Pacientes de hoy» and the Red triage menu: nothing cut that has room
+- 2026-11-30 · Test sites build on a separate build server
+- 2026-11-29 · Demo visit screen: every patient of the day has a whole visit; a seen patient's visit reads as the full record
+- 2026-11-30 · Visit screen: the headline is the day list's line, four lines S/O/A/P, a radio for the diagnosis, two columns; the AI notice is a mark
+- 2026-11-29 · Patient sign-in takes a DNI or an email in every language; the demo never draws the sign-in form
+- 2026-11-29 · The nine login items carry short titles and the gate finds them by vault id
+- 2026-11-29 · A WhatsApp button in the public header, next to Chat, wherever the installation has a line
+- 2026-11-29 · The patient site and the account have four font sizes, held by a test
+- 2026-11-29 · The door poster is one headline and the QR, in the interface language
+- 2026-11-29 · The panel's side column is one component, one text size
+- 2026-11-30 · The service is its own column, off by default; one helper says a cut text whole
+- 2026-11-30 · The demo's agenda patients differ like real ones: contacts, attendance, questionnaire dates
+- 2026-11-29 · Studies: area, sex and audience are read off the pack-language name; the study glyph has its own class
+- 2026-11-30 · The demo doctor submits a visit; stale chart summaries of the demo are dropped by the seed
+- 2026-11-30 · Referral viewer: Original / What the AI sees
+- 2026-11-30 · Demo only: every browser tab keeps its own role
+- 2026-11-30 · One component per repeated thing, slice 1: the panel's page heading, and column alignment and the filler in the table engine
+- 2026-11-30 · Toolbar slice 1c: Solicitudes and «Mis pacientes» take their row from the Toolbar
+- 2026-11-30 · Table heads, slice 2: every panel table but the queue takes its head from `Filters.headHtml`
+- 2026-11-30 · Page title, slice 2, and one group heading for the panel (`Title.groupHtml`)
+- 2026-11-30 · One appointment status, one triage mark, one attendance bars for the panel
+- 2026-11-30 · One empty state for the panel (`Filters.emptyStateHtml`)
+- 2026-11-30 · The demo doctor's own patients get varied contacts too
+- 2026-11-29 · The patient's appointment is one component; a side menu stays in its place
+- 2026-11-30 · The home's «Más buscadas» cards say how soon, not how many doctors
+- 2026-11-30 · Lab results: one bordered group per report, a real table inside
+- 2026-11-30 · Confirmá, the receipt and an animal's turno draw the one appointment card
+- 2026-11-29 · A service's search words are the union of the pack's and the panel row's; a pack delivery warns about every other hidden pack field
+- 2026-11-30 · Doctor audience and the preparation care link read the pack-language value
+- 2026-11-30 · No forced demo redeploy after a push to main
+- 2026-11-30 · One phone card for every panel table (`tbl-cards` card roles)
+- 2026-11-30 · The home search's short service names ask the pack-language group
+- 2026-11-30 · The token pages and the email links reach the one appointment card
+- 2026-11-30 · A translation equal to its source is asked once more before it is kept; the hold names who confirms the time
+- 2026-11-30 · The patient site's shared CSS keeps no rule for markup nothing draws
+- 2026-11-30 · The demo's visit screen in English: code system, medicines of the sample history, a filled objective row
+- 2026-11-29 · Demo walk in English, slice 1: 403 page, preparation headings
+- 2026-11-30 · Solicitudes draws the attendance level with the shared bars
+- 2026-11-30 · Panel lists: table or card by the list's own width; one search row
+- 2026-11-30 · One primary and one secondary button on the patient site
+- 2026-11-30 · The wizard pieces live once
+- 2026-11-30 · Solicitudes: the doctor label and the time field say the first free hour of the same desk list
+- 2026-11-30 · Round 23: the home lede is translated whole, chips and rooms follow the translated corpus, Portuguese search has its own words
+- 2026-11-30 · site_availability under the line limit: the doctor's schedule block moves out
+- 2026-11-30 · The header WhatsApp link rides on /api/ai-status
+- 2026-11-30 · One initials portrait for a doctor without a photo
+- 2026-11-30 · procrastinate 3.12, and its schema is part of the Alembic chain
+- 2026-11-30 · The account sections collapse into one switcher on a phone; no counter on «Mis turnos»
+- 2026-11-30 · A lab result that is uploaded on an installation with an AI key is stored even when it cannot be read; the file-type rules are core
+- 2026-11-30 · The pages rendered from a PDF referral live in a throwaway directory, never beside the stored order
+- 2026-11-30 · Heavy work stops blocking the site: the urgent package (stage 0)
+- 2026-11-30 · Patient files get one store: `core/file_store.py` (the data volume or SeaweedFS inside the installation)
+- 2026-11-30 · An order file is kept through the file store, by key — and its backup and erasure with it
+- 2026-11-30 · A patient's lab file leaves Postgres for the file store — with its backup and erasure
+- 2026-11-30 · Off-box, patient files live only in the encrypted full backup — and its key is never lost
+- 2026-11-30 · The files from before the store move into it: `manage.py files migrate`
+- 2026-11-30 · On-demand background jobs: `core/jobs.py` and their state in `job_results`
+- 2026-11-30 · The reading of an order is the background job `referral.read`; the wizard polls «Leyendo tu orden…»
+- 2026-11-30 · State the web and the worker share lives in Postgres: `core/shared_state.py`
+- 2026-11-30 · The account photo goes to the file store, named by the account — one key per upload
+- 2026-11-30 · A «Tu opinión» picture goes to the file store; the housekeeping and the erasure remove it
+- 2026-11-30 · The uploaded logo goes to the file store; `file_store.Area` names the files of one kind
+- 2026-11-30 · Doctor and center photos go to the file store, one version per photo; a marker, not a symlink, commits it
+- 2026-11-30 · The avatar atlas goes to the file store; the order pairings become a table
+- 2026-11-30 · The order-reading cache goes to the file store, out of the code tree, and an erasure reaches it
+- 2026-11-30 · The masked copy of a referral is the background job `referral.mask`, kept in the file store
+- 2026-11-30 · The reading of a lab file and a person's lab analysis are the background jobs `lab.read` and `lab.analyze`
+
+## 2026-12 · [decisions/2026-12.md](decisions/2026-12.md) · 113 entries
+
+- 2026-12-01 · An approval without a named doctor takes the owner of the minute
+- 2026-12-01 · Web auto-confirmation never confirms a minute nobody owns
+- 2026-12-01 · «Cambiar día» of a confirmed turno offers every doctor the server accepts; «día» in a sentence is a word of time
+- 2026-12-01 · The demo answers its chat on WhatsApp, only to the test phones
+- 2026-12-01 · The desk can name a doctor for a confirmed turno that has none
+- 2026-12-01 · A long sentence is cut to its largest matching group of words, and a referral cue names what it asks for
+- 2026-12-01 · Solicitudes: the open request keeps the help tabs reachable, one grid for «Lo que dice la orden», the queue builds each agenda once
+- 2026-12-01 · «Pedir el turno» fits the first screen of a 390 x 844 phone again
+- 2026-12-01 · «Turnos por día»: a day closes to the web once it holds N appointments
+- 2026-12-01 · List wording: the window instead of «Abre», only «Sin turnos», no «·» between pieces, and a copy lint that holds it
+- 2026-12-01 · The demo in English from the first request: a pack ships its own translation layer, the panel shows names in the visitor language
+- 2026-12-01 · The closed cell of a public list reads «No hay turnos», not «Sin turnos»
+- 2026-12-01 · The specialty page's list of professionals is drawn by the one patient-site table
+- 2026-12-01 · Usability round 25: the chat tells the hours of the day it offers and ends a booking with the receipt; every wizard entry paints its own step
+- 2026-12-01 · A walk-in doctor on leave is not offered: the cell carries the closed days and the sign reads them as days with no hours
+- 2026-12-01 · Reference screenshots and layout rules are a gate
+- 2026-12-01 · The pack can take a search word out of a service: `palabras_quitar`
+- 2026-12-01 · The panel lists order by the name they show, in the screen's language
+- 2026-12-01 · Before usability round 26: «hace rato» is time, the building never outvotes the service, «médico clínico» leads with Clínica, and a hyphen in a name is typed any way
+- 2026-12-02 · List wording tail: one hours format, commas before «Con orden», no inner scroll
+- 2026-12-01 · The queue worker runs as process groups: `periodic` for the sweeps, `heavy` for the on-demand jobs
+- 2026-12-01 · The queue worker can run as its own service: `TURNOS_QUEUE_WORKER=service`, `python3 -m app.worker_service`
+- 2026-12-01 · The reading of a DNI photo is the background job `dni.read`; the fair-use window counts what the worker recorded
+- 2026-12-01 · The analysis that closes an interview and the summary of «Contanos tu caso» are the background jobs `interview.close` and `case.finish`
+- 2026-12-01 · Dictation in the chat is the background job `voice.transcribe`
+- 2026-12-01 · The WhatsApp webhook answers at once, a message delivered twice is processed once, and each sender's messages are the background job `whatsapp.message`
+- 2026-12-01 · The patient's notices leave through an outbox: `notice_outbox` and the background job `notice.send`, in order, tried again after a failure
+- 2026-12-02 · A taken minute belongs to a doctor, not to the whole service (ecographies, salud)
+- 2026-12-02 · A booking button is one line; a comma never stands before icons; the doctor's «Horarios libres» opens at once
+- 2026-12-01 · Every notice about a request and the waitlist's offer leave through the outbox
+- 2026-12-01 · The verification code on WhatsApp and the password recovery are the background jobs `otp.send` and `account.recover`
+- 2026-12-01 · «Resumen del paciente» on request is the background job `summary.generate`, one per patient and doctor; the screen polls the job's state, not the summary
+- 2026-12-02 · The pixel baselines run only in their own profile; the reds of the night CI are fixed in the tests
+- 2026-12-01 · A staff action whose work is a model call runs as a background job and answers by polling: `core/admin_jobs.py` and `GET /api/admin/trabajos/{id}`
+- 2026-12-01 · «Probar» in the settings is the staff job `settings.probe`
+- 2026-12-01 · The first attempt to send a change to HSI is the background job `hsi.attempt`; «Reintentar HSI» is the staff job `hsi.retry`
+- 2026-12-02 · Panel cards on the phone: no comma before icon-like items, the second contact number says whose it is, the Pacientes title keeps the shared header rule
+- 2026-12-02 · The GLM call may fall back to two other zero-retention providers; a 429 no longer hides the chat
+- 2026-12-02 · Usability round 26: one source for hours and notices, the wizard never offers a person who does not fit, one name for changing a turno
+- 2026-12-02 · The visual profile runs every night on fresh main, and its pictures no longer depend on the day
+- 2026-12-02 · A card with two contact pairs labels each pair on its own line; every panel title is checked at 390 on the rendered page
+- 2026-12-02 · The retention, an erasure and `files migrate` leave the sample orders of the `packs/` tree alone
+- 2026-12-02 · One wrap rule for the panel header: the title stays whole, its buttons and the triage badge drop below
+- 2026-12-02 · The demo app has a persistent volume on `/app/data`, the same as pinamar
+- 2026-12-02 · The Pediatría hint says it also covers the healthy child's check-up
+- 2026-12-01 · The desk's group reschedule is the staff job `resched.apply`, and a staff job tells its progress
+- 2026-12-01 · The invitation by email of a selection of doctors is the staff job `invites.send`; a staff job keeps the request's language
+- 2026-12-01 · «Cargar lista» in Médicos imports as the staff job `doctors.import`; the preview stays in the request
+- 2026-12-02 · The demo's daily refresh removes what visitors uploaded after three days
+- 2026-12-02 · A portal patient signs out through the portal's own sign-out, and the sign-out address comes back to this site
+- 2026-12-01 · The HSI conflict resolver and the resolution of conflicts are the staff job `hsi.resolve`
+- 2026-12-02 · One gap scale on the public header and the home search
+- 2026-12-02 · Usability round 27: a search answer is matches and not a centre's list, the asked centre's slots lead, the notice title opens its cell, a child's sentence is read in the page's language
+- 2026-12-01 · The patient-data zip is built by the staff job `export.zip` and downloaded once from `/api/admin/trabajos/{id}/archivo`
+- 2026-12-01 · The account photo upload, its Gravatar and the door poster's PDF are jobs of the heavy queue
+- 2026-12-01 · A doctor's portrait is reduced before it is enhanced; the photo of a doctor or a center is the staff job `photo.portrait`
+- 2026-12-01 · The avatar atlas and the doctor-page thumbnails are built by the job `avatar.assets`; a request only reads what it published
+- 2026-12-01 · The demo's regeneration and the analytics stream's daily pass are periodic tasks of the queue worker; the disk check and the cache warm-up stay in the web
+- 2026-12-01 · The long staff jobs run in a process group of their own, `bulk`
+- 2026-12-01 · The report CSVs look a cluster up once per file, and resolve the language once
+- 2026-12-02 · A notice can close its service: the structured flag `closed`, read in one place
+- 2026-12-02 · The lessons of the executor sessions live in the repo: the gate procedure, the deploy reading and one new guard
+- 2026-12-02 · One image layout for both test sites: a base image, one COPY layer per directory, no RUN after the base
+- 2026-12-02 · Usability round 28: a spoken sentence is read in its own language, the two guards stand together, a centre has one name per language, «Cualquiera» says how many days it opens, the chat's links can be pressed and its question names where and with whom
+- 2026-12-02 · Both test apps keep only BASE_IMAGE as a build-time variable, so their layers are identical
+- 2026-12-02 · The panel visual spec lives at the same pinned instant as the public one; a text with two or more weekday names is not rewritten
+- 2026-12-02 · Usability round 29: the patient's own hold is bookable from the chat, the chat's hours match the page's days, the open appointment is named first, a child's emergency opens on its guards
+- 2026-12-03 · Usability round 30: the chat's hours, the patient's own turnos and the end of every answer are written by code, not by the model
+- 2026-12-03 · Night red on main: the signed-in header keeps 10px before the account, and five tests that measured the wrong thing are corrected
+- 2026-12-03 · Usability round 31: the chat is tested as whole conversations, and what it says about the patient's turnos, a centre's phone and the hours comes from code
+- 2026-12-03 · A slot lies entirely inside the doctor's window: nothing is offered that would end after the closing time
+- 2026-12-03 · Usability round 32: one rule per family of chat findings — a yes read by what it lacks, one block decider, the period as a tool argument
+- 2026-12-03 · Usability round 33: one refusal mapping, one sentence splitter, one proposal per answer, and a calendar whose greyed days say why
+- 2026-12-03 · Usability round 34: a slot search the conversation keeps, a sentence that cannot deny the cards, and a centre named by its common word
+- 2026-12-04 · Usability round 35: what was asked filters every card, one set of hours per service page, and every greyed day says why
+- 2026-12-04 · Usability round 36: a day no card shows never reaches the patient, a walk-in names each group's next window, and the phone home has its chat button at first paint
+- 2026-12-04 · Usability round 37: a proposal the booking would refuse is never asked, every grey day answers, and the round-the-clock walk-in reads as open
+- 2026-12-04 · The base image is rebuilt and re-pinned again: the registry lost its layers and child manifests
+- 2026-12-04 · Walk-in next window horizon: searched until found, at most 60 days ahead
+- 2026-12-04 · Usability round 38: the limit offers the change at the first search, the code writes the walk-in window and the week's opening, and the receipt follows the chat
+- 2026-12-04 · Usability round 39: the chat follows the page, «no atiende» reads the person's every agenda, and a known age orders the search
+- 2026-12-04 · Usability round 40: a day asked on a service page is that page's, «sin turno» lists the walk-ins first, and a center that names a row opens its service
+- 2026-12-04 · Usability round 41: a date asked on a service page is answered by the code, a statement is no search, «¿qué turnos hay?» is the page's slots, a refused place is never searched, and a home result's center opens its service
+- 2026-12-04 · Usability round 42: an adults' service the words found leads, «médico de X» searches X, a statement gets no list of turnos, each own row once, and the day asked leads the chat's answer
+- 2026-12-05 · Usability round 43: the Zoonosis page books every bookable service, a centre's link never hides its services, the letter before a time word goes with it, one children's age boundary, and the next walk-in window in ink
+- 2026-12-05 · Usability round 44, D3: the plain-text copy of the weekly card says a start-only hour as the card does
+- 2026-12-05 · Night CI reds of rounds 36/37: the floating-button specs follow the inline decision
+- 2026-12-05 · Usability round 44: a change keeps «Cualquiera», the chat never offers a request it cannot file, short acronyms are not corrected, «no tengo orden» puts order-free rows first, and the any-doctor calendar agrees with its own green days
+- 2026-12-05 · Specs that expected the name link on /book follow round 12 (name opens the service page)
+- 2026-12-05 · Usability round 45: «cualquier centro» is no place, «me dijeron <especialidad>» is the destination, and the chat's opening-date answer names the service and centre and ends with «Contanos tu caso»
+- 2026-12-05 · Usability round 46: «médico de adultos» names who, «por» is filler, the visit's purpose ranks the no-order service first, «no tengo la orden» offers the no-order sibling, and every card says what to bring
+- 2026-12-05 · The municipal hub's long reds: stale specs follow the product, three real bugs fixed, nothing weakened
+- 2026-12-05 · Usability round 47: a family's qualified rows wait for their qualifier, the guide follows the service, every window of the walk-in day, a «Cancelados» group and an account step titled by its action
+- 2026-12-05 · The hub's remaining reds: segno is a required dependency, two goldens re-recorded, font settlement polled
+- 2026-12-05 · Front coverage of `app/modules` is earned by moving the booking wizard's pure logic into a real module, not by lowering the floor or excluding files
+- 2026-12-06 · Usability round 48: a cancelled request still ahead, the service's minutes whatever its verb, a named centre leads, every walk-in window in the listing, whose DNI, the required order on the guide page
+- 2026-12-06 · site_pages golden re-recorded for the booking pages' service-logic script, after reading the diff
+- 2026-12-06 · Usability round 49: a service page's doctors read that service, one walk-in line by date, a disability office that says its town, hours and guides, the guide names the local office
+- 2026-12-06 · The four CI reds of the round-48 / service-logic commits are fixed in the tests, and the chat reads the application clock
+- 2026-12-06 · The chat rounds that inherit round 37 build their dates from `core.clock`, not `date.today()`
+- 2026-12-06 · The demo's English news carries the 5 and 6 December entries; the newest-date pin follows `_NEWS`
+- 2026-12-06 · Usability round 50: every skipped walk-in day, the blood page's own centre and hours, no empty column or heading, one register per language
+- 2026-12-07 · Usability round 51: a doctor's extra day under the service it books, one receipt for both endings, a search anchored on a whole word, a centre's groups first, one room formatter, the order's receipt, the hours anchor on the place card
+- 2026-12-07 · The two nightly reds: goldens re-recorded for the example-town words, and the doctor's empty today says «No hay turnos aprobados para hoy»
+- 2026-12-07 · Usability round 52: a doctor's regular week through a closed day, a walk-in group's note on its page, «Mis turnos» keeps its list when a reload fails
+- 2026-12-07 · The news list lives in `site_news_items.py`
+- 2026-12-07 · Usability round 53: an empty first row never hides a bookable one, a letter never shrinks a search, «Cancelados» newest cancellation first, a cancel says the earlier-slot notice stopped
+- 2026-12-08 · Usability round 54: joined search rows scored by what is asked, the sooner date leads a tie at the same center, «Localidad» from the installation's own data
+- 2026-12-08 · Nightly reds: demo English rows for every novedades item, and a quick test that pins them; the walk-in list spec knows «Mañana, miércoles 9, de 13 a 14»
+- 2026-12-08 · Usability round 55: every chip owns its tap box, a short suggestion list opens whole, the phone example is the installation's own
+- 2026-12-09 · ROADMAP.md at the repository root: one high-level roadmap in four horizons, with grants as intentions
+- 2026-12-08 · Usability round 56: a walk-in always says when or whom to ask, foot words find podology, a save error sits under its field, the date stays over its hours, the receipt says what to bring
+- 2026-12-10 · The six reds of the nightly full CI on round 56 are repaired in the tests and the response model, not by loosening them

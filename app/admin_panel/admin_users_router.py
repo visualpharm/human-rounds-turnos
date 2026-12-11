@@ -45,13 +45,14 @@ router = APIRouter(dependencies=[Depends(deps.require_admin(solo_admin=True))])
 
 async def _users_collection(
         request: Request,
+        identity: dict = Depends(deps.require_admin(solo_admin=True)),
         body: api_body.Body = Depends(api_body.body(api_models.ADMIN_I18N, api_models.StaffUserIn, methods={"POST"}))):
     if request.method == "GET":
-        result = await run_in_threadpool(admin_users.list_users)
+        result = await run_in_threadpool(admin_users.list_users, identity)
         return json_response(request, result)
     try:
         result = await api_body.run(
-            body, admin_users.create_user, body.value, expected=(ApiError,))
+            body, admin_users.create_user, body.value, identity, expected=(ApiError,))
     except ApiError as err:
         return json_response(request, err.body, status=err.status)
     return json_response(request, result)
@@ -66,13 +67,14 @@ async def _known_action(action: str):
 
 async def _users_actions(
         request: Request, action: str = Depends(_known_action),
+        identity: dict = Depends(deps.require_admin(solo_admin=True)),
         body: api_body.Body = Depends(api_body.body(api_models.ADMIN_I18N, api_models.StaffUsersActionIn))):
     try:
-        result = await api_body.run(
-            body, admin_users.bulk_action, action, body.value, expected=(ApiError,))
+        status, result = await api_body.run(
+            body, admin_users.bulk_action_request, action, body.value, identity, expected=(ApiError,))
     except ApiError as err:
         return json_response(request, err.body, status=err.status)
-    return json_response(request, result)
+    return json_response(request, result, status=status)
 
 
 async def _users_item(
@@ -81,7 +83,7 @@ async def _users_item(
         body: api_body.Body = Depends(api_body.body(api_models.ADMIN_I18N, api_models.StaffUserIn, methods={"PUT"}))):
     if request.method == "DELETE":
         try:
-            result = await run_in_threadpool(admin_users.disable_user, usuario)
+            result = await run_in_threadpool(admin_users.disable_user, usuario, identity)
         except ApiError as err:
             return json_response(request, err.body, status=err.status)
         return json_response(request, result)

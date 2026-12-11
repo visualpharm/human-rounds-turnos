@@ -1,6 +1,8 @@
 import { mount } from '../../static/platform/admin-queue.mjs';
 import * as FilterControls from '../../static/platform/admin-filter-controls.mjs';
 import * as Forecast from '../../static/platform/attendance-forecast.mjs';
+import * as QueueTable from '../../static/platform/admin-queue-table.mjs';
+import * as ChangeHistory from '../../static/platform/change-history.mjs';
 
 export const flush = () => new Promise(resolve => setImmediate(resolve));
 function target() {
@@ -21,8 +23,14 @@ export function fixture(t, { queueDom = false, initialData = null, holdCalendar 
   let nextTimer = 0;
   function host(id) {
     let html = '';
+    const classes = new Set();
     return {
       id, style: {}, attributes: new Map(), parentElement: null,
+      // The group action marks the section while rows are ticked (queue-has-sel).
+      classList: {
+        add(name) { classes.add(name); }, remove(name) { classes.delete(name); }, contains(name) { return classes.has(name); },
+        toggle(name, on) { if (on === undefined ? !classes.has(name) : on) classes.add(name); else classes.delete(name); return classes.has(name); }
+      },
       setAttribute(name, value) { this.attributes.set(name, String(value)); },
       removeAttribute(name) { this.attributes.delete(name); },
       getAttribute(name) { return this.attributes.get(name) || null; },
@@ -36,7 +44,8 @@ export function fixture(t, { queueDom = false, initialData = null, holdCalendar 
     };
   }
   const doc = Object.assign(target(), {
-    documentElement: { lang: 'es' },
+    // data-hr-humanizador="1" is what the HSI extension leaves on <html>.
+    documentElement: { lang: 'es', attributes: new Map(), getAttribute(name) { return this.attributes.get(name) || null; } },
     getElementById(id) { return nodes.get(id) || null; }, querySelector(selector) { return nodes.get(selector.replace(/^#/, '')) || null; }, querySelectorAll() { return []; },
     body: { classList: { add() {}, remove() {} } },
     head: { appendChild(el) { styles.push(el); if (el.id) nodes.set(el.id, el); } },
@@ -58,14 +67,16 @@ export function fixture(t, { queueDom = false, initialData = null, holdCalendar 
       if (modules.has(name)) return modules.get(name);
       if (name === 'platform/admin-session.mjs') return Promise.resolve({ confirmar: async () => false });
       if (name === 'platform/admin-table.mjs') return tablePromise;
+      if (name === 'platform/admin-queue-table.mjs') return Promise.resolve(QueueTable);
       if (name === 'platform/admin-filter-controls.mjs') return Promise.resolve(FilterControls);
       if (name === 'platform/attendance-forecast.mjs') return Promise.resolve(Forecast);
+      if (name === 'platform/change-history.mjs') return Promise.resolve(ChangeHistory);
       if (name === 'platform/format.mjs') {
         const digits = value => String(value == null ? '' : value).replace(/\D/g, '');
         const dni = value => digits(value).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
         // Same shape as the real Format.dniHtml (the click lives there, tested in formato.test.mjs).
         const dniHtml = value => dni(value) ? `<span class="dni-cp" role="button" tabindex="0" data-copy-dni="${digits(value)}">${dni(value)}</span>` : '';
-        return Promise.resolve({ nombre: value => String(value || ''), edad: () => '', dni, digits, dniHtml });
+        return Promise.resolve({ nombre: value => String(value || ''), edad: () => '', edadFrase: () => '', dni, digits, dniHtml });
       }
       if (name === 'platform/admin-preferences.mjs') return Promise.resolve({ load: async () => {}, get: (_key, fallback) => fallback, set() {} });
       // instalarHtml's own markup is pinned in hsi-sync.test.mjs; here it only

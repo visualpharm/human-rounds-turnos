@@ -156,7 +156,7 @@ async function shot(testInfo, page, name) {
 
 async function openQueue(page) {
   await page.goto("/admin/cola", { waitUntil: "load" });
-  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12000 });
+  await expect(page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout: 12000 });
   // One list (2026-11-08): the unassigned rows are there, nothing to open.
   await expect(page.locator('#sec-cola button.queue-doctor-link[data-cola-doctor="_sin_medico"]').first()).toBeVisible({ timeout: 12000 });
   await expect(page.locator("#sec-cola tr[data-cola-row]").first()).toBeVisible({ timeout: 12000 });
@@ -198,29 +198,67 @@ async function approveRow(page, nombre, slot) {
   return id;
 }
 
+// The queue row carries no button of its own since 2026-11-29: its hook
+// (`.queue-hsi-hook`, the same `data-hr-hsi`) is hidden while there is nothing
+// to say, and the press is the group action's — tick the row, then «Cargar en
+// HSI» in the bar after the calendar. The extension draws no box of its own
+// on a row that already has the hook.
+async function restingHook(page, row, id) {
+  const hook = row.locator(`[data-hr-hsi="${id}"]`);
+  await expect(hook).toHaveClass(/(^|\s)queue-hsi-hook(\s|$)/);
+  await expect(hook).toHaveText("Cargar en HSI");
+  await expect(hook).toBeHidden();
+  await expect(row.locator(".hr-hsi")).toHaveCount(0);
+  await expect(page.locator("#sec-cola [data-cola-bulk]")).toBeHidden();
+  return hook;
+}
+
+async function tickRow(page, id) {
+  await page.locator(`#sec-cola [data-cola-sel="${id}"]`).check();
+  const bulk = page.locator("#sec-cola [data-cola-bulk]");
+  await expect(bulk).toBeVisible();
+  // «Cargar en HSI» leads the group action only where the extension is.
+  await expect(bulk.locator("button").first()).toHaveText("Cargar en HSI");
+  return bulk.locator('[data-cola-bulk-do="hsi"]');
+}
+
 for (const [label, viewport] of [["telefono", PHONE], ["escritorio", DESKTOP]]) {
-  test(`queue row (${label}): «Cargar en HSI» turns while it loads, then shows the check`, async ({ adminPage: page }, testInfo) => {
+  test(`queue row (${label}): the group action's «Cargar en HSI» loads the ticked row, which says where it is and then that it is saved`, async ({ adminPage: page }, testInfo) => {
     await page.setViewportSize(viewport);
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     await openQueue(page);
     await installExtension(page);
-    const row = page.locator("#sec-cola tr[data-cola-row]").first();
-    const id = await row.getAttribute("data-cola-row");
-    const button = row.locator(`[data-hr-hsi="${id}"]`);
-    await expect(button).toHaveText("Cargar en HSI");
-    await button.click();
+    const id = await page.locator("#sec-cola tr[data-cola-row]").first().getAttribute("data-cola-row");
+    const row = page.locator(`#sec-cola tr[data-cola-row="${id}"]`);
+    const button = await restingHook(page, row, id);
+    await (await tickRow(page, id)).click();
+    // The press takes the tick with it and the bar goes away.
+    await expect(page.locator(`#sec-cola [data-cola-sel="${id}"]`)).not.toBeChecked();
+    await expect(page.locator("#sec-cola [data-cola-bulk]")).toBeHidden();
     await expect(button).toHaveAttribute("data-estado", /abriendo|preguntando/);
     await untilLoaded(page, id);
     await expect(button).toHaveAttribute("data-estado", "abriendo");
-    await expectTurning(button);
+    // What the row says while it loads: plain words after the name, locked.
+    await expect(button).toBeVisible();
+    await expect(button).toHaveText("Abriendo HSI…");
+    await expect(button).toBeDisabled();
     await shot(testInfo, page, `cola-${label}-cargando.png`);
     // The longest wording a row shows fits its cell.
     await answer(page, id, "alta", "HSI no tiene a este paciente: terminá el alta y sigue solo.");
     await expect(button).toHaveText("Terminá el alta en HSI");
     expect(await overflowOf(button, "td"), "«Terminá el alta en HSI» stays inside its cell").toBe(0);
     await answer(page, id, "guardado");
-    await expectChecked(button);
+    await expect(button).toHaveAttribute("data-estado", "guardado");
+    await expect(button).toHaveText("Guardado en HSI");
+    await expect(button).toBeVisible();
+    await expect(button).toBeDisabled();
+    expect(await overflowOf(button, "td"), "«Guardado en HSI» stays inside its cell").toBe(0);
+    // A saved row ticked again is not loaded a second time.
+    await (await tickRow(page, id)).click();
+    await expect(page.locator("#sec-cola [data-cola-bulk]")).toBeHidden();
+    await expect(button).toHaveAttribute("data-estado", "guardado");
+    expect((await loads(page)).filter((sent) => sent === String(id)), "one load of this turno").toHaveLength(1);
     await shot(testInfo, page, `cola-${label}-guardado.png`);
     expect(errors).toEqual([]);
   });
@@ -238,14 +276,17 @@ test("queue row: a repaint that takes the control away does not drop the press",
   // A row whose patient has no sex on file: pressing it makes the extension ask (the seed's first row has one).
   const row = page.locator("#sec-cola tr[data-cola-row]", { hasText: "Turno Ausente" });
   const id = await row.getAttribute("data-cola-row");
-  const button = row.locator(`[data-hr-hsi="${id}"]`);
-  await expect(button).toHaveText("Cargar en HSI");
+  await restingHook(page, row, id);
+  // 2026-11-29: the press is the group action's, which presses the row's hidden hook.
+  const press = await tickRow(page, id);
   await page.evaluate(() => {
     // Capture phase on the same node, registered after the extension's own listener: it runs
     // once the press has started (the extension stops the event, so a bubble listener never would).
-    document.addEventListener("click", (e) => {
+    // The click on the group action itself passes through here first: only the hook's counts.
+    const drop = (e) => {
       const b = e.target.closest && e.target.closest("[data-hr-hsi]");
       if (!b) return;
+      document.removeEventListener("click", drop, true);
       const box = b.closest(".hr-hsi") || b;
       // The row is mid-repaint: no control, and decorar() has no row to give one to (the
       // control does not come back inside this test; the repaint's own return is the app's).
@@ -253,9 +294,10 @@ test("queue row: a repaint that takes the control away does not drop the press",
       if (!tr) throw new Error("the control is not inside a queue row");
       tr.removeAttribute("data-cola-row");
       box.remove();
-    }, { once: true, capture: true });
+    };
+    document.addEventListener("click", drop, true);
   });
-  await button.click();
+  await press.click();
   const form = page.locator(".hr-hsi-datos");
   await expect(form, "the question stands although its control was away").toBeVisible();  await answerIfAsked(page);
   await untilLoaded(page, id);
@@ -264,7 +306,7 @@ test("queue row: a repaint that takes the control away does not drop the press",
 test("«Turno creado»: with the automatic send on, the new turno goes to HSI without a click", async ({ adminPage: page }, testInfo) => {
   await page.setViewportSize(DESKTOP);
   await page.goto("/admin/cola", { waitUntil: "load" });
-  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12000 });
+  await expect(page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout: 12000 });
   await installExtension(page, { auto: true });
   await page.click("#adm-crear-turno");
   await expect(page.locator("#ct-modal")).toBeVisible();
@@ -280,7 +322,11 @@ test("«Turno creado»: with the automatic send on, the new turno goes to HSI wi
   await page.fill("#ct-svc", "medicina");
   await page.click('#ct-svc-sug [data-svc="medicina-general-riverside-clinic"]');
   await expect(page.locator(".ct-prop-cuando").first()).toBeVisible({ timeout: 10000 });
-  if (await page.locator("#ct-med-turno").count()) await page.selectOption("#ct-med-turno", { index: 1 });
+  // «Médico» is the panel's combo: open it, take the first doctor
+  if (await page.locator("#ct-med-turno").count()) {
+    await page.click("#ct-med-turno");
+    await page.locator(".ct-med-turno .cmb-it").first().click();
+  }
   await page.locator("#ct-ok").click();
   await expect(page.locator("#ct-modal h2")).toHaveText(/creado/);
   const control = page.locator("#ct-hsi");
@@ -311,7 +357,7 @@ test("Solicitudes: with the automatic send on, two approvals go one after the ot
   await expect(recientes.locator(".sol-grp-c"), "no counter").toHaveCount(0);
   await expect(recientes.locator(".hsi-recientes-f")).toHaveCount(1);
   await expect(recientes.locator(".hsi-recientes-q")).toContainText(a.nombre);
-  await expect(recientes.locator(".hsi-recientes-q")).toHaveText(/^[^·]+ · [^·]+ · .+$/);
+  await expect(recientes.locator(".hsi-recientes-q")).toHaveText(/^.+, .+, .+$/);
   const one = recientes.locator(`[data-hr-hsi="${first}"]`);
   await untilLoaded(page, first);
   await expect(one).toHaveText("Envío automático a HSI");
@@ -375,7 +421,10 @@ test("an approved request's detail offers «Cargar en HSI», and the click loads
   await expect(cell.locator(`[data-hr-hsi="${id}"]`)).toHaveText("Cargar en HSI");
   // The longest label the column takes fits it in one line (C1: 108px cut it).
   await answer(page, id, "en-cola");
-  await expect(cell.locator(`[data-hr-hsi="${id}"]`)).toHaveText("Envío automático a HSI");
+  // A queued turno the extension has not fired reads «En cola para HSI» (extension 0.8.0); the
+  // longest label the cell can ever take is the automatic one, so measure the cell with that text.
+  await expect(cell.locator(`[data-hr-hsi="${id}"]`)).toHaveText("En cola para HSI");
+  await cell.locator(`[data-hr-hsi="${id}"]`).evaluate((b) => { b.textContent = "Envío automático a HSI"; });
   const fit = await cell.evaluate((c) => {
     const q = c.closest(".sol-queue").getBoundingClientRect(), r = c.getBoundingClientRect();
     return { scroll: c.scrollWidth, client: c.clientWidth, inside: r.right <= q.right + 0.5 };

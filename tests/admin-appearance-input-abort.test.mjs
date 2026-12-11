@@ -101,6 +101,7 @@ function fixture({ routes, honorAbort = true, confirmar = () => false }, t) {
   const windowBase = { SANA_STATIC: {
     "platform/admin-session.mjs": "data:text/javascript," + encodeURIComponent(SESSION_SRC),
     "platform/i18n.mjs": "data:text/javascript," + encodeURIComponent(I18N_SRC),
+    "platform/admin-title.mjs": new URL("../static/platform/admin-title.mjs", import.meta.url).href,
   } };
   globalThis.window = windowBase;
   globalThis.fetch = (url, options = {}) => {

@@ -1,6 +1,7 @@
 // tests/age.test.mjs — ruteo por edad (Sana Turnos). Correr: node --test tests/
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import * as edad from "../static/platform/age.mjs";
 import { setCatalog } from "../static/platform/i18n.mjs";
 const servicios = [
@@ -96,6 +97,19 @@ const EN_AGE = {
   "intake.age.matches_age": "does match your age",
 };
 
+// usability round 26 (J9): the Spanish singular is «1 año», in the fallback and in the catalog
+test("aptoPorEdad (ES): un año es «1 año», nunca «1 años»", () => {
+  const es = JSON.parse(readFileSync(new URL("../app/modules/intake/locales/es/intake.json", import.meta.url), "utf8"));
+  for (const catalogo of [{}, es]) {
+    withMockCatalog(catalogo, () => {
+      assert.equal(edad.aptoPorEdad({ edad: { max: 1 } }, 5).motivo, "es para chicos de hasta 1 año");
+      assert.equal(edad.aptoPorEdad({ edad: { min: 1 } }, 0).motivo, "es para personas de 1 año o más");
+      assert.equal(edad.aptoPorEdad({ edad: { max: 14 } }, 40).motivo, "es para chicos de hasta 14 años");
+      assert.equal(edad.aptoPorEdad({ edad: { min: 18 } }, 5).motivo, "es para personas de 18 años o más");
+    });
+  }
+});
+
 test("aptoPorEdad (EN): mínimo = 1 usa singular, nunca '1 years old'", () => {
   withMockCatalog(EN_AGE, () => {
     const servicio = { id: "unit-min-1", edad: { min: 1, max: null } };
@@ -132,12 +146,11 @@ test("aptoPorEdad (EN): máximo > 1 usa plural", () => {
   });
 });
 
-test("sin catálogo (Node, sin window): motivo cae al castellano exacto de siempre", () => {
+test("sin catálogo (Node, sin window): motivo cae al castellano", () => {
   const servicio = { id: "unit-min-1", edad: { min: 1, max: null } };
   const r = edad.aptoPorEdad(servicio, 0);
-  // El castellano nunca distinguió singular/plural acá ("1 años o más") — el
-  // fallback tiene que seguir siendo BYTE-IDÉNTICO a lo de siempre.
-  assert.equal(r.motivo, "es para personas de 1 años o más");
+  // usability round 26 (J9): the fallback too says «1 año» (it read «1 años o más»)
+  assert.equal(r.motivo, "es para personas de 1 año o más");
 });
 
 test("alternativaPorEdad (EN): sin límite de edad => 'sees people of all ages'", () => {

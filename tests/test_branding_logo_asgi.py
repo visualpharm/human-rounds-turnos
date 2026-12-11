@@ -302,18 +302,22 @@ class TestUnreadableCustomFallback(_CustomLogoFixture):
     def setUp(self):
         super().setUp()
         branding.save_logo(_CLEAN_SVG)  # a custom logo IS configured...
-        # ...but make it unreadable. _logo_path() still finds it (os.path.exists
-        # ignores mode), and custom_logo_payload()'s open() then raises OSError.
-        logo = branding._logo_path()
-        self.assertIsNotNone(logo)
+        # ...but make it unreadable. The listing still finds it (a name, no bytes read), and reading it
+        # raises: an unreadable file, or a store that refuses the GET (core/file_store).
+        name = branding._logo_name()
+        self.assertIsNotNone(name)
+        logo = os.path.join(branding.BRANDING_DIR, name)
         os.chmod(logo, 0)
-        # root ignores the 000 mode (CI containers run as root), so the
-        # denial the mode stands for is also raised at branding's own open().
-        def denied_open(path, *args, **kwargs):
-            if os.fspath(path) == logo:
+        # root ignores the 000 mode (CI containers run as root), so the denial the mode stands for is
+        # also raised at the store's read.
+        from app.core import file_store
+        real_get = file_store.LocalStore.get
+
+        def denied_get(store, key):
+            if os.fspath(store.root / key) == logo:
                 raise PermissionError(13, "Permission denied", logo)
-            return open(path, *args, **kwargs)
-        patcher = mock.patch.object(branding, "open", denied_open, create=True)
+            return real_get(store, key)
+        patcher = mock.patch.object(file_store.LocalStore, "get", denied_get)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.client = TestClient(_app())

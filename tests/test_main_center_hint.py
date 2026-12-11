@@ -4,9 +4,9 @@ Where a problem needs someone in person, the patient is pointed to ONE named
 place — the installation's main center (Settings «Centro principal», over
 sitio.json `main_center`) with its address and its page — never «tu centro
 de salud». Proves: the resolver (pack default, Settings override, unknown
-slug → None), the portal refusal's config, the two booking rejections that
-used to say «el centro de salud», and the Settings field (listed centers,
-unknown slug refused).
+slug → None), the portal refusal's config, the no-show block, and the
+Settings field (listed centers, unknown slug refused). The horizon refusal
+names no place at all: that day is booked on the web only (2026-11-18).
 
 Run:  python3 scripts/turnos_managed_exec.py --profile backend-focused --test tests/test_main_center_hint.py
 """
@@ -68,18 +68,17 @@ class TestResolver(_Centers):
 
 
 class TestBookingRejections(_Centers):
-    def test_horizon_rejection_names_the_main_center(self):
-        from app.modules.turnos import booking_horizon
-        with _main("hospital-x"):
-            detalle = booking_horizon.rejection({"id": "s1"})["detalle"]
-        self.assertIn("Hospital X, Av. Uno 100", detalle)
-        self.assertNotIn("centro de salud", detalle)
-
-    def test_horizon_rejection_without_main_center_keeps_the_generic_text(self):
-        from app.modules.turnos import booking_horizon
-        with _main(""):
-            detalle = booking_horizon.rejection({"id": "s1"})["detalle"]
-        self.assertIn("centro de salud", detalle)
+    def test_horizon_rejection_sends_to_no_place(self):
+        # A day not open yet is booked on the web only (salud, 2026-11-18):
+        # the refusal offers the next free hour or the grid, never a desk.
+        from app.modules.turnos import booking_horizon, remedies
+        for slug in ("hospital-x", ""):
+            with self.subTest(slug=slug), _main(slug), \
+                 patch.object(remedies, "slots_for", return_value=[]):
+                out = booking_horizon.rejection({"id": "s1"})
+            self.assertNotIn("Hospital X", out["detalle"])
+            self.assertNotIn("centro de salud", out["detalle"])
+            self.assertEqual(out["accion"]["url"], "/service/s1/book?slots=1")
 
     def test_no_show_block_names_the_main_center(self):
         from app.modules.turnos import booking_requests as bookings

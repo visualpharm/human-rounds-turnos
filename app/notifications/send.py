@@ -5,7 +5,12 @@ and the day before an approved appointment (reminders.py:tick), notifies by
 email the account HOLDER (solicitante_dni — the parent/guardian if the
 patient is a dependent with no account of their own, the patient themself
 otherwise). Transport: notifications.mail.send() — the installation's
-`email_transport` connector (Mailgun by default, Mailjet when selected).
+`email_transport` connector (Mailgun by default, Mailjet when selected) —
+through notifications/outbox.py for every notice about a request (received,
+confirmed, cancelled, moved, rejected) and the waitlist's offer: where the
+heavy-queue worker runs, the notice is written and its job sends it, with
+retry; elsewhere it is sent at once, as before. The day-before reminders
+run in the worker already and keep their own retry (mail.deliver).
 This module is ONLY the copy/decision layer: to whom, with what
 subject/body, when to skip. ALWAYS best-effort: never raises, never blocks
 the approve/reject/creation (same contract as hsi_client — those operations
@@ -29,11 +34,14 @@ import re
 import sys
 from datetime import datetime
 from html import escape as _esc
+from urllib.parse import quote
 
 from app.core import db_booking
 from app.core import db_accounts
 from app.core import db_clinical
+from app.core import format as _format
 from app.notifications import mail
+from app.notifications import outbox
 from app.core import i18n
 from app.core import launch_signals
 from app.core import log_pii
@@ -158,6 +166,30 @@ def _base_url(handler):
         return _SITE_URL_DEFAULT
 
 
+def _my_requests_url(row, handler=None):
+    """The link to this appointment's card in Mis turnos: `?turno=<id>` opens
+    the list on it, the same way the booking receipt and /request/<id> do
+    (2026-11-30). A row without a numeric id, or a cancelled or rejected one
+    (Mis turnos lands only on a live card), gets the plain list."""
+    base = f"{_base_url(handler)}/my-requests"
+    if str((row or {}).get("estado") or "") in ("cancelada", "rechazada"):
+        return base
+    rid = str((row or {}).get("id") or "")
+    return f"{base}?turno={rid}" if rid.isascii() and rid.isdigit() else base
+
+
+def _prep_of(row):
+    """What the booking's emails say about preparing: the studies read off the order (`ai_json`), or —
+    when nothing was read — the service's own guide, as «Mis turnos» shows it."""
+    prep = ((row.get("ai_json") or {}).get("preparacion")) or []
+    if not prep and _turnos_booking_requests is not None:
+        try:
+            prep = _turnos_booking_requests._service_preparation(row.get("servicio_id"), animal=row.get("animal"))
+        except Exception:  # noqa: BLE001 — an email never fails over its preparation lines
+            prep = []
+    return prep
+
+
 def _service_name(servicio_id):
     try:
         if _turnos_booking_requests is None:
@@ -261,13 +293,29 @@ def _patient_name(row):
     return " ".join(x for x in (row.get("nombre"), row.get("apellido")) if x).strip()
 
 
+def _para_quien(row, viewer_dni=None):
+    """The given name of the person a turno is for when that is not the
+    reader — the row's `dni` is the patient's; the reader is `viewer_dni`
+    (the account looking at Mis turnos, code review of round 48, R3) or, for
+    the mail and WhatsApp that go to the one who booked, `solicitante_dni` —
+    written as the site writes names («BENJAMÍN TOMÁS» → «Benjamín»); '' on
+    the reader's own turno or a row without a name. DNIs compare as digits
+    («12.345.678» is 12345678). What «Qué llevar» says whose DNI by
+    (usability round 48, J5). One rule with prep.mjs paraQuien (N1)."""
+    dni = _ids.dni(row.get("dni"))
+    lector = _ids.dni(viewer_dni if viewer_dni else row.get("solicitante_dni"))
+    if not dni or not lector or dni == lector:
+        return ""
+    return (_format.person_name(row.get("nombre") or "").split() or [""])[0]
+
+
 def _greeting(paciente, lang=None):
     if paciente:
         return i18n.t_or("mail.greeting_named", "Hola, {name}.", lang, name=paciente)
     return i18n.t_or("mail.greeting_plain", "Hola.", lang)
 
 
-def _prep_lines(prep, lang=None):
+def _prep_lines(prep, lang=None, modo=None, orden=False, servicio=None, para=None):
     """ai_json.preparacion (a list of entries from
     webdata/estudios-preparacion.json) -> plain-text lines, per study. What
     sections a preparation has and what they're called is decided by
@@ -278,11 +326,13 @@ def _prep_lines(prep, lang=None):
     translate.py's domain, not wired to a live page yet — see
     docs/architecture/i18n.md). Only the "Cómo prepararte"/"Para X" headers
     this module itself writes go through the catalog. [] or None -> []
-    (nothing to add; the caller doesn't send an empty section)."""
+    (nothing to add; the caller doesn't send an empty section). `para`:
+    `_para_quien(row)`, whose DNI «Qué llevar» names (usability round 48, J5)."""
     pm = _turnos_prep_model
     if pm is None:  # best-effort: no prep_model registered -> no prep section
         return []
-    entradas = [e for e in (prep or []) if isinstance(e, dict)]
+    # «Qué llevar» says the order is required on a service that asks for one.
+    entradas = pm.para_lista([e for e in (prep or []) if isinstance(e, dict)], modo, servicio, lang, para=para)
     if not entradas:
         return []
     multi = len(entradas) > 1
@@ -299,6 +349,9 @@ def _prep_lines(prep, lang=None):
             lineas.append(f'- {ayuno["texto"]}')
         if ayuno["nota"]:
             lineas.append(f'  {ayuno["nota"]}')
+        if orden and ayuno["hay"]:  # once, under the first study that fasts
+            lineas.append(f"  {_order_fasting_line(lang)}")
+            orden = False
         secciones = pm.secciones(e)
         for sec in secciones:
             lineas.append(f'{sec["titulo"]}:')
@@ -313,7 +366,7 @@ def _prep_lines(prep, lang=None):
     return lineas
 
 
-def _prep_blocks(prep, lang=None):
+def _prep_blocks(prep, lang=None, modo=None, orden=False, servicio=None, para=None):
     """Same content as _prep_lines, structured for the HTML layout instead
     of flat '- ' text lines: a bold mini-header per study plus a real
     bullet list (<ul>), so it reads as a scannable list in an inbox instead
@@ -323,7 +376,7 @@ def _prep_blocks(prep, lang=None):
     pm = _turnos_prep_model
     if pm is None:  # best-effort: no prep_model registered -> no prep section
         return []
-    entradas = [e for e in (prep or []) if isinstance(e, dict)]
+    entradas = pm.para_lista([e for e in (prep or []) if isinstance(e, dict)], modo, servicio, lang, para=para)
     if not entradas:
         return []
     multi = len(entradas) > 1
@@ -339,6 +392,9 @@ def _prep_blocks(prep, lang=None):
         items = []
         if ayuno["hay"]:
             items.append(ayuno["texto"] + (f' {ayuno["nota"]}' if ayuno["nota"] else ""))
+            if orden:  # once, under the first study that fasts
+                items.append(_order_fasting_line(lang))
+                orden = False
         secciones = pm.secciones(e)
         for sec in secciones:
             if items:
@@ -536,6 +592,21 @@ def _entrevista_blocks(row, lang, handler=None):
     ]
 
 
+def _animal_line(row, lang):
+    """«Animal: Rocky» for a booking made for an animal (Zoonosis), '' for any other: the person who
+    has several animals reads which one this appointment is for."""
+    animal = (row or {}).get("animal")
+    nombre = str(animal.get("nombre") or "").strip() if isinstance(animal, dict) else ""
+    return i18n.t_or("mail.animal", "Animal: {nombre}.", lang, nombre=nombre) if nombre else ""
+
+
+def _add_animal(row, lang, lineas, blocks):
+    linea = _animal_line(row, lang)
+    if linea:
+        lineas.append(linea)
+        blocks.append({"type": "p", "text": linea})
+
+
 def notify_received(row, handler=None):
     """Sent as soon as the patient submits the request (booking_requests.py:_create),
     with the full detail: service, center, the time preference if one was
@@ -552,13 +623,15 @@ def notify_received(row, handler=None):
         centro = _center(row.get("centro_slug"))
         paciente = _patient_name(row)
         preferencia = (row.get("preferencia_horario") or "").strip()
-        prep = ((row.get("ai_json") or {}).get("preparacion")) or []
+        prep = _prep_of(row)
+        srv = _service_row(row)
 
         saludo = _greeting(paciente, lang)
         recibimos = i18n.t_or("mail.received.body", "Recibimos tu solicitud de {service}.",
                                lang, service=servicio)
         lineas = [saludo, recibimos]
         blocks = [{"type": "p", "text": saludo}, {"type": "p", "text": recibimos}]
+        _add_animal(row, lang, lineas, blocks)
         if centro.get("name"):
             donde_lineas, donde_block = _where(centro, lang)
             lineas.extend(donde_lineas)
@@ -568,21 +641,23 @@ def notify_received(row, handler=None):
                                lang, time=preferencia)
             lineas.append(linea)
             blocks.append({"type": "p", "text": linea})
-        lineas.extend(_prep_lines(prep, lang))
-        blocks.extend(_prep_blocks(prep, lang))
+        lineas.extend(_prep_lines(prep, lang, _prep_mode(row, srv), orden=_has_order(row), servicio=srv,
+                                  para=_para_quien(row)))
+        blocks.extend(_prep_blocks(prep, lang, _prep_mode(row, srv), orden=_has_order(row), servicio=srv,
+                                  para=_para_quien(row)))
         lineas.extend(_entrevista_lineas(row, lang, handler))
         blocks.extend(_entrevista_blocks(row, lang, handler))
         sigue = i18n.t_or("mail.received.next_step",
-                           "El hospital revisa tu solicitud y te confirma el turno por email.", lang)
+                           "Revisamos tu solicitud y te confirmamos el turno por email.", lang)
         lineas.append(sigue)
         blocks.append({"type": "p", "text": sigue})
-        url_ms = f"{_base_url(handler)}/my-requests"
+        url_ms = _my_requests_url(row, handler)
         etiqueta_ms = i18n.t_or("mail.link.my_requests", "Todos mis turnos", lang)
         lineas.append(f"{etiqueta_ms}: {url_ms}")
         blocks.append({"type": "link", "label": etiqueta_ms, "url": url_ms})
         asunto = i18n.t_or("mail.received.subject", "Recibimos tu solicitud de {service}",
                             lang, service=servicio)
-        mail.send(to, asunto, "\n".join(lineas), html=_html_layout(asunto, blocks, lang))
+        outbox.email(row, to, asunto, "\n".join(lineas), html=_html_layout(asunto, blocks, lang))
     except Exception as exc:  # noqa: BLE001 — the request was ALREADY created before this, never break here
         _log_failed("aviso de solicitud recibida", row, log_pii.exc(exc))
         launch_signals.handled("notify_received_failed")
@@ -607,57 +682,78 @@ def _email_approved(row, handler=None):
         to = _destination_email(row)
         if not to:
             return
-        lang = _destination_lang(row)
-        servicio = _service_name(row.get("servicio_id"))
-        centro = _center(row.get("centro_slug"))
-        turno = _friendly_appointment_time(row.get("turno_dt"), lang)
-        paciente = _patient_name(row)
-        medico = _doctor_name(row)
-        prep = ((row.get("ai_json") or {}).get("preparacion")) or []
-
-        saludo = _greeting(paciente, lang)
-        if turno:
-            confirmado = i18n.t_or("mail.approved.confirmed_with_time",
-                                    "Tu turno de {service} quedó confirmado para el {time}.",
-                                    lang, service=servicio, time=turno)
-        else:
-            confirmado = i18n.t_or("mail.approved.confirmed_no_time",
-                                    "Tu turno de {service} quedó confirmado.", lang, service=servicio)
-        lineas = [saludo, confirmado]
-        blocks = [{"type": "p", "text": saludo}, {"type": "p", "text": confirmado}]
-        # Al calendario justo al lado de la fecha/hora (2026-08-03): un .ics
-        # tokenizado por turno, sin sesión — ver _calendar_ics_url.
-        ics_url = _calendar_ics_url(row, handler)
-        if ics_url:
-            etiqueta_cal = i18n.t_or("mail.link.calendar", "Al calendario", lang)
-            lineas.append(f"{etiqueta_cal}: {ics_url}")
-            blocks.append({"type": "link", "label": etiqueta_cal, "url": ics_url})
-        if centro.get("name"):
-            donde_lineas, donde_block = _where(centro, lang)
-            lineas.extend(donde_lineas)
-            blocks.append(donde_block)
-        if medico:
-            # Same line and key as the day-before reminder (2026-10-28).
-            linea = i18n.t_or("mail.reminder.doctor", "Te atiende: {doctor}.", lang, doctor=medico)
-            lineas.append(linea)
-            blocks.append({"type": "p", "text": linea})
-        # The preparation goes IN FULL here (not a link to click): it's what
-        # the patient needs to know to go to the appointment, it shouldn't
-        # depend on them going into Mis solicitudes to look it up.
-        lineas.extend(_prep_lines(prep, lang))
-        blocks.extend(_prep_blocks(prep, lang))
-        lineas.extend(_entrevista_lineas(row, lang, handler))
-        blocks.extend(_entrevista_blocks(row, lang, handler))
-        url_ms = f"{_base_url(handler)}/my-requests"
-        etiqueta_ms = i18n.t_or("mail.link.my_requests", "Todos mis turnos", lang)
-        lineas.append(f"{etiqueta_ms}: {url_ms}")
-        blocks.append({"type": "link", "label": etiqueta_ms, "url": url_ms})
-        asunto = i18n.t_or("mail.approved.subject", "Tu turno de {service} está confirmado",
-                            lang, service=servicio)
-        mail.send(to, asunto, "\n".join(lineas), html=_html_layout(asunto, blocks, lang))
+        m = _email_approved_message(row, handler)
+        outbox.email(row, to, m["subject"], m["text"], html=m["html"])
     except Exception as exc:  # noqa: BLE001 — the approve ALREADY persisted before this, never break here
         _log_failed("email de turno confirmado", row, log_pii.exc(exc))
         launch_signals.handled("notify_approved_failed")
+
+
+def _email_approved_message(row, handler=None, links=True):
+    """The approval email (also the one a move sends) as {subject, text, html}, nothing sent.
+    `links=False` leaves out the two per-appointment links that mint something on the way (the
+    calendar token, the pre-consult interview): the desk's sample of the message (2026-11-26)."""
+    lang = _destination_lang(row)
+    servicio = _service_name(row.get("servicio_id"))
+    centro = _center(row.get("centro_slug"))
+    turno = _friendly_appointment_time(row.get("turno_dt"), lang)
+    paciente = _patient_name(row)
+    medico = _doctor_name(row)
+    prep = _prep_of(row)
+    srv = _service_row(row)
+
+    saludo = _greeting(paciente, lang)
+    if turno:
+        confirmado = i18n.t_or("mail.approved.confirmed_with_time",
+                                "Tu turno de {service} quedó confirmado para el {time}.",
+                                lang, service=servicio, time=turno)
+    else:
+        confirmado = i18n.t_or("mail.approved.confirmed_no_time",
+                                "Tu turno de {service} quedó confirmado.", lang, service=servicio)
+    lineas = [saludo, confirmado]
+    blocks = [{"type": "p", "text": saludo}, {"type": "p", "text": confirmado}]
+    _add_animal(row, lang, lineas, blocks)
+    # Al calendario justo al lado de la fecha/hora (2026-08-03): un .ics
+    # tokenizado por turno, sin sesión — ver _calendar_ics_url.
+    ics_url = _calendar_ics_url(row, handler) if links else None
+    if ics_url:
+        etiqueta_cal = i18n.t_or("mail.link.calendar", "Al calendario", lang)
+        lineas.append(f"{etiqueta_cal}: {ics_url}")
+        blocks.append({"type": "link", "label": etiqueta_cal, "url": ics_url})
+    # «Cambiar día» next to the date too (2026-11-27): the same day-and-hour picker as the booking,
+    # opened on this appointment. It mints nothing — the patient signs in to use it.
+    if turno and row.get("id") and row.get("servicio_id"):
+        url_cambio = (f"{_base_url(handler)}/service/{quote(str(row['servicio_id']), safe='')}"
+                      f"/book?slots=1&change={int(row['id'])}")
+        etiqueta_cambio = i18n.t_or("mail.link.change_day", "Cambiar día u hora", lang)
+        lineas.append(f"{etiqueta_cambio}: {url_cambio}")
+        blocks.append({"type": "link", "label": etiqueta_cambio, "url": url_cambio})
+    if centro.get("name"):
+        donde_lineas, donde_block = _where(centro, lang)
+        lineas.extend(donde_lineas)
+        blocks.append(donde_block)
+    if medico:
+        # Same line and key as the day-before reminder (2026-10-28).
+        linea = i18n.t_or("mail.reminder.doctor", "Te atiende: {doctor}.", lang, doctor=medico)
+        lineas.append(linea)
+        blocks.append({"type": "p", "text": linea})
+    # The preparation goes IN FULL here (not a link to click): it's what
+    # the patient needs to know to go to the appointment, it shouldn't
+    # depend on them going into Mis solicitudes to look it up.
+    lineas.extend(_prep_lines(prep, lang, _prep_mode(row, srv), orden=_has_order(row), servicio=srv,
+                                  para=_para_quien(row)))
+    blocks.extend(_prep_blocks(prep, lang, _prep_mode(row, srv), orden=_has_order(row), servicio=srv,
+                                  para=_para_quien(row)))
+    if links:
+        lineas.extend(_entrevista_lineas(row, lang, handler))
+        blocks.extend(_entrevista_blocks(row, lang, handler))
+    url_ms = _my_requests_url(row, handler)
+    etiqueta_ms = i18n.t_or("mail.link.my_requests", "Todos mis turnos", lang)
+    lineas.append(f"{etiqueta_ms}: {url_ms}")
+    blocks.append({"type": "link", "label": etiqueta_ms, "url": url_ms})
+    asunto = i18n.t_or("mail.approved.subject", "Tu turno de {service} está confirmado",
+                        lang, service=servicio)
+    return {"subject": asunto, "text": "\n".join(lineas), "html": _html_layout(asunto, blocks, lang)}
 
 
 def notify_reminder(row, handler=None):
@@ -682,7 +778,8 @@ def notify_reminder(row, handler=None):
         turno = _friendly_appointment_time(row.get("turno_dt"), lang)
         paciente = _patient_name(row)
         medico = _doctor_name(row)
-        prep = ((row.get("ai_json") or {}).get("preparacion")) or []
+        prep = _prep_of(row)
+        srv = _service_row(row)
 
         to = _destination_email(row)
         if to:
@@ -696,6 +793,7 @@ def notify_reminder(row, handler=None):
                                        "Mañana tenés tu turno de {service}.", lang, service=servicio)
             lineas = [saludo, cuando_txt]
             blocks = [{"type": "p", "text": saludo}, {"type": "p", "text": cuando_txt}]
+            _add_animal(row, lang, lineas, blocks)
             # Al calendario justo al lado de la fecha/hora, igual que en el
             # email de aprobación (2026-08-03) — ver _calendar_ics_url.
             ics_url = _calendar_ics_url(row, handler)
@@ -711,10 +809,25 @@ def notify_reminder(row, handler=None):
                 linea = i18n.t_or("mail.reminder.doctor", "Te atiende: {doctor}.", lang, doctor=medico)
                 lineas.append(linea)
                 blocks.append({"type": "p", "text": linea})
-            lineas.extend(_prep_lines(prep, lang))
-            blocks.extend(_prep_blocks(prep, lang))
-            llevar = i18n.t_or("mail.reminder.bring",
-                                "Llevá tu DNI (y la orden médica, si tu turno la necesita).", lang)
+            lineas.extend(_prep_lines(prep, lang, _prep_mode(row, srv), orden=_has_order(row), servicio=srv,
+                                  para=_para_quien(row)))
+            blocks.extend(_prep_blocks(prep, lang, _prep_mode(row, srv), orden=_has_order(row), servicio=srv,
+                                  para=_para_quien(row)))
+            # A turno that needs the referral says so flat (round 5 J3).
+            # A turno for someone else names whose DNI (round 48 J5).
+            para = _para_quien(row)
+            if para:
+                llevar = (i18n.t_or("mail.reminder.bring_with_order_for",
+                                    "Llevá el DNI de {nombre} y el tuyo, y la orden médica.", lang, nombre=para)
+                          if _needs_referral(row, srv) else
+                          i18n.t_or("mail.reminder.bring_for",
+                                    "Llevá el DNI de {nombre} y el tuyo (y la orden médica, si el turno la necesita).",
+                                    lang, nombre=para))
+            else:
+                llevar = (i18n.t_or("mail.reminder.bring_with_order", "Llevá tu DNI y la orden médica.", lang)
+                          if _needs_referral(row, srv) else
+                          i18n.t_or("mail.reminder.bring",
+                                    "Llevá tu DNI (y la orden médica, si tu turno la necesita).", lang))
             lineas.append(llevar)
             blocks.append({"type": "p", "text": llevar})
             confirmar = _confirm_url(row, handler)
@@ -731,7 +844,7 @@ def notify_reminder(row, handler=None):
                 blocks.append({"type": "p", "text": pregunta})
                 blocks.append({"type": "button", "label": boton_si, "url": f"{confirmar}?r=si"})
                 blocks.append({"type": "link", "label": link_no, "url": f"{confirmar}?r=no"})
-            url_ms = f"{_base_url(handler)}/my-requests"
+            url_ms = _my_requests_url(row, handler)
             etiqueta_ms = i18n.t_or("mail.link.my_requests", "Todos mis turnos", lang)
             lineas.append(f"{etiqueta_ms}: {url_ms}")
             blocks.append({"type": "link", "label": etiqueta_ms, "url": url_ms})
@@ -852,41 +965,94 @@ def _doctor_name(row):
     return nombre
 
 
-def _needs_referral(row):
+def _needs_referral(row, srv=None):
     """True when the appointment came with (or its service asks for) a
-    referral — the patient has to bring the paper."""
-    if row.get("orden_path") or row.get("orden_mime"):
+    referral — the patient has to bring the paper. `srv`: the service's row
+    when the caller already read it (`_service_row`)."""
+    if row.get("orden_path") or row.get("orden_key") or row.get("orden_mime"):
         return True
+    return "orden" in _service_mode(row, srv)
+
+
+def _service_row(row):
+    """The appointment's service as the catalog holds it ({} when unknown): a
+    guide is read for that service (prep_model.para_modo; usability round 47).
+    A message reads it once and hands it on (code review of round 47, N2)."""
     try:
         from app.patient_web import catalog
-        srv = catalog.service_by_id(row.get("servicio_id")) or {}
-        return "orden" in str(srv.get("modo") or "")
+        return catalog.service_by_id(row.get("servicio_id")) or {}
     except Exception:  # noqa: BLE001
-        return False
+        return {}
 
 
-def _wa_bring(row, prep, lang):
-    """'Qué llevar' as one line: the DNI always, the referral when the
-    appointment has one, and whatever the preparation says to bring."""
-    llevar = [i18n.t_or("mail.whatsapp.bring_dni", "Tu DNI", lang)]
-    orden = _needs_referral(row)
+def _service_mode(row, srv=None):
+    """The mode of the appointment's service ('' when unknown) — what decides
+    whether «Qué llevar» states the order as required (prep_model.para_modo)."""
+    return str((_service_row(row) if srv is None else srv).get("modo") or "")
+
+
+def _has_order(row):
+    """The patient sent an order with this booking: the guide's fasting hours
+    are the catalog's, the order's own win (usability round 8 J104)."""
+    return bool(row.get("orden_path") or row.get("orden_key") or row.get("orden_mime"))
+
+
+def _order_fasting_line(lang):
+    return i18n.t_or("mail.prep.order_fasting_wins", "Si tu orden indica otro ayuno, seguí tu orden.", lang)
+
+
+def _prep_mode(row, srv=None):
+    """The mode «Qué llevar» is worded for: an appointment that came with an
+    order states it as required, whatever its service's mode — the same mail
+    already says to bring it (_needs_referral)."""
+    modo = _service_mode(row, srv)
+    if "orden" not in modo and (row.get("orden_path") or row.get("orden_key") or row.get("orden_mime")):
+        return "solicitud_con_orden"
+    return modo
+
+
+def bring_items(row, prep, lang, srv=None, viewer_dni=None):
+    """'Qué llevar' as a list: the DNI always, the referral when the
+    appointment has one, and whatever the preparation says to bring. The ONE
+    source of the default: the WhatsApp line joins it and the Mis turnos card
+    lists it, also for a service with no guide (usability round 46 J5). A
+    turno taken for someone else (a son) names whose DNI: «DNI de Benjamín y
+    el tuyo» (usability round 48 J5) — from the reader's side, `viewer_dni`
+    on the Mis turnos card (code review of round 48, R3)."""
+    para = _para_quien(row, viewer_dni)
+    llevar = [i18n.t_or("mail.whatsapp.bring_dni_for", "DNI de {nombre} y el tuyo", lang, nombre=para)
+              if para else i18n.t_or("mail.whatsapp.bring_dni", "Tu DNI", lang)]
+    orden = _needs_referral(row, srv)
     if orden:
         llevar.append(i18n.t_or("mail.whatsapp.bring_referral", "la orden médica", lang))
     pm = _turnos_prep_model
     if pm is not None:
+        # The DNI in this language, by its catalog texts or the word DNI —
+        # «Your ID (DNI)», «DNI（身分証明書）» (code review of round 47, R2).
+        # Folded in every script (prep_model._pliegue, code review of round
+        # 48, N2): an ASCII-only fold read two Cyrillic items as one.
+        dnis = {pm._pliegue(i18n.t_or(k, "Tu DNI", lang)).rstrip(". ")
+                for k in ("mail.whatsapp.bring_dni", "upload.prep.bring_dni")}
         vistos = set()
         for e in (prep or []):
             if not isinstance(e, dict):
                 continue
             for it in pm._field_list(e, "traer"):
-                clave = pm.normalize(it).rstrip(". ")
+                clave = pm._pliegue(it).rstrip(". ")
                 # The DNI is always first and the referral already listed:
                 # the preparation saying them again is not a second item.
-                if clave in vistos or "dni" in clave.split() or (orden and "orden" in clave):
+                if (clave in vistos or clave in dnis or "dni" in pm._palabras(it)
+                        or (orden and "orden" in clave)):
                     continue
                 vistos.add(clave)
                 item = it.rstrip(". ")
                 llevar.append(item[:1].lower() + item[1:] if item[1:2].islower() else item)
+    return llevar
+
+
+def _wa_bring(row, prep, lang, srv=None):
+    """'Qué llevar' as one line: `bring_items` joined."""
+    llevar = bring_items(row, prep, lang, srv)
     if len(llevar) == 1:
         return llevar[0]
     return i18n.t_or("mail.whatsapp.bring_list", "{items} y {last}", lang,
@@ -920,7 +1086,11 @@ def _wa_fields(row, lang, handler=None):
     donde = centro.get("name") or ""
     if donde and centro.get("address"):
         donde = f"{donde} ({centro['address']})"
-    prep = ((row.get("ai_json") or {}).get("preparacion")) or []
+    prep = _prep_of(row)
+    srv = _service_row(row)
+    if _turnos_prep_model is not None:
+        prep = _turnos_prep_model.para_lista([e for e in prep if isinstance(e, dict)],
+                                             _prep_mode(row, srv), srv, lang)
     return [
         _patient_name(row) or i18n.t_or("mail.whatsapp.no_name", "qué tal", lang),
         servicio,
@@ -929,17 +1099,34 @@ def _wa_fields(row, lang, handler=None):
         donde or i18n.t_or("mail.whatsapp.no_center", "a confirmar", lang),
         _doctor_name(row)
         or i18n.t_or("mail.whatsapp.no_doctor", "el equipo de {service}", lang, service=servicio),
-        _wa_bring(row, prep, lang),
+        _wa_bring(row, prep, lang, srv),
         _wa_prep(prep, lang),
-        f"{_base_url(handler)}/my-requests",
+        _my_requests_url(row, handler),
     ]
 
 
-def _wa_text(fields, lead, closing, lang):
+def _wa_animal(fields, row, at=1):
+    """The template values with the animal's name next to the service — «Castración de perro
+    (Rocky)» — for a booking made for an animal (Zoonosis); the same list for any other. An approved
+    Meta template has a fixed number of parameters, so the name rides in the service's value
+    instead of in a line of its own (the free text carries the line, like the mails)."""
+    animal = (row or {}).get("animal")
+    nombre = str(animal.get("nombre") or "").strip() if isinstance(animal, dict) else ""
+    if not nombre:
+        return fields
+    out = list(fields)
+    out[at] = f"{out[at]} ({nombre})"
+    return out
+
+
+def _wa_text(fields, lead, closing, lang, animal=""):
     """Free-text version of a template (WAHA in development, or Meta inside
-    a window the patient opened): the same lines the template carries."""
+    a window the patient opened): the same lines the template carries, and
+    `animal` — the «Animal: Rocky.» line of the mails — first among them."""
     paciente, _servicio, cuando, donde, medico, llevar, prep, link = fields
     lineas = [i18n.t_or("mail.greeting_named", "Hola, {name}.", lang, name=paciente) + " " + lead, ""]
+    if animal:
+        lineas.append(animal)
     for clave, defecto, valor in (
             ("when", "Cuándo", cuando), ("where", "Dónde", donde),
             ("doctor", "Te atiende", medico), ("bring", "Qué llevar", llevar),
@@ -977,8 +1164,8 @@ def _whatsapp_confirmation(row, lang, handler=None):
             i18n.t_or("mail.whatsapp.confirmed_closing",
                       "Si no vas a poder venir, cancelalo desde ese link así el turno lo "
                       "aprovecha otra persona.", lang),
-            lang)
-        otp_send.enviar_notificacion(tel, texto, otp_send.PLANTILLA_CONFIRMACION, fields)
+            lang, _animal_line(row, lang))
+        outbox.whatsapp(row, tel, texto, otp_send.PLANTILLA_CONFIRMACION, _wa_animal(fields, row))
     except Exception as exc:  # noqa: BLE001 — the approval already persisted
         _log_failed("WhatsApp de turno confirmado", row, log_pii.exc(exc))
         launch_signals.handled("notify_approved_failed")
@@ -1019,8 +1206,8 @@ def _whatsapp_reminder(row, servicio, centro, turno, paciente, lang):
             i18n.t_or("mail.whatsapp.reminder_lead",
                       "Te recordamos que mañana tenés turno de {service}.",
                       lang, service=fields[1]),
-            cierre, lang)
-        if otp_send.enviar_notificacion(tel, texto, otp_send.PLANTILLA_RECORDATORIO, fields):
+            cierre, lang, _animal_line(row, lang))
+        if otp_send.enviar_notificacion(tel, texto, otp_send.PLANTILLA_RECORDATORIO, _wa_animal(fields, row)):
             return "sent"
         from app.core import outbound_guard  # the outbound kill switch is configuration, like no provider
         return "failed" if otp_send.wa_provider() and not outbound_guard.armed() else "skipped"
@@ -1119,7 +1306,8 @@ def notify_offer(cand, slot_dt, token, handler=None):
         blocks.append({"type": "muted", "text": siguiente})
         asunto = i18n.t_or("mail.offer.subject", "Se liberó un turno más cercano de {service}",
                             lang, service=servicio)
-        mail.send(to, asunto, "\n".join(lineas), html=_html_layout(asunto, blocks, lang))
+        # A waitlist entry is not a request: the notice belongs to none (no order to keep).
+        outbox.email(None, to, asunto, "\n".join(lineas), html=_html_layout(asunto, blocks, lang))
     except Exception:  # noqa: BLE001
         pass
 
@@ -1129,41 +1317,190 @@ def notify_cancelled(row, handler=None):
     that it is cancelled by the centre (the same wording as «Cancelada por el
     centro» on the account page — the product owner, 2026-10-26), and the way back: request
     another one from the same service. The patient who asked the desk to cancel
-    reads the same email."""
+    reads the same email. The WhatsApp notice (2026-11-25) rides the same call,
+    so every cancel path that reaches it (the desk's, the
+    automatic one when HSI removed the turno) tells the patient by both
+    channels, each independent of the other."""
+    if not row:
+        return
     try:
-        if not row:
-            return
-        to = _destination_email(row)
-        if not to:
-            return
-        lang = _destination_lang(row)
-        servicio = _service_name(row.get("servicio_id"))
-        turno = _friendly_appointment_time(row.get("turno_dt"), lang)
-        saludo = _greeting(_patient_name(row), lang)
-        if turno:
-            cancelado = i18n.t_or("mail.cancelled.body_with_time",
-                                   "Tu turno de {service} del {time} fue cancelado por el centro.",
-                                   lang, service=servicio, time=turno)
-        else:
-            cancelado = i18n.t_or("mail.cancelled.body", "Tu solicitud de {service} fue cancelada por el centro.",
-                                   lang, service=servicio)
-        lineas = [saludo, cancelado]
-        blocks = [{"type": "p", "text": saludo}, {"type": "p", "text": cancelado}]
-        if row.get("servicio_id"):
-            url_srv = f"{_base_url(handler)}/service/{row['servicio_id']}"
-            etiqueta = i18n.t_or("mail.cancelled.request_again", "Pedir otro turno", lang)
-            lineas.append(f"{etiqueta}: {url_srv}")
-            blocks.append({"type": "button", "label": etiqueta, "url": url_srv})
-        url_ms = f"{_base_url(handler)}/my-requests"
-        etiqueta_ms = i18n.t_or("mail.link.my_requests", "Todos mis turnos", lang)
-        lineas.append(f"{etiqueta_ms}: {url_ms}")
-        blocks.append({"type": "link", "label": etiqueta_ms, "url": url_ms})
-        asunto = i18n.t_or("mail.cancelled.subject", "Se canceló tu turno de {service}",
-                            lang, service=servicio)
-        mail.send(to, asunto, "\n".join(lineas), html=_html_layout(asunto, blocks, lang))
+        _email_cancelled(row, handler)
     except Exception as exc:  # noqa: BLE001 — the cancel ALREADY persisted before this, never break here
         _log_failed("aviso de turno cancelado", row, log_pii.exc(exc))
         launch_signals.handled("notify_cancelled_failed")
+    _whatsapp_cancelled(row, handler)
+
+
+def _email_cancelled(row, handler=None):
+    to = _destination_email(row)
+    if not to:
+        return
+    m = _email_cancelled_message(row, handler)
+    outbox.email(row, to, m["subject"], m["text"], html=m["html"])
+
+
+def _email_cancelled_message(row, handler=None):
+    """The cancellation email: {subject, text, html}. One builder for the send and for the sample the
+    desk reads before a group cancel (`cancelled_sample`)."""
+    lang = _destination_lang(row)
+    servicio = _service_name(row.get("servicio_id"))
+    turno = _friendly_appointment_time(row.get("turno_dt"), lang)
+    saludo = _greeting(_patient_name(row), lang)
+    if turno:
+        cancelado = i18n.t_or("mail.cancelled.body_with_time",
+                               "Tu turno de {service} del {time} fue cancelado por el centro.",
+                               lang, service=servicio, time=turno)
+    else:
+        cancelado = i18n.t_or("mail.cancelled.body", "Tu solicitud de {service} fue cancelada por el centro.",
+                               lang, service=servicio)
+    lineas = [saludo, cancelado]
+    blocks = [{"type": "p", "text": saludo}, {"type": "p", "text": cancelado}]
+    _add_animal(row, lang, lineas, blocks)
+    if row.get("servicio_id"):
+        url_srv = f"{_base_url(handler)}/service/{row['servicio_id']}"
+        etiqueta = i18n.t_or("mail.cancelled.request_again", "Pedir otro turno", lang)
+        lineas.append(f"{etiqueta}: {url_srv}")
+        blocks.append({"type": "button", "label": etiqueta, "url": url_srv})
+    url_ms = _my_requests_url(None, handler)  # a cancelled turno: the list
+    etiqueta_ms = i18n.t_or("mail.link.my_requests", "Todos mis turnos", lang)
+    lineas.append(f"{etiqueta_ms}: {url_ms}")
+    blocks.append({"type": "link", "label": etiqueta_ms, "url": url_ms})
+    asunto = i18n.t_or("mail.cancelled.subject", "Se canceló tu turno de {service}",
+                        lang, service=servicio)
+    return {"subject": asunto, "text": "\n".join(lineas), "html": _html_layout(asunto, blocks, lang)}
+
+
+def cancelled_sample(row, handler=None):
+    """What `notify_cancelled` would send for `row`, built by the same code, sent to nobody:
+    {subject, text, whatsapp}."""
+    m = _email_cancelled_message(row, handler)
+    texto, _fields = _whatsapp_cancelled_message(row, _destination_lang(row), handler)
+    return {"subject": m["subject"], "text": m["text"], "whatsapp": texto}
+
+
+def _whatsapp_cancelled_message(row, lang, handler=None):
+    """The `turnos_cancelacion` message: (free text, the four template values)."""
+    servicio = _service_name(row.get("servicio_id"))
+    cuando = (_friendly_appointment_time(row.get("turno_dt"), lang)
+              or i18n.t_or("mail.whatsapp.no_time", "a confirmar", lang))
+    base = _base_url(handler)
+    link = f"{base}/service/{row['servicio_id']}" if row.get("servicio_id") else f"{base}/my-requests"
+    paciente = _patient_name(row) or i18n.t_or("mail.whatsapp.no_name", "qué tal", lang)
+    animal = _animal_line(row, lang)
+    texto = "\n".join([
+        i18n.t_or("mail.greeting_named", "Hola, {name}.", lang, name=paciente) + " "
+        + i18n.t_or("mail.whatsapp.cancelled_lead",
+                    "Tu turno de {service} del {time} fue cancelado por el centro.",
+                    lang, service=servicio, time=cuando),
+        *([animal] if animal else []),
+        "",
+        i18n.t_or("mail.whatsapp.cancelled_again", "Para pedir otro turno: {url}", lang, url=link),
+        "",
+        i18n.t_or("mail.whatsapp.apology", "Disculpá las molestias.", lang)])
+    return texto, _wa_animal([paciente, servicio, cuando, link], row)
+
+
+def _whatsapp_cancelled(row, handler=None):
+    """«Tu turno fue cancelado por el centro» by WhatsApp, with the way back: the
+    service page to ask for another one (never the homepage — the remedy rule),
+    as the approved `turnos_cancelacion` template ({{1}} patient, {{2}} service,
+    {{3}} the time it had, {{4}} the link). Only for an appointment that had a
+    time; a pending request with none has nothing to say on WhatsApp (its email
+    still goes). Gated like every hospital-initiated notice. Best-effort: the
+    cancel already persisted."""
+    try:
+        if not row.get("turno_dt"):
+            return
+        tel = _destination_phone(row)
+        if not tel:
+            return
+        from app.notifications import otp_send
+        if not otp_send.notificacion_permitida(tel):
+            return
+        texto, fields = _whatsapp_cancelled_message(row, _destination_lang(row), handler)
+        outbox.whatsapp(row, tel, texto, otp_send.PLANTILLA_CANCELACION, fields)
+    except Exception as exc:  # noqa: BLE001 — the cancel already persisted
+        _log_failed("WhatsApp de turno cancelado", row, log_pii.exc(exc))
+        launch_signals.handled("notify_cancelled_failed")
+
+
+def notify_rescheduled(row, handler=None, by_patient=False):
+    """The desk moved the appointment to another day or time: the approval
+    email with the new time (as before) and ONE WhatsApp, the
+    `turnos_reprogramacion` template, instead of the generic confirmation, so
+    the patient reads that it MOVED, not that a new one exists. The two
+    channels are independent; the move already persisted. `by_patient`: the
+    patient changed the day themselves («Cambiar día») — the same message
+    without the apology, nobody inconvenienced them."""
+    if not row:
+        return
+    _email_approved(row, handler)
+    _whatsapp_rescheduled(row, _destination_lang(row), handler, by_patient=by_patient)
+
+
+def _whatsapp_rescheduled(row, lang, handler=None, by_patient=False):
+    """Template `turnos_reprogramacion`: {{1}} patient, {{2}} service, {{3}} new
+    time, {{4}} where, {{5}} who sees them, {{6}} link to cancel or change.
+    Best-effort."""
+    try:
+        if not row.get("turno_dt"):
+            return
+        tel = _destination_phone(row)
+        if not tel:
+            return
+        from app.notifications import otp_send
+        if not otp_send.notificacion_permitida(tel):
+            return
+        texto, fields = _whatsapp_rescheduled_message(row, lang, handler, apology=not by_patient)
+        outbox.whatsapp(row, tel, texto, otp_send.PLANTILLA_REPROGRAMACION, fields)
+    except Exception as exc:  # noqa: BLE001 — the move already persisted
+        _log_failed("WhatsApp de turno reprogramado", row, log_pii.exc(exc))
+        launch_signals.handled("notify_approved_failed")
+
+
+def move_channels(row):
+    """Where `notify_rescheduled` reaches this patient: "email" when the account has a live email,
+    "whatsapp" when the request has a phone and the installation's notices can reach it. [] = nobody
+    is told (the desk calls). The desk reads it before confirming a move (2026-11-26)."""
+    out = ["email"] if _destination_email(row) else []
+    tel = _destination_phone(row)
+    if tel:
+        from app.notifications import otp_send
+        if otp_send.wa_provider() and otp_send.notificacion_permitida(tel):
+            out.append("whatsapp")
+    return out
+
+
+def rescheduled_sample(row, handler=None):
+    """What `notify_rescheduled` would send for `row` (already carrying its NEW time and doctor), built
+    by the same code, sent to nobody: {subject, text, whatsapp}. Only the links that mint a token on
+    the way (calendar, interview) are left out."""
+    lang = _destination_lang(row)
+    m = _email_approved_message(row, handler, links=False)
+    texto, _fields = _whatsapp_rescheduled_message(row, lang, handler)
+    return {"subject": m["subject"], "text": m["text"], "whatsapp": texto}
+
+
+def _whatsapp_rescheduled_message(row, lang, handler=None, apology=True):
+    """The `turnos_reprogramacion` message: (free text, the six template values)."""
+    f = _wa_fields(row, lang, handler)
+    fields = [f[0], f[1], f[2], f[3], f[4], f[7]]
+    animal = _animal_line(row, lang)
+    texto = "\n".join([
+        i18n.t_or("mail.greeting_named", "Hola, {name}.", lang, name=fields[0]) + " "
+        + i18n.t_or("mail.whatsapp.rescheduled_lead", "Tu turno de {service} se reprogramó.",
+                    lang, service=fields[1]),
+        "",
+        *([animal] if animal else []),
+        "*" + i18n.t_or("mail.whatsapp.label_new_when", "Nuevo horario", lang) + ":* " + fields[2],
+        "*" + i18n.t_or("mail.whatsapp.label_where", "Dónde", lang) + ":* " + fields[3],
+        "*" + i18n.t_or("mail.whatsapp.label_doctor", "Te atiende", lang) + ":* " + fields[4],
+        "",
+        i18n.t_or("mail.whatsapp.change_link", "Para cancelar o cambiar el turno: {url}",
+                  lang, url=fields[5]),
+        *(["", i18n.t_or("mail.whatsapp.apology_move", "Disculpá los inconvenientes.", lang)]
+          if apology else [])])
+    return texto, _wa_animal(fields, row)
 
 
 def notify_rejected(row, handler=None):
@@ -1223,7 +1560,7 @@ def notify_rejected(row, handler=None):
                 lineas.append(otra)
                 blocks.append({"type": "p", "text": otra})
             lineas.append("")
-            url_ms = f"{_base_url(handler)}/my-requests"
+            url_ms = _my_requests_url(None, handler)  # a rejected request: the list
             etiqueta_mi = i18n.t_or("mail.rejected.more_info", "Más información en Mis turnos", lang)
             lineas.append(f"{etiqueta_mi}: {url_ms}")
             blocks.append({"type": "link", "label": etiqueta_mi, "url": url_ms})
@@ -1235,7 +1572,7 @@ def notify_rejected(row, handler=None):
             else:
                 asunto = i18n.t_or("mail.rejected.subject", "Tu solicitud de {service} no fue aprobada",
                                     lang, service=servicio)
-            mail.send(to, asunto, "\n".join(lineas), html=_html_layout(asunto, blocks, lang))
+            outbox.email(row, to, asunto, "\n".join(lineas), html=_html_layout(asunto, blocks, lang))
 
         _whatsapp_rejection(row, rem, paciente, servicio, lang)
     except Exception as exc:  # noqa: BLE001 — the rejection ALREADY persisted before this, never break here
@@ -1263,7 +1600,7 @@ def _whatsapp_rejection(row, rem, paciente, servicio, lang=None):
             return
         texto = _turnos_remedies.whatsapp_text(rem, paciente, servicio, lang=lang)
         if texto:
-            otp_send.enviar_notificacion(tel, texto)
+            outbox.whatsapp(row, tel, texto)
     except Exception as exc:  # noqa: BLE001 — the rejection already persisted
         _log_failed("WhatsApp de la solucion al rechazo", row, log_pii.exc(exc))
         launch_signals.handled("notify_rejected_failed")

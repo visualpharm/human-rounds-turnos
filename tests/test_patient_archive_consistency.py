@@ -150,7 +150,7 @@ class ArchiveFromAnotherCenter(_Live):
     409 only counts them (404 convention), and nothing is cancelled."""
 
     def test_foreign_turnos_are_counted_not_described(self):
-        with patch("app.auth.admin_auth.centros_permitidos", return_value=["otro-centro"]):
+        with patch("app.auth.admin_auth.centros_permitidos", return_value={"otro-centro"}):
             response = self._archive("?cancelar_turnos=1")
         self.assertEqual(response.status_code, 409, response.text)
         body = response.json()

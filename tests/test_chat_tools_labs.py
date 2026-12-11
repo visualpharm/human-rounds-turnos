@@ -190,7 +190,7 @@ class EstadoTraducido(unittest.TestCase):
         finally:
             i18n.unbind(token)
         textos = {r["id"]: r["estado_texto"] for r in out["solicitudes"]}
-        self.assertEqual(textos[1], "The hospital is reviewing it")
+        self.assertEqual(textos[1], "We're reviewing it")
         self.assertEqual(textos[2], "Approved")
         # El valor crudo sigue disponible para la lógica, no para mostrarlo.
         self.assertEqual(out["solicitudes"][0]["estado"], "pendiente")
@@ -202,7 +202,7 @@ class EstadoTraducido(unittest.TestCase):
         finally:
             i18n.unbind(token)
         self.assertEqual(out["solicitudes"][0]["estado_texto"],
-                         "El hospital la revisa")
+                         "La estamos revisando")
 
     def test_estado_desconocido_pasa_sin_inventar_etiqueta(self):
         rows = [dict(self._ROWS[0], estado="algo_nuevo")]

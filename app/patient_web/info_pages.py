@@ -128,12 +128,50 @@ def related_page_for_service(service):
     cluster = (service or {}).get("cluster")
     if not cluster:
         return None
+    words = _service_words(service)
     for slug in slugs():
         articles = _articles(slug)
         meta = _meta(articles)
-        if cluster in (meta.get("related_clusters") or []):
-            return slug, _fill(meta.get("h1") or articles[-1].get("title"))
+        if cluster not in (meta.get("related_clusters") or []):
+            continue
+        # A cluster holds more than the page is about: «Vacunas y prevención»
+        # has the HIV test too, which got «Más información: Vacunación…»
+        # (usability round 8, J113). With tags, the page is about a service
+        # only when one of them starts a word of the service's name or words.
+        tags = [_words(t) for a in articles for t in (a.get("tags") or []) if _words(t)]
+        if tags and not any(all(_word_meets(tw, words) for tw in tag) for tag in tags):
+            continue
+        return slug, _fill(meta.get("h1") or articles[-1].get("title"))
     return None
+
+
+def _norm(text):
+    import unicodedata
+    plain = unicodedata.normalize("NFD", str(text or "").lower())
+    return "".join(ch for ch in plain if not unicodedata.combining(ch)).strip()
+
+
+def _service_words(service):
+    """The words a service is known by: its name, its id, its search words, its specialty."""
+    texts = [service.get("nombre"), service.get("id"), service.get("especialidad")]
+    palabras = service.get("palabras")
+    texts += palabras if isinstance(palabras, list) else [palabras]
+    return {w for t in texts for w in _words(t)}
+
+
+def _words(text):
+    return [w for w in re.split(r"[^a-z0-9]+", _norm(text)) if w]
+
+
+def _word_meets(tag_word, words):
+    """A tag word meets a service word when one starts the other — «vacunas»
+    and «vacuna», «vacunatorio» and «vacuna» — the shorter one at least five
+    letters long, so «de» or «test» never tie two unrelated things."""
+    for w in words:
+        corto, largo = sorted((tag_word, w), key=len)
+        if largo.startswith(corto) and (len(corto) >= 5 or corto == largo):
+            return True
+    return False
 
 
 def _internal_slug(url):
@@ -168,6 +206,56 @@ def _block_html(block, lang):
     return (f'<section class="campaign-section"><h2>{site_base._esc(block["h2"])}</h2>'
             f'{paragraphs}{lst}{links_html}'
             f'<p class="campaign-action-note info-source" style="margin-top:10px">{fuente}</p></section>')
+
+
+def _local_centers_html(slug):
+    """«Dónde hacerlo en <city>»: the centres of the installation whose jobs,
+    jtbd or description name this guide (its `info_links` label, whole words,
+    accents and case ignored, the matcher that links the centre's own bullet
+    to the guide), each linked to its page with its address and town. The
+    CUD guide never named the town's disability office although that office
+    lists the procedure (usability round 49, J4). '' when the guide is not in
+    `info_links` or no centre names it; a centre whose canonical page is this
+    guide is not listed.
+
+    The relation is read in the PACK's words — the pack's jobs against the
+    guide's own label (`site_catalog.guides_named`) — and the row is shown in
+    the visitor's: on an English page two translations of the same name
+    rarely coincide (code review of round 49, R1). A lookup that fails hides
+    the section, never the guide (N1); no city → «Dónde hacerlo» (N7)."""
+    try:
+        items = _local_center_items(slug)
+    except Exception:  # noqa: BLE001 — the guide renders without its local section
+        return ""
+    if not items:
+        return ""
+    city = str(site_identity.get("city") or "").strip()
+    h2 = (i18n.t_or("info_page.where_in_city", "Dónde hacerlo en {city}", i18n.active(), city=city) if city
+          else i18n.t_or("info_page.where", "Dónde hacerlo", i18n.active()))
+    return (f'<section class="campaign-section"><h2>{site_base._esc(h2)}</h2>'
+            f'<ul class="facts">{"".join(items)}</ul></section>')
+
+
+def _local_center_items(slug):
+    """The `<li>` of each centre `_local_centers_html` lists, in pack order."""
+    from app.patient_web import site_catalog
+    from app.patient_web import site_centers
+    path = "/" + slug
+    shown = {c.get("slug"): c for c in site_centers._centers() if c.get("slug")}
+    items = []
+    for pack in site_centers._centers(localize=False):
+        slug_c = pack.get("slug")
+        jobs = pack.get("jobs") if isinstance(pack.get("jobs"), list) else []
+        texts = [str(t or "") for t in jobs + [pack.get("jtbd"), pack.get("description")]]
+        href = site_centers.center_href(slug_c or "")
+        if (not slug_c or href == path or slug_c not in shown
+                or not any(path in site_catalog.guides_named(t) for t in texts)):
+            continue
+        c = shown[slug_c]
+        where = site_centers.address_with_town(c)
+        items.append(f'<li><a class="stz-link" href="{site_base._esc(href)}">{site_base._esc(c.get("name") or "")}</a>'
+                     + (f", {site_base._esc(where)}" if where else "") + "</li>")
+    return items
 
 
 def _ld(path, title, desc, blocks, lang):
@@ -207,6 +295,7 @@ def render(slug):
     path = "/" + slug
     body = (f'\n  <div class="campaign-page"><h1 class="h1">{site_base._esc(h1)}</h1>\n'
             + (f'  <p class="lede">{site_base._esc(lede)}</p>\n' if lede else "")
+            + _local_centers_html(slug)
             + "".join(_block_html(b, lang) for b in blocks)
             + "\n  </div>\n")
     return site_shell._shell(f"{title} | {theme.brand_name()}", "", body, desc=desc,

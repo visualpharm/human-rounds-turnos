@@ -14,6 +14,12 @@
         "Hacerte un electrocardiograma o una ergometría",
         "Vacunarte en la campaña antigripal"
       ],
+      "jobs_servicios": [
+        "guardia-sampleton-hospital",
+        null,
+        null,
+        "vacunacion-antigripal-hospital"
+      ],
       "maps_url": "https://maps.google.com/?q=Main+Rd.+123",
       "bookable": true
     },
@@ -30,6 +36,12 @@
         "Ver al médico clínico sin turno",
         "Llevar a tu hijo al pediatra",
         "Sacar turno de ginecología o de odontología"
+      ],
+      "jobs_servicios": [
+        "vacunacion-riverside-clinic",
+        "demanda-espontanea-riverside-clinic",
+        "pediatria-riverside-clinic",
+        null
       ],
       "maps_url": "https://maps.google.com/?q=Station+St.+456",
       "bookable": true
@@ -48,6 +60,12 @@
         "Empezar kinesiología con orden",
         "Ir al taller de gimnasia para adultos mayores"
       ],
+      "jobs_servicios": [
+        "medicina-general-lakeview-clinic",
+        "nutricion-lakeview-clinic",
+        "kinesiologia-lakeview-clinic",
+        "taller-gimnasia-lakeview-clinic"
+      ],
       "maps_url": "https://maps.google.com/?q=Harbor+Ave.+789",
       "bookable": true
     },
@@ -65,6 +83,12 @@
         "Sacar turno de pediatría",
         "Hacer la pesquisa auditiva neonatal"
       ],
+      "jobs_servicios": [
+        "control-prenatal-maternity",
+        "peso-talla-bebes-maternity",
+        "pediatria-maternity",
+        "otoemisiones-maternity"
+      ],
       "maps_url": "https://maps.google.com/?q=Garden+Ave.+500",
       "bookable": true
     },
@@ -81,8 +105,30 @@
         "Sacarte una radiografía o una ecografía",
         "Retirar el resultado de un estudio"
       ],
+      "jobs_servicios": [
+        "laboratorio-anexo",
+        null,
+        "entrega-resultados-anexo"
+      ],
       "maps_url": "https://maps.google.com/?q=Central+Dr.+234",
       "bookable": true
+    },
+    {
+      "slug": "sampleton-zoonosis",
+      "name": "Zoonosis Sampleton",
+      "address": "Rural Rd. 45",
+      "phone": "(011) 4000-0006",
+      "email": "zoonosis@sampleton.example",
+      "description": "Centro ficticio de salud animal. Castración, vacunación antirrábica y tenencia responsable; los turnos se piden en línea.",
+      "jtbd": "Castración y vacuna antirrábica de perros y gatos, con turno en línea a nombre del dueño.",
+      "jobs": [
+        "Castrar a tu perro o gato",
+        "Vacunar a tu mascota contra la rabia"
+      ],
+      "maps_url": "https://maps.google.com/?q=Rural+Rd.+45",
+      "bookable": true,
+      "animales": true,
+      "hsi_off": true
     }
   ]
 }

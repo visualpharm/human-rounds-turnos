@@ -1,0 +1,5 @@
+{
+  "_about": "The site bar's brand per theme, exactly as the server paints it inside <header id=\"stznav\"> (app/core/theme.py nav_brand_html) and as platform/nav.mjs html() opens the mounted bar. Both sides are compared with this file (tests/test_nav_brand_ssr.py, tests/nav-chat-button.test.mjs): change one, change the other and this file.",
+  "humanrounds": "<div class=\"stznav-inner\"><a class=\"stznav-brand\" href=\"/\"><span class=\"stznav-mark\"></span><span class=\"stznav-name\">Human Rounds</span></a></div>",
+  "pinamar": "<div class=\"stznav-inner\"><a class=\"stznav-brand\" href=\"/\"><span class=\"stznav-mark\"></span><span class=\"stznav-name-long\" lang=\"es\">Turnos de salud pública en Pinamar</span></a></div>"
+}

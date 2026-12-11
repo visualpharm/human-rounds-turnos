@@ -10,8 +10,8 @@ const contentTpl = fs.readFileSync(new URL('../templates/admin/content.html', im
 test('the prompt template name is the page title and IA instructions is the breadcrumb', () => {
   // El label puede venir directo o envuelto en T(key, vars, "Instrucciones de la IA") (i18n).
   // Crumb and name share the title band, like a doctor's card (ui-expert 15.11).
-  assert.match(src, /h1\.innerHTML = '<a class="adm-crumb" href="' \+ esc\(promptHref\(""\)\) \+ '"/);
-  assert.match(src, /'<\/a><span class="adm-crumb-sep">\/<\/span>' \+ esc\(it\.titulo\)/);
+  // Written by the shared title block (admin-title.mjs).
+  assert.match(src, /Title\.crumb\(T\("admin\.content\.prompts\.title", null, "Instrucciones de la IA"\), promptHref\(""\), it\.titulo,/);
   assert.doesNotMatch(src, /<p class="cnt-crumb">/);
   assert.match(src, /return "\/admin\/prompts" \+ \(clave \? "\?prompt=" \+ encodeURIComponent\(clave\) : ""\);/);
   assert.doesNotMatch(src, /Instrucciones de la IA<\/a> \//);

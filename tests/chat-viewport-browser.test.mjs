@@ -55,7 +55,7 @@ async function fixture(t, { mode = "helper", width = 390, embedded = false, noVi
     }
     if (path === "/api/chat/voice") return route.fulfill({ json: { disponible: false } });
     if (path === "/api/chat/history") return route.fulfill({ json: { mensajes: [] } });
-    if (path === "/api/chat/whatsapp") return route.fulfill({ status: 404, json: {} });
+    if (path === "/api/ai-status") return route.fulfill({ json: { disponible: true } });
     if (path === "/api/intake/t/synthetic-only") return route.fulfill({ json: { status: "active", mensajes: messages } });
     if (path === "/") {
       const body = mode === "helper" ? `<div id="surface" style="${initialStyle}"><textarea></textarea></div>` : mode === "intake"

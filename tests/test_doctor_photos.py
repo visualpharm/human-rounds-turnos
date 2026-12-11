@@ -103,7 +103,22 @@ def _b64(data):
 
 
 def _public_files():
-    return sorted(name for name in os.listdir(doctor_photos.PHOTOS_DIR) if not name.startswith('.'))
+    """What the store holds for the doctors: `<id>/<version>/<file>` (core/file_store, local backend)."""
+    out = []
+    for root, _dirs, files in os.walk(doctor_photos.PHOTOS_DIR):
+        for name in files:
+            out.append(os.path.relpath(os.path.join(root, name), doctor_photos.PHOTOS_DIR))
+    return sorted(out)
+
+
+def _versions(mid):
+    """The complete versions of a doctor's portrait (each holds its four files, `done` last)."""
+    return sorted({f.split("/")[1] for f in _public_files() if f.startswith(mid + "/") and f.endswith("/done")})
+
+
+def _version_files(mid):
+    [ver] = _versions(mid)
+    return sorted(f.split("/", 2)[2] for f in _public_files() if f.startswith(f"{mid}/{ver}/"))
 
 
 class MedicoFotosTestCase(unittest.TestCase):
@@ -157,7 +172,8 @@ class TestSubir(MedicoFotosTestCase):
         self.assertTrue(r.json()["ok"])
         url = r.json()["foto_url"]
         self.assertTrue(url.startswith("/doctor-photo/med-1?v="))
-        self.assertEqual(_public_files(), ["med-1.webp"])
+        self.assertEqual(_version_files("med-1"), ["done", "metadata.json", "original", "portrait.webp"])
+        self.assertTrue(url.endswith("?v=" + _versions("med-1")[0]), "the URL names the version")
         self.assertEqual(doctor_photos.original_bytes('med-1'), _PNG_1PX)
 
         r2 = _req("GET", url, auth=False)
@@ -169,7 +185,8 @@ class TestSubir(MedicoFotosTestCase):
 
     def test_disco_lleno_devuelve_507_no_crashea(self):
         import unittest.mock as mock
-        with mock.patch("app.patient_web.doctor_photos.open", side_effect=OSError(28, "No space left on device"), create=True):
+        from app.core import file_store
+        with mock.patch.object(file_store.LocalStore, "put", side_effect=OSError(28, "No space left on device")):
             r = _req("POST", "/api/admin/doctors/med-1/photo",
                      body={"filename": "foto.png", "mime": "image/png", "data_b64": _b64(_PNG_1PX)})
         self.assertEqual(r.status_code, 507)
@@ -183,7 +200,8 @@ class TestSubir(MedicoFotosTestCase):
         jpeg_bytes = buffer.getvalue()
         _req("POST", "/api/admin/doctors/med-1/photo",
              body={"filename": "b.jpg", "mime": "image/jpeg", "data_b64": _b64(jpeg_bytes)})
-        self.assertEqual(_public_files(), ["med-1.webp"])
+        self.assertEqual(len(_versions("med-1")), 1, "the version before goes once the new one is shown")
+        self.assertEqual(len(_public_files()), 4)
         self.assertEqual(doctor_photos.original_bytes('med-1'), jpeg_bytes)
 
     def test_magic_bytes_rechaza_mime_mentiroso(self):
@@ -301,7 +319,9 @@ class TestCentros(MedicoFotosTestCase):
         r = self._subir()
         self.assertEqual(r.status_code, 200, r.json())
         # carpeta propia: la foto del centro NO cae entre las de los médicos
-        self.assertEqual(os.listdir(doctor_photos.CENTER_PHOTOS_DIR), ["centro-a.jpg"])
+        self.assertEqual(os.listdir(doctor_photos.CENTER_PHOTOS_DIR), ["centro-a"])
+        [photo] = os.listdir(os.path.join(doctor_photos.CENTER_PHOTOS_DIR, "centro-a"))
+        self.assertRegex(photo, r"^[0-9a-f]{16}\.jpg$")
         self.assertEqual(os.listdir(doctor_photos.PHOTOS_DIR), [])
         self.assertTrue(r.json()["foto_url"].startswith("/center-photo/centro-a?v="))
 

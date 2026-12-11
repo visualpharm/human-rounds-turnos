@@ -50,9 +50,19 @@ async function fixture(t, { coverage = {}, mode = "editor", width = 390, puco = 
     return route.fulfill({ status: 404, body: "Outside synthetic test scope" });
   });
   await page.goto("https://coverage.test/account");
+  if (mode === "register") { await page.locator("#sc-form").waitFor(); await step(page, 2); }
   await page.locator("#sc-os-0").waitFor();
   t.after(() => assert.deepEqual(errors, []));
   return { page, posts };
+}
+
+// Sign-up is three folded steps (coverage is the second). These tests are about coverage, not the
+// stepper, so they unfold the step a field lives in directly instead of walking «Seguir».
+async function step(page, n) {
+  await page.evaluate(n => document.querySelectorAll("#sc-form .sc-step").forEach((s, i) => {
+    s.classList.toggle("is-open", i + 1 === n);
+    s.classList.toggle("is-done", i + 1 < n);
+  }), n);
 }
 
 async function pick(page, query, name, row = 0) {
@@ -239,12 +249,14 @@ test("registry response preserves a selected prepaga and adds the separate canon
   await pick(page, "swiss", "Swiss Medical");
   await page.locator("#sc-os-af-0").fill("00042");
   await page.locator("#sc-os-plan-0").fill("SMG20");
+  await step(page, 1);
   await page.locator("#sc-dni").fill("05123456");
   await page.waitForFunction(() => document.querySelectorAll(".sc-os-item").length === 2);
   assert.equal(await page.locator("#sc-os-1").inputValue(), "Swiss Medical");
   assert.equal(await page.locator("#sc-os-af-1").inputValue(), "00042");
   await page.locator("#sc-nombre").fill("Demo");
   await page.locator("#sc-apellido").fill("Prueba");
+  await step(page, 3);
   await page.locator("#sc-email").fill("demo@example.invalid");
   await page.locator("#sc-pass").fill("Synthetic test only");
   await page.locator("#sc-submit").click();
@@ -259,10 +271,12 @@ test("a late registry response preserves an unfinished search/focus; removed reg
   const pucoWait = new Promise(resolve => { release = resolve; });
   const { page } = await fixture(t, { mode: "register", pucoWait, puco: { disponible: true, obras_sociales: [{ nombre: "IOMA", rnos: "000001" }] } });
   try {
+    await step(page, 1);
     await page.locator("#sc-dni").fill("05123456");
     const request = page.waitForRequest("**/api/puco");
     await page.locator("#sc-nombre").focus();
     await request;
+    await step(page, 2);
     await page.locator("#sc-os-0").fill("swis");
     release();
     await page.waitForFunction(() => document.querySelectorAll(".sc-os-item").length === 2);
@@ -314,6 +328,7 @@ test("register payload and interrupted navigation keep selected coverage and mem
   await page.locator("#sc-dni").fill("05123456");
   await page.locator("#sc-nombre").fill("Demo");
   await page.locator("#sc-apellido").fill("Prueba");
+  await step(page, 3);
   await page.locator("#sc-email").fill("demo@example.invalid");
   await page.locator("#sc-pass").fill("Synthetic test only");
   await page.locator("#sc-submit").click();

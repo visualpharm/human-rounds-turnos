@@ -5,6 +5,9 @@ td:has(> .hr-hsi){position:relative;padding-right:132px !important;}
 .hr-hsi{position:absolute;right:8px;top:50%;transform:translateY(-50%);}
 .hr-hsi-boton{font:inherit;font-size:13px;font-weight:600;line-height:1.2;padding:5px 10px;border-radius:6px;white-space:nowrap;cursor:pointer;
   border:1px solid var(--accent-bd,#cde7d5);background:var(--panel,#fff);color:var(--accent-hover,#0d7d48);}
+.hr-hsi-grupo{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px;}
+.hr-hsi-grupo[hidden]{display:none;}
+.hr-hsi-grupo-texto{font-size:14px;font-weight:600;color:var(--text,#1c1f23);}
 .hr-hsi-boton:hover{background:var(--hover-bg-soft,#eaf4ec);}
 .hr-hsi-boton:disabled{cursor:progress;}
 .hr-hsi-boton[data-estado="esperando"]{border-color:#b26a00;color:#8a5200;}

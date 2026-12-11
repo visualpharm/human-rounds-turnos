@@ -29,6 +29,7 @@ _env.process_set(TURNOS_ADMIN_TOTP_SECRET="", TURNOS_TURNSTILE_SECRET="")
 from app.core import db  # noqa: E402
 from app.core import db_booking  # noqa: E402
 from app.core import db_accounts  # noqa: E402
+from app.core import db_hsi  # noqa: E402
 from app.core import db_operators  # noqa: E402
 from app.auth import admin_auth       # noqa: E402
 from app.admin_panel import admin_users   # noqa: E402
@@ -532,11 +533,33 @@ class MedicoTurnosTestCase(unittest.TestCase):
         self.assertIn("consultorio", t)
         self.assertFalse(t["sobreturno"])
 
+    def test_turno_del_calendario_dice_si_ya_esta_en_hsi(self):
+        # La mesa pidió ver, junto a cada turno, si ya está en HSI: la fila
+        # lleva lo que el servidor ya sabe (hsi_estado y el vínculo), sin otra fuente.
+        sid = self._seed_solicitud("42111111", "Paciente", "Uno", medico_asignado_id="med-1")
+        t = self._turno_de("42111111")
+        self.assertIn("hsi_estado", t)
+        self.assertIs(t["hsi_vinculado"], False)
+        fila, motivo = db_hsi.hsi_link_request(sid, "9001", "77")
+        self.assertIsNone(motivo)
+        t2 = self._turno_de("42111111")
+        self.assertIs(t2["hsi_vinculado"], True)
+        self.assertEqual(t2["hsi_estado"], "ok")
+
     # ---- el contacto: una sola regla y de quién es (problems.md №4) --------
 
     def _turno_de(self, dni):
         h = _CLIENT.request("GET", "/api/admin/doctors/med-1/appointments", headers=_admin_headers())
         return [t for t in h.json()["turnos"] if t["dni"] == dni][0]
+
+    def test_el_email_de_la_cuenta_viaja_con_el_turno_y_vacio_es_none(self):
+        db_accounts.create_user("42111120", "Eva", "Correo", "1990-06-15", "F", "+5492254100020", "x" * 12,
+                                email="eva@ejemplo.com")
+        db_accounts.create_user("42111121", "Sin", "Correo", "1990-06-15", "F", "+5492254100021", "x" * 12)
+        self._seed_solicitud("42111120", "Eva", "Correo", medico_asignado_id="med-1")
+        self._seed_solicitud("42111121", "Sin", "Correo", medico_asignado_id="med-1")
+        self.assertEqual(self._turno_de("42111120")["email"], "eva@ejemplo.com")
+        self.assertIsNone(self._turno_de("42111121")["email"])
 
     def test_contacto_principal_es_el_de_la_solicitud_y_la_cuenta_distinta_se_ve_aparte(self):
         # El responsable del producto (hub, 2026-10-23): para el turno manda el teléfono de la
@@ -633,7 +656,7 @@ class MedicoTurnosTestCase(unittest.TestCase):
         meds = h.json()["medicos"]
         self.assertIn("med-1", meds)
         self.assertIn("med-2", meds)
-        claves = {"horas_semana", "proximo_dia", "proximo_dia_iso", "turnos_14d", "slots_14d",
+        claves = {"por_centro", "horas_semana", "proximo_dia", "proximo_dia_iso", "turnos_14d", "slots_14d",
                   "ocupacion_14d", "tiene_foto", "tiene_login", "matricula", "servicios"}
         self.assertEqual(claves, set(meds["med-1"].keys()))
 

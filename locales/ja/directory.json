@@ -20,7 +20,7 @@
   "directory.wait.none": "オンライン予約なし",
   "directory.wait.today": "今日予約可能",
   "directory.wait.tomorrow": "明日予約可能",
-  "directory.wait.week_one": "約{n}週間後の予約",
+  "directory.wait.weeks_one": "約{n}週間後に予約",
   "directory.wait.weeks": "約{n}週間後の予約",
   "directory.walkin_sub": "予約なし、来院順"
 }

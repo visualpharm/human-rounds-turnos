@@ -247,11 +247,9 @@ test("J23 — deciding several requests at once: approve, reject with a reason, 
     }
     await signInStaff(desk.page, DESK.usuario, DESK.password);
     await desk.page.goto("/admin/solicitudes", { waitUntil: "load" });
-    // A group shows its first five; the rest load inside the group itself.
-    await expect(desk.page.locator("#list .sol-row")).toHaveCount(5);
-    await desk.page.locator("#list .sol-grp-mas").filter({ hasText: "Cargar 1 más" }).click();
+    // Every pending request is on the page at once, no «Cargar más» (accessibility notes, 2026-11-18).
     await expect(desk.page.locator("#list .sol-row")).toHaveCount(6);
-    await expect(desk.page.locator("#list .sol-grp-mas")).toHaveCount(0);
+    await expect(desk.page.getByRole("button", { name: /Cargar/ })).toHaveCount(0);
   });
 
   const rowOf = (p) => desk.page.locator("#list [data-sol-row]").filter({ hasText: `${p.nombre} ${p.apellido}` });
@@ -318,7 +316,7 @@ test("J23 — deciding several requests at once: approve, reject with a reason, 
     await tick(emma);
     await tick(gina);
     await desk.page.locator('[data-bulk-action="aprobar"]').click();
-    await expect(toast(), "the batch says what could not be done and why, and carries on").toContainText("1 aprobada · 1 sin procesar: La solicitud ya fue resuelta.");
+    await expect(toast(), "the batch says what could not be done and why, and carries on").toContainText("1 aprobada. 1 sin procesar: La solicitud ya fue resuelta.");
     expect((await runFixture(app, "request", { id: String(gina.requestId) })).request.estado, "the other row went through").toBe("aprobada");
     expect((await runFixture(app, "request", { id: String(emma.requestId) })).request.estado, "Emma stays as her colleague decided").toBe("rechazada");
     await expect.poll(() => mailTo(gina, /confirmado/).length, { message: "Gina is told" }).toBe(1);
@@ -338,7 +336,7 @@ test("J23 — deciding several requests at once: approve, reject with a reason, 
     await desk.page.goto("/admin/solicitudes", { waitUntil: "load" });
     await tick(hugo);
     await desk.page.locator('[data-bulk-action="sugerencia"]').click();
-    await expect(toast()).toContainText("1 aprobada · 0 rechazadas.");
+    await expect(toast()).toContainText("1 aprobada, 0 rechazadas.");
     const { request } = await runFixture(app, "request", { id: String(hugo.requestId) });
     expect(request.estado).toBe("aprobada");
     expect(CARDIOLOGISTS, "the recommendation names a doctor of the service, not just any doctor").toContain(request.medico_asignado);
@@ -357,7 +355,7 @@ test("J23 — deciding several requests at once: approve, reject with a reason, 
     await desk.page.goto("/admin/solicitudes", { waitUntil: "load" });
     await tick(ines);
     await desk.page.locator('[data-bulk-action="sugerencia"]').click();
-    await expect(toast()).toContainText("0 aprobadas · 1 rechazada.");
+    await expect(toast()).toContainText("0 aprobadas, 1 rechazada.");
     const { request } = await runFixture(app, "request", { id: String(ines.requestId) });
     expect(request.estado, "the recommendation was to reject").toBe("rechazada");
     expect(request.motivo, "…with the reason of the reading").toBe("La orden no se lee con claridad.");

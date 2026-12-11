@@ -39,10 +39,22 @@ DEPENDENT = {"dni": "50111222", "nombre": " Luna ", "apellido": "Lopez ", "nacim
 EXISTING = {"id": 55, "estado": "aprobada", "ai_json": {"ai": "old"},
             "turno_dt": datetime(2026, 11, 2, 9, 0, tzinfo=br._ART)}
 SLOT = {"slot_dia": "2026-11-02", "slot_hora": "09:00"}
-ACCT = slot_holds.owner_token(USER)
 AUTO = {"service": {"auto_confirmar": True}}
 RACE = store.LimitReached(1, 1)
 PDF = {"filename": "o.pdf", "mime": "application/pdf", "data_b64": "SG9sYQ=="}
+_SIGNING = "test-only-create-request-steps-key"
+
+def setUpModule():
+    # The hold token is an HMAC keyed by the installation's secret, read when the code runs: pin the
+    # secret for this module, above any saved setting (in the one-process run a module imported
+    # later overwrites the process-wide secret, so a token taken at import went stale).
+    _env.set_env_for_module(TURNOS_ADMIN_SECRET=_SIGNING, TURNOS_CONFIG_LOCK="1")
+
+
+def _acct():
+    """The account's hold token under the module's secret."""
+    return slot_holds.owner_token(USER)
+
 
 # every collaborator that leaves the function: (module or object, attribute, default answer)
 TARGETS = {
@@ -51,7 +63,6 @@ TARGETS = {
     "idem_lookup": (store, "get_booking_request_by_idem_key", None),
     "create": (store, "create_booking_request_with_limit", {"id": 77, "estado": "pendiente"}),
     "hold_release": (store, "hold_release", None),
-    "hold_link": (store, "hold_link_booking_request", None),
     "set_referral": (store, "set_referral", None),
     "save_ai": (store, "save_ai", None),
     "reload": (store, "get_booking_request", {"id": 77, "estado": "pendiente"}),
@@ -153,7 +164,10 @@ class TestRefusals(unittest.TestCase):
 
     def test_the_account_and_the_dependent(self):
         self.check(400, "la cuenta no tiene un DNI válido", user={"dni": "12"})
-        self.check(403, "paciente_no_vinculado", body={"paciente_dni": "50111222"})
+        res = self.check(403, "paciente_no_vinculado", body={"paciente_dni": "50111222"})
+        # the way out, not the bare code: where a person in one's care is added
+        self.assertIn("Mi cuenta", res.body["detalle"])
+        self.assertEqual(res.body["accion"], {"texto": "Ir a Mi cuenta", "url": "/account"})
         self.assertEqual(run(body={"paciente_dni": USER["dni"]}).status, 200)  # one's own dni is not a dependent
 
     def test_a_service_is_required_and_the_catalog_may_refuse(self):
@@ -168,6 +182,20 @@ class TestRefusals(unittest.TestCase):
         self.assertIn("Hospital de Pinamar", res.body["detalle"])
         res = self.check(403, "bloqueado_por_ausencias", answers={**blocked, "center": ""})
         self.assertIn("centro de salud", res.body["detalle"])
+        self.assertNotIn("hospital", res.body["detalle"].lower())
+
+    def test_no_shows_on_an_animal_service_name_its_own_center(self):
+        # A booking for an animal is sent to the desk of the center that sees animals, never to the hospital.
+        zoo = {"nombre": "Zoonosis Sur", "direccion": "Ruta 2", "url": "/center/zoonosis",
+               "telefono": "", "telefono_href": ""}
+        with mock.patch("app.patient_web.site_centers.animal_center_place", return_value=zoo) as place:
+            res = self.check(403, "bloqueado_por_ausencias",
+                             answers={"attendance": {"bloqueado_web": True, "faltas": 4}})
+        place.assert_called_once_with("cardiologia")
+        self.assertIn("Zoonosis Sur, Ruta 2", res.body["detalle"])
+        self.assertNotIn("Hospital de Pinamar", res.body["detalle"])
+        self.assertEqual(res.body["centro"], zoo)
+        self.assertEqual(res.n("center"), 0)
         # the block is judged on the patient (a dependent), not on the account holder
         self.assertEqual(run(body={"paciente_dni": "50111222"}, answers={"get_dependent": DEPENDENT}).arg("attendance"),
                          "50111222")
@@ -188,7 +216,16 @@ class TestRefusals(unittest.TestCase):
 
     def test_the_age_gate_judges_the_patient_not_the_holder(self):
         kids_only = {"service": {"edad": {"max": 17}}}
-        self.check(400, "edad_fuera_de_rango", answers=kids_only)
+        res = self.check(400, "edad_fuera_de_rango", answers=kids_only)
+        # the range in words and where to ask, not the bare code
+        self.assertEqual(res.body["detalle"], "Este servicio atiende hasta los 17 años. Para esta persona, "
+                         "en la admisión te dicen qué servicio corresponde: Hospital de Pinamar.")
+        res = self.check(400, "edad_fuera_de_rango", answers={"service": {"edad": {"min": 60, "max": 99}},
+                                                              "center": ""})
+        self.assertEqual(res.body["detalle"], "Este servicio atiende de 60 a 99 años. Para esta persona, "
+                         "en el centro de salud te dicen qué servicio corresponde.")
+        res = self.check(400, "edad_fuera_de_rango", answers={"service": {"edad": {"min": 60}}})
+        self.assertIn("desde los 60 años", res.body["detalle"])
         res = run(body={"paciente_dni": "50111222"}, answers={**kids_only, "get_dependent": DEPENDENT})
         self.assertEqual(res.status, 200)
         self.assertEqual(res.arg("create", 3).isoformat(), "2015-03-01")
@@ -233,20 +270,27 @@ class TestWhatIsWritten(unittest.TestCase):
     def test_a_slot_request_holds_the_slot_and_does_not_carry_the_note(self):
         res = run(body={**SLOT, "caso": "no puedo esperar"})
         # A logged-in patient holds under the account's token, whatever the browser sent (2026-11-15).
-        self.assertEqual((res.arg("hold_take", 3), res.arg("hold_link", 0), res.arg("hold_link", 1)), (ACCT, ACCT, 77))
+        # The creation itself takes and binds the slot, in its transaction: no separate link step.
+        self.assertEqual(res.arg("hold_take", 3), _acct())
+        self.assertEqual(res.kw("create")["hold"],
+                         ("cardiologia", SLOT["slot_dia"], SLOT["slot_hora"], _acct(), res.kw("create")["turno_pedido"]))
+        self.assertIsNotNone(res.kw("create")["turno_pedido"])
+        self.assertIsNone(run().kw("create")["hold"])   # a band-only request holds nothing
         self.assertIsNone(res.kw("create")["nota_paciente"])
         self.assertEqual(run(body={"caso": "no puedo esperar"}).kw("create")["nota_paciente"], "no puedo esperar")
         mine = run(body={**SLOT, "hold_token": " mine "})
-        self.assertEqual((mine.arg("hold_take", 3), mine.arg("hold_release")), (ACCT, "mine"))
-        self.assertEqual(run(body=SLOT, answers={"hold_link": RuntimeError("db")}).status, 200)
+        self.assertEqual((mine.arg("hold_take", 3), mine.arg("hold_release")), (_acct(), "mine"))
 
     def test_a_pending_referral_moves_to_its_final_name_and_is_linked(self):
         res = run(body={"orden_token": "tok-ok"}, pending=True)
         self.assertEqual((res.status, res.files), (200, {"refs/77.pdf": "pendingbytes"}))
         self.assertEqual(res.arg("discard_pending"), "tok-ok")
         self.assertEqual(res.calls["set_referral"][0][0][::2], (77, "application/pdf"))
-        with mock.patch.object(br.os, "replace", side_effect=OSError("cross-device")):
-            self.assertEqual(run(body={"orden_token": "t"}, pending=True).files["refs/77.pdf"], "pendingbytes")
+        # the store refuses the write: the request stands, without a referral, and the pending file stays
+        with mock.patch.object(booking_create.referral_storage, "put", side_effect=OSError("disk full")):
+            res = run(body={"orden_token": "t"}, pending=True)
+        self.assertEqual((res.status, res.n("set_referral")), (200, 0))
+        self.assertEqual(res.files, {"pending-src/p.pdf": "pendingbytes"})
         self.assertEqual(run(body={"orden_token": "t"}, pending=True, answers={"set_referral": RuntimeError("db")}).status, 200)
         for gone in ({"orden_path": "/nonexistent/x.pdf", "ai": {"ai": "stored"}}, None):  # expired token / vanished file
             res = run(body={"orden_token": "t"}, answers={"load_pending": gone})
@@ -303,10 +347,17 @@ class TestIdempotencyAndRaces(unittest.TestCase):
 
     def test_the_race_loser_releases_its_hold_only_when_it_took_one(self):
         res = run(body=SLOT, answers={"create": RACE})
-        self.assertEqual((res.status, res.body["error"], res.arg("hold_release")), (409, "limite_turnos_activos", ACCT))
+        self.assertEqual((res.status, res.body["error"], res.arg("hold_release")), (409, "limite_turnos_activos", _acct()))
         self.assertEqual(run(body=SLOT, answers={"create": RACE, "hold_release": RuntimeError("db")}).status, 409)
         res = run(body={"hold_token": "stray"}, answers={"create": RACE})
         self.assertEqual((res.status, res.n("hold_release")), (409, 0))
+
+    def test_a_slot_bound_to_another_request_meanwhile_creates_nothing(self):
+        # Two devices of one account passed the loose take together; the creation of the second finds the slot bound.
+        # The hold is the other request's now (same account token): it is not released.
+        res = run(body=SLOT, answers={"create": store.SlotTaken("x")})
+        self.assertEqual((res.status, res.body, res.n("notify"), res.n("hold_release")),
+                         (409, {"error": "turno_tomado"}, 0, 0))
 
 
 class TestAutoConfirmationAndNotice(unittest.TestCase):
@@ -323,6 +374,21 @@ class TestAutoConfirmationAndNotice(unittest.TestCase):
                          (77, "Dr. Auto", "doc-auto", "auto:web", 1))
         self.assertEqual(res.arg("approve", 1).isoformat(), "2026-11-02T09:00:00-03:00")
         self.assertEqual(run(body=SLOT, answers={"same_day": True}).body["estado"], "aprobada")
+        # the receipt names the doctor «Mis turnos» will show (usability round 3, J33)
+        self.assertEqual(res.body["medico_asignado"], booking_create.format.person_name("Dr. Auto"))
+        nobody = run(body=SLOT, answers={**AUTO, "auto_doctor": (None, None)})
+        self.assertEqual((nobody.body["estado"], "medico_asignado" in nobody.body), ("aprobada", False))
+
+    def test_the_repeat_and_the_lost_race_name_the_same_doctor_as_the_first_answer(self):
+        saved = {**EXISTING, "medico_asignado": "PEREZ JUAN"}
+        named = booking_create.format.person_name("PEREZ JUAN")
+        repeat = run(body={**SLOT, "idem_key": "k9"}, answers={"idem_lookup": saved})
+        self.assertEqual(repeat.body["medico_asignado"], named)
+        lost = run(body=SLOT, answers={**AUTO, "approve": store.SlotConflict("x"), "reload": saved})
+        self.assertEqual(lost.body["medico_asignado"], named)
+        # a pending turno names nobody, whatever the row holds
+        pending = {"id": 55, "estado": "pendiente", "ai_json": None, "medico_asignado": "PEREZ JUAN"}
+        self.assertNotIn("medico_asignado", run(body={"idem_key": "k9"}, answers={"idem_lookup": pending}).body)
 
     def test_without_permission_a_slot_or_after_a_failure_it_stays_pending_and_notifies(self):
         for kwargs in (dict(body=SLOT, auto=False, answers=AUTO), dict(answers=AUTO),
@@ -349,7 +415,8 @@ class TestAutoConfirmationAndNotice(unittest.TestCase):
         self.assertEqual((notice["id"], notice["servicio_id"], notice["medico_asignado_id"], notice["ai_json"]),
                          (77, "cardiologia", "doc-1", {"ai": "3pass"}))
         self.assertEqual(res.body, {"ok": True, "id": 77, "estado": "pendiente", "ai": {"ai": "3pass"},
-                                    "entrevista": {"ofrecer": True}})
+                                    "entrevista": {"ofrecer": True}, "llevar": ["Tu DNI"],  # round 56, J7
+                                    "avisos": []})
         self.assertEqual(run(answers={"notify": RuntimeError("smtp")}).body["estado"], "pendiente")
 
 

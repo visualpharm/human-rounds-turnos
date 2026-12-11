@@ -100,7 +100,11 @@ def current():
     now = time.time()
     if _cache["v"] is not None and now - _cache["t"] < _TTL:
         return _cache["v"]
-    val = {"color": None, "logo": _logo_path() is not None}
+    try:
+        has_logo = _logo_name() is not None
+    except OSError:  # the store did not answer: the page renders with the shipped logo
+        has_logo = False
+    val = {"color": None, "logo": has_logo}
     try:
         from app.core import db_catalog
         row = db_catalog.catalog_get("config", "marca")
@@ -204,14 +208,21 @@ def _sniff(data):
     return None
 
 
-def _logo_path():
-    """Path of the uploaded logo, or None. The first one that exists (there
-    can only be one: uploading replaces it)."""
-    for ext in ("svg", "png", "webp", "jpg"):
-        p = os.path.join(BRANDING_DIR, "logo." + ext)
-        if os.path.exists(p):
-            return p
-    return None
+_LOGO_NAMES = tuple("logo." + ext for ext in ("svg", "png", "webp", "jpg"))
+
+
+def _area():
+    """The uploaded logo lives in core/file_store under `marca/` (2026-11-30: no file on one process's
+    disk); with the local store, `BRANDING_DIR` (a test points it elsewhere)."""
+    from app.core import file_store
+    return file_store.Area("marca/", lambda: BRANDING_DIR)
+
+
+def _logo_name():
+    """Name of the uploaded logo (`logo.<ext>`), or None — one listing, not a probe per extension.
+    There can only be one: uploading replaces it."""
+    names = set(_area().names())
+    return next((n for n in _LOGO_NAMES if n in names), None)
 
 
 def save_logo(data):
@@ -220,29 +231,26 @@ def save_logo(data):
     sniff = _sniff(data)
     if not sniff:
         raise ValueError("formato no soportado")
-    ext, _mime = sniff
-    os.makedirs(BRANDING_DIR, exist_ok=True)
-    for viejo in ("svg", "png", "webp", "jpg"):
-        p = os.path.join(BRANDING_DIR, "logo." + viejo)
-        if os.path.exists(p):
+    ext, mime = sniff
+    area = _area()
+    area.put("logo." + ext, data, mime)
+    for viejo in _LOGO_NAMES:
+        if viejo != "logo." + ext:
             try:
-                os.remove(p)
+                area.delete(viejo)
             except OSError:
                 pass
-    with open(os.path.join(BRANDING_DIR, "logo." + ext), "wb") as f:
-        f.write(data)
     invalidate()
     return ext
 
 
 def remove_logo():
     """Falls back to the logo that ships with the site."""
-    p = _logo_path()
-    if p:
-        try:
-            os.remove(p)
-        except OSError:
-            pass
+    try:
+        for name in _LOGO_NAMES:
+            _area().delete(name)
+    except OSError:
+        pass
     invalidate()
 
 
@@ -279,15 +287,15 @@ def custom_logo_payload():
     logo is set. The response headers are `CUSTOM_LOGO_HEADERS` (CSP/nosniff/
     no-cache) — the ASGI logo endpoint pairs this payload with that
     constant, as the retired legacy `_serve_logo` did."""
-    p = _logo_path()
-    if not p:
-        return None
+    from app.core import file_store
     try:
-        with open(p, "rb") as f:
-            data = f.read()
-    except OSError:
+        name = _logo_name()
+        if not name:
+            return None
+        data = _area().get(name)
+    except (OSError, file_store.Missing):
         return None
-    ext = p.rsplit(".", 1)[1]
+    ext = name.rsplit(".", 1)[1]
     return data, _MIME_BY_EXT.get(ext, "application/octet-stream")
 
 

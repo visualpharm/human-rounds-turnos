@@ -1,0 +1,6 @@
+poppler-utils
+ffmpeg
+postgresql-client
+tesseract-ocr
+tesseract-ocr-spa
+tesseract-ocr-eng

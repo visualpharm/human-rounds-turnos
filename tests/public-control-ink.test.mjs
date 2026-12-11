@@ -31,7 +31,7 @@ function colored(all, sel) {
   return all.filter((r) => r.sel.split(',').some((s) => s.trim() === sel) && COLOR.test(r.body));
 }
 
-const listing = rules(css('listing.mjs'));
+const listing = rules(css('listing.css'));
 const chat = rules(css('chat-widget.mjs'));
 
 for (const [all, sel] of [[listing, '.lst-sort'], [listing, '.lst-table th'], [chat, '.stzc-thread']]) {

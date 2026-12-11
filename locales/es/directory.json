@@ -20,7 +20,7 @@
   "directory.wait.none": "Sin turnos online",
   "directory.wait.today": "Turno hoy",
   "directory.wait.tomorrow": "Turno mañana",
-  "directory.wait.week_one": "Turno en ~{n} semana",
+  "directory.wait.weeks_one": "Turno en ~{n} semana",
   "directory.wait.weeks": "Turno en ~{n} semanas",
   "directory.walkin_sub": "Sin turno, por llegada"
 }

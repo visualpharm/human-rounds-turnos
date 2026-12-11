@@ -59,12 +59,13 @@ json_not_found_response()`: body `{"error": "not found"}`, no-store); see
 import re
 import sys
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.ai import abuse_guard
 from app.core import api_body, db, deps
 from app.core.terminal_response import json_not_found_response
+from app.cuentas import session_user
 from app.modules.turnos import api_models
 from app.modules.turnos import booking_requests as bkr
 from app.modules.turnos import booking_create
@@ -73,7 +74,9 @@ from app.modules.turnos import booking_emr
 from app.modules.turnos import booking_patient
 from app.modules.turnos import booking_queue
 from app.modules.turnos import booking_referrals
+from app.modules.turnos import group_resched
 from app.modules.turnos import hsi_journal
+from app.modules.turnos import order_pairing
 from app.modules.turnos import panel_settings
 from app import connectors
 from app.core.http_json import gzip_json_response as _json_response
@@ -231,6 +234,23 @@ async def api_request_cancel(req_id: str, request: Request):
     return _json_response(request, payload, status)
 
 
+@router.get("/api/requests/{req_id}/order", openapi_extra=deps.PATIENT_SESSION_DOCS)
+async def api_request_order(req_id: str, request: Request):
+    """The order the patient uploaded with their own request (the card's «Tu orden»)."""
+    if not _ID_RE.match(req_id):
+        return _terminal_404()
+    usuario = await run_in_threadpool(bkr._get_user, request)
+    dni = await run_in_threadpool(bkr.session_dni, usuario)
+    try:
+        status, is_json, body, mime, headers = await run_in_threadpool(
+            booking_patient.own_referral, dni, int(req_id))
+    except bkr.store.DbUnavailable:
+        return _db_unavailable_response(request)
+    if is_json:
+        return _json_response(request, body, status)
+    return Response(content=body, media_type=mime, headers=dict(headers, **{"Cache-Control": "no-store"}))
+
+
 @router.post("/api/requests/{req_id}/reprogramar",
              openapi_extra=api_body.docs(post=(api_models.RescheduleIn, api_models.RescheduleOut)) | deps.PATIENT_SESSION_DOCS)
 async def api_request_reprogramar(
@@ -243,7 +263,7 @@ async def api_request_reprogramar(
     body = await pending.lazy()
     try:
         status, payload = await api_body.run(
-            body, booking_patient._reschedule_core, request, dni, int(req_id), body)
+            body, booking_patient._reschedule_core, request, dni, int(req_id), body, usuario)
     except bkr.store.DbUnavailable:
         return _db_unavailable_response(request)
     return _json_response(request, payload, status)
@@ -276,9 +296,27 @@ async def api_analyze_order(
     client_host = client.host if client else ""
     ip = await run_in_threadpool(
         abuse_guard.client_ip, request.headers, client_host)
+    # A signed-in patient's limits are hers, not her IP's (salud: everybody
+    # arrives from the portal gateway's one address). Read lazily, inside the
+    # core and after its in-memory ceiling: behind the portal from the
+    # gateway's assertion, without the database (session_user.limit_dni).
     body = await pending.lazy()
     status, payload = await api_body.run(
-        body, booking_referrals._analyze_referral_core, request.headers, client_host, ip, body)
+        body, booking_referrals._analyze_referral_core, request.headers, client_host, ip, body,
+        dni=lambda: session_user.limit_dni(request))
+    return _json_response(request, payload, status)
+
+
+@router.get("/api/analyze-order/{token}",
+            openapi_extra=api_body.docs(get=(None, api_models.AnalyzeOrderOut)))
+async def api_analyze_order_state(token: str, request: Request):
+    """The reading of an uploaded order by its token (the background job `referral.read`): «leyendo»
+    or «listo» with the reading. Possession of the token is the authorization, as for the preview."""
+    if not _TOKEN_RE.match(token):
+        return _terminal_404()
+    status, payload = await run_in_threadpool(booking_referrals.reading_state, token)
+    if status == 404:
+        return _terminal_404()
     return _json_response(request, payload, status)
 
 
@@ -288,6 +326,99 @@ async def api_orden_preview(token: str, request: Request):
         return _terminal_404()
     tup = await run_in_threadpool(booking_referrals._orden_preview_core, token)
     return _stream_response(request, tup)
+
+
+# ---- «Sacale una foto con el celular»: the computer hands the order photo to a phone (order_pairing.py) --
+
+async def _limit_key(request):
+    """The anti-abuse identity of this caller, as for the order upload: the signed-in patient, else
+    this browser (its id header: on salud every anonymous patient arrives from the gateway's one
+    address), else the bare IP."""
+    client = request.client
+    ip = await run_in_threadpool(abuse_guard.client_ip, request.headers, client.host if client else "")
+    dni = await run_in_threadpool(session_user.limit_dni, request)
+    return abuse_guard.identity(ip, request.headers, patient=dni)
+
+
+def _rate_limited(request):
+    from app.core import i18n
+    return _json_response(request, {"error": "rate_limited", "mensaje": i18n.t_or(
+        "service.analyze.rate_limited", "Hiciste varias consultas seguidas. Esperá un rato y volvé a intentar.",
+        i18n.active())}, 429)
+
+
+def _pairing_create(servicio_id):
+    from app.core import site_identity
+    code, desk, ttl = order_pairing.create(servicio_id)
+    link = site_identity.base_url().rstrip("/") + "/photo/" + code
+    return {"ok": True, "code": code, "desk": desk, "link": link,
+            "link_text": re.sub(r"^https?://", "", link), "qr_svg": order_pairing.qr_svg(link),
+            "expires_in": ttl}
+
+
+@router.post("/api/order-pairing",
+             openapi_extra=api_body.docs(post=(api_models.OrderPairingIn, api_models.OrderPairingOut)))
+async def api_order_pairing(
+        request: Request,
+        body: api_body.Body = Depends(api_body.body(api_models.WITH_REASON, api_models.OrderPairingIn))):
+    if not order_pairing.create_allowed(await _limit_key(request)):
+        return _rate_limited(request)
+    value = body.value if isinstance(body.value, dict) else {}
+    payload = await api_body.run(body, _pairing_create, str(value.get("servicio_id") or "")[:120])
+    return _json_response(request, payload, 200)
+
+
+@router.post("/api/order-pairing/{code}/order",
+             openapi_extra=api_body.docs(post=(api_models.OrderPairingAttachIn, api_body.OkOut)))
+async def api_order_pairing_attach(
+        code: str, request: Request,
+        body: api_body.Body = Depends(api_body.body(api_models.WITH_REASON, api_models.OrderPairingAttachIn))):
+    if not order_pairing.attach_allowed(await _limit_key(request)):
+        return _rate_limited(request)
+    value = body.value if isinstance(body.value, dict) else {}
+    status, payload = await api_body.run(
+        body, order_pairing.attach, code, value.get("token"), value.get("confirmed") is True)
+    return _json_response(request, payload, status)
+
+
+@router.post("/api/order-pairing/{code}/status",
+             openapi_extra=api_body.docs(post=(api_models.OrderPairingStatusIn, api_models.OrderPairingStatusOut)))
+async def api_order_pairing_status(
+        code: str, request: Request,
+        body: api_body.Body = Depends(api_body.body(api_models.WITH_REASON, api_models.OrderPairingStatusIn))):
+    if not order_pairing.status_allowed(await _limit_key(request)):
+        return _rate_limited(request)
+    value = body.value if isinstance(body.value, dict) else {}
+    payload = await api_body.run(body, order_pairing.status, code, value.get("desk"))
+    return _json_response(request, payload, 200)
+
+
+@router.get("/photo/{code}")
+async def photo_landing(code: str, request: Request):
+    """The short link of the QR: the phone lands on the service's own «Subí tu orden», paired. A wrong,
+    used or expired code gets the remedy page, never a raw error."""
+    servicio_id = await run_in_threadpool(order_pairing.landing, code)
+    if servicio_id:
+        from urllib.parse import quote
+        return Response(status_code=302, headers={
+            "Location": "/service/%s/book?pair=%s" % (quote(servicio_id, safe=""), order_pairing.normalize(code)),
+            "Cache-Control": "no-store"})
+    body = await run_in_threadpool(_photo_expired_page)
+    return Response(content=body, status_code=404, media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "no-store"})
+
+
+def _photo_expired_page():
+    from html import escape
+    from app.core import i18n, theme
+    from app.patient_web import error_pages, site_shell
+    lang = i18n.active()
+    title = i18n.t_or("service.pair.expired_title", "Ese código venció", lang)
+    text = i18n.t_or("service.pair.expired_next", "Volvé a la computadora y escaneá el nuevo.", lang)
+    return site_shell._shell(
+        "%s | %s" % (title, theme.brand_name()), "",
+        '<section class="sec"><h1 class="h1">%s</h1><p class="lede">%s</p></section>' % (escape(title), escape(text)),
+        desc=text, index=False, head_extra=error_pages.NOT_FOUND_CSS)
 
 
 # ---- Settings triad (owner only) -------------------------------------------
@@ -353,6 +484,68 @@ async def api_admin_requests(request: Request):
     return _json_response(request, payload, status)
 
 
+# ---- group reschedule of the turnos inside a closed agenda (hospital meeting, 2026-11-25) --
+# Declared before `/{req_id}`: the fixed segment must win the match.
+
+@router.get("/api/admin/requests/group-reschedule", openapi_extra=api_body.docs(
+    get=(None, api_models.GroupRescheduleOut)) | deps.STAFF_GATE_DOCS)
+async def api_admin_group_reschedule(
+        request: Request,
+        solo: str | None = Query(None, description="`total`: answer only the number of turnos"),
+        propuesta: str | None = Query(None, description="`1`: add each turno's proposed minute, alternatives and conflict"),
+        medico_id: str | None = Query(None, description="Only the turnos of this doctor's closure"),
+        servicio_id: str | None = Query(None, description="Only the turnos of this service's closure")):
+    """The turnos sitting in a closed agenda (nothing changes). `?solo=total` answers only the number;
+    `?propuesta=1` adds the proposed new minute of each, its alternatives and its conflict (the closing
+    wizard); without either, the plain list. `?medico_id=` / `?servicio_id=` keep one closure's turnos."""
+    identity = await _require_admin(request, permitir_medico=False, permitir_admisionista=True)
+    medico_id = (medico_id or "").strip() or None
+    servicio_id = (servicio_id or "").strip() or None
+    try:
+        if solo == "total":
+            n = await run_in_threadpool(group_resched.counts, identity, medico_id, servicio_id)
+            return _json_response(request, n, 200)
+        payload = await run_in_threadpool(
+            group_resched.proposal, identity, propuesta == "1",
+            medico_id, servicio_id)
+    except bkr.store.DbUnavailable:
+        return _db_unavailable_response(request)
+    return _json_response(request, payload, 200)
+
+
+@router.post("/api/admin/requests/group-reschedule", openapi_extra=api_body.docs(
+    post=(api_models.GroupRescheduleIn, api_models.GroupRescheduleDoneOut)) | deps.STAFF_GATE_DOCS)
+async def api_admin_group_reschedule_apply(
+        request: Request,
+        body: api_body.Body = Depends(api_body.body(api_models.ADMIN, api_models.GroupRescheduleIn))):
+    """Runs what the desk confirmed for each turno: moved through the single reschedule (notified once),
+    cancelled through the desk's cancel, or kept at its minute as an overbooking."""
+    identity = await _require_admin(request, permitir_medico=False, permitir_admisionista=True)
+    try:
+        status, payload = await api_body.run(
+            body, group_resched.apply_request, identity, body.value.get("movimientos"), request)
+    except bkr.store.DbUnavailable:
+        return _db_unavailable_response(request)
+    return _json_response(request, payload, status)
+
+
+# ---- GET /api/admin/requests/{id} (one turno, the doctor calendar's card) --
+
+@router.get("/api/admin/requests/{req_id}", openapi_extra=api_body.docs(
+    get=(None, api_models.RequestDetailOut)) | deps.STAFF_GATE_DOCS)
+async def api_admin_request_detail(req_id: str, request: Request):
+    if not _ID_RE.match(req_id):
+        return _terminal_404()
+    identity = await _require_admin(
+        request, permitir_medico=True, permitir_admisionista=True)
+    try:
+        status, payload = await run_in_threadpool(
+            booking_queue.staff_request_detail, identity, int(req_id))
+    except bkr.store.DbUnavailable:
+        return _db_unavailable_response(request)
+    return _json_response(request, payload, status)
+
+
 # ---- GET /api/admin/requests/{id}/case-chat («Ver conversación», logged) --
 
 @router.get("/api/admin/requests/{req_id}/case-chat", openapi_extra=api_body.docs(
@@ -392,11 +585,11 @@ async def api_admin_hsi_sync(request: Request):
 @router.post("/api/admin/hsi-sync/resolver", openapi_extra=api_body.docs(
     post=(None, api_models.HsiResolverOut)) | deps.STAFF_GATE_DOCS)
 async def api_admin_hsi_sync_resolver(request: Request):
-    await _require_admin(request)
+    identity = await _require_admin(request)
     if not _hsi_selected():
         return _terminal_404()
     try:
-        status, payload = await run_in_threadpool(booking_emr._hsi_resolver_run_core)
+        status, payload = await run_in_threadpool(booking_emr.resolver_request, identity)
     except bkr.store.DbUnavailable:
         return _db_unavailable_response(request)
     return _json_response(request, payload, status)
@@ -417,7 +610,7 @@ async def api_admin_hsi_sync_conflicts(
         body: api_body.Body = Depends(api_body.body(api_models.ADMIN, api_models.HsiConflictsIn))):
     try:
         status, payload = await api_body.run(
-            body, booking_emr._hsi_conflicts_apply_core, identity, body.value)
+            body, booking_emr.conflicts_request, identity, body.value)
     except bkr.store.DbUnavailable:
         return _db_unavailable_response(request)
     return _json_response(request, payload, status)
@@ -440,6 +633,30 @@ async def api_admin_order(req_id: str, request: Request):
         return _json_response(request, payload, status)
     try:
         tup = await run_in_threadpool(booking_referrals._referral_stream_response, row)
+    except bkr.store.DbUnavailable:
+        return _db_unavailable_response(request)
+    return _stream_response(request, tup)
+
+
+# ---- GET /api/admin/order/{id}/masked (the copy the AI is given) -----------
+
+@router.get("/api/admin/order/{req_id}/masked", openapi_extra=deps.STAFF_GATE_DOCS)
+async def api_admin_order_masked(req_id: str, request: Request):
+    if not _ID_RE.match(req_id):
+        return _terminal_404()
+    identity = await _require_admin(
+        request, permitir_medico=True, permitir_admisionista=True)
+    try:
+        # Same gate and the same access-log row as the original: opening the
+        # masked copy is opening the referral.
+        row, err = await run_in_threadpool(bkr.staff_referral_row, identity, int(req_id))
+    except bkr.store.DbUnavailable:
+        return _db_unavailable_response(request)
+    if err is not None:
+        status, payload = err
+        return _json_response(request, payload, status)
+    try:
+        tup = await run_in_threadpool(booking_referrals.referral_masked_response, row)
     except bkr.store.DbUnavailable:
         return _db_unavailable_response(request)
     return _stream_response(request, tup)
@@ -524,18 +741,31 @@ async def api_admin_request_assign(
     return _json_response(request, payload, status)
 
 
+@router.get("/api/admin/requests/{req_id}/assign-options", openapi_extra=api_body.docs(
+    get=(None, api_models.AssignOptionsOut)) | deps.STAFF_GATE_DOCS)
+async def api_admin_request_assign_options(
+        req_id: str, request: Request, staff: tuple = Depends(_staff_row_dep)):
+    identity, row = staff
+    try:
+        status, payload = await run_in_threadpool(
+            booking_decisions._assign_options_core, identity, row, int(req_id))
+    except bkr.store.DbUnavailable:
+        return _db_unavailable_response(request)
+    return _json_response(request, payload, status)
+
+
 @router.post("/api/admin/requests/{req_id}/retry-hsi", openapi_extra=api_body.docs(
     post=(None, api_models.StaffRequestOut)) | deps.STAFF_GATE_DOCS)
 async def api_admin_request_retry_hsi(req_id: str, request: Request):
     if not _ID_RE.match(req_id):
         return _terminal_404()
-    await _require_admin(request)
+    identity = await _require_admin(request)
     # The retry is the durable EMR push (`hsi_journal`, via `adapter_for`),
     # so any selected EMR connector has it; only «no connector» is a 404.
     if not hsi_journal._emr_selected():
         return _terminal_404()
     try:
-        status, payload = await run_in_threadpool(booking_emr._retry_hsi_core, int(req_id))
+        status, payload = await run_in_threadpool(booking_emr.retry_request, int(req_id), identity)
     except bkr.store.DbUnavailable:
         return _db_unavailable_response(request)
     return _json_response(request, payload, status)
@@ -564,6 +794,23 @@ async def api_admin_request_cancel(req_id: str, request: Request):
     try:
         status, payload = await run_in_threadpool(
             booking_decisions._desk_cancel_core, identity, row, int(req_id), request)
+    except bkr.store.DbUnavailable:
+        return _db_unavailable_response(request)
+    return _json_response(request, payload, status)
+
+
+@router.post("/api/admin/requests/{req_id}/reschedule", openapi_extra=api_body.docs(
+    post=(api_models.DeskRescheduleIn, api_models.StaffRequestOut)) | deps.STAFF_GATE_DOCS)
+async def api_admin_request_reschedule(
+        req_id: str, request: Request, staff: tuple = Depends(_staff_row_dep),
+        body: api_body.Body = Depends(api_body.body(api_models.ADMIN, api_models.DeskRescheduleIn))):
+    """The desk moves an approved appointment to another minute of the same
+    doctor and service (hospital meeting, 2026-11-25) — the cancel's own scope."""
+    identity, row = staff
+    try:
+        status, payload = await api_body.run(
+            body, booking_decisions._desk_reschedule_core, identity, row, int(req_id),
+            body.value, request)
     except bkr.store.DbUnavailable:
         return _db_unavailable_response(request)
     return _json_response(request, payload, status)
@@ -607,7 +854,39 @@ async def api_admin_request_patient_data(
     identity, row = staff
     try:
         status, payload = await api_body.run(
-            body, booking_decisions._patient_data_core, row, int(req_id), body.value)
+            body, booking_decisions._patient_data_core, identity, row, int(req_id), body.value)
+    except bkr.store.DbUnavailable:
+        return _db_unavailable_response(request)
+    return _json_response(request, payload, status)
+
+
+@router.get("/api/admin/requests/{req_id}/changes", openapi_extra=api_body.docs(
+    get=(None, api_models.PatientChangesOut)) | deps.STAFF_GATE_DOCS)
+async def api_admin_request_changes(req_id: str, request: Request):
+    """Who changed the patient's data on this turno, and from what (audit log, 2026-11-25)."""
+    identity, row, early = await _staff_row(request, req_id)
+    if early is not None:
+        return early
+    try:
+        status, payload = await run_in_threadpool(
+            booking_decisions._changes_core, identity, row, int(req_id))
+    except bkr.store.DbUnavailable:
+        return _db_unavailable_response(request)
+    return _json_response(request, payload, status)
+
+
+@router.post("/api/admin/requests/{req_id}/changes/{change_id}/restore", openapi_extra=api_body.docs(
+    post=(None, api_body.OkOut)) | deps.STAFF_GATE_DOCS)
+async def api_admin_request_change_restore(req_id: str, change_id: str, request: Request):
+    """Put the value a change replaced back (itself logged; never an empty name)."""
+    if not _ID_RE.match(change_id):
+        return _terminal_404()
+    identity, row, early = await _staff_row(request, req_id)
+    if early is not None:
+        return early
+    try:
+        status, payload = await run_in_threadpool(
+            booking_decisions._restore_change_core, identity, row, int(req_id), int(change_id))
     except bkr.store.DbUnavailable:
         return _db_unavailable_response(request)
     return _json_response(request, payload, status)

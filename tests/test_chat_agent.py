@@ -194,7 +194,9 @@ class TestSinBase(unittest.TestCase):
             "function": {"name": "search_services"},
         })
         self.assertEqual(len(choices), 1)
-        self.assertIn("Dermatología", out["texto"])
+        # an English conversation names the service in English (usability
+        # round 33, J10): the search runs in the conversation's language
+        self.assertIn("**Dermatology**", out["texto"])
 
     def test_pregunta_quien_atiende_es_de_directorio_no_de_ruteo(self):
         # Estudio de calidad B1-06 (2026-08-26): "¿Qué profesionales
@@ -937,7 +939,17 @@ class TestHorariosUnaSolaVez(unittest.TestCase):
             "turnos": [{"dia": "2026-08-25", "hora": "08:00",
                         "href": "/service/medicina-general-valeria/book?slot=x"}]})]
         _, mas = chat_agent._slots_de_las_tools(tools)
-        self.assertEqual(mas, "/service/medicina-general-valeria/book")
+        # The wizard's calendar first, as «Más horarios» (2026-11-18).
+        self.assertEqual(mas, "/service/medicina-general-valeria/book?slots=1")
+
+    def test_otros_horarios_suma_el_calendario_a_un_enlace_con_medico(self):
+        tools = [("available_appointments", {
+            "servicio_id": "medicina-general-valeria",
+            "turno_href": "/service/medicina-general-valeria/book?medico=ana",
+            "turnos": [{"dia": "2026-08-25", "hora": "08:00",
+                        "href": "/service/medicina-general-valeria/book?slot=x"}]})]
+        _, mas = chat_agent._slots_de_las_tools(tools)
+        self.assertEqual(mas, "/service/medicina-general-valeria/book?medico=ana&slots=1")
 
     def test_whatsapp_sigue_recibiendo_los_horarios_aunque_se_limpie_el_texto(self):
         opciones = chat_agent._opciones_de_turnos(self.TURNOS)
@@ -1412,10 +1424,13 @@ class TestBucleYPersistencia(unittest.TestCase):
             "date": elegido["dia"],
             "time": elegido["hora"],
         }
+        # Since the confirmation step (a booking proposal the patient answers
+        # «Confirmar»), only a confirmed intent reaches the create path.
+        confirmado = chat_tools.ToolInvocation(confirmed_booking=dict(args))
         primero = chat_tools._tool_request(
-            dict(FAKE_USER), args, None)
+            dict(FAKE_USER), args, confirmado)
         segundo = chat_tools._tool_request(
-            dict(FAKE_USER), args, None)
+            dict(FAKE_USER), args, confirmado)
         self.assertTrue(primero["ok"], primero)
         self.assertTrue(segundo["ok"], segundo)
         self.assertTrue(segundo["recuperada"])
@@ -1427,14 +1442,16 @@ class TestBucleYPersistencia(unittest.TestCase):
         slots = chat_tools._slots_de(
             __import__("app.patient_web.site_catalog", fromlist=["site_catalog"])._service_by_id("cardiologia-hospital"))
         elegido = slots[0]
+        args = {
+            "service_id": "cardiologia-hospital",
+            "date": elegido["dia"],
+            "time": elegido["hora"],
+            "patient_dni": "30111222",
+        }
         with patch("app.core.db_slots.active_booking_request_by_slot") as recuperar:
             resultado = chat_tools._tool_request(
-                dict(FAKE_USER), {
-                    "service_id": "cardiologia-hospital",
-                    "date": elegido["dia"],
-                    "time": elegido["hora"],
-                    "patient_dni": "30111222",
-                }, None)
+                dict(FAKE_USER), args,
+                chat_tools.ToolInvocation(confirmed_booking=dict(args)))
         recuperar.assert_not_called()
         self.assertIn("no está vinculado", resultado.get("error") or "")
 

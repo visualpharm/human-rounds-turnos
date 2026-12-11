@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import { gridHtml } from '../static/platform/calendar-grid.mjs';
 import { setCatalog } from '../static/platform/i18n.mjs';
 
-const serviceSrc = fs.readFileSync(new URL('../app/modules/turnos/service.mjs', import.meta.url), 'utf8');
+// Pure logic moved to service-logic.mjs; the wrappers stay in service.mjs.
+const serviceSrc = ['service.mjs', 'service-logic.mjs'].map(f => fs.readFileSync(new URL('../app/modules/turnos/' + f, import.meta.url), 'utf8')).join('\n');
 
 test('el calendario compartido marca días disponibles y deshabilita los demás', () => {
   const html = gridHtml([
@@ -102,8 +103,10 @@ test('cada médico tiene su calendario y su filtro de día', () => {
   assert.match(serviceSrc, /slotFilterDia: \{\}, calendarOpen: \{\}/);
   assert.match(serviceSrc, /var filtro = wiz\.slotFilterDia\[key\] \|\| "";/);
   assert.match(serviceSrc, /wiz\.slotFilterDia\[dkey\] = day\.getAttribute\("data-slot-date"\);/);
-  // el calendario sólo ofrece los días de ESE médico
-  assert.match(serviceSrc, /gridHtml\(allDays\.map\(/);
+  // el calendario sólo ofrece los días de ESE médico; desde la ronda 33 (J3) el
+  // mapeo vive en diasDelCalendario, que suma los días grises que explica el servidor
+  assert.match(serviceSrc, /gridHtml\(diasDelCalendario\(allDays, /);
+  assert.match(serviceSrc, /var dias = libres\.map\(/);
 });
 
 // hr-patient review 15.11 (#20): six open days buried «Otras fechas» under
@@ -128,7 +131,23 @@ test('los nombres de médico son links y los grupos no tienen divisor', () => {
   // the grid reaches the page's own right edge, like every other page (#20)
   assert.match(serviceSrc, /\.wz-card--slots\{max-width:none/);
   assert.match(serviceSrc, /\.wz-day \.wz-seg\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
-  assert.match(serviceSrc, /\.wz-medico-n\{[^}]*font-size:20px/);
+  assert.match(serviceSrc, /\.wz-medico-n\{[^}]*font-size:var\(--fs-block\)/);
+});
+
+test('from 600px the hours fill the full width in --wz-cols equal columns, and the skeleton does the same', () => {
+  const track = 'grid-template-columns:repeat(auto-fill,minmax(max(100px,calc((100% + 8px) / var(--wz-cols,99) - 8.5px)),1fr));';
+  assert.ok(serviceSrc.includes('@media(min-width:600px){.wz-day .wz-seg{' + track + '}}'));
+  assert.doesNotMatch(serviceSrc, /\.wz-card--slots\{[^}]*fit-content/);
+  // the doctor's block carries the fullest of its first DIAS_VISIBLES agenda
+  // days, the skeleton's days (not the visible ones: picking a date keeps the
+  // width), from 3 hours
+  assert.match(serviceSrc, /var cols = Math\.max\.apply\(null, allDays\.slice\(0, DIAS_VISIBLES\)\.map\(/);
+  assert.match(serviceSrc, /var colsStyle = cols >= 3 \? ' style="--wz-cols:' \+ cols \+ '"' : "";/);
+  const shellSrc = fs.readFileSync(new URL('../app/patient_web/site_shell.py', import.meta.url), 'utf8');
+  assert.ok(shellSrc.includes('@media(min-width:600px){.wzk-seg{' + track + '}}'));
+  const skelSrc = fs.readFileSync(new URL('../app/patient_web/site_page_service.py', import.meta.url), 'utf8');
+  assert.match(skelSrc, /cols = max\(len\(por_dia\[dia\]\) for dia in dias\)/);
+  assert.match(skelSrc, /cols_style = f' style="--wz-cols:\{cols\}"' if cols >= 3 else ""/);
 });
 
 test('el calendario usa dos meses en desktop y el link queda al final de las fechas', () => {
@@ -144,7 +163,7 @@ test('nombre, especialidad y centro comparten una fila y el contexto baja entero
   assert.match(serviceSrc, /function quienDonde\(m\)/);
   assert.match(serviceSrc, /m\.esp_href[\s\S]{0,120}esc\(m\.especialidad\)/);
   assert.match(serviceSrc, /m\.centro_href[\s\S]{0,120}esc\(m\.centro_nombre\)/);
-  assert.match(serviceSrc, /partes\.join\(" · "\)/);
+  assert.match(serviceSrc, /partes\.join\(", "\)/);
   // El link del lugar es un link de texto: color de link del tema (tinta +
   // subrayado en humanrounds, acento en pinamar) — 2026-09-15.
   assert.match(serviceSrc, /\.wz-medico-lugar a\{color:var\(--link,var\(--accent\)\)/);

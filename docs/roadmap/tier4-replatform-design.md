@@ -336,6 +336,12 @@ introduces one.
   Alembic revision history would be a maintenance trap for no benefit. This is
   a deliberate simplicity choice, recorded so it isn't "fixed" into one system
   later without re-deriving the reasoning.
+  **Reversed 2026-11-30** (docs/decisions/2026-11.md, "procrastinate 3.12, and
+  its schema is part of the Alembic chain"): the trap turned out to be the
+  other side — `ensure_schema()` only ever applied a first schema and never
+  upgraded it, so a version bump would have left installations behind.
+  procrastinate 3.12 ships its migrations as Alembic revisions; revisions
+  0063/0064 run them inside this one chain (one head).
 - **Pilot: `waitlist.py`** — chosen for the smallest, most isolated blast
   radius (mirrors the Tier 2 hook migration's own precedent of picking
   `reminders.py`'s intake hook for the same reason). Acceptance: the periodic

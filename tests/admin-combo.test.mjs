@@ -79,6 +79,10 @@ class FakeEl {
     });
   }
   get children() { return this.childNodes.filter((n) => n instanceof FakeEl); }
+  get id() { return this.attrs.get('id') || ''; }
+  getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
+  setAttribute(name, v) { this.attrs.set(name, String(v)); }
+  removeAttribute(name) { this.attrs.delete(name); }
   get value() { return this._value; }
   set value(v) { this._value = String(v); }
   get hidden() { return this._hidden; }
@@ -86,6 +90,7 @@ class FakeEl {
   get textContent() {
     return this.childNodes.map((n) => (n instanceof FakeEl ? n.textContent : n.text)).join('');
   }
+  set textContent(v) { this.childNodes = [{ text: String(v) }]; }
   set innerHTML(html) {
     this.childNodes = [];
     parseInto(this, String(html), this.doc);
@@ -152,15 +157,26 @@ function parseInto(root, html, doc) {
   return root;
 }
 
+// Document-level listeners in the browser's order: capture ones first, then
+// bubble ones, and stopPropagation() in capture keeps the bubble ones out.
 function fakeDocument() {
   const listeners = {};
   return {
     activeElement: null,
-    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    addEventListener(type, fn, capture) {
+      (listeners[type] = listeners[type] || []).push({ fn, capture: capture === true || !!(capture && capture.capture) });
+    },
     listeners,
     fire(type, target, extra = {}) {
-      const ev = { type, target, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...extra };
-      (listeners[type] || []).forEach((fn) => fn(ev));
+      const ev = {
+        type, target, defaultPrevented: false, stopped: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() { this.stopped = true; },
+        ...extra,
+      };
+      const all = listeners[type] || [];
+      all.filter((l) => l.capture).forEach((l) => l.fn(ev));
+      if (!ev.stopped) all.filter((l) => !l.capture).forEach((l) => l.fn(ev));
       return ev;
     },
   };
@@ -284,9 +300,14 @@ test('markup: hidden input keeps the consumer class + value, the text input is .
   const html = api.html('svc-sel', items, 'a<b', 'Ana "A"', 'Elegí', 'Derivar a');
   assert.match(html, /^<span class="cmb" data-items="/);
   assert.match(html, /<input type="hidden" class="svc-sel" value="a&lt;b">/);
-  assert.match(html, /<input type="text" class="cmb-in" style="width:\d+ch" value="Ana &quot;A&quot;" placeholder="Elegí" autocomplete="off" spellcheck="false">/);
-  assert.match(html, /<div class="cmb-list" hidden><\/div>/);
+  assert.match(html, /<input type="text" class="cmb-in" style="width:\d+ch" value="Ana &quot;A&quot;" placeholder="Elegí" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="(cmb-\d+-list)">/);
+  const listId = html.match(/aria-controls="([^"]+)"/)[1];
+  // the listbox carries the field's name; a polite status says how many match
+  assert.ok(html.includes(`<div class="cmb-list" id="${listId}" role="listbox" aria-label="Elegí" hidden></div>`));
+  assert.match(html, /<span class="cmb-count sr-only" role="status" aria-live="polite"><\/span>/);
   assert.match(html, /title="Derivar a"/);
+  assert.doesNotMatch(html, /aria-label="Derivar a"/, 'a title is a tooltip sentence, never the field name');
+  assert.doesNotMatch(html.match(/<input type="text"[^>]*>/)[0], /aria-label=/, 'the placeholder names the input itself');
   assert.ok(!html.includes('a<b'), 'raw value must not reach the markup unescaped');
   // data-items round-trips through esc(JSON) back into the same objects
   const { box, hid, inp, list } = mount(api, document, 'svc-sel', items, 'a<b', 'Ana "A"', 'Elegí', 'Derivar a');
@@ -391,6 +412,146 @@ test('keyboard + pointer: focus opens the full list, typing filters and preselec
   document.fire('focusin', inp);
   document.fire('pointerdown', its()[0]);
   assert.deepEqual(hid.events, ['change', 'change']);
+});
+
+test('screen reader: a plain click picks (browse mode sends no pointerdown), PageDown jumps ten, the match count is said politely', async () => {
+  const { api, document } = await load({ catalog: {
+    'admin.queue.solicitudes.n_resultados': '{n} resultados',
+    'admin.queue.solicitudes.n_resultados_one': '{n} resultado',
+    'admin.queue.solicitudes.sin_resultados': 'Sin resultados',
+  } });
+  const many = Array.from({ length: 25 }, (_, i) => ({ v: 'v' + i, t: 'Servicio ' + i, s: '' }));
+  const { box, hid, inp, list } = mount(api, document, 'svc-sel', many, '', '', 'Derivar a', '');
+  const count = box.querySelector('.cmb-count');
+  const its = () => list.querySelectorAll('.cmb-it');
+  const sel = () => its().findIndex((x) => x.classList.contains('sel'));
+
+  document.fire('focusin', inp);
+  assert.equal(count.textContent, '25 resultados');
+  document.fire('keydown', inp, { key: 'PageDown' });
+  assert.equal(sel(), 0, 'nothing active yet: PageDown starts on the first option, it skips none');
+  document.fire('keydown', inp, { key: 'ArrowDown' });
+  const ev = document.fire('keydown', inp, { key: 'PageDown' });
+  assert.equal(ev.defaultPrevented, true);
+  assert.equal(sel(), 11);
+  document.fire('keydown', inp, { key: 'PageDown' });
+  document.fire('keydown', inp, { key: 'PageDown' });
+  assert.equal(sel(), 24, 'PageDown clamps at the last option');
+  document.fire('keydown', inp, { key: 'PageUp' });
+  assert.equal(sel(), 14);
+
+  inp.value = 'Servicio 24';
+  document.fire('input', inp);
+  assert.equal(count.textContent, '1 resultado');
+  inp.value = 'zzz';
+  document.fire('input', inp);
+  assert.equal(count.textContent, 'Sin resultados');
+
+  inp.value = '';
+  document.fire('input', inp);
+  const click = document.fire('click', its()[3]);
+  assert.equal(click.defaultPrevented, true);
+  assert.equal(hid.value, 'v3');
+  assert.equal(list.hidden, true);
+  assert.deepEqual(hid.events, ['change']);
+  // a click on a closed list (the pointerdown already picked) does nothing more
+  document.fire('click', its()[3]);
+  assert.deepEqual(hid.events, ['change']);
+});
+
+test('ARIA: combobox over a listbox; expanded, active option and aria-selected follow the keyboard; Escape closes the open list only', async () => {
+  const { api, document, flushTimers } = await load();
+  // an id names the field (label for=) and prefixes the list; no aria-label then
+  const html = api.html('ct-med-sel', ITEMS, '', '', 'Elegí', 'ignored', 'ct-med-turno');
+  assert.match(html, /<input type="text" class="cmb-in" id="ct-med-turno" /);
+  assert.match(html, /aria-controls="ct-med-turno-list"/);
+  assert.match(html, /<div class="cmb-list" id="ct-med-turno-list" role="listbox" aria-label="Elegí" hidden>/);
+  assert.doesNotMatch(html.match(/<input type="text"[^>]*>/)[0], /aria-label=/);
+  // without an id every combo still gets its own list id
+  const a = api.html('x', ITEMS, '', '', '', ''), b = api.html('x', ITEMS, '', '', '', '');
+  assert.notEqual(a.match(/aria-controls="([^"]+)"/)[1], b.match(/aria-controls="([^"]+)"/)[1]);
+  assert.doesNotMatch(a, /aria-label=/, 'no label, no empty aria-label');
+  // a consumer with no <label for> names the field with `label`
+  assert.match(api.html('x', ITEMS, '', '', '', 'Una frase de ayuda', '', 'Servicio'), /role="combobox"[^>]* aria-label="Servicio">/);
+
+  const root = new FakeEl('div', {}, document);
+  root.innerHTML = html;
+  const box = root.querySelector('.cmb');
+  const inp = box.querySelector('.cmb-in'), list = box.querySelector('.cmb-list'), hid = box.querySelector('input[type=hidden]');
+  const its = () => list.querySelectorAll('.cmb-it');
+  const state = () => its().map((x) => x.getAttribute('aria-selected'));
+  assert.equal(inp.getAttribute('role'), 'combobox');
+  assert.equal(inp.getAttribute('aria-expanded'), 'false');
+
+  document.fire('focusin', inp);
+  assert.equal(inp.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(its().map((x) => x.getAttribute('role')), ['option', 'option', 'option', 'option']);
+  assert.deepEqual(its().map((x) => x.id), [0, 1, 2, 3].map((i) => `ct-med-turno-list-${i}`));
+  assert.deepEqual(state(), ['false', 'false', 'false', 'false']);
+  assert.equal(inp.getAttribute('aria-activedescendant'), null, 'no active option before a key');
+
+  document.fire('keydown', inp, { key: 'ArrowDown' });
+  assert.deepEqual(state(), ['true', 'false', 'false', 'false']);
+  assert.equal(inp.getAttribute('aria-activedescendant'), 'ct-med-turno-list-0');
+  document.fire('keydown', inp, { key: 'ArrowDown' });
+  document.fire('keydown', inp, { key: 'ArrowDown' });
+  document.fire('keydown', inp, { key: 'ArrowUp' });
+  assert.deepEqual(state(), ['false', 'true', 'false', 'false']);
+  assert.equal(inp.getAttribute('aria-activedescendant'), 'ct-med-turno-list-1');
+
+  // typing preselects the first match and announces it
+  inp.value = 'psi';
+  document.fire('input', inp);
+  assert.equal(its()[0].getAttribute('aria-selected'), 'true');
+  assert.equal(inp.getAttribute('aria-activedescendant'), its()[0].id);
+
+  // Escape on the open list: closes it, and a dialog's own document Escape never hears it
+  const heard = [];
+  document.addEventListener('keydown', (e) => heard.push(e.key));
+  let ev = document.fire('keydown', inp, { key: 'Escape' });
+  assert.equal(list.hidden, true);
+  assert.equal(ev.defaultPrevented, true);
+  assert.equal(inp.getAttribute('aria-expanded'), 'false');
+  assert.equal(inp.getAttribute('aria-activedescendant'), null);
+  assert.deepEqual(heard, [], 'the window around the combo stays');
+  // a second Escape, list already closed, travels on as before
+  ev = document.fire('keydown', inp, { key: 'Escape' });
+  assert.equal(ev.defaultPrevented, false);
+  assert.deepEqual(heard, ['Escape']);
+
+  // an arrow reopens the closed list filtered by the text still typed
+  document.fire('keydown', inp, { key: 'ArrowDown' });
+  assert.equal(inp.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(its().map((x) => x.dataset.v), ['psiq', 'psico']);
+  assert.equal(inp.getAttribute('aria-activedescendant'), 'ct-med-turno-list-0');
+  // Enter picks and collapses; focusout collapses too
+  document.fire('keydown', inp, { key: 'ArrowDown' });
+  document.fire('keydown', inp, { key: 'Enter' });
+  assert.equal(hid.value, 'psico');
+  assert.equal(inp.getAttribute('aria-expanded'), 'false');
+  assert.equal(inp.getAttribute('aria-activedescendant'), null);
+  document.fire('focusin', inp);
+  document.activeElement = null;
+  document.fire('focusout', inp);
+  flushTimers();
+  assert.equal(inp.getAttribute('aria-expanded'), 'false');
+
+  // an empty result is one disabled option the field points at; Escape closes
+  // it, an arrow reopens it with the same typed text, Enter picks nothing
+  inp.value = 'zzz';
+  document.fire('input', inp);
+  const none = list.querySelector('.cmb-empty');
+  assert.equal(none.getAttribute('role'), 'option');
+  assert.equal(none.getAttribute('aria-disabled'), 'true');
+  assert.equal(inp.getAttribute('aria-activedescendant'), 'ct-med-turno-list-none');
+  assert.equal(list.querySelector('.cmb-none').textContent, 'Sin resultados');
+  document.fire('keydown', inp, { key: 'Escape' });
+  assert.equal(list.hidden, true);
+  document.fire('keydown', inp, { key: 'ArrowDown' });
+  assert.equal(list.hidden, false);
+  assert.equal(inp.getAttribute('aria-activedescendant'), 'ct-med-turno-list-none');
+  document.fire('keydown', inp, { key: 'Enter' });
+  assert.equal(hid.value, 'psico');
 });
 
 test('doctor combo: picking closes to the name alone; the "— libre …" tail stays in the open list', async () => {
@@ -561,7 +722,7 @@ test('exactly ONE file implements the combo: markup, filter, keyboard/pointer/fo
     'class="cmb-in"': /class="cmb-in"/,
     'class="cmb-list"': /class="cmb-list"/,
     'class="cmb-it': /class="cmb-it/,
-    'admin combo html signature': /function html\(cls, items, value, display, placeholder, title\)/,
+    'admin combo html signature': /function html\(cls, items, value, display, placeholder, title, id, label\)/,
     'cmb-in focus/keyboard delegation': /contains\(['"]cmb-in['"]\)/,
     'combo filter': /function filter\(items, q\)/,
     'combo close': /function close\(box\)/,

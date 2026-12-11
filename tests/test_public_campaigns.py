@@ -6,7 +6,7 @@ from unittest import mock
 from pathlib import Path
 
 from app.core import site_identity
-from app.patient_web import site_base, site_news, site_preparation
+from app.patient_web import site_base, site_catalog, site_news, site_preparation
 
 
 class TestPublicCampaigns(unittest.TestCase):
@@ -19,7 +19,11 @@ class TestPublicCampaigns(unittest.TestCase):
         # that go in front of the services in the same table.
         self.assertIn("var filasLnk = lnks.map(enlaceRow);", template)
         self.assertIn("lnks: filasLnk.concat(cens)", template)
-        self.assertIn("rows: lnks.concat(svs.map(servRow))", template)
+        # Round 37 reorders info links and services for sentences about
+        # people; services still go through servRow in the same table.
+        self.assertIn("var filas = lnks.concat(svs);", template)
+        self.assertIn("filas.map(", template)
+        self.assertIn("? servRow(x) : x", template)
         self.assertIn('action: e.accion_texto', template)
         self.assertIn('class="citizen"', template)
         self.assertNotIn('class="citizen-intro"', template)
@@ -33,8 +37,10 @@ class TestPublicCampaigns(unittest.TestCase):
         self.assertNotIn("campaign-cta--tele:hover .campaign-cta-label", template)
         self.assertNotIn('campaign-cta--tele:after', template)
         self.assertNotIn("\\2009→", template)
-        self.assertIn('color:var(--btn-fg,#fff)', template)
-        cta = re.search(r"\.campaign-cta\{[^}]*\}", template).group(0)
+        # Its fill and ink are the patient primary button of human-rounds.css (2026-11-30).
+        shared = (root / "static" / "root" / "human-rounds.css").read_text(encoding="utf-8")
+        self.assertRegex(shared, r":is\([^)]*\.campaign-cta[^)]*\)\{\s*background:var\(--btn-bg,var\(--accent\)\);color:var\(--btn-fg,#fff\)")
+        cta =re.search(r"\.campaign-cta\{[^}]*\}", template).group(0)
         self.assertIn("justify-self:start", cta)
         self.assertNotIn("min-width:140px", cta)
         self.assertNotIn(".campaign-cta{width:100%", template)
@@ -78,7 +84,7 @@ class TestPublicCampaigns(unittest.TestCase):
         service = {"id": "vacunatorio-pinamar", "cluster": "vacunas-prevencion"}
         rows = [{"title": "Aviso de vacunas", "body": "Consultá disponibilidad.",
                  "cluster_ids": ["vacunas-prevencion"]}]
-        with mock.patch.object(site_preparation, "_announcements", return_value=rows):
+        with mock.patch.object(site_catalog, "_announcements", return_value=rows):
             html = site_preparation._service_announcements_html(service)
         self.assertIn("Aviso de vacunas", html)
         self.assertIn("Consultá disponibilidad", html)
@@ -87,7 +93,7 @@ class TestPublicCampaigns(unittest.TestCase):
         rows = [{"title": "Vacuna antirrábica sin stock",
                  "body": "Consultá por WhatsApp antes de acercarte.",
                  "link_ids": ["zoonosis"]}]
-        with mock.patch.object(site_preparation, "_announcements", return_value=rows):
+        with mock.patch.object(site_catalog, "_announcements", return_value=rows):
             html = site_preparation._link_announcements_html("zoonosis")
         self.assertIn("Vacuna antirrábica sin stock", html)
         self.assertIn("Consultá por WhatsApp", html)
@@ -96,7 +102,7 @@ class TestPublicCampaigns(unittest.TestCase):
     def test_inactive_announcement_is_not_loaded(self):
         with mock.patch.object(site_base, "_load", return_value={
                 "announcements": [{"active": False, "body": "Borrador"}]}):
-            self.assertEqual(site_preparation._announcements(), [])
+            self.assertEqual(site_catalog._announcements(), [])
 
 
 if __name__ == "__main__":

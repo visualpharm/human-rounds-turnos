@@ -62,7 +62,17 @@ test('the writing help names the installation placeholder', () => {
   assert.match(js, /\{\{sitio\.brand\}\}/);
 });
 
-test('the document cards fit a 320px phone: the grid minimum never exceeds the column (09.11)', () => {
-  // minmax(320px,1fr) pushed both cards 16px past a 320px screen (288px of content).
-  assert.match(js, /\.lg-cards\{[^}]*grid-template-columns:repeat\(auto-fill,minmax\(min\(320px,100%\),1fr\)\)/);
+test('the documents are rows of the panel list with a chevron, the status only on an edited one (16.11)', () => {
+  // Two bare headings on an empty page did not say what opens (ui-expert
+  // review 16.11): the shared .adm-navlist rows, as in Instrucciones de la IA.
+  assert.match(js, /class="adm-navlist[ "]/);
+  assert.match(js, /class="adm-navrow[ "]/);
+  assert.match(js, /it\.editado \? '<span class="adm-navrow-status"/);
+  assert.doesNotMatch(js, /grid-template-columns/);
+  const css = readFileSync(join(ROOT, 'static', 'root', 'admin-direct.css'), 'utf8');
+  assert.match(css, /\.adm-navrow::after\{[^}]*dir-card-arrow-sf-regular\.svg/);
+  // A row is never boxed or paddingless by the old frameless-card rule.
+  assert.doesNotMatch(css, /:is\([^)]*\.lg-card/);
+  const prompts = readFileSync(join(ROOT, 'static', 'platform', 'admin-prompts.mjs'), 'utf8');
+  assert.match(prompts, /class="adm-navlist[ "]/);
 });

@@ -86,10 +86,10 @@ for (const theme of ["pinamar", "humanrounds"]) {
           await page.evaluate(() => document.fonts.ready.then(() => undefined));
           const where = `${route} at ${width}px, ${theme}`;
           const p = await probe(page);
-          expect(p.noticeSize, where).toBe("15px");
+          expect(p.noticeSize, where).toBe("16px");
           expect(p.urgSize, where).toBe("16px");
           expect(p.links.length, `${where}: footer links present`).toBeGreaterThan(0);
-          for (const size of p.links) expect(size, `${where}: footer links are 15px`).toBe("15px");
+          for (const size of p.links) expect(size, `${where}: footer links are 16px`).toBe("16px");
           for (const color of p.linkColors) expect(color, `${where}: footer links and credit in the body's ink`).toBe(p.textColor);
           expect(p.noticeColor, `${where}: the notice is in the body's ink, not grey`).toBe(p.textColor);
           expect(p.noticeWidth, `${where}: the notice is the footer's full width`).toBeGreaterThanOrEqual(p.footerWidth - 1);

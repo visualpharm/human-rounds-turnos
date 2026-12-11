@@ -65,7 +65,10 @@ including an HSI behind a captcha login.
   recent-loads list in its reduced form: first name + surname initial, last
   three digits of the DNI, the hour, the outcome. Never a whole name, never a
   whole document. The whole DNI of a recent load lives in memory alone, for
-  the popup's «Abrir en HSI».
+  the popup's «Abrir en HSI» — and so does the whole name: a load that did not
+  save shows «Full Name · DNI 12.345.678» (from that memory, until the browser
+  restarts, then the reduced form again) so the operator can find the turno by
+  hand.
 - **One HSI address, chosen by the operator.** The Province's HSI
   (`https://shc.ms.gba.gov.ar`) is the default and comes first; the test copy
   (`http://localhost:8280`) is only ever an explicit choice. The manifest
@@ -142,6 +145,40 @@ including an HSI behind a captcha login.
   exitosamente», «Estado de turno actualizado a Confirmado exitosamente»). A
   turno nobody loaded from this computer is never touched, and the server push
   to HSI (when it is the active driver) stays the only path for those.
+- **Sex for HSI's search** (0.8.0). HSI finds a patient by DNI *and* sex. With
+  no stored sex the panel sends the name-based reading as `sexo_probable`;
+  the extension searches with the stored sex, else with that guess, and if
+  HSI finds nobody and the sex was the guess it searches once more with the
+  other one (never for X, never a loop). A second miss behaves as before. A
+  patient found under the other sex is used as HSI has it; nothing is written
+  back to Turnos and the guess never fills a patient the alta creates.
+- **«Cargar todos en HSI (N)»: the whole day, one row after another** (0.8.0).
+  Above the list of «Pacientes de hoy», next to the row buttons' style, one
+  button counts the rows of the day not yet saved in HSI and loads them in
+  order through the same per-row job (and the same one-at-a-time queue as the
+  auto mode): every rule above holds for each row — it fills and stops at
+  Confirmar unless «guardar solo» is on, never guesses, an ambiguity (unknown
+  professional, taken hour, missing sex) waits for the operator on that row and
+  the group goes on with the next once it is settled or given up, a new patient
+  goes through HSI's alta as always. The bar shows «Cargando k de N» and, when a
+  row waits for the operator, «Te espera: hora · paciente», with **Pausar /
+  Seguir** (holds the next row back) and **Detener** (rows not started go back
+  to their own buttons; the one open in HSI stays the operator's). Rows saved
+  are skipped, so running it again does only what is left. Where the day has
+  walk-in (demanda espontánea) rows — the panel marks them `demanda: true` on the
+  day queue — a second button, «Solo demanda espontánea (M)», loads only those.
+  Not offered in «Solo copiar el DNI» (copying needs each click). A walk-in row
+  reaches the day queue as any other (hour, doctor, DNI, sex): a same-day walk-in
+  opening books real minutes; if a row ever lacks the professional, the load
+  asks the operator for it in HSI's own field.
+- **The week on screen is waited for, and a turno already in HSI is not written twice** (0.7.5).
+  The grid's heading is empty or half drawn for a moment after it loads or a
+  week button is pressed; reading it once and failing gave «No pude leer la
+  semana» on a screen that was fine a second later, so the heading is now
+  waited for (up to 15 s) before the job hands over. And when the hour asked
+  for is taken, the extension opens the turno(s) at that hour: if one names the
+  same DNI, nothing is written and the row locks as «Ya estaba cargado»;
+  otherwise the operator is asked for another hour as before.
 - **The question under «Cargar en HSI» is not lost** (0.7.4). When the press
   needs an answer (no sex or no name on the turno), the question stays on top
   of the page even if the queue repaints meanwhile.
@@ -204,6 +241,12 @@ patient alta.
   the real row hooks, and checks every rule above against the live HSI screen.
   `test/e2e-hsi-cambios.mjs` (same command) covers the changes after the
   load: cancelled, moved, back from the waiting list, showed up.
+
+The end-to-end run books the same fixed patients on the HSI test copy and
+leaves them there, so a second run meets appointments the first one made:
+reseed the test HSI (`scripts/tools/seed_hsi_demo.py` or reset its database) before a
+clean run, and read the line of the scenario you changed, not only the exit
+code.
 
 HSI selectors were taken from v2.71.2 (test copy) and compared with a screen
 recording of v2.77.6. If HSI changes a screen, the loader stops with a message

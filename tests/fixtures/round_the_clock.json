@@ -1,0 +1,21 @@
+{
+  "yes": [
+    "24 hs",
+    "24hs",
+    "24 h.",
+    "Las 24 horas",
+    "Las 24 horas, todos los días",
+    "Todos los días, las 24 horas",
+    "las 24 hs todos los dias",
+    " Las 24 horas, todos los días. "
+  ],
+  "no": [
+    "",
+    "Todos los días de 8 a 24 h",
+    "Lunes a viernes 24 hs",
+    "Lunes a viernes de 8 a 14 h",
+    "24 hs. Laboratorio de 7 a 10 h",
+    "Guardia las 24 horas",
+    "Las 24 horas, todos los días hábiles"
+  ]
+}

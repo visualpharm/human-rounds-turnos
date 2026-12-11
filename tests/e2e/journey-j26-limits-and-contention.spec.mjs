@@ -73,7 +73,7 @@ async function postRequest(page, body) {
 
 test("J26 — the limit counts only what holds a place, and the patient is told the way out", async ({ app, sink, role }) => {
   test.setTimeout(300_000);
-  const LIMIT_ONE = (nombre) => `Ya tenés 1 turno de ${nombre} pedido sin atender, que es el máximo. Para pedir otro horario, cancelá el que tenés en Mis turnos y pedí uno nuevo.`;
+  const LIMIT_ONE = (nombre) => `Ya tenés 1 turno de ${nombre} pedido sin atender, que es el máximo. Para ir otro día o a otra hora, tocá «Cambiar día u hora» en ese turno, en Mis turnos. Si todavía no tiene día, cancelalo y pedí uno nuevo.`;
   const P = patient(1, "Paula", "Limite");
   const Q = patient(2, "Quique", "Pasado");
   const R = patient(3, "Rosa", "Futuro");
@@ -99,28 +99,29 @@ test("J26 — the limit counts only what holds a place, and the patient is told 
     run.second = slotOf(run.slots, 2, 0);
     await offeredSlots(page, CARDIO.id);
     await (await showSlot(page, run.second)).click();
-    await expect(page.locator("#wz-send")).toBeVisible();
-    const answered = page.waitForResponse(isRequestsPost);
-    await page.locator("#wz-send").click();
-    const response = await answered;
-    expect(response.status(), "the limit is a 409").toBe(409);
-    const body = await response.json();
-    expect([body.error, body.limite, body.abiertas, body.servicio_id]).toEqual(["limite_turnos_activos", 1, 1, CARDIO.id]);
-    expect(body.accion, "the way out is a link to Mis turnos").toEqual({ texto: "Mis turnos", url: "/account#turnos" });
-
-    const message = page.locator("#wz-msg");
-    await expect(message, "the sentence says how many, of what, and what to do").toContainText(LIMIT_ONE(CARDIO.nombre), { useInnerText: true });
-    const link = message.getByRole("link", { name: "Mis turnos" });
+    // On Confirmá the wizard does not offer a send the limit refuses (usability rounds 9-11, J120/J16):
+    // it says which turno she holds and the main button moves it to the chosen time.
+    const notice = page.locator(".wz-limite-aviso");
+    await expect(notice, "the notice says what she holds and that one is the most").toContainText(/Ya pediste un turno de Cardiología: .*Se puede tener uno por vez\./, { useInnerText: true });
+    await expect(page.locator("#wz-limit-cta"), "the main button moves the held turno to the chosen time").toContainText("Mover tu turno al", { useInnerText: true });
+    await expect(page.locator("#wz-send"), "no send the limit would refuse").toHaveCount(0);
+    const link = notice.getByRole("link", { name: "Mis turnos" });
     await expect(link).toHaveAttribute("href", "/account#turnos");
     await expect(page.locator("body"), "no raw error code on screen").not.toContainText("limite_turnos_activos", { useInnerText: true });
-    await expect(page.locator("#wz-send"), "the patient stays on Confirmá, with the wizard intact").toBeEnabled();
+    // The server still refuses the same request sent by any other route (the rule is on the POST, not the screen).
+    const refused = await postRequest(page, { servicio_id: CARDIO.id, centro_slug: CARDIO.centro, slot_dia: run.second.dia, slot_hora: run.second.hora });
+    expect(refused.status, "the limit is a 409").toBe(409);
+    expect([refused.body.error, refused.body.limite, refused.body.abiertas, refused.body.servicio_id]).toEqual(["limite_turnos_activos", 1, 1, CARDIO.id]);
+    expect(refused.body.accion, "the way out is the change screen of the one held turno (the server names it since J16)")
+      .toEqual({ texto: "Cambiar día u hora", url: `/service/${CARDIO.id}/book?slots=1&change=${run.firstId}` });
+    expect(refused.body.detalle, "the sentence names the held turno and says one is the most").toMatch(/^Ya pediste un turno de Cardiología: .*\. Se puede tener uno por vez\.$/);
     expect((await runFixture(app, "requests", { dni: P.dni })).requests.length, "the refusal created nothing").toBe(1);
     expect(received(sink, P.email).length, "and sent nothing").toBe(1);
   });
 
   await test.step("3. the link leads to the request she holds; after cancelling it the same time is accepted (a cancelled request holds no place)", async () => {
     const page = p.page;
-    await page.locator("#wz-msg").getByRole("link", { name: "Mis turnos" }).click();
+    await page.locator(".wz-limite-aviso").getByRole("link", { name: "Mis turnos" }).click();
     await page.waitForURL((url) => url.pathname === "/account");
     await expect(page.locator("[data-cancel]").first()).toBeVisible();
     await cancelFromAccount(page);
@@ -179,9 +180,8 @@ test("J26 — the limit counts only what holds a place, and the patient is told 
       servicio_id: CARDIO.id, centro: CARDIO.centro, when: "+3", at: "10:20", interview: false } });
     const rSlot = slotOf(await offeredSlots(r.page, CARDIO.id), 1, 4);
     await (await showSlot(r.page, rSlot)).click();
-    await expect(r.page.locator("#wz-send")).toBeVisible();
-    await r.page.locator("#wz-send").click();
-    await expect(r.page.locator("#wz-msg"), "the approved future appointment occupies her place").toContainText(LIMIT_ONE(CARDIO.nombre), { useInnerText: true });
+    await expect(r.page.locator(".wz-limite-aviso"), "the approved future appointment occupies her place").toContainText(/Ya tenés tu turno de Cardiología: .*Se puede tener uno por vez\./, { useInnerText: true });
+    await expect(r.page.locator("#wz-send"), "no send the limit would refuse").toHaveCount(0);
     expect((await runFixture(app, "requests", { dni: R.dni })).requests.length, "only the approved one exists").toBe(1);
   });
 
@@ -197,7 +197,7 @@ test("J26 — the limit counts only what holds a place, and the patient is told 
     }
     const eleventh = await postRequest(page, { servicio_id: KINE.id, centro_slug: KINE.centro, slot_dia: chosen[10].dia, slot_hora: chosen[10].hora });
     expect([eleventh.status, eleventh.body.error, eleventh.body.limite, eleventh.body.abiertas]).toEqual([409, "limite_turnos_activos", 10, 10]);
-    expect(eleventh.body.detalle).toBe("Ya tenés 10 turnos de Kinesiología y rehabilitación pedidos sin atender, que es el máximo. Para pedir otro, cancelá uno de los que tenés en Mis turnos y pedí uno nuevo.");
+    expect(eleventh.body.detalle).toBe("Ya tenés 10 turnos de Kinesiología y rehabilitación pedidos sin atender, que es el máximo. Para ir otro día o a otra hora, tocá «Cambiar día u hora» en uno de ellos, en Mis turnos; para pedir uno más, cancelá uno.");
     expect((await runFixture(app, "requests", { dni: K.dni })).requests.length, "ten requests, no more").toBe(10);
   });
 
@@ -382,7 +382,7 @@ test("J26 — a double click and a replay of «Pedir el turno» make one request
     await expect(page.locator("#wz-send")).toBeVisible();
     await page.locator("#wz-send").click();
     await expect(page.locator("#wz-msg")).toContainText(
-      `Ya tenés 1 turno de ${DENTAL.nombre} pedido sin atender, que es el máximo. Para pedir otro horario, cancelá el que tenés en Mis turnos y pedí uno nuevo.`,
+      new RegExp(`Ya pediste un turno de ${DENTAL.nombre}: .*\\. Se puede tener uno por vez\\.`),
       { useInnerText: true });
     expect((await runFixture(app, "requests", { dni: D.dni })).requests.length, "still one row").toBe(1);
   });

@@ -19,7 +19,10 @@ This module owns:
       spending another token and cuts with a 429. Best-effort in memory (like
       abuse_guard.py): a restart clears the window; the lasting signal is
       backed by the DB log (the report's "suspicious" entries come from the
-      table, not from memory).
+      table, not from memory). Where the heavy-queue worker makes the calls
+      (core.jobs.queued_mode), the web never sees them in its memory: there
+      the window is counted in the table, by the key each row carries
+      (`ai_costs.window_key`).
 
   GET /api/admin/costs[?days=7|30|90]   (admin role, native router)
       summary + cost per operation + daily spend + top IPs + suspicious.
@@ -51,7 +54,7 @@ OP_LABELS = {
     "analizar_orden": "Análisis de la orden",
     "ocr_frente": "Foto del DNI — frente",
     "ocr_dorso": "Foto del DNI — dorso",
-    "analizar_entrevista": "Análisis de la captura de síntomas",
+    "analizar_entrevista": "Entrevista previa (triage)",
     "redactar_consulta": "Redacción de receta u orden",
     "resumen_paciente": "Resumen del paciente",
     "laboratorio_paciente": "Lectura de análisis de laboratorio",
@@ -135,7 +138,15 @@ def blocked(ip):
     if _abuse_off() or not ip:
         return False
     total, fails, recognized = _stats(ip, time.time())
-    return _is_abusive(total, fails, recognized)
+    if _is_abusive(total, fails, recognized):
+        return True
+    from app.core import jobs
+    if not jobs.queued_mode():
+        return False
+    try:
+        return _is_abusive(*db_ai.ai_cost_window(ip, _HOUR))
+    except Exception:  # noqa: BLE001 — the database down: the gate is best-effort, as in memory
+        return False
 
 
 # ---- recording (DB + window) ------------------------------------------------
@@ -149,12 +160,14 @@ def record(operation, cost_usd=0.0, ip=None, user_dni=None,
     `window_key` (default: `ip`) is what the fair-use window counts under —
     the web passes `ip|browser-id` so a hospital's shared IP does not pool
     one person's junk uploads against everybody else. The row in
-    `costos_ia` keeps the plain `ip`."""
+    `costos_ia` keeps the plain `ip`, and the window's key beside it (a
+    worker's calls count in the web's window through the table)."""
     window_ip = window_key or ip
     global _calls
     try:
         db_ai.log_ai_cost(operation, costo_usd=cost_usd, ip=ip,
-                        usuario_dni=user_dni, modelo=model, reconocido=recognized)
+                        usuario_dni=user_dni, modelo=model, reconocido=recognized,
+                        window_key=window_ip)
     except Exception:  # noqa: BLE001
         pass
     # The window only counts calls with a verdict (recognized True/False): a

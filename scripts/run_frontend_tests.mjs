@@ -23,6 +23,22 @@ const TEST_DIR = path.join(ROOT, "tests");
 // import … from "playwright", import("playwright") or require("playwright")
 export const DRIVES_CHROMIUM = /(?:\bfrom|\bimport\(|\brequire\()\s*["']playwright["']/;
 
+// Standalone browser specs: `tests/**/<name>.browser.mjs`, plain scripts (no node:test) that exit
+// non-zero on a failed assertion. They always run in the serial browser lane; a new one is picked
+// up by this directory walk, and tests/frontend-lanes.test.mjs fails when a tracked one is missed.
+export function browserSpecs(dir = TEST_DIR) {
+  const found = [];
+  const walk = (d) => {
+    for (const entry of readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, entry.name);
+      if (entry.isDirectory()) { if (entry.name !== "node_modules") walk(full); }
+      else if (entry.name.endsWith(".browser.mjs")) found.push(path.relative(path.dirname(dir), full));
+    }
+  };
+  walk(dir);
+  return found.sort();
+}
+
 export function lanes(dir = TEST_DIR) {
   const files = readdirSync(dir).filter((f) => f.endsWith(".test.mjs")).sort();
   const browser = [], pure = [];
@@ -31,7 +47,7 @@ export function lanes(dir = TEST_DIR) {
     (DRIVES_CHROMIUM.test(src) ? browser : pure)
       .push(path.join("tests", f));
   }
-  return { pure, browser };
+  return { pure, browser: [...browser, ...browserSpecs(dir)] };
 }
 
 // A file that never ends (its event loop stays alive after the tests passed) is invisible to

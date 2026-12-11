@@ -20,7 +20,7 @@
      "sha256": "5efcd1ac42baa80344eb13e52225111dbff064f69c7bf7107539f6d1dc4ff133"
     },
     "'999999999'": {
-     "count": 5,
+     "count": 4,
      "dates_sorted": true,
      "first": [
       [
@@ -34,7 +34,7 @@
        "alepo"
       ]
      ],
-     "sha256": "9ef8cbb0644ee73d123d7a4be2c787b8f3187e94b1bd419dc645887c9897bdb1"
+     "sha256": "511f19567d86037072ce34463d33a615082a7b1f96de984fcceb4697e51797de"
     }
    },
    "classes": [
@@ -50,7 +50,7 @@
    "unknown": {
     "code": 0,
     "stdout_head": "[\n  {\n    \"fecha\": \"2020-02-14\",\n    \"tipo\": \"evolucion\",\n    \"servicio\": \"Pedia",
-    "stdout_sha256": "0cefdea9da9da1fe9cb8cf073029de6568853252e3386bf19259807cf21b0e25"
+    "stdout_sha256": "26e48aa03e04c8ae4c39bc167b3afcc0c65ac3f85179bf06dc1638f8421ebf29"
    },
    "usage": {
     "code": 2,
@@ -116,7 +116,7 @@
     "sha256": "acb3f5c1fc85b949eec2118db96973c9220f4cdb814ad3a22ac508fcab0c7290"
    },
    "'00000001'": {
-    "count": 5,
+    "count": 4,
     "dates_sorted": true,
     "first": [
      [
@@ -130,7 +130,7 @@
       "alepo"
      ]
     ],
-    "sha256": "9ef8cbb0644ee73d123d7a4be2c787b8f3187e94b1bd419dc645887c9897bdb1"
+    "sha256": "511f19567d86037072ce34463d33a615082a7b1f96de984fcceb4697e51797de"
    },
    "'1'": {
     "count": 4,
@@ -188,17 +188,17 @@
     "dates_sorted": true,
     "first": [
      [
-      "2020-03-11",
+      "2020-08-11",
       "evolucion",
       "alepo"
      ],
      [
-      "2021-07-19",
-      "evolucion",
+      "2020-08-19",
+      "laboratorio",
       "alepo"
      ]
     ],
-    "sha256": "76cc4695f7a792490c1a38070f515ad3caa6050ca79c3eb2c822d0c9e82fa7ae"
+    "sha256": "d169140e5f9d9b0268f795477e6a69c9d812020942f926537167a30df7f72c67"
    },
    "'99000003'": {
     "count": 9,
@@ -215,7 +215,7 @@
       "alepo"
      ]
     ],
-    "sha256": "bb9df6142d470bd8d5862c56b327f29d2ec07fe77e61f10cfdcce3d1608529e1"
+    "sha256": "864ec56f5073520d3ee4b108634b08cbcaac2a0a823c24439cdb97dcb83f333c"
    },
    "'99306818'": {
     "count": 7,
@@ -269,7 +269,7 @@
     "sha256": "578f02c2b04678ef7352c71eb93b20ccbc9d127c527352dab9e852cb38f756c6"
    },
    "'999999999'": {
-    "count": 5,
+    "count": 4,
     "dates_sorted": true,
     "first": [
      [
@@ -283,7 +283,7 @@
       "alepo"
      ]
     ],
-    "sha256": "9ef8cbb0644ee73d123d7a4be2c787b8f3187e94b1bd419dc645887c9897bdb1"
+    "sha256": "511f19567d86037072ce34463d33a615082a7b1f96de984fcceb4697e51797de"
    },
    "'no-es-un-dni'": {
     "count": 5,
@@ -394,11 +394,12 @@
    "descripcion",
    "pacientes",
    "plantillas",
+   "plantillas_nacido",
    "sistema"
   ],
   "switch": {
    "' 1 '": {
-    "count": 5,
+    "count": 4,
     "dates_sorted": true,
     "first": [
      [
@@ -412,12 +413,12 @@
       "alepo"
      ]
     ],
-    "sha256": "9ef8cbb0644ee73d123d7a4be2c787b8f3187e94b1bd419dc645887c9897bdb1"
+    "sha256": "511f19567d86037072ce34463d33a615082a7b1f96de984fcceb4697e51797de"
    },
    "''": "raises ProviderUnavailable: alepo: no access path configured yet \u2014 needs reference-deployment counterpart to identify how these records are reachable",
    "'0'": "raises ProviderUnavailable: alepo: no access path configured yet \u2014 needs reference-deployment counterpart to identify how these records are reachable",
    "'1'": {
-    "count": 5,
+    "count": 4,
     "dates_sorted": true,
     "first": [
      [
@@ -431,7 +432,7 @@
       "alepo"
      ]
     ],
-    "sha256": "9ef8cbb0644ee73d123d7a4be2c787b8f3187e94b1bd419dc645887c9897bdb1"
+    "sha256": "511f19567d86037072ce34463d33a615082a7b1f96de984fcceb4697e51797de"
    },
    "'11'": "raises ProviderUnavailable: alepo: no access path configured yet \u2014 needs reference-deployment counterpart to identify how these records are reachable",
    "'true'": "raises ProviderUnavailable: alepo: no access path configured yet \u2014 needs reference-deployment counterpart to identify how these records are reachable",
@@ -460,7 +461,7 @@
      "sha256": "0ed9d55ea334d54f017db58b5eb40e57631914274d4cb149c34c14f8f45c2db0"
     },
     "'999999999'": {
-     "count": 5,
+     "count": 4,
      "dates_sorted": true,
      "first": [
       [
@@ -474,7 +475,7 @@
        "marqui"
       ]
      ],
-     "sha256": "4768d5b3589b0071563b3678710453d4192a4bbe864f6f5d357dd955d7528a99"
+     "sha256": "827d4ea4fcca23278bfe76f0756ebd60b5d3aa9bf279444f51e5881a594e9fcf"
     }
    },
    "classes": [
@@ -490,7 +491,7 @@
    "unknown": {
     "code": 0,
     "stdout_head": "[\n  {\n    \"fecha\": \"2001-03-05\",\n    \"tipo\": \"evolucion\",\n    \"servicio\": \"Pedia",
-    "stdout_sha256": "b09f7412d667f226cb9afd697c5648ac729f202df1717de2f5d57abc591ca2c4"
+    "stdout_sha256": "d6cba514dc1d2f251dfbabeb2cd269ed75cc37f77a5f7219864527b7c1b88341"
    },
    "usage": {
     "code": 2,
@@ -556,7 +557,7 @@
     "sha256": "227e3ef7505ea972d85d4079ecf300f3bcefb30ac1e2b7506e7df29635faa9fa"
    },
    "'00000001'": {
-    "count": 5,
+    "count": 4,
     "dates_sorted": true,
     "first": [
      [
@@ -570,7 +571,7 @@
       "marqui"
      ]
     ],
-    "sha256": "4768d5b3589b0071563b3678710453d4192a4bbe864f6f5d357dd955d7528a99"
+    "sha256": "827d4ea4fcca23278bfe76f0756ebd60b5d3aa9bf279444f51e5881a594e9fcf"
    },
    "'1'": {
     "count": 5,
@@ -628,17 +629,17 @@
     "dates_sorted": true,
     "first": [
      [
-      "1996-07-22",
+      "1996-05-14",
       "evolucion",
       "marqui"
      ],
      [
-      "1996-07-22",
-      "receta",
+      "2004-09-02",
+      "evolucion",
       "marqui"
      ]
     ],
-    "sha256": "8cee895b7722b9a3c7eccdb9bd569e8d673bc5806f46fa818cf4f9ca4d193e16"
+    "sha256": "e00b499f5a082bbb661bd6a872094546589b88c01d3a5e2d6d955586c6f505e1"
    },
    "'99000003'": {
     "count": 2,
@@ -655,7 +656,7 @@
       "marqui"
      ]
     ],
-    "sha256": "71ade7cedb0e7573a884405c247e52ca6c59d958be91085345bd53816ab22b0e"
+    "sha256": "f72e0531d7167dda6dce1c999935c6928c03b27b35f6dc99c5786372c0a4047f"
    },
    "'99389856'": {
     "count": 1,
@@ -670,7 +671,7 @@
     "sha256": "628883511be7c13d9d6707b8eaaae7ef325296aada4dba8999b6cd49edbfe92b"
    },
    "'999999999'": {
-    "count": 5,
+    "count": 4,
     "dates_sorted": true,
     "first": [
      [
@@ -684,7 +685,7 @@
       "marqui"
      ]
     ],
-    "sha256": "4768d5b3589b0071563b3678710453d4192a4bbe864f6f5d357dd955d7528a99"
+    "sha256": "827d4ea4fcca23278bfe76f0756ebd60b5d3aa9bf279444f51e5881a594e9fcf"
    },
    "'no-es-un-dni'": {
     "count": 5,
@@ -793,11 +794,12 @@
    "descripcion",
    "pacientes",
    "plantillas",
+   "plantillas_nacido",
    "sistema"
   ],
   "switch": {
    "' 1 '": {
-    "count": 5,
+    "count": 4,
     "dates_sorted": true,
     "first": [
      [
@@ -811,12 +813,12 @@
       "marqui"
      ]
     ],
-    "sha256": "4768d5b3589b0071563b3678710453d4192a4bbe864f6f5d357dd955d7528a99"
+    "sha256": "827d4ea4fcca23278bfe76f0756ebd60b5d3aa9bf279444f51e5881a594e9fcf"
    },
    "''": "raises ProviderUnavailable: marqui: no access path configured yet \u2014 needs reference-deployment counterpart to identify how these records are reachable",
    "'0'": "raises ProviderUnavailable: marqui: no access path configured yet \u2014 needs reference-deployment counterpart to identify how these records are reachable",
    "'1'": {
-    "count": 5,
+    "count": 4,
     "dates_sorted": true,
     "first": [
      [
@@ -830,7 +832,7 @@
       "marqui"
      ]
     ],
-    "sha256": "4768d5b3589b0071563b3678710453d4192a4bbe864f6f5d357dd955d7528a99"
+    "sha256": "827d4ea4fcca23278bfe76f0756ebd60b5d3aa9bf279444f51e5881a594e9fcf"
    },
    "'11'": "raises ProviderUnavailable: marqui: no access path configured yet \u2014 needs reference-deployment counterpart to identify how these records are reachable",
    "'true'": "raises ProviderUnavailable: marqui: no access path configured yet \u2014 needs reference-deployment counterpart to identify how these records are reachable",

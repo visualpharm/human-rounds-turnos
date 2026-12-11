@@ -13,7 +13,7 @@ export function mount(host, options) {
   if (mounts.has(host)) mounts.get(host)();
   options = options || {};
   var disposed = false, generation = 0, readCtl = null, mutation = null, table = null, cssRecord = null;
-  var Prep, I18n, Session, Table, items = {}, order = [], routeId = "", newEditor = false, draftEpoch = 0;
+  var Prep, I18n, Session, Table, Title, Filters, items = {}, order = [], routeId = "", newEditor = false, draftEpoch = 0;
   var listeners = [];
   // The entry lends the shared shell's #adm-h1 as options.titleElement: while
   // this mount is alive it is the screen's only heading, restored on disposal.
@@ -70,22 +70,14 @@ export function mount(host, options) {
   }
   // One screen header (the product owner, 2026-11-08): with the shell's title lent, «Agregar
   // una preparación» sits at the right end of the title's own line
-  // (.adm-title-action, admin-direct.css), like «Nuevo paciente». A null
-  // label only takes it away; without a real title row it stays in the host.
+  // (admin-title.mjs), like «Nuevo paciente». A null label only takes it
+  // away; without a real title row it stays in the host.
   function titleAction(label) {
     var row = titleEl && titleEl.parentNode, doc = d();
-    if (!row || typeof row.insertBefore !== "function" || !doc || typeof doc.getElementById !== "function") return null;
-    var old = doc.getElementById("pa-nueva");
-    if (old && old.parentNode === row) row.removeChild(old);
+    if (!Title || !row || typeof row.insertBefore !== "function" || !doc || typeof doc.getElementById !== "function") return null;
+    Title.drop("pa-nueva", { row: row, doc: doc });
     if (label == null || !alive()) return null;
-    var button = doc.createElement("button");
-    button.type = "button";
-    button.id = "pa-nueva";
-    button.className = "btn btn-accent adm-title-action";
-    button.textContent = label;
-    var bell = row.querySelector && row.querySelector(".alert-bell-wrap");
-    row.insertBefore(button, bell || null);
-    return button;
+    return Title.action({ id: "pa-nueva", owner: "preparations", label: label, row: row, doc: doc });
   }
   function releaseTitle() {
     titleAction(null);
@@ -127,10 +119,19 @@ export function mount(host, options) {
       // checkbox-bearing .pa-check (never the hours label) at 44x44px.
       "#sec-preparaciones .pa-check:has(input[type=checkbox]){min-height:44px;min-width:44px;align-items:center}",
       "#sec-preparaciones .pa-actions-danger{flex-wrap:wrap}",
-      // «Se reconoce por»: whole synonyms on one line, the rest behind the
-      // engine's clip popover and the title; never «extracci…» (A9, 08.11).
-      "#sec-preparaciones .pa-syn{white-space:normal;max-height:1.5em;line-height:1.5;overflow:hidden}",
+      // «Se reconoce por»: every synonym is read, on as many lines as it takes;
+      // nothing is cut with «…» (A9, 08.11; re-checked 2026-11-27: four rows still were).
+      "#sec-preparaciones .pa-syn{white-space:normal;line-height:1.5}",
+      // The dot rides with the word after it, so a line never ends on a
+      // lone «·» (admin review 2026-11-22).
       "#sec-preparaciones .pa-syn-k{white-space:nowrap}",
+      // «Se muestra en:» sits on the fields' own column, in body ink.
+      "#sec-preparaciones .pa-reach{max-width:760px;margin:0 0 22px;font-size:16px;line-height:1.6;color:var(--text,#1c1c1c);text-wrap:pretty}",
+      "#sec-preparaciones .pa-reach-lab{font-weight:650}",
+      // A link keeps its name and centre on one line, except where one link is wider than the
+      // phone's column («Control de diabetes (glucemia capilar) · Lakeview Clinic» ran 29px past
+      // the edge at 390): there it wraps.
+      "@media (min-width:641px){#sec-preparaciones .pa-reach a{white-space:nowrap}}",
     ].join("");
     doc.head.appendChild(css); cssRecord = { el: css, count: 1, created: true }; styles.set(doc, cssRecord);
   }
@@ -154,25 +155,62 @@ export function mount(host, options) {
     // only its action, and no second h1 enters the host.
     var addLabel = t("admin.content.preparations.new_item_title", "Nueva preparación");
     var inTitle = titleAction(addLabel);
-    host.innerHTML = (inTitle ? "" : '<div class="adm-h1row">' + (titleEl ? "" : '<h1 class="cnt-h1">' + esc(heading) + '</h1>') + '<button class="btn" type="button" id="pa-nueva">' + esc(addLabel) + '</button></div>') + '<div class="cnt-table-wrap"><table class="cnt-table"><thead><tr>' + cols().map(function (c) { return '<th class="cnt-th' + (c.numeric ? " cnt-numeric" : "") + '">' + esc(c.label) + "</th>"; }).join("") + '</tr></thead><tbody>' + order.map(function (id) { var it = items[id], all = (it.match || []).map(String), ks = all.slice(0, 5).map(function (k) { return '<span class="pa-syn-k">' + esc(k) + "</span>"; }).join(" · "); if (all.length > 5) ks += " …"; return '<tr><td class="cnt-td-link"><a href="/admin/preparations?item=' + encodeURIComponent(id) + '">' + esc(it.nombre || id) + "</a> " + status(it) + "</td><td>" + esc(it.resumen || "") + "</td><td>" + (all.length ? '<div class="pa-syn" title="' + esc(all.join(" · ")) + '">' + ks + "</div>" : "") + '</td><td class="cnt-numeric">' + esc(fasting(it)) + "</td></tr>"; }).join("") + "</tbody></table></div>";
+    host.innerHTML = (inTitle ? "" : '<div class="adm-h1row">' + (titleEl ? "" : '<h1 class="cnt-h1">' + esc(heading) + '</h1>') + '<button class="btn" type="button" id="pa-nueva">' + esc(addLabel) + '</button></div>') + '<div class="cnt-table-wrap"><table class="cnt-table"><thead><tr>' + Filters.headHtml(cols(), null, { sortable: false }) + '</tr></thead><tbody>' + order.map(function (id) { var it = items[id], all = (it.match || []).map(String), ks = all.map(function (k, i) { return '<span class="pa-syn-k">' + esc(k) + (i < all.length - 1 ? "," : "") + "</span>"; }).join(" "); return '<tr><td class="cnt-td-link"><a href="/admin/preparations?item=' + encodeURIComponent(id) + '">' + esc(it._nombre_vista || it.nombre || id) + "</a> " + status(it) + "</td><td>" + esc(it.resumen || "") + "</td><td>" + (all.length ? '<div class="pa-syn">' + ks + "</div>" : "") + '</td><td class="cnt-numeric">' + esc(fasting(it)) + "</td></tr>"; }).join("") + "</tbody></table></div>";
     setTitle(heading);
     var n = inTitle || host.querySelector("#pa-nueva"); if (n) add(n, "click", openNew);
     if (table && table.dispose) table.dispose();
     table = Table.crear({ clave: "preparaciones", selector: "#sec-preparaciones table", tablas: function () { return host.querySelectorAll("table"); }, cols: cols, apilado: function () { return false; }, drop: ["match", "ayuno", "resumen"], dropClase: function (k) { return "pa-oc-" + k; } });
     if (table && table.programarFit) table.programarFit();
   }
+  // «Se muestra en:» (staff round 5 H14): the services whose page shows this
+  // guide, as links to each service — said before the fields, so whoever
+  // edits a shared guide knows who reads it. A long list shows its first
+  // REACH_SHOWN and «y N más» opens the rest in place.
+  var REACH_SHOWN = 8;
+  function reachLink(s) {
+    var label = s.centro ? (s.nombre || s.id) + " (" + s.centro + ")" : (s.nombre || s.id);
+    return '<a href="/admin/services?item=' + encodeURIComponent(s.id) + '">' + esc(label) + "</a>";
+  }
+  function reachHtml(it) {
+    var list = Array.isArray(it._servicios) ? it._servicios.filter(function (s) { return s && s.id; }) : null;
+    if (!list) return "";
+    var lab = '<span class="pa-reach-lab">' + esc(t("admin.content.preparations.reach_label", "Se muestra en:")) + "</span> ";
+    if (!list.length) return '<p class="pa-reach" id="pa-reach">' + lab + esc(t("admin.content.preparations.reach_none", "Ningún servicio la muestra.")) + "</p>";
+    var shown = list.slice(0, REACH_SHOWN).map(reachLink).join(", ");
+    var rest = list.slice(REACH_SHOWN);
+    var more = rest.length ? ' <button type="button" class="btn btn-quiet pa-reach-more" id="pa-reach-more">'
+      + esc(I18n.t("admin.content.preparations.reach_more", { n: rest.length }, "y {n} más")) + "</button>"
+      + '<span id="pa-reach-rest" hidden>, ' + rest.map(reachLink).join(", ") + "</span>" : "";
+    return '<p class="pa-reach" id="pa-reach">' + lab + shown + more + "</p>";
+  }
+  function savedText(it) {
+    var n = it && Array.isArray(it._servicios) ? it._servicios.length : 0;
+    if (n > 1) return I18n.t("admin.content.preparations.saved_reach", { n: n }, "Preparación guardada en los {n} servicios que la muestran.");
+    return t("admin.content.preparations.saved_toast", "Preparación guardada.");
+  }
+  var savedNotice = false;
   function field(key, label, note, value) { return '<div class="pa-campo"><label class="pa-lab" for="pa-' + key + '">' + esc(label) + (note ? '<span class="pa-nota">' + esc(note) + "</span>" : "") + '</label><textarea class="pa-ta" id="pa-' + key + '">' + esc(value) + "</textarea></div>"; }
   function renderEditor(id) {
     titleAction(null);
     listView(false);
     if (table && table.dispose) table.dispose();
     table = null;
-    if (!alive()) return; routeId = id || ""; if (id && !items[id]) { host.innerHTML = '<p class="adm-empty">' + esc(t("admin.content.preparations.not_found", "No se encontró esta preparación.")) + '</p>'; setTitle(t("admin.content.preparations.title", "Cómo prepararse")); return; } var it = id ? items[id] : {}, fresh = !id, ay = it.ayuno || {};
-    var heading = fresh ? t("admin.content.preparations.new_item_title", "Nueva preparación") : (it.nombre || id);
+    if (!alive()) return; routeId = id || ""; if (id && !items[id]) { host.innerHTML = window.sanaEmptyState({ kind: "error", title: t("admin.content.preparations.not_found", "No se encontró esta preparación.") }); setTitle(t("admin.content.preparations.title", "Cómo prepararse")); return; } var it = id ? items[id] : {}, fresh = !id, ay = it.ayuno || {};
+    var heading = fresh ? t("admin.content.preparations.new_item_title", "Nueva preparación") : (it._nombre_vista || it.nombre || id);
     // The breadcrumb keeps only the parent link: the shared heading already
     // names the current item, so repeating it here was the small-print rule.
-    host.innerHTML = '<p class="cnt-crumb"><a href="/admin/preparations">' + esc(t("admin.content.preparations.title", "Cómo prepararse")) + '</a></p>' + (titleEl ? "" : '<h1 class="cnt-h1">' + esc(heading) + '</h1>') + '<div class="pa-edit"><div class="pa-campo"><label class="pa-lab" for="pa-nombre">' + esc(t("admin.content.preparations.field_name_label", "Nombre")) + '</label><input class="pa-in" id="pa-nombre" value="' + esc(it.nombre || "") + '"></div><div class="pa-campo"><label class="pa-lab" for="pa-resumen">' + esc(t("admin.content.preparations.field_summary_label", "En una línea")) + '</label><input class="pa-in" id="pa-resumen" value="' + esc(it.resumen || "") + '"></div>' + field("match", t("admin.content.preparations.field_match_label", "Se reconoce por"), t("admin.content.preparations.field_match_hint", "Una palabra por línea. Con cualquiera de éstas en el nombre del servicio o en la orden que sube la persona, se le muestra esta preparación. Sin tildes y en minúscula: una orden escaneada las pierde."), lines(it.match)) + '<div class="pa-campo"><span class="pa-lab">' + esc(t("admin.content.preparations.ayuno_label", "Ayuno")) + '</span><div class="pa-ayuno"><div class="pa-ayuno-row"><label class="pa-check"><input type="checkbox" id="pa-ay-req"' + (ay.required ? " checked" : "") + "> " + esc(t("admin.content.preparations.ayuno_required", "Se hace en ayunas")) + "</label>" + '<label class="pa-check">' + esc(t("admin.content.preparations.ayuno_hours_label", "Horas ")) + '<input class="pa-in pa-in--corto" id="pa-ay-horas" inputmode="numeric" value="' + esc(ay.horas == null ? "" : ay.horas) + '"></label><label class="pa-check"><input type="checkbox" id="pa-ay-agua"' + (ay.agua_permitida !== false ? " checked" : "") + "> " + esc(t("admin.content.preparations.ayuno_water", "Puede tomar agua")) + "</label>" + '</div><label class="pa-lab" for="pa-ay-nota">' + esc(t("admin.content.preparations.ayuno_note_label", "Aclaración")) + '</label><textarea class="pa-ta" id="pa-ay-nota" rows="2">' + esc(ay.nota || "") + "</textarea></div></div>" + Prep.SECCIONES.map(function (s) { return field(s[0], s[1], help(s[0]), lines(it[s[0]] || (s[0] === "antes" ? it.preparacion : []))); }).join("") + '<div class="pa-actions"><button class="btn btn-primary" type="button" id="pa-guardar">' + esc(t("admin.content.preparations.save_button", "Guardar")) + '</button><span class="pa-msg" id="pa-msg" role="status" aria-live="polite"></span>' + (fresh ? "" : '<span class="pa-actions-danger">' + (it._origen === "json+db" ? '<button class="btn btn-quiet" type="button" id="pa-restaurar">' + esc(t("admin.content.preparations.restore_link", "Restaurar el original")) + '</button>' : "") + (it._borrado ? '<button class="btn btn-quiet" type="button" id="pa-habilitar">' + esc(t("admin.content.preparations.enable_link", "Habilitar")) + '</button>' : '<button class="btn btn-quiet" type="button" id="pa-deshabilitar">' + esc(t("admin.content.preparations.disable_button", "Deshabilitar")) + '</button>') + "</span>") + "</div></div>";
+    host.innerHTML = '<p class="cnt-crumb"><a href="/admin/preparations">' + esc(t("admin.content.preparations.title", "Cómo prepararse")) + '</a></p>' + (titleEl ? "" : '<h1 class="cnt-h1">' + esc(heading) + '</h1>') + (fresh ? "" : reachHtml(it)) + '<div class="pa-edit"><div class="pa-campo"><label class="pa-lab" for="pa-nombre">' + esc(t("admin.content.preparations.field_name_label", "Nombre")) + '</label><input class="pa-in" id="pa-nombre" value="' + esc(it.nombre || "") + '"></div><div class="pa-campo"><label class="pa-lab" for="pa-resumen">' + esc(t("admin.content.preparations.field_summary_label", "En una línea")) + '</label><input class="pa-in" id="pa-resumen" value="' + esc(it.resumen || "") + '"></div>' + field("match", t("admin.content.preparations.field_match_label", "Se reconoce por"), t("admin.content.preparations.field_match_hint", "Una palabra por línea. Con cualquiera de éstas en el nombre del servicio o en la orden que sube la persona, se le muestra esta preparación. Sin tildes y en minúscula: una orden escaneada las pierde."), lines(it.match)) + '<div class="pa-campo"><span class="pa-lab">' + esc(t("admin.content.preparations.ayuno_label", "Ayuno")) + '</span><div class="pa-ayuno"><div class="pa-ayuno-row"><label class="pa-check"><input type="checkbox" id="pa-ay-req"' + (ay.required ? " checked" : "") + "> " + esc(t("admin.content.preparations.ayuno_required", "Se hace en ayunas")) + "</label>" + '<label class="pa-check">' + esc(t("admin.content.preparations.ayuno_hours_label", "Horas ")) + '<input class="pa-in pa-in--corto" id="pa-ay-horas" inputmode="numeric" value="' + esc(ay.horas == null ? "" : ay.horas) + '"></label><label class="pa-check"><input type="checkbox" id="pa-ay-agua"' + (ay.agua_permitida !== false ? " checked" : "") + "> " + esc(t("admin.content.preparations.ayuno_water", "Puede tomar agua")) + "</label>" + '</div><label class="pa-lab" for="pa-ay-nota">' + esc(t("admin.content.preparations.ayuno_note_label", "Aclaración")) + '</label><textarea class="pa-ta" id="pa-ay-nota" rows="2">' + esc(ay.nota || "") + "</textarea></div></div>" + Prep.SECCIONES.map(function (s) { return field(s[0], s[1], help(s[0]), lines(it[s[0]] || (s[0] === "antes" ? it.preparacion : []))); }).join("") + '<div class="pa-actions"><button class="btn btn-primary" type="button" id="pa-guardar">' + esc(t("admin.content.preparations.save_button", "Guardar")) + '</button><span class="pa-msg" id="pa-msg" role="status" aria-live="polite"></span>' + (fresh ? "" : '<span class="pa-actions-danger">' + (it._origen === "json+db" ? '<button class="btn btn-quiet" type="button" id="pa-restaurar">' + esc(t("admin.content.preparations.restore_link", "Restaurar el original")) + '</button>' : "") + (it._borrado ? '<button class="btn btn-quiet" type="button" id="pa-habilitar">' + esc(t("admin.content.preparations.enable_link", "Habilitar")) + '</button>' : '<button class="btn btn-quiet" type="button" id="pa-deshabilitar">' + esc(t("admin.content.preparations.disable_button", "Deshabilitar")) + '</button>') + "</span>") + "</div></div>";
     setTitle(heading);
+    var more = host.querySelector("#pa-reach-more");
+    if (more) add(more, "click", function () {
+      var rest = host.querySelector("#pa-reach-rest");
+      if (rest) rest.hidden = false;
+      if (more.parentNode) more.parentNode.removeChild(more);
+      var first = rest && rest.querySelector("a");
+      if (first) first.focus();
+    });
+    // The save's confirmation outlives the redraw that shows what was saved.
+    if (savedNotice) { savedNotice = false; message(savedText(it)); }
     function read() { var out = {}; Object.keys(it).forEach(function (k) { if (k[0] !== "_") out[k] = it[k]; }); out.nombre = host.querySelector("#pa-nombre").value.trim(); out.resumen = host.querySelector("#pa-resumen").value.trim(); out.match = split(host.querySelector("#pa-match").value); var h = host.querySelector("#pa-ay-horas").value.trim(); out.ayuno = Object.assign({}, it.ayuno || {}, { required: host.querySelector("#pa-ay-req").checked, horas: h === "" ? null : h, agua_permitida: host.querySelector("#pa-ay-agua").checked, nota: host.querySelector("#pa-ay-nota").value.trim() || null }); Prep.SECCIONES.forEach(function (s) { out[s[0]] = split(host.querySelector("#pa-" + s[0]).value); }); delete out.preparacion; return out; }
     var save = host.querySelector("#pa-guardar");
     if (save) add(save, "click", function () {
@@ -186,8 +224,11 @@ export function mount(host, options) {
           id = body.item.id; fresh = false; routeId = id; newEditor = false;
           w().history.pushState({}, "", "/admin/preparations?item=" + encodeURIComponent(id));
         }
+        // Named now (the reach the editor showed) and again after the
+        // redraw, with the reach of what was saved.
+        message(savedText(items[id] || it));
         it = body.item;
-        if (before === draftEpoch) refresh();
+        if (before === draftEpoch) { savedNotice = true; refresh(); }
       });
     });
     function action(selector, url) { var el = host.querySelector(selector); if (el) add(el, "click", function () { var ask = w().confirm; if (typeof ask === "function" && !ask(t("admin.content.catalog.common.confirm_restore", "¿Restaurar el original? Se pierde la edición hecha desde el admin."))) return; var before = draftEpoch; mutate("POST", url, null, function (body) { if (!itemAck(body)) throw new Error(t("admin.content.preparations.generic_error", "No se pudo completar la acción.")); if (before === draftEpoch) refresh(); }); }); }
@@ -204,7 +245,7 @@ export function mount(host, options) {
     // usable if that read fails; do not replace saved fields with a dead end.
     if (host.querySelector("#pa-guardar")) message(text, true);
     else {
-      host.innerHTML = '<p class="adm-empty" role="alert">' + esc(text) + '</p><button class="btn" type="button" id="pa-retry">' + esc(t("admin.content.common.reload", "Recargar")) + '</button>';
+      host.innerHTML = window.sanaEmptyState({ kind: "error", title: text, action: { label: t("admin.content.common.reload", "Recargar"), attrs: { id: "pa-retry" } } });
       var retry = host.querySelector("#pa-retry");
       add(retry, "click", function () {
         if (owns(g) && host.querySelector("#pa-retry") === retry) refresh();
@@ -215,12 +256,12 @@ export function mount(host, options) {
   function refresh() { var target = routeId, fresh = newEditor, draft = draftEpoch; return load().then(function (loaded) { if (loaded && alive() && draft === draftEpoch && target === routeId && fresh === newEditor) target ? renderEditor(target) : (fresh ? renderEditor("") : renderList()); }); }
   function navigate(id, push) {
     if (!alive()) return;
-    generation += 1; routeId = id || ""; newEditor = false;
+    generation += 1; routeId = id || ""; newEditor = false; savedNotice = false;
     if (push) w().history.pushState({}, "", "/admin/preparations" + (routeId ? "?item=" + encodeURIComponent(routeId) : ""));
     host.innerHTML = '<p role="status">' + esc(t("admin.content.preparations.loading", "Cargando…")) + '</p>';
     refresh();
   }
-  function openNew() { if (!alive()) return; generation += 1; routeId = ""; newEditor = true; renderEditor(""); }
+  function openNew() { if (!alive()) return; generation += 1; routeId = ""; newEditor = true; savedNotice = false; renderEditor(""); }
   function mutationError(body) {
     var error = body && body.error;
     var generic = t("admin.content.preparations.generic_error", "No se pudo completar la acción.");
@@ -241,10 +282,10 @@ export function mount(host, options) {
   function click(event) { var a = event.target && event.target.closest && event.target.closest('a[href^="/admin/preparations"]'); if (!a || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); var u = new URL(a.getAttribute("href"), "https://local.invalid"); navigate(u.searchParams.get("item") || "", true); }
   function dispose() { if (disposed) return; disposed = true; generation += 1; if (readCtl) readCtl.abort(); if (mutation) mutation.ctl.abort(); listeners.forEach(function (x) { x[0].removeEventListener(x[1], x[2]); }); listeners = []; releaseTitle(); listView(false); if (table && table.dispose) table.dispose(); table = null; if (cssRecord && --cssRecord.count === 0) { if (cssRecord.created && cssRecord.el.parentNode) cssRecord.el.parentNode.removeChild(cssRecord.el); styles.delete(d()); } if (mounts.get(host) === dispose) mounts.delete(host); }
   mounts.set(host, dispose);
-  var dependencies = Promise.all([importStatic("platform/prep.mjs"), importStatic("platform/i18n.mjs"), importStatic("platform/admin-session.mjs"), importStatic("platform/admin-table.mjs")]);
+  var dependencies = Promise.all([importStatic("platform/prep.mjs"), importStatic("platform/i18n.mjs"), importStatic("platform/admin-session.mjs"), importStatic("platform/admin-table.mjs"), importStatic("platform/admin-title.mjs"), importStatic("platform/admin-filter-controls.mjs")]);
   // The page's load deadline ends when the dependencies are in; the first
   // reads after that are the screen's own waiting and failure states.
   dispose.loaded = dependencies.then(function () { return true; }, function () { return false; });
-  dispose.ready = dependencies.then(function (mods) { if (!alive()) return; Prep = check(mods[0], "platform/prep.mjs", function (m) { return Array.isArray(m.SECCIONES); }); I18n = check(mods[1], "platform/i18n.mjs", function (m) { return typeof m.t === "function"; }); Session = check(mods[2], "platform/admin-session.mjs", function (m) { return typeof m.confirmar === "function"; }); Table = check(mods[3], "platform/admin-table.mjs", function (m) { return typeof m.crear === "function"; }); injectCss(); add(host, "click", click); add(host, "input", onDraftInput); add(w(), "popstate", pop); routeId = new URLSearchParams(w().location.search).get("item") || ""; return refresh(); }).catch(function (err) { var wasCurrent = alive(); dispose(); if (wasCurrent) { if (options.onError) options.onError(err); else host.innerHTML = '<p class="adm-empty">' + esc(err.message) + "</p>"; } throw err; });
+  dispose.ready = dependencies.then(function (mods) { if (!alive()) return; Prep = check(mods[0], "platform/prep.mjs", function (m) { return Array.isArray(m.SECCIONES); }); I18n = check(mods[1], "platform/i18n.mjs", function (m) { return typeof m.t === "function"; }); Session = check(mods[2], "platform/admin-session.mjs", function (m) { return typeof m.confirmar === "function"; }); Table = check(mods[3], "platform/admin-table.mjs", function (m) { return typeof m.crear === "function"; }); Title = check(mods[4], "platform/admin-title.mjs", function (m) { return typeof m.action === "function" && typeof m.drop === "function"; }); Filters = check(mods[5], "platform/admin-filter-controls.mjs", function (m) { return typeof m.headHtml === "function"; }); injectCss(); add(host, "click", click); add(host, "input", onDraftInput); add(w(), "popstate", pop); routeId = new URLSearchParams(w().location.search).get("item") || ""; return refresh(); }).catch(function (err) { var wasCurrent = alive(); dispose(); if (wasCurrent) { if (options.onError) options.onError(err); else host.innerHTML = window.sanaEmptyState({ kind: "error", title: err.message }); } throw err; });
   return dispose;
 }

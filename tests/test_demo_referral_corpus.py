@@ -53,7 +53,7 @@ class TestSyntheticReferralCorpus(unittest.TestCase):
     def test_manifest_is_the_exact_nonempty_jpeg_set(self):
         actual = sorted(path.name for path in CORPUS.glob("*.jpg") if path.is_file())
         declared = [item["path"] for item in self.manifest["assets"]]
-        self.assertEqual(len(actual), 15)
+        self.assertEqual(len(actual), 24)
         self.assertEqual(declared, sorted(declared))
         self.assertEqual(declared, actual)
 

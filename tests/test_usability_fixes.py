@@ -3,6 +3,7 @@
 import copy
 import os
 import unittest
+from unittest.mock import patch
 
 import _patient_site_source
 from app.patient_web import catalog
@@ -71,8 +72,17 @@ class TestUsabilityFixes(unittest.TestCase):
     def test_wizard_pages_light_no_menu_item_and_paint_the_order_notice(self):
         """A booking wizard page is a task, not the «Centros» section (TASK-29
         batch): no menu item is lit. The order step's server paint carries the
-        AI notice the client repaint draws, so the link below does not move."""
-        html = site_page_service._page_service_appointment("electrocardiograma-hospital").decode("utf-8")
+        AI notice the client repaint draws, so the link below does not move.
+        Without an order reader (no key, TURNOS_AI_REFERRAL_READING=0) the
+        page says nothing about the AI reading the order."""
+        with patch("app.ai.ai_health.referral_reading_configured", return_value=False):
+            off = site_page_service._page_service_appointment("electrocardiograma-hospital").decode("utf-8")
+        self.assertNotIn('data-ai-notice="order"', off)
+        self.assertIn('data-ai-order-reading="off"', off)
+        self.assertIn('id="wz-upzone"', off)
+        with patch("app.ai.ai_health.referral_reading_configured", return_value=True):
+            html = site_page_service._page_service_appointment("electrocardiograma-hospital").decode("utf-8")
+        self.assertNotIn('data-ai-order-reading="off"', html)
         self.assertIn('<header id="stznav" data-section="">', html)
         self.assertNotIn('data-section="centros"', html)
         self.assertIn('id="wz-noorden"', html)
@@ -106,18 +116,22 @@ class TestUsabilityFixes(unittest.TestCase):
         """El turno va arriba de todo y cada variante dice sólo lo que sabe."""
         with open(os.path.join(ROOT, "app", "modules", "turnos", "service.mjs"), encoding="utf-8") as f:
             src = f.read()
+        # la lógica pura del asistente vive en service-logic.mjs
+        with open(os.path.join(ROOT, "app", "modules", "turnos", "service-logic.mjs"), encoding="utf-8") as f:
+            src += f.read()
         self.assertIn("function turnoCardHtml()", src)
-        self.assertIn('class="wz-turno"', src)
-        # fecha + hora en la cabecera, y la hora aparte (se lee de un vistazo)
-        self.assertIn('<span class="wz-hora">', src)
-        self.assertIn("Cambiar fecha y horario", src)
+        # the turno is THE appointment card (platform/appointment-card.mjs), in
+        # its `draft` state, with «Cambiar día u hora» under the date
+        self.assertIn('class="wz-turno-card mt-wrap"', src)
+        self.assertIn('state: "draft", when: cuando, whenAction: cambiar', src)
+        self.assertIn('T("service.common.change_datetime", null, "Cambiar día u hora")', src)
         # el reloj del hold sale del ttl_min QUE MANDA EL SERVIDOR, nunca de un
         # 15 escrito acá, y sólo existe si hay un slot concreto reservado
         self.assertIn("res.j.ttl_min", src)
         self.assertIn("if (!wiz.holdHasta || !wiz.slotDia || !wiz.slotHora) return null;", src)
         self.assertIn("Se venció la reserva del horario", src)
         # sin turno: ni fecha ni reloj — el hospital contacta y da la fecha
-        self.assertIn("El hospital te contacta para darte la fecha.", src)
+        self.assertIn("Te contactamos para darte la fecha.", src)
         # página blanca, un solo nivel de recuadros, sin sello de cuenta
         # verificada (responsable del producto, 2026-10-27): el paso no va en tarjeta y "¿Cómo te
         # avisamos?" no lleva recuadro — el único es el del turno
@@ -162,6 +176,9 @@ class TestUsabilityFixes(unittest.TestCase):
         """El reloj distrae; el aviso aparece en el botón, y en letras."""
         with open(os.path.join(ROOT, "app", "modules", "turnos", "service.mjs"), encoding="utf-8") as f:
             src = f.read()
+        # la lógica pura del asistente vive en service-logic.mjs
+        with open(os.path.join(ROOT, "app", "modules", "turnos", "service-logic.mjs"), encoding="utf-8") as f:
+            src += f.read()
         self.assertNotIn('class="wz-timer"', src)
         self.assertIn("var AVISO_SEG = 60;", src)
         self.assertIn("if (left == null || left > AVISO_SEG) return \"\";", src)
@@ -223,10 +240,15 @@ class TestUsabilityFixes(unittest.TestCase):
             src = f.read()
         self.assertIn("function successHtml(confirmado)", src)
         self.assertIn('class="wz-success-state"', src)
-        self.assertIn('class="wz-success-summary"', src)
-        # "Fecha y hora" pasó por T() (i18n 2026-08-04): la etiqueta de la
-        # fila ya no es un literal crudo en el array de rows.
-        self.assertIn('[T("service.success.row_datetime", null, "Fecha y hora"), cuando]', src)
+        # the receipt's turno is THE appointment card, as «Mis turnos» shows it;
+        # what only the receipt says goes in rows under it, labels through T()
+        self.assertIn('class="wz-success-turno mt-wrap"', src)
+        # the receipt's own options are the card's (`receiptHtml`): the icons
+        # Confirmá asks for are read off that same render
+        self.assertIn('C.receiptHtml(fila, {', src)
+        with open(os.path.join(ROOT, "static", "platform", "appointment-card.mjs"), encoding="utf-8") as f:
+            self.assertIn('actions: false, waitlist: true, whom: false', f.read())
+        self.assertIn('[T("service.success.row_patient", null, "Paciente"), ', src)
         # «Ver mis solicitudes» salió de esta pantalla (responsable del producto 26.10): el recibo es
         # el resumen y la única acción es «Guardar cobertura».
         self.assertNotIn('verRequests', src)
@@ -234,7 +256,7 @@ class TestUsabilityFixes(unittest.TestCase):
     def test_wizard_mobile_header_is_compact_and_uses_new_asset_version(self):
         src = _patient_site_source.source()
         self.assertIn('.wrap--focus{padding-top:10px;}', src)
-        self.assertIn('.h1--focus{font-size:28px;', src)
+        self.assertIn('.h1--focus{font-size:var(--fs-display);', src)
         self.assertIn('.wrap{width:100%;max-width:1120px;box-sizing:border-box;', src)
         self.assertIn('.svc-head{display:block;margin-top:6px;}', src)
         self.assertIn('#svc-steps{margin-top:var(--space-1);}', src)
@@ -247,10 +269,14 @@ class TestUsabilityFixes(unittest.TestCase):
         self.assertNotIn("/service.js?v=", src, "service.mjs ya no debería usar el ?v= manual")
         self.assertNotIn('static_fingerprint.url("service.js")', src)
 
-    def test_booking_band_keeps_icon_copy_aligned_and_cta_on_one_line(self):
+    def test_booking_band_keeps_icon_copy_aligned_and_cta_padded(self):
+        # The phone's full-width button keeps 16px inside its rounded ends and
+        # a long date wraps, centred (ui review 2026-11-16): no zero padding.
         src = _patient_site_source.source()
         self.assertIn(".mp-band-txt{min-width:0;flex:1 1 0;}", src)
-        self.assertIn(".mp-band-actions .mp-cta{padding-inline:0;}", src)
+        self.assertIn(".mp-band-actions .mp-cta{padding:10px 16px;}", src)
+        self.assertNotIn(".mp-band-actions .mp-cta{padding-inline:0;}", src)
+        self.assertIn("text-align:center;text-wrap:balance;}", src)
 
     def test_admin_preselects_the_recommended_rejection_reason(self):
         # Handoff de diseño 2026-07-17: la línea de prosa "Motivo recomendado: ..."
@@ -284,7 +310,8 @@ class TestUsabilityFixes(unittest.TestCase):
         self.assertIn("vertical-align:top;white-space:nowrap", direct_css)
         # La marca del cascarón directo es un anchor textual (adm5-brand); el
         # lockup adm-brand/adm-brand-sub era markup del admin.html borrado.
-        self.assertIn('<a class="adm5-brand" href="/admin/solicitudes">{{ sitio(\'brand\') }}</a>', shell)
+        # El nombre va en un <span> para cortarse con elipsis (2026-11-29).
+        self.assertIn('<a class="adm5-brand" href="/admin/solicitudes"><span>{{ admin_brand() }}</span></a>', shell)
         # handoff 2026-07-19: el h1 de la cola es "Solicitudes de turno".
         # 2026-07-20: el estado es un <select> del filtro (murieron las
         # pastillas con 4 conteos) y el encabezado "Pendientes de revisión (N)"
@@ -294,11 +321,12 @@ class TestUsabilityFixes(unittest.TestCase):
         self.assertIn('id="adm-h1"', shell)
         self.assertIn("{{ t('admin.queue.titulo_solicitudes', 'Solicitudes') }}", screen)
         # El menú compacto del cascarón directo es el <details> nativo
-        # (adm5-menu) — no hay #adm-menu-toggle; los filtros siguen siendo
-        # un toggle + campos.
+        # (adm5-menu) — no hay #adm-menu-toggle. The filter row is the
+        # shared Toolbar (its Jinja mirror), with the Toolbar's own toggle.
         self.assertIn('<details class="adm5-menu" open>', shell)
-        self.assertIn('id="adm-filter-toggle"', screen)
-        self.assertIn('id="adm-filter-fields"', screen)
+        self.assertIn("{{ toolbar(name='sol-toolbar'", screen)
+        self.assertNotIn('id="adm-filter-toggle"', screen)
+        self.assertNotIn('id="adm-filter-fields"', screen)
         self.assertIn('id="f-estado"', screen)
         self.assertIn('id="f-sug"', screen)
         self.assertNotIn('class="adm-filter on"', screen + cola)
@@ -344,11 +372,15 @@ class TestUsabilityFixes(unittest.TestCase):
         # static/platform/admin-solicitudes.mjs), no en dos columnas separadas de una tabla.
         self.assertRegex(cola, r"T\(\"admin\.queue\.solicitudes\.col_visita\", null, \"Visita\"\)")
         self.assertIn('data-attendance-detail', src)
-        self.assertIn('attendance-dot--${level.cls}', src)
-        # attendanceLevel() produces the same three visible levels, with the
-        # compact JS object spelling used by the direct controller.
-        for level in ("good", "warn", "bad"):
-            self.assertIn("cls:'" + level + "'", src)
+        # 2026-11-30: the cell and the dialog draw the SAME three rising bars
+        # as «Pacientes de hoy» (platform/attendance-forecast.mjs) and name the
+        # level through the catalog (Forecast.patientLine), not with a dot of
+        # their own or the server's fixed Spanish label.
+        self.assertNotIn('attendance-dot--', src)
+        self.assertIn("Forecast.barsHtml(level.ranking, T", src)
+        self.assertIn("Forecast.patientLine(r, T)", src)
+        self.assertIn("platform/attendance-forecast.mjs", src)
+        self.assertNotIn("cls:'good'", src)
         self.assertNotIn("label:'Faltas'", src)
         self.assertNotIn("label:'Web'", src)
         self.assertNotIn("label:'Historial de asistencia'", src)

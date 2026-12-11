@@ -61,12 +61,15 @@ test("J19 — a new patient registers inside the booking; the desk, her email an
     await page.locator("#sc-apellido").fill(PERSON.apellido);
     await page.locator("#sc-nac").fill("02/03/1984");
     await page.locator("#sc-sexo-seg").getByText("Femenino", { exact: true }).click();
+    // Sign-up is three short steps; «Seguir» opens the next one.
+    await page.locator('.sc-step[data-step="1"] .sc-step-next').click();
+    await page.locator('.sc-step[data-step="2"] .sc-step-next').click();
     await page.locator("#sc-contacto").fill(PERSON.telefono);
     await page.locator("#sc-email").fill(PERSON.email);
     await page.locator("#sc-pass").fill(SIGNUP_PHRASE);
     await page.locator("#sc-submit").click();
     // A first-time account is offered to add the people it books for; she books for herself.
-    await page.getByRole("button", { name: "Ahora no" }).click();
+    await page.getByRole("button", { name: "No, es para mí" }).click();
 
     const summary = page.locator("#svc-form-host");
     await expect(page.locator("#wz-send")).toBeVisible();

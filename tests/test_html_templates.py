@@ -27,7 +27,7 @@ _RENAPER_ERROR_BEFORE = """<!doctype html><html lang="es"><head><meta charset="u
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>%s</title>
 <style>body{font-family:system-ui,sans-serif;max-width:480px;margin:80px auto;padding:0 20px;color:#1f1f1f}
-h1{font-size:22px}p{color:#5a625b;line-height:1.5}
+h1{font-size:28px}p{color:#5a625b;line-height:1.5}
 a{color:#567b42;text-decoration:none}a:hover{color:#6c9553}</style></head>
 <body><h1>%s</h1><p>%s</p>
 <p><a href="/account?mode=login">Volver a ingresar</a></p></body></html>"""
@@ -73,9 +73,9 @@ _NOT_FOUND_BEFORE = (
     '<p class="lede"><a class="stz-link" href="/">Volver al inicio</a>'
     # The same destinations and words as the header (demo review 2026-11-15:
     # «Ver médicos» pointed at the old /medicos, one 301 away).
-    ' &middot; <a class="stz-link" href="/doctors">Médicos</a>'
-    ' &middot; <a class="stz-link" href="/d/diagnostico">Estudios</a>'
-    ' &middot; <a class="stz-link" href="/centers">Centros</a></p>'
+    ', <a class="stz-link" href="/doctors">Médicos</a>'
+    ', <a class="stz-link" href="/d/diagnostico">Estudios</a>'
+    ', <a class="stz-link" href="/centers">Centros</a></p>'
     "</section>"
 )
 
@@ -126,6 +126,19 @@ class TestDeadEndPageBodies(unittest.TestCase):
         self.assertEqual(jinja_env.render("fragments/not-found.html"), _NOT_FOUND_BEFORE)
         self.assertIn(_NOT_FOUND_BEFORE, _text(error_pages.not_found_body()))
 
+    def test_not_found_page_speaks_the_visitors_language(self):
+        """The English demo's 404 used to be Spanish (title, heading, lede, link)."""
+        from app.core import i18n
+        _lang, token = i18n.bind_lang("en")
+        try:
+            page = _text(error_pages.not_found_body())
+        finally:
+            i18n.unbind(token)
+        self.assertIn("We could not find that page", page)
+        self.assertIn("Page not found |", page)
+        self.assertNotIn("No encontramos", page)
+        self.assertNotIn("Volver al inicio", page)
+
     def test_not_found_footer_follows_the_message(self):
         """No screen-high empty band between the three lines and the footer
         (demo review 2026-11-15)."""
@@ -152,6 +165,68 @@ class TestDeadEndPageBodies(unittest.TestCase):
         self.assertEqual(jinja_env.render("fragments/turno-database-unavailable.html"),
                          _DATABASE_UNAVAILABLE_BEFORE)
 
+    def test_the_link_pages_speak_the_visitors_language(self):
+        """The confirmation and offer links open from an email with no session:
+        the English demo's visitor got them in Spanish (2026-11-28)."""
+        from app.core import i18n
+        _lang, token = i18n.bind_lang("en")
+        try:
+            pages = {
+                "expired": _text(appointment_confirm._expired_page()),
+                "cancelled": _text(appointment_confirm._cancelled_page()),
+                "unavailable": _text(appointment_offer._unavailable_page()),
+                "database": _text(appointment_offer._database_unavailable_page()),
+                "ask": _text(appointment_confirm._ask_page("tok", "Cardiology", "Center", "Tuesday 1 December, 10:00")),
+                "release": _text(appointment_confirm._ask_page("tok", "Cardiology", "Center", "Tuesday 1 December, 10:00", "no")),
+                "offer": _text(appointment_offer._offer_available_page("tok", "Cardiology", "Center", "Tuesday 1 December, 10:00")),
+            }
+        finally:
+            i18n.unbind(token)
+        self.assertIn("This link no longer works", pages["expired"])
+        self.assertIn("That appointment is cancelled", pages["cancelled"])
+        self.assertIn("This appointment is no longer available", pages["unavailable"])
+        self.assertIn("We could not load this appointment", pages["database"])
+        self.assertIn("Will you be able to come?", pages["ask"])
+        self.assertIn("Yes, I will come", pages["ask"])
+        self.assertIn("Release your appointment?", pages["release"])
+        self.assertIn("Take this appointment", pages["offer"])
+        self.assertIn("Done! Your appointment is confirmed", pages["offer"])
+        for name, page in pages.items():
+            for spanish in ("Este link", "Ese turno", "Vas a poder", "Sí, voy", "Liberamos", "Tomar este", "Mis turnos", "Recarg"):
+                self.assertNotIn(spanish, page, name)
+
+    def test_the_answered_pages_and_replies_speak_the_visitors_language(self):
+        from datetime import datetime, timezone
+        from unittest import mock
+        from app.core import db_booking, i18n
+        from app.notifications import confirmations
+        row = {"id": 5, "turno_dt": datetime(2026, 12, 1, 13, 0, tzinfo=timezone.utc)}
+        _lang, token = i18n.bind_lang("en")
+        try:
+            already = _text(appointment_confirm._already_page("si", "Cardiology", "Tuesday", "tok", None))
+            released = _text(appointment_confirm._already_page("no", "Cardiology", "Tuesday", "tok", None))
+            with mock.patch.object(db_booking, "mark_confirmation", lambda *a, **k: None), \
+                    mock.patch.object(confirmations, "_cancel", lambda *a, **k: True):
+                said_yes = confirmations.record(row, "si", canal="email")
+                said_no = confirmations.record(row, "no", canal="email")
+                whatsapp = confirmations.record(row, "si", canal="whatsapp")
+        finally:
+            i18n.unbind(token)
+        self.assertIn("Confirmed: we will see you", already)
+        self.assertIn("You already told us you cannot come", released)
+        self.assertIn("Done, it is confirmed for", said_yes)
+        self.assertIn("Done, we cancelled your appointment of", said_no)
+        self.assertNotIn("para el", said_yes + said_no)
+        # a WhatsApp reply has no request language: the installation's own wording
+        self.assertTrue(whatsapp.startswith("Listo, queda confirmado para el"), whatsapp)
+
+    def test_a_catalog_string_cannot_close_the_inline_script(self):
+        from app.modules.turnos.appointment_page_support import js_string
+        out = js_string('a</script><!--& b')
+        for bad in ("<", ">", "&", " "):
+            self.assertNotIn(bad, out)
+        self.assertIn("\\u003c", out)
+
 
 def _forbidden_before(tid, shown):
     """auth/forbidden_screen.page_html as the f-string built it (head and body, CSS elided to its first rule)."""
@@ -159,7 +234,7 @@ def _forbidden_before(tid, shown):
     return f"""<!doctype html>
 <html lang="es" data-theme="{tid}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>No tenés permiso · {brand}</title>
+<title>No tenés permiso para esta pantalla · {brand}</title>
 <meta name="robots" content="noindex,nofollow">
 {theme.fonts(tid)}
 <link rel="stylesheet" href="{static_fingerprint.url('human-rounds.css')}">

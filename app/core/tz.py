@@ -74,3 +74,8 @@ def tzinfo():
 def iso(dt):
     """`dt` in the installation timezone as an ISO-8601 string; None when there is no datetime."""
     return dt.astimezone(TZINFO).isoformat() if dt else None
+
+
+def local_date(dt):
+    """The installation-local calendar day of the instant `dt`; None when there is no datetime."""
+    return dt.astimezone(TZINFO).date() if dt else None

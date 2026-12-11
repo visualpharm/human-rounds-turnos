@@ -139,16 +139,15 @@ test("HSI-off browser acceptance covers 24 operator journeys", async ({ page, ap
   await test.step("3. Conectores names the honest state next to its switch", async () => {
     const estado = await hsiState(page);
     await expect(page.locator(".set-card h2")).toHaveText("Sistema clínico", { useInnerText: true });
-    // The mode in words, bold, above the switch — the same sentence Sistema
-    // and /admin/hsi show, with the reason that follows it.
-    await expect(page.locator(".set-hsi b").first()).toHaveText(estado.modo_texto, { useInnerText: true });
-    await expect(page.locator(".set-hsi").first()).toContainText(estado.motivo_texto, { useInnerText: true });
-    await expect(page.locator(".set-toggle")).toHaveText("Sincronización de turnos con HSI", { useInnerText: true });
+    // The switch, then one sentence under it — the reason Sistema and
+    // /admin/hsi show, which already names how the turnos reach HSI.
+    await expect(page.locator(".set-hsi").first()).toHaveText(estado.motivo_texto, { useInnerText: true });
+    await expect(page.locator(".set-switch")).toHaveText("Sincronización de turnos con HSI", { useInnerText: true });
     await expect(page.locator("[data-connector-hsi]")).toHaveCount(1);
   });
   await test.step("4. the connector control has a programmatic label", async () => {
-    const label = page.locator(".set-toggle");
-    await expect(label.locator('input[type="checkbox"]')).toHaveCount(1);
+    const label = page.locator(".set-switch");
+    await expect(label.locator('input[type="checkbox"][role="switch"]')).toHaveCount(1);
     expect((await label.innerText()).trim().length).toBeGreaterThan(3);
   });
   await test.step("5. direct HSI screen shows the honest state, never a redirect", async () => {
@@ -183,8 +182,10 @@ test("HSI-off browser acceptance covers 24 operator journeys", async ({ page, ap
     await expect(card).toContainText(estado.modo_texto);
     await expect(card).toContainText(estado.motivo_texto);
     // Without the server-side push nothing is probed and no journal is read:
-    // the card holds the mode and the centers' numbers, nothing else.
-    const rows = card.locator(".sis-tabla tr");
+    // the card holds the mode and the centers' numbers, nothing else. Only the
+    // card's own rows count: the centers' list inside the second row is a
+    // table of its own (one row per center, e9da1feab).
+    const rows = card.locator(".sis-tabla > tbody > tr");
     if (estado.total > 0) await expect(rows).toHaveCount(2);
     else await expect(rows).toHaveCount(1);
   });

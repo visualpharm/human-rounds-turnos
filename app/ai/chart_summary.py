@@ -31,7 +31,13 @@ Rutas (server.py delega vía routing.py):
        rol medico → SIEMPRE su propio medico_id (query param ignorado, mismo
        criterio que doctor_patients.py); admin/operador eligen con ?medico=.
        Si no hay resumen fresco lo genera en el momento (bloquea unos
-       segundos; el panel muestra "Generando…").
+       segundos; el panel muestra "Generando…"). Donde corre el worker de la
+       cola heavy (el dueño, 2026-11-30: lo pesado nunca en el proceso web)
+       pide el trabajo `summary.generate` (`ask`) y contesta
+       {"estado": "generando", "lectura": <id>}; el panel pregunta
+  GET  /api/admin/patient-summary/estado/<id>  → sólo el estado, sin datos
+       del paciente (ningún registro de acceso por vuelta), y vuelve a pedir
+       el resumen cuando está "listo".
   POST /api/admin/patient-summary  {dni, medico?}  → regeneración forzada.
 
 Config: TURNOS_SUMMARY_PREGEN=0 apaga el daemon (en la demo viene apagado salvo PREGEN=1); TURNOS_SUMMARY_HORIZON_H,
@@ -45,6 +51,7 @@ import json
 import re
 import sys
 import threading
+import unicodedata
 from datetime import datetime
 
 from app import connectors
@@ -57,6 +64,7 @@ from app.core import log_pii
 from app.core import pii
 from app.core import theme
 from app.core import config
+from app.ai import output_lang
 from app.ai import prompts
 from app.core import tz as _tz
 
@@ -111,6 +119,44 @@ _HISTORY_LABELS = {"alepo": "Alepo", "marqui": "Marqui",
 # Cómo se le presenta al médico (y al modelo) una entrada `tercero: true`:
 # la trajo el paciente, nadie del sistema de salud la verificó.
 _TERCERO_NOTA = "aportado por el paciente, sin verificar"
+
+_KEYS = "admin.reports.patient_summary.srv."
+
+
+def _t(clave, castellano, /, **variables):
+    """A line of the stored summary, in the language the installation stores."""
+    return output_lang.t(_KEYS + clave, castellano, **variables)
+
+
+def _tercero_nota():
+    return _t("tercero_nota", _TERCERO_NOTA)
+
+
+def _sin_nombres_de_archivo():
+    from app.ops import demo_installation
+    return demo_installation.enabled()
+
+
+def _nombre_medicamento(nombre):
+    """A medicine of the sample history by its name in the stored language
+    (the catalog's `srv.med.<name>` entries); a name with no entry stays as
+    written. Only the demo's sample history is renamed: a real installation
+    shows the names exactly as its record holds them."""
+    from app.ops import demo_installation
+    if not demo_installation.enabled():
+        return nombre
+    clave = unicodedata.normalize("NFKD", nombre.lower()).encode("ascii", "ignore").decode()
+    clave = "_".join(re.findall(r"[a-z0-9]+", clave))
+    return _t("med." + clave, nombre) if clave else nombre
+
+
+def _fuente_medicacion(entrada):
+    """Where a medication line comes from: the archive's name, or the plain
+    «historia» where archives are not named (the demo) or the entry has none."""
+    sistema = str(entrada.get("sistema") or "").strip()
+    if not sistema or _sin_nombres_de_archivo():
+        return _t("fuente_historia", "historia")
+    return sistema
 
 
 def _history_connector_ids():
@@ -249,7 +295,8 @@ def _series(historia):
             continue
         meta = _SERIES_DEF[k]
         out.append({
-            "id": k, "label": meta["label"], "unidad": meta["unidad"],
+            "id": k, "label": output_lang.t("admin.reports.patient_summary.srv.serie." + k, meta["label"]),
+            "unidad": meta["unidad"],
             "rango_ok": meta["rango_ok"],
             "puntos": sorted([[f, v] for f, v in puntos.items()]),
         })
@@ -266,6 +313,9 @@ def _fingerprint(turnos, entrevistas, historia, especialidad):
         "esp": especialidad or "",
         "prompt_editado": bool(prompts.is_edited("resumen_paciente")),
     }
+    if output_lang.code() != "es":
+        # Only off Spanish, so every stored Spanish summary keeps its hash.
+        base["idioma"] = output_lang.code()
     return hashlib.sha256(
         json.dumps(base, ensure_ascii=False, sort_keys=True, default=str)
         .encode()).hexdigest()[:32]
@@ -358,16 +408,30 @@ def _extract_json(content):
 def _deterministic(turnos, entrevistas, historia, series, motivo):
     """Resumen sin IA (TURNOS_FAKE_AI / sin clave / fallo del modelo): datos
     reales, armado mecánico — nunca texto inventado."""
-    partes = []
+    # One short line (review 16.11): the history's size and span. The counts
+    # per source are already in «Fuentes» and the triage sits in the header,
+    # so neither is repeated here — never the raw upper-case triage value.
     if historia:
         anios = sorted({str(e.get("fecha") or "")[:4] for e in historia if e.get("fecha")})
-        partes.append(f"Historia digitalizada: {len(historia)} registros"
-                      + (f" ({anios[0]}–{anios[-1]})" if anios else ""))
-    if turnos:
-        partes.append(f"{len(turnos)} solicitudes en este sistema")
-    if entrevistas:
-        partes.append(f"entrevista previa {entrevistas[0].get('triage') or 'sin triage'}")
-    titular = "; ".join(partes) or "Sin datos previos en los sistemas conectados."
+        span = ""
+        if anios:
+            span = f", {anios[0]}" if anios[0] == anios[-1] else f", {anios[0]}–{anios[-1]}"
+        n = len(historia)
+        titular = _t("titular_historia_one" if n == 1 else "titular_historia",
+                     "Historia clínica: {n} registro" if n == 1
+                     else "Historia clínica: {n} registros", n=n) + span
+    elif turnos:
+        n = len(turnos)
+        titular = _t("titular_turnos_one" if n == 1 else "titular_turnos",
+                     "{n} solicitud en este sistema" if n == 1
+                     else "{n} solicitudes en este sistema", n=n)
+    elif entrevistas:
+        # A first visit with only the pre-consult interview: say that, never
+        # «sin datos» next to the interview shown on the same screen.
+        titular = _t("titular_entrevista",
+                     "Entrevista previa respondida; sin historia en los sistemas conectados.")
+    else:
+        titular = _t("titular_vacio", "Sin datos previos en los sistemas conectados.")
 
     pendientes = []
     for s in series:
@@ -378,13 +442,15 @@ def _deterministic(turnos, entrevistas, historia, series, motivo):
         if valor < rango[0] or valor > rango[1]:
             pendientes.append({
                 "prioridad": "media",
-                "titulo": f"{s['label']} fuera de rango",
-                "sub": f"Último valor registrado ({fecha[:4]})",
+                "titulo": _t("fuera_de_rango", "{label} fuera de rango", label=s["label"]),
+                "sub": _t("ultimo_valor", "Último valor registrado ({anio})", anio=fecha[:4]),
                 "kpi_valor": f"{valor:g}", "kpi_unidad": s["unidad"],
                 "kpi_estado": "atencion",
-                "detalle": f"{s['label']} {valor:g} {s['unidad']} el {fecha}; "
-                           f"rango de referencia {rango[0]}–{rango[1]}.",
-                "fuente": "laboratorios digitalizados",
+                "detalle": _t("detalle_rango",
+                              "{label} {valor} {unidad} el {fecha}; rango de referencia {min}–{max}.",
+                              label=s["label"], valor=f"{valor:g}", unidad=s["unidad"],
+                              fecha=fecha, min=rango[0], max=rango[1]),
+                "fuente": _t("fuente_laboratorios", "laboratorios digitalizados"),
             })
     pendientes = pendientes[: _LIMITES["pendientes"]]
 
@@ -395,15 +461,18 @@ def _deterministic(turnos, entrevistas, historia, series, motivo):
             if not nombre or nombre.lower() in vistos:
                 continue
             vistos.add(nombre.lower())
+            nombre = _nombre_medicamento(nombre)
             anio = str(e.get("fecha") or "")[:4]
             meds.append({"nombre": nombre, "dosis": str(m.get("dosis") or ""),
                          "desde": anio, "estado": "verificar",
-                         "fuente": f"{e.get('sistema') or 'historia'} {anio}"})
+                         "fuente": f"{_fuente_medicacion(e)} {anio}".strip()})
     meds = meds[: _LIMITES["medicacion"]]
 
-    preguntas = [f"¿Sigue tomando {m['nombre']}?" for m in meds[:3]]
+    preguntas = [_t("sigue_tomando", "¿Sigue tomando {nombre}?", nombre=m["nombre"])
+                 for m in meds[:3]]
     if entrevistas and entrevistas[0].get("banderas_rojas"):
-        preguntas.append("Revisar las banderas rojas de la entrevista previa.")
+        preguntas.append(_t("revisar_banderas",
+                            "Revisar las banderas rojas de la entrevista previa."))
 
     antecedentes = []
     tipos_utiles = {"evolucion", "epicrisis", "imagen", "estudio", "consulta", "diagnostico"}
@@ -417,7 +486,7 @@ def _deterministic(turnos, entrevistas, historia, series, motivo):
         if e.get("tercero"):
             # Lo trajo el paciente, no un sistema de salud: el médico tiene
             # que leerlo como dato aportado, nunca como registro verificado.
-            texto = f"{_TERCERO_NOTA}. {texto}"
+            texto = f"{_tercero_nota()}. {texto}"
         antecedentes.append({
             "titulo": f"{servicio} · {fecha[:4]}" if fecha else servicio,
             "texto": texto[:400],
@@ -452,7 +521,7 @@ def _datos_prompt(turnos, entrevistas, historia, series):
         if e.get("tercero"):
             # El modelo tiene que saber que esta entrada la trajo el
             # paciente: se cita distinto que un registro del hospital.
-            hist[-1]["origen"] = _TERCERO_NOTA
+            hist[-1]["origen"] = _tercero_nota()
     return json.dumps({
         # Allowlist the local source contracts. A new UI/source field must not
         # silently become external-AI input (in particular external history).
@@ -552,7 +621,7 @@ def generate(dni, medico_id, force=False):
         if (fila and fila.get("fingerprint") == fp and
                 isinstance(fila.get("resumen"), dict) and
                 "indicadores" in fila["resumen"]):
-            return _wire_out(fila, estados)
+            return _con_vista(_wire_out(fila, estados), medico_id)
 
     fake = config.environ_text("TURNOS_FAKE_AI") == "1"
     tiene_clave = ai_client.available()
@@ -580,7 +649,8 @@ def generate(dni, medico_id, force=False):
             body = {
                 "model": modelo,
                 "messages": [{"role": "user", "content":
-                              prompt + "\n\nDATOS:\n" + datos}],
+                              prompt + output_lang.directive()
+                              + "\n\nDATOS:\n" + datos}],
                 "temperature": 0.15,
                 "max_tokens": 2000,
                 "response_format": {"type": "json_object"},
@@ -638,16 +708,20 @@ def generate(dni, medico_id, force=False):
         db_clinical.summary_upsert(dni, medico_id, especialidad, resumen, fp, modelo)
         fila = db_clinical.summary_get(dni, medico_id)
         if fila:
-            return _wire_out(fila, estados)
+            return _con_vista(_wire_out(fila, estados), medico_id)
     except Exception as e:  # noqa: BLE001
         _log(f"no se pudo persistir el resumen {log_pii.dni(dni)}/{medico_id}: {log_pii.exc(e)}")
-    return {"resumen": resumen, "generado": None, "modelo": modelo,
-            "especialidad": especialidad, "fuentes_estado": estados}
+    return _con_vista({"resumen": resumen, "generado": None, "modelo": modelo,
+                       "especialidad": especialidad, "fuentes_estado": estados}, medico_id)
 
 
 def _fuentes_linea(turnos, entrevistas, historia, estados):
     """La línea de procedencia del pie del resumen — cada afirmación tiene
-    que poder rastrearse a una fuente (formato del dashboard de referencia)."""
+    que poder rastrearse a una fuente (formato del dashboard de referencia).
+
+    The public demo names no archive: its connectors are stand-ins whose ids
+    mean nothing to a visitor, so every history entry is one «Clinical
+    record» line there (decision 2026-11-28)."""
     partes = []
     labels = {}  # an entry's own `sistema_label` beats the curated/generic one
     sistemas = []
@@ -657,25 +731,63 @@ def _fuentes_linea(turnos, entrevistas, historia, estados):
             sistemas.append(sistema)
         if sistema and e.get("sistema_label"):
             labels[sistema] = str(e["sistema_label"])
-    for sistema in sistemas:
-        n = sum(1 for e in historia if e.get("sistema") == sistema)
-        if n:
-            fechas = sorted(str(e.get("fecha"))[:4] for e in historia
-                            if e.get("sistema") == sistema and e.get("fecha"))
-            partes.append(f"{labels.get(sistema) or _history_label(sistema)}: {n} registros"
-                          + (f" {fechas[0]}–{fechas[-1]}" if fechas else ""))
-    # `estados` is keyed in the fan-out order `_historia_clinica` consulted
-    # the archives in (local_history first, then sorted) — the same order
-    # for every discovered id, not a hard-coded tuple, so a newly registered
-    # archive gets its "no disponible" line too.
-    for sistema, estado in (estados or {}).items():
-        if estado == "no_disponible" and sistema not in sistemas:
-            partes.append(f"{labels.get(sistema) or _history_label(sistema)}: no disponible")
+
+    def registros(label, entradas):
+        n = len(entradas)
+        fechas = sorted(str(e.get("fecha"))[:4] for e in entradas if e.get("fecha"))
+        linea = _t("src_registros_one" if n == 1 else "src_registros",
+                   "{label}: {n} registro" if n == 1 else "{label}: {n} registros",
+                   label=label, n=n)
+        if fechas:
+            linea += f" {fechas[0]}" if fechas[0] == fechas[-1] else f" {fechas[0]}–{fechas[-1]}"
+        return linea
+
+    if _sin_nombres_de_archivo():
+        con_sistema = [e for e in historia if str(e.get("sistema") or "").strip()]
+        if con_sistema:
+            partes.append(registros(_t("src_historia", "Historia clínica"), con_sistema))
+    else:
+        for sistema in sistemas:
+            entradas = [e for e in historia if e.get("sistema") == sistema]
+            partes.append(registros(labels.get(sistema) or _history_label(sistema), entradas))
+        # `estados` is keyed in the fan-out order `_historia_clinica` consulted
+        # the archives in (local_history first, then sorted) — the same order
+        # for every discovered id, not a hard-coded tuple, so a newly registered
+        # archive gets its "no disponible" line too.
+        for sistema, estado in (estados or {}).items():
+            if estado == "no_disponible" and sistema not in sistemas:
+                partes.append(_t("src_no_disponible", "{label}: no disponible",
+                                 label=labels.get(sistema) or _history_label(sistema)))
     if turnos:
-        partes.append(f"Este sistema: {len(turnos)} solicitudes")
+        n = len(turnos)
+        partes.append(_t("src_turnos_one" if n == 1 else "src_turnos",
+                         "Este sistema: {n} solicitud" if n == 1
+                         else "Este sistema: {n} solicitudes", n=n))
     if entrevistas:
-        partes.append(f"Entrevista previa: {len(entrevistas)}")
+        partes.append(_t("src_entrevistas", "Entrevista previa: {n}", n=len(entrevistas)))
     return partes
+
+
+def _con_vista(out, medico_id):
+    """The specialty in the reader's language travels beside the pack's own
+    (`especialidad_vista`), as the day's list does: the closed specialty list
+    first, then the doctor's own field. Cached translations only, never a
+    model call; no entry, or the pack's language, leaves the answer as it was."""
+    esp = out.get("especialidad")
+    if not esp:
+        return out
+    try:
+        from app.core import i18n, pack_l10n, translate
+        lang = i18n.active()
+        for kind, ident, field in (("especialidades", esp, "nombre"),
+                                   ("medicos", medico_id, "especialidad")):
+            vista = translate.cached_text(pack_l10n.key(kind, ident, field), esp, lang)
+            if vista and vista != esp:
+                out["especialidad_vista"] = vista
+                break
+    except Exception:  # noqa: BLE001 - degrades to the pack's own name
+        pass
+    return out
 
 
 def _wire_out(fila, estados=None):
@@ -688,6 +800,72 @@ def _wire_out(fila, estados=None):
         "fuentes_estado": estados or {},
         "external_history_enabled": config.external_history_enabled(),
     }
+
+
+# ---- a pedido, como trabajo de la cola heavy ----------------------------------
+
+_LECTURA_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
+
+def _job_subject(dni, medico_id):
+    """The job's name: the HMAC of the DNI (never the DNI) and the doctor."""
+    from app.core import access_log
+    return "sum:" + access_log.dni_hash(dni)[:32] + ":" + str(medico_id)
+
+
+def stored(dni, medico_id):
+    """The stored summary of (dni, doctor) as the route answers it, or None."""
+    try:
+        fila = db_clinical.summary_get(dni, medico_id)
+    except Exception:  # noqa: BLE001
+        return None
+    if fila and isinstance(fila.get("resumen"), dict):
+        return _con_vista(_wire_out(fila), medico_id)
+    return None
+
+
+def ask(dni, medico_id, force=False):
+    """What GET/POST /api/admin/patient-summary answer. Without the heavy worker: `generate()`, as always.
+    With it: the stored summary with `estado: listo` while the last job ended less than ten minutes ago
+    (`jobs.RETENTION_S`), else the job `summary.generate` — one per patient and doctor, a second ask while it
+    runs is the same — and `{"estado": "generando", "lectura": <the job's opaque id>}`. With the heavy queue
+    full: the stored one if any, else `sin_resumen`."""
+    from app.core import jobs
+    if not jobs.queued_mode():
+        return generate(dni, medico_id, force)
+    subject = _job_subject(dni, medico_id)
+    st = jobs.status_of("summary.generate", subject)
+    if st is not None and st["state"] == "done" and not force:
+        out = stored(dni, medico_id)
+        if out:
+            return dict(out, estado="listo")
+    if st is None or force or st["state"] not in ("queued", "running"):
+        st = jobs.submit("summary.generate", subject, {"dni": dni, "medico_id": medico_id, "force": bool(force)})
+    if st["state"] == "failed":
+        out = stored(dni, medico_id)
+        return dict(out, estado="listo") if out else {"estado": "sin_resumen"}
+    return {"estado": "generando", "lectura": st["public_id"]}
+
+
+def job_state(lectura):
+    """GET /api/admin/patient-summary/estado/<id>: (status, {"estado"}) of a summary's job — no patient data.
+    404 for an unknown id or another kind of job."""
+    from app.core import jobs
+    st = jobs.status(lectura, kind="summary.generate") if _LECTURA_RE.match(str(lectura or "")) else None
+    if st is None:
+        return 404, {"error": "no_encontrado"}
+    estado = {"queued": "generando", "running": "generando", "done": "listo"}.get(st["state"], "sin_resumen")
+    return 200, {"estado": estado}
+
+
+from app.core import jobs as _jobs  # noqa: E402
+
+
+@_jobs.body("summary.generate")
+def _generate_job(subject, dni, medico_id, force=False):
+    """The job: the summary generated (or found fresh) and stored, as the request did."""
+    generate(dni, medico_id, bool(force))
+    return {"ok": True}
 
 
 # ---- HTTP --------------------------------------------------------------------

@@ -202,7 +202,9 @@ class ProfessionalPhotoUpload(unittest.TestCase):
                 self.assertEqual(os.listdir(folder),['fixture.'+extension])
                 response=self.client.post('/api/admin/centers/fixture/photo',json=encoded(picture('PNG')))
                 self.assertEqual(response.status_code,200,response.text)
-                self.assertEqual(os.listdir(folder),['fixture.jpg'])
+                # core/file_store: the new photo is a version of its own, the one from before is gone
+                self.assertEqual(os.listdir(folder),['fixture'])
+                self.assertRegex(os.listdir(os.path.join(folder,'fixture'))[0],r'^[0-9a-f]{16}\.jpg$')
                 current=self.client.get(response.json()['foto_url'])
                 self.assertNotEqual(current.content,old)
                 self.assertEqual(current.headers['content-type'],'image/jpeg')
@@ -217,6 +219,27 @@ class ProfessionalPhotoUpload(unittest.TestCase):
         self.client.cookies.set('st_admin','admin')
         response=self.client.post('/api/admin/centers/fixture/photo',content=b' '*(7*1024*1024),headers={'Content-Type':'application/json'})
         self.assertEqual(response.status_code,413,response.text)
+
+    def test_the_body_is_parsed_off_the_event_loop(self):
+        # Up to ~27 MB of JSON: parsed on the loop it held every other request (heavy-jobs plan, D2).
+        import asyncio
+        import json as _json
+        from app.patient_web import doctor_photos_router
+        on_loop = []
+        real = _json.loads
+
+        def loads(*a, **k):
+            try:
+                asyncio.get_running_loop()
+                on_loop.append(True)
+            except RuntimeError:
+                on_loop.append(False)
+            return real(*a, **k)
+
+        with patch.object(doctor_photos_router.json, 'loads', loads):
+            self.upload(picture())
+        self.assertTrue(on_loop)
+        self.assertNotIn(True, on_loop)
 
     def test_bounded_reader_stops_consuming_chunked_body_after_limit(self):
         import asyncio

@@ -25,10 +25,10 @@ const HORARIO = "Lunes a viernes de 8 a 13 h";
 // Lunes 26/10/2026 en Pinamar. `abierto`: el cartel «de 8 a 13 h» ¿atiende en ese instante?
 const CLOCKS = [
   { at: "2026-10-27T01:30:00Z", hoy: "2026-10-26", abierto: false,
-    estado: { dia: 2, min: 480, off: 1, proxima: "ma 8:00" },
-    frase: "Atiende mañana, 08:00", espera: "lst-time--w1", walkin: "Abre mañana, 08:00" },
+    estado: { dia: 2, min: 480, off: 1, proxima: "ma 08:00" },
+    frase: "Atiende mañana, 08:00", espera: "lst-time--w1", walkin: "Mañana, martes 27, de 8 a 13" },
   { at: "2026-10-26T15:00:00Z", hoy: "2026-10-26", abierto: true,
-    estado: { hasta: 780 }, frase: "Atiende ahora · hasta las 13:00",
+    estado: { hasta: 780 }, frase: "Atiende ahora hasta las 13:00",
     espera: "lst-time--w1", walkin: "Atiende ahora hasta las 13:00" },
 ];
 

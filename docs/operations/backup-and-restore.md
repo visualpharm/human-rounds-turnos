@@ -36,6 +36,31 @@ TURNOS_CONFIG_LOCK=1 refuses backup edits/key generation. When a KEK is
 injected directly into the process environment, rotate at that managed
 injection source; writing a shadowed env-file key is refused.
 
+## The recovery key: never lose it (owner, 2026-11-30)
+
+Off-box, patient files exist only inside the encrypted full backup, so the recovery key is the one thing
+that must never be lost. Two copies, never in the same place as the archives:
+
+| Installation | Live copy | Second copy (decided by) |
+|---|---|---|
+| salud.pinamar.gob.ar | the Railway service's variables | the municipality's secret store outside Railway — where, the contractor decides; the values never reach us (Ivan's hub, 2026-11-30) |
+| pinamar.humanrounds.org, demo | each Coolify application's env | Ivan's password manager, one entry per installation |
+
+The same holds for the SSE key (KEK) of the file store, when there is one.
+
+1. Generate the key on the installation (Settings → backups, or the setup step); save the second copy
+   **before the first backup**.
+2. Check the second copy: `python3 -m app.manage backup key-check` and paste it on stdin (it is never
+   echoed). «Sistema» shows when it last matched and warns after 90 days or if never checked.
+3. Run one restore with decryption: `python3 -m app.manage backup verify --restore-test`.
+4. After a rotation, save the new key's second copy first, then check it; old archives stay readable
+   (the envelope is re-wrapped; the old keys stay in `TURNOS_BACKUP_OLD_KEYS_SECRET`).
+
+Once a complete, restore-tested archive exists, the per-file copy to B2 stops taking patient files
+(`ordenes/`, `lab/`, `cuenta-fotos/`, `feedback/`) and deletes the copies of them already there — except on
+the municipal installation, where the application deletes no backup (`core/backup_lock`); the expiry of
+old archives there is the municipality's own bucket rule.
+
 ## Settings and scheduling
 
 All keys have the TURNOS_BACKUP_ prefix:

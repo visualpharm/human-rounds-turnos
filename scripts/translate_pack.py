@@ -80,7 +80,7 @@ def main():
               f"— nothing to do.")
         return
 
-    kinds = list(pack_l10n.FIELDS) + ["especialidades", "sitio", "news"]
+    kinds = list(pack_l10n.FIELDS) + ["especialidades", "salas", "resenas", "sitio", "news"]
     if args.only:
         wanted = {k.strip() for k in args.only.split(",") if k.strip()}
         unknown = wanted - set(kinds)
@@ -94,7 +94,13 @@ def main():
 
     for kind in kinds:
         if kind == "sitio":
-            entries = site_identity.sitio_entries()
+            entries = site_identity.sitio_entries(lang)
+        elif kind == "salas":
+            from app.patient_web import site_centers
+            entries = site_catalog.room_entries()
+        elif kind == "resenas":
+            from app.patient_web import site_centers
+            entries = site_centers.review_entries()
         elif kind == "news":
             entries = site_news.news_translation_entries()
         elif kind == "especialidades":

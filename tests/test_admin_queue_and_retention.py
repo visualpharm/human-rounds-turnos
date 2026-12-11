@@ -193,6 +193,35 @@ class TestReferralRetention(BaseDbTest):
         self.assertEqual(borrados, 0)
         self.assertTrue(os.path.exists(path))
 
+    def test_un_archivo_de_muestra_del_pack_nunca_se_borra_y_la_fila_de_al_lado_lo_conserva(self):
+        """La demo apunta muchas filas a la misma imagen de muestra de `packs/` (seed_demo_all._adjuntar_orden):
+        purgar la fila vieja limpia SU puntero, nunca borra el archivo que las demás filas siguen mostrando."""
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from app.core import paths
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        muestra = Path(tmp.name) / "packs" / "example-town" / "ordenes-demo" / "muestra.jpg"
+        muestra.parent.mkdir(parents=True)
+        muestra.write_bytes(b"muestra")
+        vieja = db_booking.create_booking_request("20111505", "Orden", "Vieja", "1980-01-01", None,
+                                                  "cardiologia", "hospital-pinamar", "image/jpeg")
+        pendiente = db_booking.create_booking_request("20111506", "Orden", "Pendiente", "1980-01-01", None,
+                                                      "cardiologia", "hospital-pinamar", "image/jpeg")
+        for sid in (vieja, pendiente):
+            db_booking.set_referral(sid, str(muestra), "image/jpeg")
+        db_booking.reject(vieja, "no corresponde")
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE booking_requests SET resolved_at = now() - interval '200 days' WHERE id=%s",
+                        (vieja,))
+        with mock.patch.object(paths, "PROJECT_ROOT", tmp.name):
+            borrados = booking_referrals.sweep_referrals(retention_days=180, limit=50)
+        self.assertEqual(borrados, 1, "la fila vieja pierde su puntero")
+        self.assertIsNone(db_booking.get_booking_request(vieja).get("orden_path"))
+        self.assertTrue(muestra.exists(), "la imagen de muestra sigue en el pack")
+        self.assertEqual(db_booking.get_booking_request(pendiente).get("orden_path"), str(muestra))
+
     def test_retention_days_cero_desactiva_el_barrido(self):
         sid, path = self._con_archivo("20111504", "Desactivado")
         db_booking.reject(sid, "no corresponde")
@@ -280,6 +309,48 @@ class TestHousekeepingPurges(BaseDbTest):
             cur.execute("SELECT key FROM chat_messages")
             claves = {r["key"] for r in cur.fetchall()}
         self.assertEqual(claves, {"dni:20111701"})
+
+    def test_day_queue_notices_grow_with_each_appointment_and_the_sweep_wears_them_down(self):
+        # Every write of a dated appointment leaves a notice for the other desks (trigger of
+        # Alembic 0048); without a sweep the table grew forever (the demo: thousands a day).
+        _truncate("day_queue_events")
+        cuando = datetime.now(timezone.utc) + timedelta(days=2)
+        with db._connect() as conn, conn.cursor() as cur:
+            for i in range(3):
+                cur.execute("INSERT INTO booking_requests (dni, service_id, status, appointment_at) "
+                            "VALUES (%s, 'clinica', 'aprobada', %s)", ("2011190%d" % i, cuando))
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT count(*) AS n FROM day_queue_events")
+            self.assertEqual(cur.fetchone()["n"], 3)
+            cur.execute("UPDATE day_queue_events SET created = now() - interval '3 days'")
+            cur.execute("INSERT INTO booking_requests (dni, service_id, status, appointment_at) "
+                        "VALUES ('20111909', 'clinica', 'aprobada', %s)", (cuando,))
+        self.assertEqual(housekeeping.tick_purges()["day_queue_events"], 3)
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT count(*) AS n FROM day_queue_events")
+            self.assertEqual(cur.fetchone()["n"], 1)
+        _truncate("day_queue_events")
+
+    def test_day_queue_window_zero_means_never_like_the_other_windows(self):
+        for valor, dias in (("", 2), ("0", None), ("-3", None), ("x", 2), ("1", 1), ("7", 7)):
+            with self.subTest(valor=valor):
+                _env.set_env(self, TURNOS_HOUSEKEEPING_DAY_QUEUE_EVENT_DAYS=valor)
+                self.assertEqual(housekeeping.day_queue_event_days(), dias)
+
+    def test_day_queue_window_zero_keeps_every_notice(self):
+        _truncate("day_queue_events")
+        cuando = datetime.now(timezone.utc) + timedelta(days=2)
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO booking_requests (dni, service_id, status, appointment_at) "
+                        "VALUES ('20111910', 'clinica', 'aprobada', %s)", (cuando,))
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE day_queue_events SET created = now() - interval '30 days'")
+        _env.set_env(self, TURNOS_HOUSEKEEPING_DAY_QUEUE_EVENT_DAYS="0")
+        self.assertEqual(housekeeping.tick_purges()["day_queue_events"], 0)
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT count(*) AS n FROM day_queue_events")
+            self.assertEqual(cur.fetchone()["n"], 1)
+        _truncate("day_queue_events")
 
     def test_tick_agrega_los_cuatro_barridos_y_no_lanza(self):
         _dbtest.ensure_user("20111800")

@@ -49,6 +49,97 @@ _KEY_FAILOVER_CODES = frozenset({402, 403})
 
 _STICKY_TTL = 300.0  # 5 min
 
+# A provider rate limit or a 5xx is usually gone in seconds: the call waits and retries on the same key before
+# giving up (the callers' health accounting sees only the final outcome). Emptied in tests.
+_RETRY_CODES = frozenset({429, 500, 502, 503, 504})
+_RETRY_DELAYS = (1.0, 3.0)
+_RETRY_AFTER_CAP = 5.0  # a provider's Retry-After is honoured up to this many seconds
+_sleep = time.sleep
+
+# OpenRouter's provider routing for the shared cloud profile (TURNOS_AI_PROVIDER_PIN, on unless 0): only
+# Google Vertex serves the request, OpenRouter never falls back to another provider, only endpoints with
+# zero data retention, and none that may collect the data. Checked live on pinamar and the demo
+# (2026-11-19): Gemini 3 Flash answers with provider "Google". A model no pinned endpoint serves (the
+# ":free" variants, served by AI Studio) answers 404 instead of going elsewhere.
+# The pinned provider depends on the model: Google Vertex for the Gemini/Claude family below, and for the
+# open model the owner chose (GLM 5.3 Flash, 2026-11-28) Fireworks alone: its documented default is zero data
+# retention on open models ("does not log or store prompt or generation data ... without explicit user
+# opt-in", https://docs.fireworks.ai/guides/security_compliance/data_handling), and OpenRouter lists its GLM
+# 5.3 Flash endpoint among the ZDR ones.
+PINNED_PROVIDER = "google-vertex"
+# 2026-12-02: Fireworks alone answered 429 for hours while the same call without the pin answered 200, and the
+# chat went dark. The open model now asks Fireworks first (`order`) and may fall back ONLY to the other providers
+# listed here, each one among OpenRouter's ZDR endpoints for this model; `zdr` + `data_collection: deny` stay on
+# every call, so no endpoint without zero retention can serve it. The legal texts name the same list.
+OPEN_MODEL_PROVIDERS = {"z-ai/glm-5.3-flash": ("fireworks", "together", "deepinfra")}
+
+
+def provider_pin(profile_name=None, model=None):
+    """The `provider` object every OpenRouter call carries, or None when nothing is restricted (the pin is
+    off, or the profile is not OpenRouter's: a hosted or self-hosted endpoint is its own provider). `only`
+    names the providers pinned for `model` (Google Vertex unless the model is one of OPEN_MODEL_PROVIDERS)."""
+    from app.core import settings
+    profile_name = profile() if profile_name is None else profile_name
+    if profile_name != "cloud_shared" or not settings.AiSettings.current().provider_pin:
+        return None
+    only = list(OPEN_MODEL_PROVIDERS.get(_plain_model(model)) or (PINNED_PROVIDER,))
+    pin = {"only": only, "allow_fallbacks": False, "zdr": True, "data_collection": "deny"}
+    if len(only) > 1:
+        # first choice first, then the rest of the list; never a provider outside `only`
+        pin = {"order": list(only), **pin, "allow_fallbacks": True}
+    return pin
+
+
+# The chat models OpenRouter served through Google Vertex on 2026-11-20 (its public
+# /api/v1/models/<id>/endpoints, provider "google-vertex"). Read from this list, never asked of
+# OpenRouter at run time; a model outside it is reported as failing under the pin (the register,
+# the startup log) — after a model change, check its endpoints and add it here. OpenRouter's ":free"
+# variants, the Gemini 2.5 family and the "-preview" names other than these are AI Studio only.
+VERTEX_MODELS = frozenset((
+    "google/gemini-3-flash-preview", "google/gemini-3.1-pro-preview", "google/gemini-3.1-flash-lite",
+    "google/gemini-3.5-flash", "google/gemini-3.5-flash-lite", "google/gemini-3.6-flash",
+    "google/gemini-3.7-flash", "google/gemini-3.8-flash", "google/gemini-4-argon", "google/gemini-4-carbon",
+    "google/gemini-4-hydrogen", "google/gemini-4-neon", "google/gemma-4-26b-a4b-it",
+    "anthropic/claude-haiku-4.5", "anthropic/claude-sonnet-4.5", "anthropic/claude-opus-4.5",
+    "anthropic/claude-sonnet-4.6", "anthropic/claude-opus-4.6", "anthropic/claude-opus-4.7",
+    "anthropic/claude-opus-4.8", "anthropic/claude-sonnet-5", "anthropic/claude-opus-5",
+    "anthropic/claude-fable-5", "anthropic/claude-fable-5.1", "anthropic/claude-fable-5.2",
+    "anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5",
+    "deepseek/deepseek-v4.1-flash", "openai/gpt-oss-120b",
+))
+
+
+def model_served_under_pin(model):
+    """False for a model the pin leaves without an endpoint (each call answers 404): one not in
+    VERTEX_MODELS — OpenRouter's ":free" variants are served by Google AI Studio's free tier, never by
+    Vertex with zero retention."""
+    return provider_pin() is None or pin_serves(model)
+
+
+# OpenRouter shortcuts that only sort or extend the same endpoints (price, speed, web search):
+# the model behind them is the plain id. ":free" is another variant with endpoints of its own.
+_ROUTING_SUFFIXES = (":nitro", ":floor", ":online")
+
+
+def _plain_model(model):
+    name = str(model or "").strip().lower()
+    for suffix in _ROUTING_SUFFIXES:
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+    return name
+
+
+def vertex_serves(model):
+    """Whether OpenRouter serves `model` on Google Vertex (the 2026-11-20 snapshot VERTEX_MODELS)."""
+    return _plain_model(model) in VERTEX_MODELS
+
+
+def pin_serves(model):
+    """Whether a provider pinned for `model` serves it: Google Vertex (VERTEX_MODELS) or, for the open
+    models of OPEN_MODEL_PROVIDERS, their own provider."""
+    return vertex_serves(model) or _plain_model(model) in OPEN_MODEL_PROVIDERS
+
 _lock = threading.Lock()
 _active = {"kind": "primary", "since": 0.0}
 
@@ -248,6 +339,29 @@ def _post(body, api_key, timeout, headers_extra=None, base_url=None):
         return json.loads(resp.read().decode("utf-8"))
 
 
+# Gemini Flash 3.6+ always reason, and the reasoning tokens are billed and counted against `max_tokens`:
+# the short limits tuned for Gemini 3 Flash (500-1200) cut the JSON answer off (2026-11-28, a readable
+# referral came back as «revision_manual»). For these models a caller that did not choose its own
+# `reasoning` gets low effort, hidden from the answer, and this much extra room for the answer.
+REASONING_FLASH_MODELS = frozenset(("google/gemini-3.6-flash", "google/gemini-3.7-flash", "google/gemini-3.8-flash",
+                                    "z-ai/glm-5.3-flash"))
+REASONING_HEADROOM_TOKENS = 1024
+
+
+def reasoning_tuned(body):
+    """`body` adjusted for a reasoning Flash model, or unchanged for any other (and when the caller set `reasoning`)."""
+    model = str((body or {}).get("model") or "").strip().lower()
+    for suffix in _ROUTING_SUFFIXES:
+        if model.endswith(suffix):
+            model = model[:-len(suffix)]
+    if model not in REASONING_FLASH_MODELS or "reasoning" in body:
+        return body
+    out = {**body, "reasoning": {"effort": "low", "exclude": True}}
+    if isinstance(body.get("max_tokens"), int):
+        out["max_tokens"] = body["max_tokens"] + REASONING_HEADROOM_TOKENS
+    return out
+
+
 def call(body, timeout=45, headers_extra=None, api_key=None):
     """POSTs `body` (the already-built OpenRouter chat/completions payload)
     with backup-key failover.
@@ -263,6 +377,8 @@ def call(body, timeout=45, headers_extra=None, api_key=None):
 
     Raises the LAST exception if every attempt fails — same contract every
     caller already had (their except/ai_health.report blocks are unchanged).
+
+    On the shared cloud profile the body carries `provider_pin()` (both keys).
     """
     if ai_policy.disabled():
         raise ValueError("AI inference is disabled.")
@@ -275,9 +391,14 @@ def call(body, timeout=45, headers_extra=None, api_key=None):
         key = bk
     else:
         key = pk or bk
+    body = reasoning_tuned(body)
+    pin = provider_pin(profile_name, (body or {}).get("model"))
+    if pin is not None:
+        # Over whatever the caller built: the backup key below sends this same body.
+        body = {**body, "provider": pin}
 
     try:
-        data = _post(body, key, timeout, headers_extra, base_url)
+        data = _post_retrying(body, key, timeout, headers_extra, base_url)
         _mark_active("backup" if (bk and key == bk) else "primary")
         return data
     except urllib.error.HTTPError as e:
@@ -286,7 +407,34 @@ def call(body, timeout=45, headers_extra=None, api_key=None):
             # keeps the response body open. The re-raise path stays open on
             # purpose — callers read e's body for the error detail.
             e.close()
-            data = _post(body, bk, timeout, headers_extra, base_url)
+            data = _post_retrying(body, bk, timeout, headers_extra, base_url)
             _mark_active("backup")
             return data
         raise
+
+
+def _retry_after(error, default):
+    """The wait before the next try: the provider's `Retry-After` (whole seconds) when it sent a readable one,
+    never more than `_RETRY_AFTER_CAP`; otherwise `default`."""
+    try:
+        seconds = float(str(error.headers.get("Retry-After") or "").strip())
+    except (AttributeError, ValueError):
+        return default
+    if not 0 <= seconds < float("inf"):
+        return default
+    return min(seconds, _RETRY_AFTER_CAP)
+
+
+def _post_retrying(body, api_key, timeout, headers_extra, base_url):
+    """`_post` plus the short retry of `_RETRY_CODES` (429/5xx): waits `_RETRY_DELAYS` between tries, then
+    the last error is raised as the callers always saw it."""
+    for delay in _RETRY_DELAYS:
+        try:
+            return _post(body, api_key, timeout, headers_extra, base_url)
+        except urllib.error.HTTPError as e:
+            if e.code not in _RETRY_CODES:
+                raise
+            delay = _retry_after(e, delay)
+            e.close()
+        _sleep(delay)
+    return _post(body, api_key, timeout, headers_extra, base_url)

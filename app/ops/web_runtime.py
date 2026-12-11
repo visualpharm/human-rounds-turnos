@@ -19,9 +19,12 @@ def _start_observability() -> None:
     """AI register baseline and error tracking."""
     try:
         from app.core import ai_register
-        ai_register.observe_inventory(ai_register.inventory())
+        rows = ai_register.inventory()
+        ai_register.observe_inventory(rows)
     except Exception as exc:  # noqa: BLE001 — dossier reports unavailable until baselined
         print(f"AI register startup refresh unavailable: {type(exc).__name__}", flush=True)
+        rows = None
+    _warn_pin_unserved(rows)
 
     try:
         from app.core import error_tracking
@@ -103,7 +106,7 @@ def _start_periodic_jobs() -> None:
         from app.patient_web import site_doctors
 
         threading.Thread(
-            target=site_doctors.warm_avatar_sprite,
+            target=site_doctors.boot_avatar_sprite,
             name="avatar-warmup",
             daemon=True,
         ).start()
@@ -175,6 +178,24 @@ def _start_ai_health() -> None:
         print(f"Monitor de salud de IA no iniciado: {log_pii.exc(exc)}", flush=True)
 
 
+def _warn_pin_unserved(rows=None) -> None:
+    """One line per function whose model has no Google Vertex endpoint under the provider pin:
+    every one of its calls would fail; one more for a configured fallback the pin drops (from the
+    configuration only, OpenRouter is not asked)."""
+    try:
+        from app.core import ai_register
+
+        for function_id, model in ai_register.pin_unserved(rows):
+            print(f"IA: la función {function_id} usa el modelo {model}, sin punto en el proveedor fijado: "
+                  "sus pedidos fallan.", flush=True)
+        dropped = ai_register.pin_dropped_fallback()
+        if dropped:
+            print(f"IA: el modelo de respaldo {dropped} no tiene punto con el proveedor "
+                  "fijado: no se usa.", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Modelos de IA no revisados: {log_pii.exc(exc)}", flush=True)
+
+
 def _start_analytics() -> None:
     try:
         from app.modules.turnos import analytics_export
@@ -183,6 +204,19 @@ def _start_analytics() -> None:
             print("Flujo de analítica anónima iniciado.", flush=True)
     except Exception as exc:  # noqa: BLE001
         print(f"Flujo de analítica no iniciado: {log_pii.exc(exc)}", flush=True)
+
+
+def _migrate_functional_staff() -> None:
+    """Role rows and «Técnico/a» stand-ins give their hours to the service itself (idempotent)."""
+    try:
+        from app.modules.turnos import functional_staff
+
+        done = functional_staff.migrate()
+        if done["hidden"] or done["kept"]:
+            print(f"Servicios sin médico: {done['services']} agendas pasadas al servicio, "
+                  f"{len(done['hidden'])} filas de función ocultas, {len(done['kept'])} con turnos por venir.", flush=True)
+    except Exception as exc:  # noqa: BLE001 — never keeps the site down
+        print(f"Migración de filas de función no aplicada: {log_pii.exc(exc)}", flush=True)
 
 
 def _start_app_modules() -> None:
@@ -224,6 +258,7 @@ def start_background_services() -> None:
     _start_backup_producers()
     _start_ai_health()
     _start_analytics()
+    _migrate_functional_staff()
     _start_app_modules()
 
 

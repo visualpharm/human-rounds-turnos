@@ -13,12 +13,23 @@ every device — there is no user-agent branch in `patient_web/` — so the mobi
 bytes, told apart by CSS only.
 
 `tests/golden/site_pages.json` holds, per page, the length and the sha256 of the markup with the content-hashed asset URLs
-masked (`tests/snapshots.py:skeleton`), recorded on the code BEFORE the cut. It is never edited by hand and a red
-comparison is never "fixed" by recording it again: read what moved first. `--dump DIR` writes the pages as the
-server sends them (asset URLs unmasked), so two trees can be compared with `diff -r`.
+masked (`tests/snapshots.py:skeleton`) and the inline catalog masked (below). The Spanish half was recorded on the
+code BEFORE the cut; the English half was re-recorded on 2026-11-16 under the mask, on a main whose Spanish pages still
+matched their pre-cut entries byte for byte. It is never edited by hand and a red comparison is never "fixed" by
+recording it again: read what moved first. `--dump DIR` writes the pages as the server sends them (asset URLs
+unmasked), so two trees can be compared with `diff -r`.
 
   python3 tests/test_site_page_snapshots.py --write       # record (only on code already known to be right)
   python3 tests/test_site_page_snapshots.py --dump DIR    # the rendered pages, raw bytes, one file per case
+
+A page in a non-canonical language carries the patient catalog inline (`window.SANA_I18N`, `i18n.bootstrap_script`):
+every interface string of the site, not only the ones the page shows. Hashed with the page, any string edit anywhere
+turned all ~150 `en/...` entries red at once and a real markup change could hide in the bulk re-record (2026-11-16:
+the English half had been recorded before a rebase, on a catalog no commit has). So before an English page is hashed
+the VALUE of its inline catalog is replaced by a short placeholder (the recorded length is therefore not the served
+size), and the catalog is checked on its own, page by page and on its exact bytes, against what
+`i18n._client_catalog` builds: a string edit in locales/ moves neither the pages nor any recorded value. A string the
+server renders into the markup still moves the page, as it should. The empty catalog of a Spanish page is not masked.
 
 When the data of the example pack changes the golden no longer describes it and the comparison is SKIPPED, as in
 `test_doctor_pool_golden.py`.
@@ -36,6 +47,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -316,19 +328,82 @@ def render_all():
     return pages, digest
 
 
-def _entry(body):
-    return None if body is None else snapshots.page_entry(body)
+def inline_catalogs():
+    """{lang: the exact catalog bytes `i18n.bootstrap_script(lang=lang)` inlines — the very call the patient shell
+    (`site_shell.py`) makes}, in the pages' own world (the runtime strings `config.get` reads from the module's
+    database included)."""
+    out = {}
+    with _world():
+        for lang in LANGS:
+            _, token = i18n.bind_lang(lang)
+            try:
+                out[lang] = _split_catalog(i18n.bootstrap_script(lang=lang).encode("utf-8"))[1]
+            finally:
+                i18n.unbind(token)
+    return out
+
+
+_CATALOG_START = b"<script>window.SANA_I18N="
+_CATALOG_KEY = re.compile(r'"catalog"\s*:\s*')
+CATALOG_PLACEHOLDER = "<inline catalog: compared with i18n.bootstrap_script>"
+
+
+def _split_catalog(body):
+    """(the page with a non-empty inline catalog's VALUE replaced by a short JSON string, the catalog's exact bytes).
+
+    Only the value moves; the rest of the bootstrap (active, enabled, mode, default) and its serialization stay as the
+    server sent them. An empty catalog — every page in the canonical language — is left alone, so those pages hash
+    exactly as before the mask existed. The payload is decoded as JSON, not cut with a regex (catalog strings hold
+    braces, "{name}"). A second bootstrap, or a non-empty catalog whose top-level key cannot be located, is an error,
+    never a page hashed with a catalog inside."""
+    start = body.find(_CATALOG_START)
+    if start < 0:
+        return body, None
+    if body.find(_CATALOG_START, start + 1) >= 0:
+        raise AssertionError("the page carries more than one inline catalog")
+    at = start + len(_CATALOG_START)
+    text = body[at:].decode("utf-8")
+    decoder = json.JSONDecoder()
+    payload, end = decoder.raw_decode(text)
+    catalog = payload.get("catalog")
+    for found in _CATALOG_KEY.finditer(text, 0, end):
+        value, vend = decoder.raw_decode(text, found.end())
+        if value == catalog:
+            break
+    else:
+        if catalog:
+            raise AssertionError("the inline catalog is in the payload but its top-level key was not found")
+        return body, None
+    vstart = found.end()
+    raw = text[vstart:vend].encode("utf-8")
+    if not catalog:
+        return body, raw
+    masked = text[:vstart] + json.dumps(CATALOG_PLACEHOLDER) + text[vend:]
+    return body[:at] + masked.encode("utf-8"), raw
+
+
+def _split_all(pages):
+    """({case key: page entry with the catalog masked}, {case key: the inline catalog's exact bytes or None})."""
+    entries, catalogs = {}, {}
+    for key, body in pages.items():
+        masked, raw = (None, None) if body is None else _split_catalog(body)
+        entries[key] = None if body is None else snapshots.page_entry(masked)
+        catalogs[key] = raw
+    return entries, catalogs
 
 
 def _record():
     pages, digest = render_all()
-    return {"pack_inputs_sha256": digest, "pages": {k: _entry(v) for k, v in pages.items()}}
+    return {"pack_inputs_sha256": digest, "pages": _split_all(pages)[0]}
 
 
 def _write():
+    # Render first: a page or database failure leaves the golden untouched
+    # instead of an empty file.
+    record = _record()
     os.makedirs(os.path.dirname(GOLDEN), exist_ok=True)
     with open(GOLDEN, "w", encoding="utf-8") as fh:
-        json.dump(_record(), fh, sort_keys=True, ensure_ascii=False, indent=1)
+        json.dump(record, fh, sort_keys=True, ensure_ascii=False, indent=1)
         fh.write("\n")
 
 
@@ -341,12 +416,57 @@ def _dump(directory):
             fh.write(body if body is not None else b"None")
 
 
+class CatalogMask(unittest.TestCase):
+    """The mask itself, on literal bytes: no database needed."""
+
+    _HEAD = b'<p>a</p><script>window.SANA_I18N={"active": "en", "enabled": ["es"], "mode": "off", "default": "es", '
+
+    def test_only_the_value_of_a_full_catalog_moves(self):
+        body = self._HEAD + b'"catalog": {"x.y": "Hi {name} }", "z": "\xc3\xa9"}};</script><p>b</p>'
+        masked, raw = _split_catalog(body)
+        self.assertEqual(raw, b'{"x.y": "Hi {name} }", "z": "\xc3\xa9"}')
+        self.assertEqual(masked, self._HEAD + b'"catalog": ' + json.dumps(CATALOG_PLACEHOLDER).encode()
+                         + b'};</script><p>b</p>')
+
+    def test_the_bootstrap_around_it_is_kept_as_sent(self):
+        compact = b'<script>window.SANA_I18N={"active":"en","catalog": {"k": "v"}};</script>'
+        self.assertIn(b'{"active":"en","catalog": ', _split_catalog(compact)[0])
+
+    def test_an_empty_catalog_and_a_page_without_one_are_untouched(self):
+        empty = self._HEAD + b'"catalog": {}};</script>'
+        self.assertEqual(_split_catalog(empty), (empty, b"{}"))
+        self.assertEqual(_split_catalog(b"<p>no bootstrap</p>"), (b"<p>no bootstrap</p>", None))
+
+    def test_a_catalog_it_cannot_locate_is_an_error_not_an_unmasked_page(self):
+        odd = b'<script>window.SANA_I18N={"active": "en", "\\u0063atalog": {"k": "v"}};</script>'
+        with self.assertRaises(AssertionError):
+            _split_catalog(odd)
+
+    def test_a_nested_catalog_key_is_not_taken_for_the_top_level_one(self):
+        nested = b'<script>window.SANA_I18N={"active": "en", "\\u0063atalog": {"catalog": "x", "k": "v"}};</script>'
+        with self.assertRaises(AssertionError):
+            _split_catalog(nested)
+
+    def test_a_second_bootstrap_is_an_error(self):
+        one = self._HEAD + b'"catalog": {"k": "v"}};</script>'
+        with self.assertRaises(AssertionError):
+            _split_catalog(one + one)
+
+    def test_compact_separators_are_found_too(self):
+        compact = b'<script>window.SANA_I18N={"active":"en","catalog":{"k":"v"}};</script>'
+        self.assertEqual(_split_catalog(compact), (b'<script>window.SANA_I18N={"active":"en","catalog":'
+                                                   + json.dumps(CATALOG_PLACEHOLDER).encode() + b'};</script>',
+                                                   b'{"k":"v"}'))
+
+
 class SitePageSnapshots(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if not _db.have_db:
             raise unittest.SkipTest(_db.skip_reason or "no database of its own")
         cls.pages, cls.digest = render_all()
+        cls.entries, cls.catalogs = _split_all(cls.pages)
+        cls.want_catalogs = inline_catalogs()
 
     def test_every_page_is_what_it_was_before_the_functions_were_cut(self):
         with open(GOLDEN, encoding="utf-8") as fh:
@@ -354,16 +474,42 @@ class SitePageSnapshots(unittest.TestCase):
         if self.digest != want["pack_inputs_sha256"]:
             self.skipTest("the example-town data changed since the golden was recorded")
         self.assertGreater(len(want["pages"]), 200)
-        got = {k: _entry(v) for k, v in self.pages.items()}
+        got = self.entries
         self.assertEqual(sorted(got), sorted(want["pages"]), "the set of pages changed")
         for key in sorted(want["pages"]):
             self.assertEqual(got[key], want["pages"][key],
-                             "%s changed (markup, copy or the set of linked assets)" % key)
+                             "%s changed (markup, copy or the set of linked assets; the inline catalog is masked)" % key)
+
+    def test_every_page_carries_the_whole_catalog_of_its_language(self):
+        """What the mask hides is checked here, page by page and byte for byte, against what `i18n.bootstrap_script`
+        builds — not against a recorded copy, so a string edit in locales/ never needs a re-record."""
+        self.assertEqual(self.want_catalogs["es"], b"{}")
+        for key, body in sorted(self.pages.items()):
+            if body is None:
+                continue
+            with self.subTest(page=key):
+                raw = self.catalogs[key]
+                want = self.want_catalogs[key.split("/", 1)[0]]
+                if raw != want:
+                    have, expect = json.loads(raw or b"null") or {}, json.loads(want)
+                    moved = sorted(k for k in set(have) | set(expect) if have.get(k) != expect.get(k))
+                    self.fail("%s: inline catalog differs from i18n.bootstrap_script (%d keys: %s)"
+                              % (key, len(moved), ", ".join(moved[:5]) or "same keys, other order"))
+
+    def test_the_english_catalog_is_the_patient_one(self):
+        """The comparison above is like with like; what the catalog holds is pinned here, without a recorded copy:
+        every Spanish patient string is under it (the canonical fallback) and no staff or installer string is."""
+        en = json.loads(self.want_catalogs["en"])
+        canonical = i18n._load_catalog(i18n.CANONICAL_LANG, i18n.client_namespaces(i18n.CANONICAL_LANG))
+        self.assertGreater(len(canonical), 1000)
+        self.assertEqual(sorted(set(canonical) - set(en)), [], "Spanish patient strings missing under English")
+        staff = tuple(ns + "." for ns in i18n._CLIENT_EXCLUDE)
+        self.assertEqual(sorted(k for k in en if k.startswith(staff)), [], "staff strings inlined in a patient page")
 
     def test_a_page_is_the_same_on_every_render(self):
         """The golden means nothing if a page changes with the wall clock or with the order of the calls."""
         again, _ = render_all()
-        self.assertEqual({k: _entry(v) for k, v in again.items()}, {k: _entry(v) for k, v in self.pages.items()})
+        self.assertEqual(_split_all(again), (self.entries, self.catalogs))
 
     def test_unknown_ids_have_no_page(self):
         for lang in LANGS:

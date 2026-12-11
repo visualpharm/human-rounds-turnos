@@ -1,10 +1,10 @@
 body{text-wrap:pretty}
 .dw-workspace{max-width:780px;color:var(--text);font-size:15px;overflow-wrap:anywhere}
-.dw-section{margin:0 0 16px}.dw-section h2{display:flex;align-items:center;gap:10px;font-size:18px;margin:0 0 16px;color:var(--text)}.dw-center{margin:0 0 12px}.dw-center h3{font-size:17px;margin:0 0 4px;color:var(--text)}.dw-center>p{margin:0 0 12px;color:#3D443E}
+.dw-section{margin:0 0 16px}.dw-section .adm-group-h{align-items:center}.dw-center{margin:0 0 12px}.dw-center>p{margin:0 0 12px;color:#3D443E}
 .dw-card{border:1px solid var(--border);border-radius:10px;padding:16px;background:var(--panel)}.dw-step{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;flex:none;border-radius:8px;background:var(--state-done-bg);color:var(--text);font-size:16px}
 .dw-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;max-width:560px}
 .dw-workspace label{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:15px;color:var(--text)}
-.dw-workspace input:not([type=checkbox]),.dw-workspace select{box-sizing:border-box;max-width:100%;min-width:0;width:100%;min-height:40px;font-size:16px;padding:8px 12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--panel);color:var(--text)}
+.dw-workspace input:not([type=checkbox]),.dw-workspace select{box-sizing:border-box;max-width:100%;min-width:0;width:100%;min-height:40px;font-size:16px;padding:8px 12px;border:1px solid var(--border-strong);border-radius:8px;background-color:var(--panel);color:var(--text)}.dw-workspace select.adm-sel{padding-right:36px}
 .dw-workspace input[type=file]{padding:8px 0;border:0;background:transparent;width:min(280px,100%)}
 .dw-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:12px}.dw-workspace>[data-finish-section]{padding:0 16px 16px}.dw-actions p{margin:0}.dw-workspace .btn{white-space:normal}.dw-workspace [role=status]:empty{display:none}.dw-workspace [role=status]{font-size:15px}
 .dw-photo-row{display:flex;align-items:center;flex-wrap:wrap;gap:16px}.dw-portrait{background-color:var(--state-done-bg);width:112px;height:112px;border-radius:50%;flex:none;background-repeat:no-repeat;background-size:cover;background-position:center}.dw-photo-row>div{min-width:0;max-width:100%}.dw-photo-status:not(:empty){display:inline-block;margin:0 0 10px;padding:3px 8px;background:var(--state-done-bg);border-radius:6px;font-size:14px;color:var(--text)}
@@ -73,8 +73,8 @@ body{text-wrap:pretty}
 .dw-workspace--agendas:has(.dw-list){max-width:1100px}
 .dw-list-note{margin:0 0 12px;color:var(--text)}
 .dw-list{width:100%;border-collapse:collapse;font-size:16px;line-height:1.4;color:var(--text)}
-.dw-list th,.dw-list td{padding:12px 24px 12px 0;text-align:left;vertical-align:top;font-weight:400}
-.dw-list thead th{padding-top:0;padding-bottom:8px;font-size:14px;font-weight:500;color:var(--hint-ink);border-bottom:1px solid var(--border)}
+.dw-list th,.dw-list td{padding:12px 24px 12px 0;text-align:left;vertical-align:top}
+.dw-list thead th{padding-top:0;padding-bottom:8px;border-bottom:1px solid var(--border)}
 .dw-list tbody tr{border-top:1px solid var(--hairline,var(--border))}
 .dw-list tbody tr:first-child,.dw-list tbody tr.dw-same{border-top:0}
 .dw-list tbody tr.dw-same>*{padding-top:0}
@@ -91,4 +91,6 @@ body{text-wrap:pretty}
   .dw-list tbody tr.dw-same>*{padding-top:0}
   .dw-list .dw-l-doc,.dw-list .dw-l-center{width:auto;margin-bottom:4px}
   .dw-list tr.dw-same .dw-l-doc{margin:0}
+  /* the same center again without a consultorio: nothing to show, no gap */
+  .dw-list .dw-l-again:not(:has(.dw-l-room)){margin:0}
 }

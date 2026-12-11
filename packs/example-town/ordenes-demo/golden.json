@@ -105,6 +105,165 @@
       }
     },
     {
+      "path": "handwritten-medicina-general-1.jpg",
+      "expected_verdict": "parece_correcta",
+      "document_kind": "medical_referral",
+      "jurisdiction": "local",
+      "expected_fields": [
+        "patient_name",
+        "requested_service",
+        "diagnosis",
+        "prescriber",
+        "license",
+        "date"
+      ],
+      "reading": {
+        "especialidad": "Medicina general",
+        "practicas": [
+          "Control y seguimiento de hipertensión arterial"
+        ],
+        "diagnostico": "HTA en estudio"
+      }
+    },
+    {
+      "path": "handwritten-medicina-general-2.jpg",
+      "expected_verdict": "parece_correcta",
+      "document_kind": "medical_referral",
+      "jurisdiction": "local",
+      "expected_fields": [
+        "patient_name",
+        "requested_service",
+        "diagnosis",
+        "prescriber",
+        "license",
+        "date"
+      ],
+      "reading": {
+        "especialidad": "Medicina general",
+        "practicas": [
+          "Control clínico y seguimiento"
+        ],
+        "diagnostico": "Diabetes tipo 2"
+      }
+    },
+    {
+      "path": "handwritten-medicina-general-3.jpg",
+      "expected_verdict": "dudosa",
+      "document_kind": "medical_referral",
+      "jurisdiction": "local",
+      "expected_fields": [
+        "patient_name",
+        "requested_service",
+        "diagnosis",
+        "date"
+      ],
+      "reading": {
+        "especialidad": "Medicina general",
+        "practicas": [
+          "Control"
+        ],
+        "diagnostico": "Cansancio y mareos"
+      }
+    },
+    {
+      "path": "handwritten-medicina-general-4.jpg",
+      "expected_verdict": "parece_correcta",
+      "document_kind": "medical_referral",
+      "jurisdiction": "local",
+      "expected_fields": [
+        "patient_name",
+        "requested_service",
+        "diagnosis",
+        "prescriber",
+        "license",
+        "date"
+      ],
+      "reading": {
+        "especialidad": "Medicina general",
+        "practicas": [
+          "Evaluación prequirúrgica"
+        ],
+        "diagnostico": "Hernia inguinal derecha"
+      }
+    },
+    {
+      "path": "handwritten-medicina-general-5.jpg",
+      "expected_verdict": "parece_correcta",
+      "document_kind": "medical_referral",
+      "jurisdiction": "local",
+      "expected_fields": [
+        "patient_name",
+        "requested_service",
+        "diagnosis",
+        "prescriber",
+        "license",
+        "date"
+      ],
+      "reading": {
+        "especialidad": "Medicina general",
+        "practicas": [
+          "Evaluación por tos persistente de 3 semanas"
+        ],
+        "diagnostico": "Bronquitis a descartar"
+      }
+    },
+    {
+      "path": "handwritten-nutricion-1.jpg",
+      "expected_verdict": "parece_correcta",
+      "document_kind": "medical_referral",
+      "jurisdiction": "local",
+      "expected_fields": [
+        "patient_name",
+        "requested_service",
+        "diagnosis",
+        "prescriber",
+        "license",
+        "date"
+      ],
+      "reading": {
+        "especialidad": "Nutrición",
+        "practicas": [
+          "Plan alimentario"
+        ],
+        "diagnostico": "Sobrepeso y colesterol elevado"
+      }
+    },
+    {
+      "path": "handwritten-psicologia-1.jpg",
+      "expected_verdict": "parece_correcta",
+      "document_kind": "medical_referral",
+      "jurisdiction": "local",
+      "expected_fields": [
+        "patient_name",
+        "requested_service",
+        "diagnosis",
+        "prescriber",
+        "license",
+        "date"
+      ],
+      "reading": {
+        "especialidad": "Psicología",
+        "practicas": [
+          "Evaluación y acompañamiento"
+        ],
+        "diagnostico": "Trastorno de ansiedad"
+      }
+    },
+    {
+      "path": "negative-lab-result-1.jpg",
+      "expected_verdict": "documento_equivocado",
+      "document_kind": "non_medical",
+      "jurisdiction": "not_applicable",
+      "expected_fields": []
+    },
+    {
+      "path": "negative-pharmacy-receipt-1.jpg",
+      "expected_verdict": "documento_equivocado",
+      "document_kind": "non_medical",
+      "jurisdiction": "not_applicable",
+      "expected_fields": []
+    },
+    {
       "path": "photographed-folded-imagenes-2.jpg",
       "expected_verdict": "parece_correcta",
       "document_kind": "medical_referral",

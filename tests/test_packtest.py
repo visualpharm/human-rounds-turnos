@@ -337,6 +337,10 @@ class ReferencePackIsolationTest(unittest.TestCase):
             "scripts/check_unittest_coverage.py \"$LOG\" --result-json \"$REPORT\"",
             source,
         )
+        # The reference-pack tests skip in the scrubbed backend surface; their own
+        # surface runs them with the private pack wherever the machine has it.
+        self.assertIn("python3 -W error::ResourceWarning scripts/run_reference_pack.py", source)
+        self.assertIn('_record "reference-pack" "$reference_exit"', source)
 
         hosted = (
             Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"

@@ -63,7 +63,7 @@ test('the swept captions are dark: crumb, account meta, legal paragraph, empty s
   for (const sel of ['.adm-crumb', '.rep-centro-rating']) assert.ok(hint(sel), `${sel} takes --hint-ink`);
 });
 
-test('a doctor\'s phone tabs carry one word; the full name stays the link\'s name', () => {
+test('a doctor\'s screens carry one word at every width; the full name stays the link\'s name', () => {
   const base = read('templates/admin/base.html');
   for (const [id, key, word] of [
     ['cola', 'cola', 'Hoy'], ['mis-turnos', 'mis_turnos', 'Turnos'],
@@ -75,12 +75,11 @@ test('a doctor\'s phone tabs carry one word; the full name stays the link\'s nam
       assert.ok(cat[`admin.shell.nav.tab.${key}`], `${lang} has admin.shell.nav.tab.${key}`);
     }
   }
-  assert.match(base, /aria-label="\{\{ item\.label \}\}"><span class="adm5-tab-full">\{\{ item\.label \}\}<\/span><span class="adm5-tab-short" aria-hidden="true">\{\{ tab_short \}\}<\/span>/);
+  // One markup at every width: the word is the text, the full name the link's name.
+  assert.match(base, /\{% if short %\} aria-label="\{\{ item\.label \}\}">\{\{ short \}\}<\/a>/);
+  assert.match(base, /\} if screen_rol\(\) == 'medico' else \{\} %\}/);
   const css = read('static/root/admin-direct.css');
-  // Phone: the short word shows, the full name hides; elsewhere the reverse.
-  assert.match(css, /\.adm5-side--tabs \.adm5-tab-full\{display:none;\}\s*\.adm5-side--tabs \.adm5-tab-short\{display:inline;\}/);
-  assert.match(css, /\n {2}\.adm5-tab-short\{display:none;\}/);
-  // «Cerrar sesión» closes the Account screen instead of widening the row.
-  assert.match(base, /tabs \? document\.querySelector\("\.adm5-main"\) : nav/);
-  assert.doesNotMatch(css, /\.adm5-side--tabs \.adm5-nav \.adm-logout\{/);
+  // No width-dependent swap of the word, and no sign-out in the column.
+  assert.doesNotMatch(css, /adm5-tab-(full|short)|\.adm5-side \.adm-logout/);
+  assert.doesNotMatch(base, /adm-logout|placeFooter/);
 });

@@ -41,6 +41,21 @@
 
 export const SLOW_AFTER_MS = 8000;
 
+// A controller whose module did not arrive (a dropped connection, a request
+// cut during a rollout) is asked for once more after a second before the
+// failure copy shows (2026-11-18, salud: «error loading dynamically imported
+// module» on /admin/cola). Only a module that did not load is retried — the
+// browsers' own words for it, the set core/static_recover.js reads; a mount
+// error or a refused read fails at once. Current browsers drop a failed
+// module fetch from their module map, so the same import fetches again; one
+// that keeps it fails the retry at once and the copy shows as before.
+export const RETRY_AFTER_MS = 1000;
+const IMPORT_FAILED = /dynamically imported module|importing a module script failed|failed to load module script/i;
+
+export function isImportFailure(error) {
+  return IMPORT_FAILED.test(String((error && error.message) || error || ""));
+}
+
 function disposeController(controller) {
   if (typeof controller === "function") controller();
   else if (controller && typeof controller.destroy === "function") controller.destroy();
@@ -67,6 +82,14 @@ export function bootScreen(options) {
   let failedNode = null, failedHidden = false;
 
   function recoveryElement() { return document.getElementById(recovery); }
+
+  // Title-band buttons marked data-hold-click="<host id>" hold a press made
+  // while the screen loads (templates/admin/base.html, #hold-clicks): it runs
+  // once the screen is ready and is dropped when the load fails.
+  function held(method, replay) {
+    const hold = typeof window !== "undefined" ? window.sanaHoldClicks : null;
+    if (hold && host && host.id) hold[method](host.id, replay);
+  }
 
   // A template's copy as a fragment for this owner; a retry from a copy left
   // over from an older generation does nothing.
@@ -144,9 +167,11 @@ export function bootScreen(options) {
     const owner = generation;
     let settled = false;
     if (onStart) onStart();
+    held("arm");
     function failed() {
       if (owner !== generation) return;
       stop();
+      held("release", false);
       if (onFailed) onFailed();
       showFailed();
     }
@@ -164,7 +189,14 @@ export function bootScreen(options) {
       showSlow(owner);
     }
     timer = setTimeout(slow, SLOW_AFTER_MS);
-    Promise.resolve().then(load).then(function (module) {
+    function again(error) {
+      if (owner !== generation || !isImportFailure(error)) throw error;
+      return new Promise(function (resolve) { setTimeout(resolve, RETRY_AFTER_MS); }).then(function () {
+        if (owner !== generation) throw error;
+        return load();
+      });
+    }
+    Promise.resolve().then(load).catch(again).then(function (module) {
       if (owner !== generation) return;
       const mounted = mount(module, failed, { first: first === true });
       // onError called inside mount() already stopped this owner: the
@@ -179,6 +211,7 @@ export function bootScreen(options) {
       if (owner !== generation) return;
       settle();
       if (onReady) onReady();
+      held("release", true);
     }).catch(failed);
   }
 

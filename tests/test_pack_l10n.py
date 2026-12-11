@@ -66,6 +66,38 @@ class FieldMapTests(unittest.TestCase):
         self.assertNotIn("palabras", pack_l10n.FIELDS["medicos"])
 
 
+    def test_enlaces_page_prose_fields_are_translatable(self):
+        # «quien» and «costo» of the telemedicine page were missing from the
+        # map and stayed Spanish on the English demo. Every prose key of a
+        # page is listed; the ones below are data (phone, address, hours of
+        # the blood bank, link targets), deliberately left canonical.
+        import glob
+        import json
+        data = {"whatsapp", "telefono", "direccion", "enlaces_oficiales", "lugar", "horario"}
+        for path in glob.glob(os.path.join(ROOT, "packs", "*", "enlaces.json")):
+            with open(path, encoding="utf-8") as f:
+                doc = json.load(f)
+            rows = doc.get("enlaces", doc) if isinstance(doc, dict) else doc
+            for row in rows:
+                for key in (row.get("pagina") or {}):
+                    if key in data:
+                        continue
+                    with self.subTest(pack=path, row=row.get("id"), key=key):
+                        self.assertIn("pagina." + key, pack_l10n.FIELDS["enlaces"])
+
+
+class SweepCoversEveryKindTests(unittest.TestCase):
+    def test_every_translatable_kind_has_rows_the_sweep_can_translate(self):
+        # `enlaces` used to answer [] here, so the warm-up never translated the
+        # zoonosis / blood-donation / telemedicine results (Spanish on the
+        # English demo). A kind with fields must hand the sweep its rows.
+        from app.patient_web import site_catalog
+        for kind in pack_l10n.FIELDS:
+            with self.subTest(kind=kind):
+                self.assertTrue(site_catalog.canonical_rows(kind),
+                                f"canonical_rows({kind!r}) is empty: the sweep skips it")
+
+
 class LocalizeListFieldTests(unittest.TestCase):
     def setUp(self):
         if HAVE_DB:

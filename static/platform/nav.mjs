@@ -79,8 +79,39 @@ var i18nReady = (typeof window !== "undefined" && window.SANA_STATIC && window.S
   ? import(window.SANA_STATIC["platform/i18n.mjs"]).then(function (m) { I18n = m; return m; },
       function () { return null; })
   : Promise.resolve(null);
+// The catalog the server inlines in <head> (window.SANA_I18N.catalog,
+// i18n.py bootstrap_script()) is the very object platform/i18n.mjs adopts at
+// evaluation. With it on the page the bar does not wait for that module's
+// request: it paints its whole menu at once, translated, instead of the
+// brand alone with the links popping in later (demo review 2026-11-16;
+// measurements in docs/decisions/2026-11.md). The lookup is i18n.mjs makeT()
+// (a present key wins, a deliberate "" stays "", vars filled in); read at
+// call time, since tests set window after importing this module.
+// tests/nav-inline-catalog.test.mjs renders the bar both ways and compares.
+function inlineCatalog() {
+  var boot = typeof window !== "undefined" && window.SANA_I18N;
+  return boot && boot.catalog && typeof boot.catalog === "object" ? boot.catalog : null;
+}
 function T(key, vars, fallback) {
-  return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
+  if (I18n) return I18n.t(key, vars, fallback);
+  var catalog = inlineCatalog();
+  if (!catalog) return fallback || key;
+  var text = Object.prototype.hasOwnProperty.call(catalog, key) ? catalog[key]
+    : (typeof fallback === "string" ? fallback : key);
+  if (!vars) return text;
+  for (var k in vars) {
+    if (Object.prototype.hasOwnProperty.call(vars, k)) text = text.split("{" + k + "}").join(String(vars[k]));
+  }
+  return text;
+}
+// The first render waits for the module only when no catalog came inline.
+function whenCatalog(fn) {
+  if (inlineCatalog()) {
+    // A throw lands in the returned promise, as it did inside .then().
+    try { fn(); } catch (err) { return Promise.reject(err); }
+    return Promise.resolve();
+  }
+  return i18nReady.then(fn);
 }
 
 // Standing patient-safety hook: every visible standalone “107” becomes a
@@ -151,23 +182,33 @@ function accountItems() {
 // paciente tiene solicitudes. Se cachea para que el primer paint ya sea el
 // definitivo y no haya salto cuando resuelven los fetch.
 var CACHE_KEY = "st_nav";
+// Fired by platform/account-form.mjs when a sign-up or login succeeds in place.
+var SESSION_EVENT = "stz:session-started";
 function readCache() {
   try {
     var s = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
     if (s && typeof s === "object") {
       return { loggedIn: !!s.loggedIn, hasSolicitudes: !!s.hasSolicitudes,
-               iaDown: !!s.iaDown, iniciales: s.iniciales || "",
+               iaDown: !!s.iaDown, ordenOff: !!s.ordenOff, iniciales: s.iniciales || "",
+               waLink: waLinkOk(s.waLink),
                authMode: s.authMode === "renaper" || s.authMode === "portal" ? s.authMode : "password" };
     }
   } catch (e) {}
-  return { loggedIn: false, hasSolicitudes: false, iaDown: false,
-           iniciales: "", authMode: "password" };
+  return { loggedIn: false, hasSolicitudes: false, iaDown: false, ordenOff: false,
+           iniciales: "", waLink: "", authMode: "password" };
+}
+// Only a wa.me link from our own server is ever drawn (same guard as the chat
+// widget's `ponerWhatsapp`); anything else reads as «no line configured».
+function waLinkOk(link) {
+  link = String(link || "");
+  return link.indexOf("https://wa.me/") === 0 ? link : "";
 }
 function writeCache(s) {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({
       loggedIn: !!s.loggedIn, hasSolicitudes: !!s.hasSolicitudes,
-      iaDown: !!s.iaDown, iniciales: s.iniciales || "",
+      iaDown: !!s.iaDown, ordenOff: !!s.ordenOff, iniciales: s.iniciales || "",
+      waLink: waLinkOk(s.waLink),
       authMode: s.authMode === "renaper" || s.authMode === "portal" ? s.authMode : "password",
     }));
   } catch (e) {}
@@ -186,12 +227,22 @@ function getOptions(signal) {
   if (signal) options.signal = signal;
   return options;
 }
+// The account's birth date, for a page that orders by age (the home search,
+// usability round 39, D3) without a request of its own: kept in memory for a
+// late listener and announced once when it changes. Never written to the DOM.
+function publishBirth(nacimiento) {
+  if (typeof window === "undefined") return;
+  if ((window.SANA_CUENTA_NAC || "") === nacimiento) return;
+  window.SANA_CUENTA_NAC = nacimiento;
+  try { window.dispatchEvent(new CustomEvent("stz:account-birth")); } catch (e) {}
+}
 function fetchLoggedIn(signal) {
   return fetch("/api/account/me", getOptions(signal))
     .then(function (r) {
       if (!r.ok) return { loggedIn: false, iniciales: "", refused: r.status === 401 };
       return r.json().then(function (j) {
-        return { loggedIn: true, iniciales: initials(j && j.usuario) };
+        return { loggedIn: true, iniciales: initials(j && j.usuario),
+                 nacimiento: (j && j.usuario && j.usuario.nacimiento) || "" };
       }).catch(function () { return { loggedIn: true, iniciales: "" }; });
     })
     .catch(function () { return { loggedIn: false, iniciales: "" }; });
@@ -199,11 +250,18 @@ function fetchLoggedIn(signal) {
 // ¿La IA está caída? Si sí, sacamos "Subí tu orden" del menú: ese asistente
 // sólo sirve para LEER la orden con IA (responsable del producto: "remové las opciones de IA
 // cuando no anda"). Sacar turno subiendo la orden sigue andando aparte.
+// `ordenOff`: la IA anda pero la instalación apagó la lectura de órdenes
+// (TURNOS_AI_REFERRAL_READING=0) — se va "Subí tu orden", el chat queda.
 function fetchIaDown(signal) {
   return fetch("/api/ai-status", getOptions(signal))
     .then(function (r) { return r.ok ? r.json() : null; })
-    .then(function (j) { return !!(j && j.disponible === false); })
-    .catch(function () { return false; });
+    .then(function (j) {
+      // `whatsapp`: the installation's code-less wa.me link, present only where TURNOS_WA_NUMERO is set. It
+      // rides on this answer so a page without a line makes no request that ends in 404.
+      return { iaDown: !!(j && j.disponible === false), ordenOff: !!(j && j.lectura_ordenes === false),
+               waLink: waLinkOk(j && j.whatsapp) };
+    })
+    .catch(function () { return { iaDown: false, ordenOff: false, waLink: "" }; });
 }
 
 function fetchAuthMode(signal) {
@@ -256,10 +314,17 @@ function effectiveItems(state) {
   // The menu and floating launcher share the same chat open action; there is
   // still only one chat instance.
   if (!state.iaDown) {
-    out.push({ key: "orden", label: T("nav.upload_order", null, "Subí tu orden"), href: "/upload-order", btn: "ghost" });
+    if (!state.ordenOff) {
+      out.push({ key: "orden", label: T("nav.upload_order", null, "Subí tu orden"), href: "/upload-order", btn: "ghost" });
+    }
     // Robot + "Chat" y nada más (responsable del producto, 2026-10-03); el nombre accesible
     // sigue siendo la frase completa.
     out.push({ key: "chat", label: T("nav.chat_short", null, "Chat"), full: T("nav.chat", null, "Chateá con IA"), accion: "abrir-chat", btn: "chat" });
+    // The same switch the chat composer offers, one tap from any page; only
+    // where the installation has a WhatsApp line.
+    if (waLinkOk(state.waLink)) {
+      out.push({ key: "wa", label: T("nav.whatsapp", null, "WhatsApp"), full: T("chat.whatsapp_switch", null, "Pasar a WhatsApp"), href: state.waLink, btn: "wa", ext: true });
+    }
   }
   if (state.loggedIn) {
     out.push({ key: "cuenta", href: "/account#turnos", iniciales: state.iniciales || "",
@@ -269,10 +334,13 @@ function effectiveItems(state) {
     // (TopNav.jsx canónico — nada de botones verdes acá).
     // On a portal installation «Ingresar» goes straight to the portal and
     // back to this page (/account/portal-login, product owner 26.10) — no page of ours
-    // in between. Same href as account-form.mjs's portal button.
+    // in between. Same href as account-form.mjs's portal button. From the home
+    // page the way back is Mi cuenta › Mis turnos: the home has nothing that
+    // changes with the session, and the usability round of 26.11 left people
+    // on it wondering whether the sign-in worked.
     out.push({ key: "ingresar", label: T("nav.sign_in", null, "Ingresar"),
       href: state.authMode === "portal" && typeof location !== "undefined"
-        ? "/account/portal-login?next=" + encodeURIComponent(location.pathname + location.search)
+        ? "/account/portal-login?next=" + encodeURIComponent(signInReturn(location))
         : "/account?mode=login" });
     // Patients from the municipal portal have no sign-up of ours: «Ingresar»
     // alone leads to the portal.
@@ -285,6 +353,20 @@ function effectiveItems(state) {
     });
   }
   return out;
+}
+
+// Where «Ingresar» brings the person back: this page, except the home page,
+// which sends them to Mis turnos.
+function signInReturn(loc) {
+  var path = loc.pathname || "/";
+  return path === "/" ? "/account" : path + (loc.search || "");
+}
+
+// The booking page holding a chosen turn (…/book?slot=…), or "" anywhere else.
+function heldTurnReturn(loc) {
+  var path = loc.pathname || "";
+  var search = loc.search || "";
+  return /\/book$/.test(path) && /[?&]slot=/.test(search) ? path + search : "";
 }
 
 function injectStyles() {
@@ -307,7 +389,7 @@ function injectStyles() {
     // Los desplegables redefinen los tokens para volver a tinta sobre papel.
     ".stznav{background:var(--nav-bg,var(--panel));border-bottom:1px solid var(--nav-bd,var(--border));}" +
     ".stznav--compact .stznav-content,.stznav--collapsed .stznav-menu{--nav-ink:var(--text);--nav-hover:var(--hover-bg);--nav-hover-ink:var(--hover-ink);--nav-on-ink:var(--text);--nav-on-bar:var(--accent);--nav-on-text:var(--text);--nav-icon-filter:none;--nav-btn-bg:var(--panel);--nav-btn-ink:var(--text);--nav-btn-bd:var(--border-strong);--nav-btn-hover:var(--hover-bg-soft);--nav-btn-hover-bd:var(--hover-bd-strong);--nav-btn-hover-ink:var(--hover-ink);--nav-btn-on:var(--accent);--nav-weight:initial;--nav-size:initial;}" +
-    ".stznav-inner{position:relative;display:flex;align-items:center;justify-content:space-between;gap:24px;max-width:1120px;margin:0 auto;padding:14px 24px;}" +
+    ".stznav-inner{position:relative;display:flex;align-items:center;justify-content:space-between;gap:16px;max-width:1120px;margin:0 auto;padding:14px 24px;}" +
     ".stznav-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;flex-shrink:0;margin-left:-13px;}" +
     // Logotipo un paso más grande (responsable del producto, 2026-09-15: "make the logotype a
     // bit larger") — 52px de marca y 24px de nombre; layout() sigue
@@ -315,14 +397,14 @@ function injectStyles() {
     // Aún más grande (responsable del producto, 2026-09-16: "enlarge it even more") — 64px de
     // marca y 28px de nombre.
     ".stznav-mark{width:64px;height:64px;background:url(/logo.png) center/contain no-repeat;flex-shrink:0;filter:var(--nav-mark-filter,none);}" +
-    ".stznav-name{font-size:28px;font-weight:700;letter-spacing:-.03em;color:var(--nav-name,var(--text));}" +
+    ".stznav-name{font-size:var(--fs-title);font-weight:700;letter-spacing:-.03em;color:var(--nav-name,var(--text));}" +
     // Nombre largo del sitio (tema Pinamar: «Turnos de salud pública en
     // Pinamar», 2026-10-27; antes el lema de prensa). Siempre en dos renglones
     // parejos al lado del escudo: un renglón solo ocupaba ~380px en desktop y
     // no entraba en el teléfono junto a «Subí tu orden», «Mis turnos» y el menú.
     // En el teléfono (≤420px) el nombre largo mide como mucho lo que medía el
     // logotipo anterior (~128px), así la barra colapsa en los mismos casos.
-    ".stznav-name-long{display:block;max-width:10.5em;font-size:18px;line-height:1.15;font-weight:700;letter-spacing:-.01em;color:var(--nav-name,var(--text));text-wrap:balance;}" +
+    ".stznav-name-long{display:block;max-width:10.5em;font-size:var(--fs-block);line-height:1.15;font-weight:700;letter-spacing:-.01em;color:var(--nav-name,var(--text));text-wrap:balance;}" +
     // lado derecho: [link primario] [menú] [burger] — el primario y el burger
     // son hermanos del menú, así el primario sobrevive al colapso.
     ".stznav-right{display:flex;align-items:center;gap:2px;min-width:0;}" +
@@ -337,7 +419,7 @@ function injectStyles() {
     // de sesión, la barra en castellano quedaba 5px más ancha que 1280 — la
     // primera medición (fuente de respaldo) entraba y, al asentarse Manrope,
     // layout() la pasaba a compacto: un salto visible en cada carga.
-    ".stznav-link{display:inline-flex;align-items:center;min-height:44px;font-size:var(--nav-size,15px);font-weight:var(--nav-weight,400);color:var(--nav-ink,var(--text));text-decoration:none;" +
+    ".stznav-link{display:inline-flex;align-items:center;min-height:44px;font-size:var(--nav-size,16px);font-weight:var(--nav-weight,400);color:var(--nav-ink,var(--text));text-decoration:none;" +
       "padding:0 10px;border-radius:999px;white-space:nowrap;transition:background .12s,color .12s;}" +
     ".stznav-link:hover{background-color:var(--nav-hover,var(--hover-bg));color:var(--nav-hover-ink,var(--hover-ink));}" +
     // El peso NO cambia al activarse: un ítem que engorda mueve a sus vecinos.
@@ -353,9 +435,16 @@ function injectStyles() {
     // compacto/colapsado siguen usando los contenedores como desplegable.
     ".stznav:not(.stznav--compact):not(.stznav--collapsed) :is(.stznav-menu,.stznav-content,.stznav-priority){display:contents;}" +
     ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-public-links{order:1;}" +
-    ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-right{gap:8px;}" +
+    // One visible gap (10px) between ANY two items of the open bar, whatever
+    // their style (owner, 2026-12-02: the outlined buttons touched the
+    // neighbouring links). No flex gap: every link carries 5px of padding on
+    // each side and every outlined button a 5px margin, so link↔link,
+    // link↔button and button↔button are all 10. Measured on the demo in
+    // Spanish (the tightest bar): the bar collapses at the same width as before.
+    ".stznav:not(.stznav--compact):not(.stznav--collapsed) :is(.stznav-right,.stznav-public-links){gap:0;}" +
+    ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-btn{margin-left:5px;margin-right:5px;}" +
     ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-session-links{order:5;gap:0;}" +
-    ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-session-links .stznav-link{padding:0 8px;}" +
+    ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-session-links .stznav-link{padding:0 5px;}" +
     // La píldora de «Mis turnos» activa (::before, más abajo) desborda 12px a
     // la derecha del link. Sin reservarlos quedaba a 2px de «Chat» (o encima
     // del idioma) mientras «Chat» y «Subí tu orden» tienen 8px (responsable del producto,
@@ -367,20 +456,31 @@ function injectStyles() {
     // Compacto: la fila separa con 2px; 6px más dan los 8px de Chat → orden, y
     // −5px a la derecha igualan al burger (sus barras están 11px adentro) y al idioma.
     ".stznav--compact:not(.stznav--collapsed) .stznav-cuenta{margin-left:6px;margin-right:-5px;}" +
-    ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-cuenta{order:5;}" +
+    // The outlined button before it carries 5px of margin: the account's 5px
+    // on its own side make the same 10px as every other pair of the open bar.
+    ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-cuenta{order:5;margin-left:5px;}" +
     ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-langs{order:4;margin-left:0;}" +
     ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-btn--chat{order:2;}" +
+    ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-btn--wa{order:2;}" +
+    // In the open bar WhatsApp is the icon alone (a 44px square, the name stays
+    // as its accessible name): the row has no room for a third labelled button.
+    // In the burger menu it reads «WhatsApp» like its neighbours.
+    // The row at the 16px of the type scale: tighter gaps so the full menu still fits 1120px
+    // (measured on the demo, en and es, anonymous and signed in).
+    ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-btn{padding:0 8px;}" +
+    ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-btn--wa{width:44px;padding:0;}" +
+    ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-btn--wa .stznav-wa-label{display:none;}" +
     ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-btn--ghost{order:3;}" +
     // 1024–1199px: con la letra más grande de Pinamar la fila completa quedaba
     // 10px más ancha que la barra y layout() escondía el menú en el burger;
     // 2px menos de aire por link la mantiene entera (medido, 2026-10-17).
-    "@media(max-width:1199px){.stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-public-links .stznav-link{padding:0 8px;}}" +
+    ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-public-links .stznav-link{padding:0 5px;}" +
     ".stznav:not(.stznav--compact):not(.stznav--collapsed) .stznav-burger{order:6;}" +
     // "Subí tu orden" = botón blanco, borde NEUTRO (no verdoso) + ícono de
     // orden médica (TopNav.jsx canónico, 2026-07-21). Misma caja de 44px y
     // misma letra que los links del menú — sólo cambia el fondo/borde.
     ".stznav-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;" +
-      "min-height:44px;font-size:var(--nav-size,15px);font-weight:var(--nav-weight,400);text-decoration:none;padding:0 13px;border-radius:10px;" +
+      "min-height:44px;font-size:var(--nav-size,16px);font-weight:var(--nav-weight,400);text-decoration:none;padding:0 13px;border-radius:10px;" +
       "margin-left:0;transition:filter .12s,background .12s,border-color .12s,transform .1s;}" +
     ".stznav-btn:active{transform:translateY(1px);}" +
     ".stznav-ico{display:inline-block;width:20px;height:20px;flex-shrink:0;background:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat;}" +
@@ -390,12 +490,16 @@ function injectStyles() {
     // Chat = ícono de robot + «Chat» en un botón con borde, el MISMO control que
     // «Subí tu orden» (responsable del producto, 2026-10-17: «que Chat también parezca un botón»;
     // revoca el «sin caja» del 2026-10-03). Misma caja, letra y tokens --nav-btn-*.
-    ".stznav-btn--chat{font-family:inherit;cursor:pointer;background:var(--nav-btn-bg,var(--panel));color:var(--nav-btn-ink,var(--text));" +
+    ".stznav-btn--chat,.stznav-btn--wa{font-family:inherit;cursor:pointer;background:var(--nav-btn-bg,var(--panel));color:var(--nav-btn-ink,var(--text));" +
       "border:1.5px solid var(--nav-btn-bd,var(--border-strong));}" +
-    ".stznav-btn--chat:hover{background:var(--nav-btn-hover,var(--hover-bg-soft));border-color:var(--nav-btn-hover-bd,var(--hover-bd-strong));color:var(--nav-btn-hover-ink,var(--hover-ink));}" +
+    ".stznav-btn--chat:hover,.stznav-btn--wa:hover{background:var(--nav-btn-hover,var(--hover-bg-soft));border-color:var(--nav-btn-hover-bd,var(--hover-bd-strong));color:var(--nav-btn-hover-ink,var(--hover-ink));}" +
     ".stznav-btn--chat img{filter:var(--nav-icon-filter,none);}" +
     ".stznav-btn--chat img{width:20px;height:20px;}" +
     ".stznav-btn--chat[hidden]{display:none;}" +
+    // The open chat panel narrows the page: the bar's «Chat» (the panel is
+    // already on screen) steps out so the other items keep their row instead
+    // of folding into the burger (demo review 2026-11-16, item 14).
+    "body.stzc-chat-open .stznav-btn--chat,body.stzc-chat-open .stznav-btn--wa{display:none;}" +
     ".stznav-account-item{display:none;}" +
     ".stznav-account-section{display:none;}" +
     // Intermedio: los controles prioritarios siguen visibles y el burger
@@ -415,9 +519,9 @@ function injectStyles() {
     // En el desplegable Chat y «Subí tu orden» son filas como las demás: sin
     // caja, ícono + texto, misma letra y el mismo borde izquierdo (revisión del
     // demo 2026-11-15: «full-width buttons» entre links sin caja).
-    ".stznav--compact .stznav-content .stznav-btn,.stznav--collapsed .stznav-menu .stznav-btn{justify-content:flex-start;gap:10px;padding:0 10px;border:0;border-radius:8px;background:none;font-size:16px;color:var(--text);}" +
+    ".stznav--compact .stznav-content .stznav-btn,.stznav--collapsed .stznav-menu .stznav-btn{justify-content:flex-start;gap:10px;padding:0 10px;border:0;border-radius:8px;background:none;font-size:var(--fs-body);color:var(--text);}" +
     ".stznav--compact .stznav-content .stznav-btn:hover,.stznav--collapsed .stznav-menu .stznav-btn:hover{background:var(--hover-bg);}" +
-    ".stznav--compact .stznav-link,.stznav--collapsed .stznav-link{min-height:44px;font-size:16px;border-radius:8px;}" +
+    ".stznav--compact .stznav-link,.stznav--collapsed .stznav-link{min-height:44px;font-size:var(--fs-body);border-radius:8px;}" +
     // Los ítems del desplegable son filas flex (no block): .stznav-link
     // centra el texto con align-items:center sobre su caja de 44px, y un
     // display:block lo dejaba pegado arriba — el resaltado de hover/activo
@@ -437,7 +541,7 @@ function injectStyles() {
     ".stznav--collapsed .stznav-public-links{order:1;display:flex;flex-direction:column;align-items:stretch;gap:2px;}" +
     ".stznav--collapsed .stznav-btn{order:2;}" +
     ".stznav--collapsed.stznav--account .stznav-account-section{display:block;order:3;margin-top:8px;padding-top:8px;}" +
-    ".stznav-account-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 5px 5px 12px;color:var(--text);font-size:13px;font-weight:700;}" +
+    ".stznav-account-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 5px 5px 12px;color:var(--text);font-size:var(--fs-body);font-weight:700;}" +
     ".stznav-account-section .stznav-account-item{display:flex;width:100%;box-sizing:border-box;}" +
     ".stznav .stznav-account-section .stznav-account-item[hidden]{display:none;}" +
     ".stznav-account-logout{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:0;border-radius:8px;background:none;color:var(--text);cursor:pointer;}" +
@@ -451,7 +555,7 @@ function injectStyles() {
     // Mismo sistema métrico de la barra (2026-09-19): 15px/500 en una fila
     // de 44px — la única diferencia con los botones es que no lleva caja.
     ".stznav-cuenta{display:inline-flex;align-items:center;gap:9px;flex-shrink:0;margin-left:14px;min-height:44px;" +
-      "color:var(--nav-ink,var(--text));text-decoration:none;font-size:var(--nav-size,15px);font-weight:var(--nav-weight,400);white-space:nowrap;" +
+      "color:var(--nav-ink,var(--text));text-decoration:none;font-size:var(--nav-size,16px);font-weight:var(--nav-weight,400);white-space:nowrap;" +
       "border-radius:6px;}" +
     ".stznav-cuenta:hover{color:var(--nav-hover-ink,var(--hover-ink));}" +
     // Activa = la misma píldora que Médicos/Centros (responsable del producto, 2026-10-17:
@@ -465,7 +569,7 @@ function injectStyles() {
     // design-loop). Ahora lee --av-hero-a/-b, que sí cambian por tema.
     ".stznav-cuenta-av{position:relative;width:40px;height:40px;border-radius:50%;flex-shrink:0;overflow:hidden;" +
       "background:linear-gradient(135deg,var(--av-hero-a),var(--av-hero-b));display:flex;align-items:center;justify-content:center;" +
-      "color:#fff;font:700 15px var(--font);}" +
+      "color:#fff;font:700 var(--fs-body) var(--font);}" +
     ".stznav-cuenta-av img{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:1/1;object-fit:cover;}" +
     ".stznav-cuenta-av.noimg img{display:none;}" +
     // Iniciales (mismo degradé verde que .rail-av de Mi cuenta): sólo se
@@ -491,9 +595,9 @@ function injectStyles() {
       "opacity:0;visibility:hidden;transform:translateY(-4px);transition:opacity .12s,transform .12s;}" +
     ".stznav--collapsed.open .stznav-menu{opacity:1;visibility:visible;transform:translateY(0);}" +
     "@media(max-width:600px){.stznav-inner{--stznav-pad:16px;padding-left:16px;padding-right:16px;}.stznav--compact .stznav-content,.stznav--collapsed .stznav-menu{left:16px;right:16px;width:auto;min-width:0;max-width:none;}}" +
-    "@media(max-width:560px){.stznav-name{font-size:22px;}.stznav-name-long{font-size:16px;}}" +
+    "@media(max-width:560px){.stznav-name{font-size:var(--fs-title);}.stznav-name-long{font-size:var(--fs-body);}}" +
     "@media(max-width:420px){.stznav-inner{gap:7px;}.stznav-brand{gap:6px;}" +
-      ".stznav-mark{width:40px;height:40px;}.stznav-name{font-size:17px;}.stznav-name-long{font-size:15px;max-width:10em;}" +
+      ".stznav-mark{width:40px;height:40px;}.stznav-name{font-size:var(--fs-body);}.stznav-name-long{font-size:var(--fs-body);max-width:10em;}" +
       // Nombre largo a 15px en el teléfono (2026-11-15, revisión pública: 13,5px era
       // letra chica en la barra).
       // El vacío interno del logo escala con la marca: 13px a 64, 8px a 40.
@@ -518,7 +622,7 @@ function injectStyles() {
     // 44px de alto táctil. El chevrón es un ::after del contenedor (el select
     // nativo sigue siendo el control) y no atrapa el clic.
     ".stznav-langs{position:relative;display:flex;align-items:center;flex:none;margin-left:4px;}" +
-    ".stznav-language{appearance:none;-webkit-appearance:none;font:var(--nav-weight,400) var(--nav-size,15px) var(--font);min-height:44px;width:auto;max-width:100%;padding:0 22px 0 8px;border:0;border-radius:8px;background:transparent;color:var(--nav-ink,var(--text));cursor:pointer;transition:color .12s,background .12s;}" +
+    ".stznav-language{appearance:none;-webkit-appearance:none;font:var(--nav-weight,400) var(--nav-size,16px) var(--font);min-height:44px;width:auto;max-width:100%;padding:0 22px 0 8px;border:0;border-radius:8px;background:transparent;color:var(--nav-ink,var(--text));cursor:pointer;transition:color .12s,background .12s;}" +
     ".stznav-language:hover{color:var(--nav-hover-ink,var(--hover-ink));background:var(--nav-hover,var(--hover-bg));}" +
     ".stznav-language:focus-visible{outline:2px solid var(--nav-focus,var(--accent));outline-offset:1px;}" +
     ".stznav-langs::after{content:'';position:absolute;right:6px;top:50%;width:12px;height:12px;margin-top:-6px;background:currentColor;-webkit-mask:url(/static/icons/expand-arrow-sf-regular.svg) center/contain no-repeat;mask:url(/static/icons/expand-arrow-sf-regular.svg) center/contain no-repeat;color:var(--nav-ink,var(--text));pointer-events:none;}" +
@@ -572,10 +676,13 @@ export function refreshAvatar() {
 }
 
 // A missing profile photo is an ordinary account state, not a failed image
-// request. Probe the source first and request the binary only when one exists;
-// this keeps the initials fallback while avoiding a normal 404 in the console.
+// request: the server answers an empty 204 (no 404 in the console), the <img>
+// fails to decode it and the initials stay. One request, straight to the image
+// (served from the browser cache while ?v= is unchanged) — the former ?probe=1
+// before it cost a round trip on every page (salud, 2026-11-19).
 // `alive` (opcional) es la pertenencia real del callback: la respuesta tardía
 // de una barra ya desmontada o re-renderizada no repunta el <img> huérfano.
+// `signal` keeps the controller's contract: an aborted render drops the handlers.
 function loadAvatar(av, version, alive, signal) {
   if (!av) return;
   var img = av.querySelector("img");
@@ -590,21 +697,10 @@ function loadAvatar(av, version, alive, signal) {
   clearImage();
   active = true;
   img.removeAttribute("src");
-  var options = { credentials: "same-origin" };
-  if (signal) options.signal = signal;
-  fetch("/api/account/photo?probe=1", options)
-    .then(function (r) { return r.ok ? r.json() : null; })
-    .then(function (j) {
-      if (!active || (alive && !alive())) return;
-      var source = (j && j.source) || "none";
-      if (source === "none") return;
-      img.onload = function () { if (active && (!alive || alive())) av.classList.remove("noimg"); };
-      img.onerror = function () { if (active && (!alive || alive())) av.classList.add("noimg"); };
-      img.src = "/api/account/photo?v=" + (version || photoVer());
-    })
-    .catch(function () {
-      if (active && (!alive || alive())) av.classList.add("noimg");
-    });
+  if (signal && signal.addEventListener) signal.addEventListener("abort", clearImage);
+  img.onload = function () { if (active && (!alive || alive())) av.classList.remove("noimg"); };
+  img.onerror = function () { if (active && (!alive || alive())) av.classList.add("noimg"); };
+  img.src = "/api/account/photo?v=" + (version || photoVer());
   return clearImage;
 }
 
@@ -616,7 +712,7 @@ function ico(name) {
 }
 var ICO_ORDEN = ico("document-sf-regular");
 var ICO_LOGOUT = ico("exit-sf-regular");
-var ICO_BTN = { orden: ICO_ORDEN };
+var ICO_BTN = { orden: ICO_ORDEN, wa: ico("chat-whatsapp-sf-regular") };
 
 function link(it, active) {
   if (it.accion === "abrir-chat") {
@@ -629,7 +725,8 @@ function link(it, active) {
     return '<a class="stznav-btn stznav-btn--' + it.btn + (it.key === active ? " on" : "") +
       '" data-nav-key="' + it.key +
       (it.accion ? '" data-nav-accion="' + it.accion : "") +
-      '" href="' + it.href + '">' + (ICO_BTN[it.key] || "") + it.label + "</a>";
+      '" href="' + it.href + '"' + (it.ext ? ' target="_blank" rel="noopener" aria-label="' + (it.full || it.label) + '"' : "") + '>' +
+      (ICO_BTN[it.key] || "") + (it.ext ? '<span class="stznav-wa-label">' + it.label + "</span>" : it.label) + "</a>";
   }
   // "Mi cuenta" = avatar (foto real si tiene — mismo target que
   // /api/account/photo del resto del sitio — o iniciales sobre el degradé
@@ -679,11 +776,11 @@ export function html(pathname, section, state) {
     return link(it, active);
   }).join("") + "</div>";
   var priority = items.filter(function (it) {
-    return (!!it.btn && it.key !== "chat") || it.key === "cuenta";
+    return (!!it.btn && it.key !== "chat" && it.key !== "wa") || it.key === "cuenta";
   }).map(function (it) { return link(it, active); }).join("");
   var sessionLinks = items.filter(function (it) { return it.key === "ingresar" || it.key === "registrarse"; });
   if (sessionLinks.length) content += '<div class="stznav-session-links">' + sessionLinks.map(function (it) { return link(it, active); }).join("") + '</div>';
-  content += items.filter(function (it) { return it.key === "chat"; }).map(function (it) { return link(it, active); }).join("");
+  content += items.filter(function (it) { return it.key === "chat" || it.key === "wa"; }).map(function (it) { return link(it, active); }).join("");
   if (active === "cuenta" && state && state.loggedIn) {
     var accountNav = accountItems().slice();
     // «Mis turnos» va siempre; la página de cuenta lo muestra u oculta por el
@@ -893,6 +990,23 @@ function render(host, state, alive, loadOwnedAvatar) {
       launcher.click();
     });
   }
+  // A turn chosen on a booking page survives the header's «Ingresar» and
+  // «Registrarse» (usability round 4 J49, 2026-11-28): the account page
+  // brings the person back to it, ?slot= included, once the session exists.
+  ["ingresar", "registrarse"].forEach(function (key) {
+    var a = host.querySelector('[data-nav-key="' + key + '"]');
+    if (a) a.addEventListener("click", function () {
+      // Every sign-in door takes the same `next`: our form, the portal's
+      // /account/portal-login and RENAPER's /auth/sso alike.
+      var back = heldTurnReturn(location);
+      if (!back) return;
+      try {
+        var u = new URL(a.getAttribute("href") || "", location.origin);
+        u.searchParams.set("next", back);
+        a.setAttribute("href", u.pathname + u.search);
+      } catch (e) {}
+    });
+  });
   // Sin foto → iniciales, sin emitir una solicitud binaria que respondería 404.
   var av = host.querySelector(".stznav-cuenta-av");
   if (av) loadOwnedAvatar(av);
@@ -927,8 +1041,9 @@ function syncAccountActive(host, detail) {
 }
 
 function sameState(a, b) {
-  return a.loggedIn === b.loggedIn && a.iaDown === b.iaDown &&
-    a.authMode === b.authMode && (a.iniciales || "") === (b.iniciales || "");
+  return a.loggedIn === b.loggedIn && a.iaDown === b.iaDown && !!a.ordenOff === !!b.ordenOff &&
+    a.authMode === b.authMode && (a.iniciales || "") === (b.iniciales || "") &&
+    waLinkOk(a.waLink) === waLinkOk(b.waLink);
 }
 
 /* mount(host?) → {dispose, ready}. El controlador posee TODO lo que la barra
@@ -974,6 +1089,10 @@ export function mount(host) {
     else previousEmergency.release();
   }
   const initialClasses = new Set(ownedClasses.filter(name => host && host.classList.contains(name)));
+  // La marca que pinta el servidor (theme.nav_brand_html): al desmontar
+  // (pagehide, cesión a otro controlador) la barra vuelve a ella, nunca a un
+  // header vacío sin alto.
+  const initialMarkup = host ? host.innerHTML : "";
   const controller = { dispose, ready: null };
   if (host) {
     navOwners.set(host, controller);
@@ -1150,20 +1269,34 @@ export function mount(host) {
     // respuesta que vuelve después de un dispose/restore pertenece a una
     // generación muerta: ni escribe el cache ni repinta.
     var signal = readsController && readsController.signal;
-    Promise.all([fetchLoggedIn(signal), fetchIaDown(signal), fetchAuthMode(signal)]).then(function (res) {
-      if (!alive(token)) return;
-      var fresh = { loggedIn: res[0].loggedIn, iniciales: res[0].iniciales,
-                    iaDown: res[1], authMode: res[2], refused: !!res[0].refused };
-      // Cached signed-out BEFORE leaving: a trip that comes back without an
-      // identity never starts another one.
-      var before = readCache();
-      writeCache(fresh);
-      if (portalTripDue(before, fresh, sessionStore(), Date.now())) {
-        window.location.replace("/account/portal-login?next=" + encodeURIComponent(location.pathname + location.search));
-        return;
-      }
-      if (!sameState(fresh, rendered)) paint(fresh, token);
+    var reads = 0; // only the latest read may paint: an older answer that lands last is stale
+    function reconcile() {
+      var turn = ++reads;
+      return Promise.all([fetchLoggedIn(signal), fetchIaDown(signal), fetchAuthMode(signal)]).then(function (res) {
+        if (!alive(token) || turn !== reads) return;
+        publishBirth(res[0].nacimiento || "");
+        var fresh = { loggedIn: res[0].loggedIn, iniciales: res[0].iniciales,
+                      iaDown: res[1].iaDown, ordenOff: res[1].ordenOff, authMode: res[2], waLink: res[1].waLink,
+                      refused: !!res[0].refused };
+        // Cached signed-out BEFORE leaving: a trip that comes back without an
+        // identity never starts another one.
+        var before = readCache();
+        writeCache(fresh);
+        if (portalTripDue(before, fresh, sessionStore(), Date.now())) {
+          window.location.replace("/account/portal-login?next=" + encodeURIComponent(location.pathname + location.search));
+          return;
+        }
+        if (!sameState(fresh, rendered)) paint(fresh, token);
+      });
+    }
+    // A sign-up or login that happens INSIDE the page (the booking wizard, the
+    // order upload) changes the session without a navigation: the form says so
+    // and the bar reads the session again, instead of offering «Ingresar» to a
+    // person who has just created the account (usability round 1, 2026-11-28).
+    on(window, SESSION_EVENT, function () {
+      if (alive(token)) reconcile();
     });
+    reconcile();
   }
 
   function suspend() {
@@ -1179,7 +1312,8 @@ export function mount(host) {
     rt = 0;
     if (observer) { observer.disconnect(); observer = null; }
     if (host && clearHost) {
-      host.replaceChildren();
+      if (initialMarkup) host.innerHTML = initialMarkup;
+      else host.replaceChildren();
       for (const name of ownedClasses) host.classList.toggle(name, initialClasses.has(name));
       if (typeof document !== "undefined" && document.documentElement &&
           document.documentElement.style && document.documentElement.style.removeProperty) {
@@ -1213,7 +1347,7 @@ export function mount(host) {
   function onShown(event) {
     if (event && event.persisted && hidden && !disposed) {
       hidden = false;
-      i18nReady.then(begin);
+      whenCatalog(begin);
     }
   }
 
@@ -1227,8 +1361,9 @@ export function mount(host) {
   }
 
   // El primer render espera al catálogo (i18nReady nunca rechaza): mismo
-  // contrato que el clásico `i18nReady.then(mount, mount)`.
-  controller.ready = i18nReady.then(begin);
+  // contrato que el clásico `i18nReady.then(mount, mount)` — salvo que el
+  // catálogo ya venga en la página: entonces pinta en el mismo frame.
+  controller.ready = whenCatalog(begin);
   return controller;
 }
 
@@ -1261,6 +1396,13 @@ function boot() {
     return;
   }
   mount();
+}
+
+// The shared keyboard layer (platform/a11y.mjs): «Saltar al contenido» as the
+// page's first Tab stop and Tab kept inside modal windows. Right away, not
+// when idle: the first Tab of a keyboard user must find it.
+if (typeof window !== "undefined" && window.SANA_STATIC && window.SANA_STATIC["platform/a11y.mjs"]) {
+  import(window.SANA_STATIC["platform/a11y.mjs"]).catch(() => {});
 }
 
 // The head of a printed sheet (platform/print-head.mjs: screen, filters, print

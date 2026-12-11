@@ -40,7 +40,7 @@ const ADMIN_SCREENS = [
   ["Apariencia y acceso", "/admin/appearance"],
   ["Datos e idiomas", "/admin/settings"],
   ["Términos y privacidad", "/admin/legal"],
-  ["Captura de síntomas", "/admin/entrevistas"],
+  ["Entrevista previa", "/admin/entrevistas"],
   ["Estado", "/admin/system"],
   ["Usuarios", "/admin/users"],
   ["Roles y permisos", "/admin/roles"],
@@ -87,12 +87,10 @@ function measure() {
     if (alpha(bg) > 0) { pageBg = bg; break; }
   }
   // A box running the full width of the screen column (a full-bleed phone row or card) has the
-  // screen's edge, not a content edge: its inset text is what lines up.
+  // screen's edge, not a content edge: its inset text is what lines up. A list row that stops at
+  // a side pane (Solicitudes' open row) is flush to the same left edge, so only the left side counts.
   const column = (document.querySelector(".adm5-main") || document.body).getBoundingClientRect();
-  const fullBleed = (e) => {
-    const r = e.getBoundingClientRect();
-    return r.left <= column.left + 1 && r.right >= column.right - 1;
-  };
+  const fullBleed = (e) => e.getBoundingClientRect().left <= column.left + 1;
   const paints = (e) => {
     if (fullBleed(e)) return false;
     const cs = getComputedStyle(e);
@@ -272,32 +270,46 @@ test("admin screens: title, first toolbar control and first content share one le
 });
 
 // «Pacientes de hoy» on a phone: the day's patients, of every doctor or of the chosen one, run full bleed
-// (their separators span the screen) but their text starts on the search's magnifier, like the
-// chosen doctor's heading above them. The search has no frame at rest: its magnifier is its edge,
-// and the frame it shows on hover opens outside that edge.
-test("Pacientes de hoy at 390: patient rows and the chosen doctor's heading start on the search's magnifier", async ({ page, app }) => {
+// (their separators span the screen) but their checkbox starts on the search box's left edge, like
+// the chosen doctor's heading above them. The magnifier is inset inside the box and stays put on hover.
+test("Pacientes de hoy at 390: patient rows and the chosen doctor's heading start on the search box's edge", async ({ page, app }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await loginAdmin(page, app.baseUrl);
   await page.goto("/admin/cola", { waitUntil: "load" });
+  await expect(page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached();
   const search = page.locator("#sec-cola .queue-controls .adm-search").first();
   const magnifierX = () => search.evaluate((el) => {
     const cs = getComputedStyle(el);
     return Math.round(el.getBoundingClientRect().left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.backgroundPositionX));
   });
+  // 2026-11-29: the row opens with its checkbox. The checkbox is what starts on the edge; the
+  // row's words start one checkbox track (32px, admin-queue.css) after it, every line of the card.
+  const SEL_TRACK = 32;
   const firstCellX = async () => {
-    const cell = page.locator("#sec-cola .queue-table tbody tr[data-cola-row] td:not(.queue-td-empty)").first();
+    const row = page.locator("#sec-cola .queue-table tbody tr[data-cola-row]").first();
+    const box = row.locator("td[data-col='sel'] input[data-cola-sel]");
+    await expect(box).toBeVisible();
+    const cell = row.locator("td:not(.queue-td-empty):not([data-col='sel'])").first();
     await expect(cell).toBeVisible();
-    return cell.evaluate((td) => {
+    const words = await cell.evaluate((td) => {
       const r = document.createRange();
       r.selectNodeContents(td);
       return Math.round(r.getBoundingClientRect().x);
     });
+    const tick = await box.evaluate((el) => Math.round(el.getBoundingClientRect().x));
+    expect(words - tick, "the row's words start one checkbox track after its checkbox").toBe(SEL_TRACK);
+    return tick;
   };
   await expect(search).toBeVisible();
   await stableBox(search, "search box");
-  const edge = await magnifierX();
-  expect(edge, "the magnifier is inset from the screen edge").toBeGreaterThan(0);
-  expect(await firstCellX(), "first patient row of the whole day").toBe(edge);
+  // The search is a filled box on the screen's left edge (title, box, checkbox, doctor heading all
+  // start there); its magnifier sits inset inside the box and stays put on hover.
+  const boxX = async () => Math.round((await stableBox(search, "search box")).x);
+  const edge = await boxX();
+  const magnifierAtRest = await magnifierX();
+  expect(edge, "the search box is inset from the screen edge").toBeGreaterThan(0);
+  expect(magnifierAtRest, "the magnifier is inside the box").toBeGreaterThan(edge);
+  expect(await firstCellX(), "first patient row of the whole day: its checkbox").toBe(edge);
   // Hover lights the frame up outside the edge: the magnifier and the words stay put.
   const textX = () => search.evaluate((el) => {
     const cs = getComputedStyle(el);
@@ -306,20 +318,20 @@ test("Pacientes de hoy at 390: patient rows and the chosen doctor's heading star
   const wordsAtRest = await textX();
   await search.hover();
   await expect.poll(() => search.evaluate((el) => getComputedStyle(el).borderLeftColor)).not.toBe("rgba(0, 0, 0, 0)");
-  expect(await magnifierX(), "the magnifier on hover").toBe(edge);
+  expect(await magnifierX(), "the magnifier on hover").toBe(magnifierAtRest);
   expect(await textX(), "the words on hover").toBe(wordsAtRest);
   // stableBox, not a bare boundingBox(): the queue re-renders the toolbar under the pointer and the
   // box is null for the frame where the search is detached (the flake «reading 'x'» of null).
-  expect(Math.round((await stableBox(search, "search box on hover")).x), "the hover frame opens outside the edge").toBeLessThan(edge);
+  expect(await boxX(), "the search box on hover").toBe(edge);
   await page.mouse.move(0, 0);
   // The doctor is a link inside its row: choosing it narrows the same list.
   const doctor = page.locator("#sec-cola button.queue-doctor-link:not([data-cola-doctor='_sin_medico'])").first();
   // click() scrolls the link in itself and retries when the list re-renders under it.
   await doctor.click();
-  const head = page.locator("#sec-cola .queue-doctor-head h2");
+  const head = page.locator("#sec-cola .queue-doctor-head[data-cola-elegido] h2");
   await expect(head).toBeVisible();
   expect(Math.round((await stableBox(head, "chosen doctor's heading")).x), "chosen doctor's heading").toBe(edge);
-  expect(await firstCellX(), "first patient row of the chosen doctor").toBe(edge);
+  expect(await firstCellX(), "first patient row of the chosen doctor: its checkbox").toBe(edge);
   // The choice is kept in the account: leave the next test the whole day.
   await page.locator("#sec-cola .queue-doctor-all").click();
   await expect(head).toHaveCount(0);
@@ -423,7 +435,8 @@ test("Usabilidad (study installations) shares the same left edge", async ({ laun
   const context = await browser.newContext({ baseURL: app.baseUrl });
   try {
     const page = await context.newPage();
-    await loginAdmin(page, app.baseUrl);
+    // Demo mode signs /admin/login in by itself; the owner form is the one with #gate-user.
+    await loginAdmin(page, app.baseUrl, undefined, undefined, undefined, { ownerForm: true });
     await visit(page, "Usabilidad", "/admin/usability");
   } finally {
     await context.close();

@@ -171,7 +171,7 @@ class TestOnboardingRender(unittest.TestCase):
         self.assertEqual(response.text.count('data-day="5" checked'), 1)
         self.assertEqual(response.text.count('data-day="1"'), 2)
         # The saved Thursday interval keeps its service selected and names the room.
-        self.assertIn('value="general-h" selected>Clínica general · Consultorio 1', response.text)
+        self.assertIn('value="general-h" selected>Clínica general, Consultorio 1', response.text)
         # The other network center is visible with the concrete admin step.
         self.assertIn('Valeria del Mar', response.text)
         # The admin step is one sentence under the list, not repeated per center.

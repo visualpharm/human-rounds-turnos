@@ -90,11 +90,13 @@ def text(value):
 def provider_code(value):
     """A provider's error code read from its response body (Meta's 131026):
     kept only when it is a number of up to 6 digits — anything longer could
-    be a DNI or a phone, and any text is the provider echoing what it got."""
+    be a DNI or a phone, and any text is the provider echoing what it got.
+    Digits are 0-9 only: `str.isdigit()` alone also passes «²» or «①», which
+    `int()` refuses, so what comes out is always safe to hand to `int()`."""
     if isinstance(value, bool):
         return ""
     texto = str(value) if isinstance(value, (int, str)) else ""
-    return texto if texto.isdigit() and len(texto) <= 6 else ""
+    return texto if texto.isascii() and texto.isdigit() and len(texto) <= 6 else ""
 
 
 def exc(error):

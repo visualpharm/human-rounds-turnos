@@ -60,16 +60,23 @@ var preferencesReady = loadStatic("platform/admin-preferences.mjs").then(functio
   return values;
 });
 
+// A preferences module that did not load leaves the tables on their defaults
+// (nothing hydrated, nothing saved) and is not an unhandled rejection; an
+// error inside a callback, or in this chain, still is reported.
+function preferencesUnavailable() {}
+if (typeof window.sanaQuietLoad === "function") window.sanaQuietLoad(preferencesReady);
+else preferencesReady.catch(preferencesUnavailable);
+
 function afterPreferencesLoaded(callback) {
   // Always cross a microtask boundary so constructors can finish publishing
   // their API before a hydration callback invokes it.
-  preferencesReady.then(callback);
+  preferencesReady.then(callback, preferencesUnavailable);
 }
 
 function setPreference(key, value) {
   function currentValue() { return typeof value === "function" ? value() : value; }
   if (preferencesLoaded) Prefs.set(key, currentValue());
-  else preferencesReady.then(function () { Prefs.set(key, currentValue()); });
+  else preferencesReady.then(function () { Prefs.set(key, currentValue()); }, preferencesUnavailable);
 }
 
 var I18n = null;
@@ -132,7 +139,8 @@ function fn(v, def) { return typeof v === "function" ? v : function () { return 
      vacia(key) -> true si todas las celdas de esa columna están vacías: cae primero
      elegida(key) -> true si la persona prendió esa columna a mano (un
                 engranaje propio, la cola); sin esto se mira «Elegir columnas»
-     fill       false = no repartir el ancho que sobra
+     fill       false = no repartir el ancho que sobra (una tabla sin dueño
+                lo pide con el atributo data-tbl-natural)
      anchosCelda(key) -> [px] lo que pide cada celda de una columna `entero`
                 (se llama mientras se mide); con eso la falta de ancho se
                 reparte donde tapa menos texto
@@ -142,6 +150,21 @@ function fn(v, def) { return typeof v === "function" ? v : function () { return 
                 servicio, centro, preparación: ver esNombre) ya es `entero: 2`;
                 `entero: false` la saca de ahí.
    col.nombre true — la columna es de nombres aunque su clave no lo diga
+   col.envuelve true — en la tabla encajada (`tbl-encajada`) sus celdas bajan
+                de línea en vez de recortarse (las fechas de Mis pacientes):
+                angostarla no la cuenta como aplastada; si falta lugar baja
+                de su min hasta su palabra más ancha antes de que se corte
+                un nombre, pero no a una tercera línea: su piso es su celda
+                más larga partida en dos, y un valor corto (hasta tres
+                palabras, «hace 4 horas») en una (si falta lugar, primero se
+                parte el corto y la tercera línea, sólo como último recurso
+                antes del scroll, con los nombres ya en su min)
+   col.clip true — la columna está para recortarse (un resumen): cede primero
+                y, si falta lugar, baja de su min hasta su título
+   col.completo true — la columna no baja de su valor más ancho (hasta `max`):
+                ni se corta ni envuelve; si no entra, cae por `drop`
+   Un ancho guardado a mano no queda debajo del piso de su columna y, si la
+   tabla no entra, devuelve primero lo que tiene de más y después cede.
 
    Sin configurar nada, el motor además (pinamar-turnos 07.11, «nombres mal
    recortados»): mide lo que pide cada celda en una línea; una columna con
@@ -153,7 +176,7 @@ function fn(v, def) { return typeof v === "function" ? v : function () { return 
 */
 var NOMBRE_RE = /(^|[^a-z])(nombre|name|paciente|persona|medic|doctor|profesional|usuari|servicio|centro|preparaci)/;
 function sinAcentos(s) {
-  return String(s == null ? "" : s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  return String(s == null ? "" : s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 function esNombre(c) {
   if (!c || c.clip || c.entero === false) return false;
@@ -180,6 +203,162 @@ function envuelveCelda(td) {
   }
   return true;
 }
+// Lo más angosto que puede quedar una celda sin tapar texto (admin-1180): el
+// trozo más ancho que no se parte — una palabra donde el texto baja de línea,
+// la corrida entera bajo nowrap o dentro de un inline-block, una imagen —,
+// con el padding de la celda. `linea` = todo el texto es un solo trozo (un
+// encabezado que no envuelve). 0 sin Range (el DOM de los tests de node).
+var AMARRA_RE = /^(nowrap|pre)$/;
+function anchoDeTextos(nodo, rango) {
+  var izq = Infinity, der = -Infinity;
+  var tw = document.createTreeWalker(nodo, 4 /* NodeFilter.SHOW_TEXT */, null);
+  for (var n = tw.nextNode(); n; n = tw.nextNode()) {
+    if (!/\S/.test(n.nodeValue || "")) continue;
+    rango.selectNodeContents(n);
+    var r = rango.getBoundingClientRect();
+    if (!r.width) continue;
+    if (r.left < izq) izq = r.left;
+    if (r.right > der) der = r.right;
+  }
+  Array.prototype.forEach.call(nodo.querySelectorAll ? nodo.querySelectorAll("img,svg") : [], function (im) {
+    var r = im.getBoundingClientRect();
+    if (!r.width) return;
+    if (r.left < izq) izq = r.left;
+    if (r.right > der) der = r.right;
+  });
+  return der > izq ? der - izq : 0;
+}
+function trozoMasAncho(el, linea) {
+  if (!el || typeof document.createRange !== "function" || typeof document.createTreeWalker !== "function") return 0;
+  var rango = document.createRange();
+  var mayor = 0;
+  if (linea) {
+    mayor = anchoDeTextos(el, rango);
+  } else {
+    var amarras = [];
+    var tw = document.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */, null);
+    for (var n = tw.nextNode(); n; n = tw.nextNode()) {
+      var amarra = null;
+      // Sólo amarra el elemento que PONE nowrap (no el que lo hereda de una
+      // celda que, medida al ancho natural, todavía no envuelve). Un
+      // inline-block sin nowrap (el botón de orden de un título) envuelve
+      // por dentro: no amarra.
+      for (var p = n.parentNode; p && p !== el; p = p.parentNode) {
+        var heredado = AMARRA_RE.test(getComputedStyle(p.parentNode).whiteSpace || "");
+        if (AMARRA_RE.test(getComputedStyle(p).whiteSpace || "") && !heredado) amarra = p;
+      }
+      if (amarra) {
+        if (amarras.indexOf(amarra) === -1) {
+          amarras.push(amarra);
+          // Un elemento en línea (una etiqueta con su padding) mide su caja;
+          // uno de bloque, lo que ocupa su texto.
+          var caja = /^inline/.test(getComputedStyle(amarra).display || "") ? amarra.getBoundingClientRect().width : 0;
+          mayor = Math.max(mayor, caja || anchoDeTextos(amarra, rango));
+        }
+        continue;
+      }
+      var txt = n.nodeValue || "", re = /\S+/g, m;
+      while ((m = re.exec(txt))) {
+        rango.setStart(n, m.index);
+        rango.setEnd(n, m.index + m[0].length);
+        mayor = Math.max(mayor, rango.getBoundingClientRect().width);
+      }
+    }
+    Array.prototype.forEach.call(el.querySelectorAll ? el.querySelectorAll("img,svg") : [], function (im) {
+      mayor = Math.max(mayor, im.getBoundingClientRect().width);
+    });
+  }
+  if (!mayor) return 0;
+  return cerrarAncho(el, mayor);
+}
+function cerrarAncho(el, mayor) {
+  var cs = getComputedStyle(el);
+  return Math.ceil(mayor + (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)) + 1;
+}
+// Lo más angosto en que una celda que envuelve cabe en dos líneas (admin-1180,
+// ui-expert: «Mañana, miércoles 18, 19:20» en tres líneas duplicaba la altura
+// de cada fila de Mis pacientes): el mejor corte entre dos palabras, medido con
+// la celda en una línea (`tbl-midiendo`). 0 sin Range. `corto`: un valor de
+// hasta tres palabras («hace 4 horas», «Hoy, 00:05») no se parte, mide entero
+// (ui-expert 17.11: a 1100 quedaba «hace 4 / horas»).
+function dosLineas(td, rango, corto) {
+  if (!td || !rango || typeof document.createTreeWalker !== "function") return 0;
+  var pal = [];
+  var tw = document.createTreeWalker(td, 4 /* NodeFilter.SHOW_TEXT */, null);
+  for (var n = tw.nextNode(); n; n = tw.nextNode()) {
+    // Sólo donde la línea puede cortar: un espacio duro (U+00A0, U+202F) no es corte.
+    var txt = n.nodeValue || "", re = /[^ \t\n\r\f]+/g, m;
+    while ((m = re.exec(txt))) {
+      rango.setStart(n, m.index);
+      rango.setEnd(n, m.index + m[0].length);
+      var r = rango.getBoundingClientRect();
+      if (r.width) pal.push(r);
+    }
+  }
+  if (!pal.length) return 0;
+  var ult = pal.length - 1, mejor = pal[ult].right - pal[0].left;
+  for (var k = 1; k <= ult && !(corto && pal.length <= 3); k++) {
+    mejor = Math.min(mejor, Math.max(pal[k - 1].right - pal[0].left, pal[ult].right - pal[k].left));
+  }
+  return cerrarAncho(td, mejor);
+}
+// Table or card, by the width of the list (2026-11-30, ui-expert): a
+// `tbl-cards` table becomes the panel's card when its own list is narrower
+// than the table's threshold — `data-cards-below` on the table, 760 px by
+// default; a catalog with many columns asks for more. One observer for the
+// whole panel names the wrap's size container `tbl-card` or `tbl-wide`, and
+// every card rule (admin-direct.css and the screens' extras) is an
+// `@container tbl-card` / `@container tbl-wide` block. Before this runs, CSS
+// alone decides by the window (≤760 px: cards), so a phone paints cards first.
+var CARDS_BELOW = 760;
+function umbralTarjetas(t) {
+  var n = Number(t && t.getAttribute && t.getAttribute("data-cards-below"));
+  return n > 0 ? n : CARDS_BELOW;
+}
+function anchoDeLista(wrap) {
+  try {
+    var cs = window.getComputedStyle(wrap);
+    return wrap.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+  } catch (e) { return wrap.clientWidth || 0; }
+}
+function enTarjetas(t) {
+  var wrap = t && t.parentElement;
+  if (!wrap || !wrap.classList || !wrap.classList.contains("cnt-table-wrap")) return false;
+  return anchoDeLista(wrap) <= umbralTarjetas(t);
+}
+function marcarLista(wrap) {
+  var t = wrap && wrap.querySelector && wrap.querySelector(":scope>table.tbl-cards");
+  if (!t) return;
+  var cards = enTarjetas(t);
+  if (wrap.classList.contains("tbl-as-cards") !== cards) wrap.classList.toggle("tbl-as-cards", cards);
+  if (wrap.classList.contains("tbl-as-table") === cards) wrap.classList.toggle("tbl-as-table", !cards);
+}
+var LISTAS_VISTAS = typeof WeakSet === "function" ? new WeakSet() : null;
+var OBS_LISTAS = null;
+function vigilarListas(raiz) {
+  if (!raiz || !raiz.querySelectorAll || !LISTAS_VISTAS) return;
+  var ts = raiz.querySelectorAll(".cnt-table-wrap>table.tbl-cards");
+  for (var i = 0; i < ts.length; i++) {
+    var wrap = ts[i].parentElement;
+    if (LISTAS_VISTAS.has(wrap)) continue;
+    LISTAS_VISTAS.add(wrap);
+    marcarLista(wrap);
+    if (OBS_LISTAS) OBS_LISTAS.observe(wrap);
+  }
+}
+(function instalarListas() {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  if (typeof window.ResizeObserver === "function") {
+    OBS_LISTAS = new window.ResizeObserver(function (entries) {
+      for (var i = 0; i < entries.length; i++) marcarLista(entries[i].target);
+    });
+  }
+  if (typeof window.MutationObserver === "function" && document.documentElement) {
+    new window.MutationObserver(function () { vigilarListas(document); })
+      .observe(document.documentElement, { childList: true, subtree: true });
+  }
+  vigilarListas(document);
+})();
 var RELLENO_RE =/^[\s—–\-·]*$/;
 function celdaVacia(td) {
   if (!RELLENO_RE.test(td.textContent || "")) return false;
@@ -199,7 +378,15 @@ function crearTabla(cfg) {
   var tablasFn = fn(cfg.tablas, []);
   // Debajo de 1024 la tabla ya no es una grilla que convenga encajar (o está
   // apilada, o la sección la deja scrollear): se devuelve al layout natural.
+  // A `tbl-cards` table turns into cards by the width of its own list
+  // (enTarjetas, the same test that names its container), not the window's.
   var apilado = cfg.apilado || function () {
+    var t = tablas()[0];
+    if (t && t.classList && t.classList.contains("tbl-cards") && t.parentElement
+        && t.parentElement.classList && t.parentElement.classList.contains("cnt-table-wrap")) {
+      marcarLista(t.parentElement);
+      return enTarjetas(t);
+    }
     try { return window.matchMedia("(max-width:1024px)").matches; } catch (e) { return false; }
   };
   var pend = false;
@@ -302,6 +489,47 @@ function crearTabla(cfg) {
     return cg;
   }
 
+  function rellenoIdx() {
+    for (var i = 0; COLS && i < COLS.length; i++) if (COLS[i] && COLS[i].relleno) return i;
+    return -1;
+  }
+
+  // One alignment per column, heading and cells alike (the product owner,
+  // 2026-11-30: a heading moved right on one screen and stayed left on the
+  // next). The column says it once — `align` ("right" | "center") or
+  // `numeric: true` in its config; a table without declared columns says it
+  // with `cnt-numeric` on the heading or on a cell — and the engine marks
+  // BOTH the heading and every cell of that column. No screen aligns a
+  // heading by hand. The filler column is marked the same way.
+  function alineacionDe(c, i, filas) {
+    if (c && (c.align === "right" || c.align === "center")) return c.align;
+    if (c && c.align === "left") return "";
+    if (c && c.numeric) return "right";
+    for (var k = 0; k < filas.length && k < 40; k++) {
+      var cl = filas[k].cells[i] && filas[k].cells[i].classList;
+      if (cl && cl.contains("cnt-numeric")) return "right";
+    }
+    return "";
+  }
+  function alinear() {
+    if (!COLS) return;
+    // The marks are set at every width; the stylesheet reads them only where
+    // the rows are a grid (a stacked phone row is a card, not columns).
+    tablas().forEach(function (tb) {
+      var filas = filasCompletas(tb);
+      COLS.forEach(function (c, i) {
+        var a = alineacionDe(c, i, filas);
+        filas.forEach(function (f) {
+          var cl = f.cells[i] && f.cells[i].classList;
+          if (!cl) return;
+          cl.toggle("tbl-al-right", a === "right");
+          cl.toggle("tbl-al-center", a === "center");
+          cl.toggle("tbl-relleno", !!(c && c.relleno));
+        });
+      });
+    });
+  }
+
   function aplicarAnchos(ws) {
     var total = ws.reduce(function (a, b) { return a + b; }, 0);
     tablas().forEach(function (tb) {
@@ -315,7 +543,20 @@ function crearTabla(cfg) {
         cs[i].style.display = ws[i] > 0 ? "" : "none";
       }
       tb.style.tableLayout = "fixed";
-      tb.style.width = total + "px";
+      // A filler column (`relleno`) owns the spare width: the table spans its
+      // panel and the filler's <col> takes what the others leave. One rule
+      // here instead of a `width:100%!important` per screen.
+      var filler = rellenoIdx();
+      tb.style.width = filler === -1 ? total + "px" : "100%";
+      if (filler !== -1 && cs[filler]) { cs[filler].style.width = ""; cs[filler].style.display = ""; }
+      // La marca de «encajada» para el CSS de la pantalla (una columna
+      // `envuelve` baja de línea sólo acá; al ancho natural sigue en una).
+      if (tb.classList) tb.classList.add("tbl-encajada");
+      // El título de una columna `envuelve` baja de línea con sus celdas
+      // (admin-direct.css, .tbl-th-envuelve): su piso es su palabra más ancha.
+      ths(tb).forEach(function (th, i) {
+        if (th.classList) th.classList.toggle("tbl-th-envuelve", !!(COLS && COLS[i] && COLS[i].envuelve));
+      });
     });
     ANCHOS = ws;
   }
@@ -324,6 +565,7 @@ function crearTabla(cfg) {
     tablas().forEach(function (tb) {
       tb.style.tableLayout = "";
       tb.style.width = "";
+      if (tb.classList) tb.classList.remove("tbl-encajada");
       var cg = tb.querySelector("colgroup");
       if (cg) Array.prototype.forEach.call(cg.children, function (c, i) {
         c.style.width = "";
@@ -356,8 +598,9 @@ function crearTabla(cfg) {
     return out;
   }
 
-  function marcarVacias(oc) {
+  function marcarVacias(oc, com) {
     VACIAS_OC = oc;
+    COMUNES = com || {};
     tablas().forEach(function (tb) {
       filasCompletas(tb).forEach(function (f) {
         for (var i = 0; i < f.cells.length; i++) {
@@ -369,6 +612,12 @@ function crearTabla(cfg) {
             td._tblVacia = false;
             td.style.display = "";
             if (typeof td.removeAttribute === "function") td.removeAttribute("data-tbl-vacia");
+          }
+          // A column said once above the table still belongs to the file:
+          // the export keeps it (columnHidden).
+          if (typeof td.setAttribute === "function") {
+            if (COMUNES[i] !== undefined) td.setAttribute("data-tbl-comun", "");
+            else if (td.hasAttribute("data-tbl-comun")) td.removeAttribute("data-tbl-comun");
           }
         }
       });
@@ -410,8 +659,186 @@ function crearTabla(cfg) {
     var cabeceras = ths(tbs[0]);
     var oc = {};
     COLS.forEach(function (c, i) { if (vacias[i] && ocultable(c, i, cabeceras)) oc[i] = true; });
-    marcarVacias(oc);
+    var com = comunesDe(tbs, cabeceras);
+    Object.keys(com).forEach(function (i) { oc[i] = true; });
+    marcarVacias(oc, com);
+    pintarComunes(tbs, cabeceras);
     return oc;
+  }
+
+  // ---- the same value in every row: once, above the table -----------------
+  // The product owner, 2026-11-18: «factor out what you can, never repeat one
+  // content». A column whose cell reads the same in every visible row (two
+  // rows at least) leaves the rows like an empty one, and its value (with the
+  // label only where it needs one, conEtiqueta) is said once in a line above the table — unless the screen already names
+  // that value (the option chosen in a filter, a heading). Measured again on
+  // every fit: when the rows differ again (another filter, another day) the
+  // column comes back and the line goes. Not factored: `always` columns,
+  // untitled ones, columns marked `repite` (cfg) or data-tbl-repite (th),
+  // cells with a form field in them (a checkbox is per row by nature), and
+  // lists longer than what is sampled. A link or a button is factored only
+  // when its markup is the same in every row (the same center, the same
+  // filter): the line then carries a copy of it, so it still works.
+  var COMUNES = {};             // índice -> el texto que se repite
+  var MODELOS = {};             // índice -> la celda copiada cuando lleva un enlace o un botón
+  var LINEA = null;             // <p class="tbl-comun"> de esta instancia
+  var CAMPO_SEL = "input,select,textarea";
+  var CONTROL_SEL = "a[href],button,[role=button]";
+  // The cell as the table says it: a value spelled out again for the card
+  // layout (`.tbl-card-only`, «23 h por semana» next to «23 h») is left out.
+  function textoDeTabla(n) {
+    if (n.nodeType === 3) return n.nodeValue || "";
+    if (n.nodeType !== 1) return "";
+    if ((n.classList && n.classList.contains("tbl-card-only"))
+        || (n.hasAttribute && n.hasAttribute("data-export-omit"))) return "";
+    var s = "";
+    for (var c = n.firstChild; c; c = c.nextSibling) s += textoDeTabla(c);
+    return s;
+  }
+  function textoDe(td) {
+    return String(td.nodeType === 1 ? textoDeTabla(td) : (td.textContent || "")).replace(/\s+/g, " ").trim();
+  }
+  function marcadoDe(td) { return String(td.innerHTML || "").replace(/\s+/g, " ").trim(); }
+  function comunable(c, i, cabeceras) {
+    if (cfg.sinComunes || !c || c.always || c.relleno || c.repite) return false;
+    var th = cabeceras[i];
+    if (th && typeof th.hasAttribute === "function" && th.hasAttribute("data-tbl-repite")) return false;
+    if (!(c.label || (th && etiqueta(th)))) return false;
+    // A column the person switched on in «Elegir columnas» stays in the rows.
+    return cfg.elegida ? !cfg.elegida(c.key) : !elegidaEnSelector(cfg.clave, c);
+  }
+  function comunesDe(tbs, cabeceras) {
+    var out = {};
+    var total = 0;
+    tbs.forEach(function (tb) {
+      Array.prototype.forEach.call(tb.tBodies || [], function (b) { total += (b.rows || []).length; });
+    });
+    var filas = filasDeDatos(tbs).filter(function (f) {
+      return !f.hidden && !(f.style && f.style.display === "none");
+    });
+    MODELOS = {};
+    if (filas.length < 2 || total > 300) return out;
+    COLS.forEach(function (c, i) {
+      if (!comunable(c, i, cabeceras)) return;
+      var v = null, marca = null, modelo = null;
+      for (var k = 0; k < filas.length; k++) {
+        var td = filas[k].cells[i];
+        if (!td || (td.querySelector && td.querySelector(CAMPO_SEL))) return;
+        var s = textoDe(td);
+        if (!s || RELLENO_RE.test(s)) return;
+        var control = !!(td.querySelector && td.querySelector(CONTROL_SEL));
+        var m = control ? marcadoDe(td) : "";
+        if (control && !m) return;   // a control whose markup can't be compared stays in its row
+        if (v === null) { v = s; marca = m; modelo = control ? td : null; }
+        else if (s !== v || m !== marca) return;
+      }
+      if (v === null) return;
+      out[i] = v;
+      if (modelo) MODELOS[i] = modelo;
+    });
+    return out;
+  }
+  function plano(s) { return sinAcentos(s).replace(/\s+/g, " ").trim(); }
+  // A heading names a value when the value is the whole heading or one of its
+  // parts («Ana Rojas», «Traumatología · Hospital», a child element): a
+  // one-word value inside a longer phrase («1» in «Turnos del 1 de diciembre») does not.
+  function partesDe(h) {
+    var textos = [h.textContent || ""];
+    Array.prototype.forEach.call(h.querySelectorAll ? h.querySelectorAll("*") : [], function (e) {
+      textos.push(e.textContent || "");
+    });
+    var out = [];
+    textos.forEach(function (t) {
+      out.push(plano(t));
+      String(t).split(/[\u00b7|:;,\u2014\u2013()\n]/).forEach(function (x) { out.push(plano(x)); });
+    });
+    return out;
+  }
+  // Already on screen: the option chosen in a filter, or a heading that says it.
+  function yaNombrado(raiz, v) {
+    if (!raiz || typeof raiz.querySelectorAll !== "function") return false;
+    var n = plano(v);
+    var elegido = Array.prototype.some.call(raiz.querySelectorAll("select"), function (s) {
+      var o = s.options && s.selectedIndex >= 0 ? s.options[s.selectedIndex] : null;
+      return !!(o && o.value !== "" && plano(o.textContent) === n);
+    });
+    if (elegido) return true;
+    // A value of several words is also named inside a phrase, word for word
+    // («mie 18 nov» in «Turnos del mie 18 nov»); a one-word value only as a part.
+    var frase = n.indexOf(" ") !== -1 ? " " + n + " " : "";
+    return Array.prototype.some.call(raiz.querySelectorAll("h1,h2,h3,[data-tbl-nombra]"), function (h) {
+      return partesDe(h).some(function (x) { return x === n || (frase && (" " + x + " ").indexOf(frase) !== -1); });
+    });
+  }
+  function quitarLinea() {
+    if (LINEA && LINEA.parentNode) LINEA.parentNode.removeChild(LINEA);
+  }
+  // The line says the values, like the queue's head («Traumatología · Sampleton
+  // Hospital»); the column's label goes with a value that does not say what it
+  // is on its own: a number or a date («Horas por semana: 23 h»), or one short
+  // word («Próximo día: Hoy», «Cobertura: PAMI»). `comunEtiqueta` (cfg) decides
+  // it for a column instead.
+  function conEtiqueta(c, texto) {
+    if (c && typeof c.comunEtiqueta === "boolean") return c.comunEtiqueta;
+    return /\d/.test(texto) || (!/\s/.test(texto) && texto.length < 7);
+  }
+  function pintarComunes(tbs, cabeceras) {
+    var tb = tbs[0];
+    var ancla = (tb.closest && tb.closest(".cnt-table-wrap")) || tb;
+    var padre = ancla && ancla.parentNode;
+    var raiz = tb.closest ? (tb.closest("section") || tb.closest("main")) : null;
+    var partes = [];
+    Object.keys(COMUNES).forEach(function (i) {
+      if (yaNombrado(raiz, COMUNES[i])) return;
+      var lbl = !conEtiqueta(COLS[i], COMUNES[i]) ? ""
+        : (cabeceras[i] && etiqueta(cabeceras[i])) || (COLS[i] && COLS[i].label) || "";
+      partes.push({ lbl: lbl ? lbl + ": " : "", texto: COMUNES[i], modelo: MODELOS[i] || null });
+    });
+    if (!partes.length || !padre || typeof padre.insertBefore !== "function") { quitarLinea(); return; }
+    if (!LINEA) {
+      LINEA = document.createElement("p");
+      LINEA.className = "tbl-comun";
+    }
+    // Written only when it changes: the body's observer sees the line too.
+    if (LINEA.parentNode !== padre || LINEA.nextSibling !== ancla) padre.insertBefore(LINEA, ancla);
+    var firma = partes.map(function (p) { return p.lbl + (p.modelo ? marcadoDe(p.modelo) : p.texto); }).join("\u0000");
+    if (LINEA._tblFirma !== firma) {
+      LINEA._tblFirma = firma;
+      if (partes.some(function (p) { return p.modelo; })) {
+        LINEA.textContent = "";
+        partes.forEach(function (p, k) {
+          LINEA.appendChild(document.createTextNode((k ? ", " : "") + p.lbl + (p.modelo ? "" : p.texto)));
+          if (!p.modelo) return;
+          var copia = document.createElement("span");
+          for (var n = p.modelo.firstChild; n; n = n.nextSibling) {
+            // The card's spelled-out copy stays behind, as in textoDe.
+            if (n.nodeType === 1 && ((n.classList && n.classList.contains("tbl-card-only"))
+                || (n.hasAttribute && n.hasAttribute("data-export-omit")))) continue;
+            copia.appendChild(n.cloneNode(true));
+          }
+          LINEA.appendChild(copia);
+        });
+      } else {
+        LINEA.textContent = partes.map(function (p) { return p.lbl + p.texto; }).join(", ");
+      }
+    }
+    alinearLinea(tb);
+  }
+  // The line starts where the rows' text starts: some screens pad the section,
+  // others let the rows run to the edge and pad the cells.
+  function alinearLinea(tb) {
+    if (!LINEA || typeof LINEA.getBoundingClientRect !== "function" || typeof getComputedStyle !== "function") return;
+    var fila = filasDeDatos([tb]).filter(function (f) {
+      return !f.hidden && !(f.style && f.style.display === "none") && f.getBoundingClientRect;
+    })[0];
+    if (!fila) return;
+    var celda = Array.prototype.filter.call(fila.cells || [], function (td) {
+      return td.getBoundingClientRect && td.getBoundingClientRect().width > 0;
+    })[0];
+    if (!celda) return;
+    var borde = celda.getBoundingClientRect().left + (parseFloat(getComputedStyle(celda).paddingLeft) || 0);
+    var pad = Math.max(0, Math.round(borde - LINEA.getBoundingClientRect().left)) + "px";
+    if (LINEA.style.paddingLeft !== pad) { LINEA.style.paddingLeft = pad; LINEA.style.paddingRight = pad; }
   }
 
   var dropClase = cfg.dropClase || function (k) { return "tbl-oc-" + k; };
@@ -443,10 +870,11 @@ function crearTabla(cfg) {
         ownedTables.delete(tb);
       }
     });
-    if (!tbs.length) return;
+    if (!tbs.length) { quitarLinea(); return; }
     COLS = cols(tbs[0]);
     if (!COLS.length) return;
     montarManijas(tbs);
+    alinear();
 
     if (apilado()) {
       VACIAS_OC = {};
@@ -496,7 +924,7 @@ function crearTabla(cfg) {
     // tapan texto al angostarse, sólo bajan de línea). Se mide con la tabla
     // en `tbl-midiendo` (nowrap, admin-direct.css) y vuelve en el mismo frame.
     var filas = filasDeDatos(tbs);
-    var vacias = vaciasDe(tbs, filas), envuelve = {}, cabecera = {};
+    var vacias = vaciasDe(tbs, filas), envuelve = {}, cabecera = {}, dos = {}, partida = {};
     if (filas.length && typeof document.createRange === "function") {
       COLS.forEach(function (c, i) {
         if (!vacias[i] && envuelveCelda(filas[0].cells[i])) envuelve[i] = true;
@@ -510,6 +938,15 @@ function crearTabla(cfg) {
             if (th) cabecera[i] = Math.max(cabecera[i] || 0, Math.ceil(th.getBoundingClientRect().width));
           });
           return;
+        }
+        // Una columna `envuelve` (las fechas) baja de línea, pero no a una
+        // tercera, y su valor corto no se parte (`partida`: también el corto
+        // en dos, el paso antes de la tercera línea).
+        if (c.envuelve) {
+          filas.forEach(function (f) {
+            dos[i] = Math.max(dos[i] || 0, dosLineas(f.cells[i], rango, true));
+            partida[i] = Math.max(partida[i] || 0, dosLineas(f.cells[i], rango));
+          });
         }
         if (celdas[c.key] || envuelve[i]) return;
         var out = [];
@@ -534,14 +971,74 @@ function crearTabla(cfg) {
     // cuenta su ancho natural, no su min. Una columna toda vacía ocupa lo que
     // su encabezado (Cómo prepararse a 1440: «En una línea», sin una sola
     // celda, se llevaba 220 px y los nombres de al lado quedaban cortados).
-    function anchoDe(c, i, minimo) {
-      if (USER_W[c.key] > 0) return USER_W[c.key];
+    // Los pisos de cada columna (admin-1180, la mesa a 1180 px). `completo`:
+    // la columna no baja de su valor más ancho (Servicio más usado en
+    // Pacientes: no envuelve en la compu, 2026-11-05, y tampoco se corta).
+    // Y ninguna baja de su título: «Última entrevista» de Mis pacientes, con
+    // min 130, salía «Última entrevi…» a 1180.
+    function minDe(i) {
+      var c = COLS[i], ord = celdas[c.key];
+      var w = Math.max(c.min, pisoCabecera(i));
+      // Sin tope: su `max` es para repartir; si el valor no entra, la columna cae.
+      if (c.completo && ord && ord.length) w = Math.max(w, ord[ord.length - 1]);
+      // `envuelve`: no menos que su celda más larga en dos líneas (Mis
+      // pacientes a 1180: «Próximo turno» en tres líneas duplicaba cada fila).
+      if (c.envuelve && dos[i]) w = Math.max(w, dos[i]);
+      return w;
+    }
+    var pisos = {};
+    // El título de una columna `envuelve` baja de línea con sus celdas en la
+    // tabla encajada (el CSS de la pantalla): su piso es su palabra más ancha.
+    function pisoCabecera(i) {
+      if (pisos["h" + i] !== undefined) return pisos["h" + i];
+      var w = 0;
+      tbs.forEach(function (tb) {
+        var th = ths(tb)[i];
+        if (th) w = Math.max(w, trozoMasAncho(th, !COLS[i].envuelve && !ENVUELVE_RE.test(getComputedStyle(th).whiteSpace || "")));
+      });
+      return (pisos["h" + i] = w);
+    }
+    // Una columna fija (sin flex) que no es de nombres puede quedar en lo que
+    // pide su celda más ancha: sólo su título baja de línea (Médicos a 1180:
+    // «Horas por semana» y «Ocupación 14 días» tomaban 108 px para un número).
+    function pisoFija(i) {
+      var c = COLS[i], ord = celdas[c.key];
+      if (c.flex || peso(i) || envuelve[i] || c.envuelve || !ord || !ord.length) return null;
+      if (pisos["f" + i] === undefined) pisos["f" + i] = Math.max(c.min, ord[ord.length - 1], pisoCabecera(i));
+      return pisos["f" + i];
+    }
+    // Por debajo de su min: la que está para recortarse (`clip`) hasta su
+    // título; la que envuelve hasta su palabra más ancha (la fecha baja de
+    // línea, no se corta). Sin Range no se mide nada y el piso es el min.
+    // `nivel` 1: también el valor corto en dos líneas; 2: el último recurso
+    // antes del scroll, la fecha en tres líneas.
+    function pisoBajo(i, nivel) {
+      var c = COLS[i], k = "b" + (nivel || 0) + "-" + i;
+      var lineas = c.envuelve ? [dos[i], partida[i], 0][nivel || 0] : 0;
+      if (pisos[k] !== undefined) return pisos[k];
+      var w = minDe(i);
+      if (c.clip) {
+        var h = pisoCabecera(i);
+        if (h) w = Math.min(w, Math.max(64, h));
+      } else if (c.envuelve || envuelve[i]) {
+        var palabra = 0;
+        filas.forEach(function (f) { palabra = Math.max(palabra, trozoMasAncho(f.cells[i], false)); });
+        if (palabra) w = Math.min(w, Math.max(palabra, pisoCabecera(i), 40, lineas || 0));
+      }
+      return (pisos[k] = w);
+    }
+    function anchoDe(c, i, minimo, sinUsuario) {
+      // Una ancho guardado a mano nunca queda más angosto que el piso de la
+      // columna (Mis pacientes, demo: «Entrevista previa» guardada en 294).
+      if (!sinUsuario && USER_W[c.key] > 0) return Math.max(USER_W[c.key], minDe(i));
       if (vacias[i]) return Math.max(40, cabecera[i] || nat[i] || 0);
       // Para caer columnas cuenta sólo `entero` declarado: un nombre largo de
       // una fila no saca a Médico de Pacientes; lo recorta el reparto, con
       // elipsis y el nombre entero en el globo.
-      if (minimo && c.flex && (!c.entero || !peso(i))) return c.min;
-      return Math.max(c.min, Math.min(nat[i] || c.min, c.max || 9999));
+      if (minimo && c.flex && (!c.entero || !peso(i))) return minDe(i);
+      var w = Math.max(minDe(i), Math.min(nat[i] || c.min, c.max || 9999));
+      var fija = minimo ? pisoFija(i) : null;
+      return fija ? Math.min(w, fija) : w;
     }
     // Las vacías que se pueden esconder ya no ocupan nada: su ancho va a las
     // de al lado por el mismo reparto de siempre.
@@ -563,7 +1060,8 @@ function crearTabla(cfg) {
     drop.forEach(function (k) { if (orden.indexOf(k) === -1) orden.push(k); });
     for (var d = 0; d < orden.length; d++) {
       var piso = COLS.reduce(function (a, c, i) {
-        return ocultas[c.key] ? a : a + anchoDe(c, i, true);
+        // Un ancho guardado a mano no hace caer columnas: cede antes (abajo).
+        return ocultas[c.key] ? a : a + anchoDe(c, i, true, true);
       }, 0);
       if (piso <= disp) break;
       ocultas[orden[d]] = true;
@@ -604,29 +1102,34 @@ function crearTabla(cfg) {
       return dado;
     };
 
-    if (elasticas.length) {
-      var diff = disp - total();
-      if (diff > 0) diff -= crecerRecortadas(diff);
+    var diff = disp - total();
+    if (elasticas.length && diff > 0) {
+      diff -= crecerRecortadas(diff);
       if (diff > 0 && cfg.fill !== false) {
         var pesoFlex = elasticas.reduce(function (a, i) { return a + COLS[i].flex; }, 0);
         elasticas.forEach(function (i) { ws[i] += Math.floor(diff * COLS[i].flex / pesoFlex); });
-      } else if (diff < 0) {
+      }
+    } else if (diff < 0) {
         // Achicar en pasadas: lo que una columna no puede ceder (llegó a su
-        // min) lo absorben las demás en la vuelta siguiente. Las `entero`
-        // ceden sólo después de que las otras elásticas llegaron a su min.
-        var achicar = function (grupo) {
+        // piso, el min salvo que se diga otro) lo absorben las demás en la
+        // vuelta siguiente. Las `entero` ceden sólo después de que las otras
+        // elásticas llegaron a su min.
+        var achicar = function (grupo, piso) {
+          piso = piso || minDe;
           for (var pasada = 0; pasada < 5 && total() > disp; pasada++) {
             var falta = total() - disp;
-            var margen = grupo.reduce(function (a, i) { return a + Math.max(0, ws[i] - COLS[i].min); }, 0);
+            var margen = grupo.reduce(function (a, i) { return a + Math.max(0, ws[i] - piso(i)); }, 0);
             if (margen <= 0) break;
             var quitar = Math.min(falta, margen);
             grupo.forEach(function (i) {
-              var puede = Math.max(0, ws[i] - COLS[i].min);
+              var puede = Math.max(0, ws[i] - piso(i));
               if (!puede) return;
               ws[i] -= Math.min(puede, Math.round(quitar * puede / margen));
             });
           }
         };
+        var visibles = [];
+        COLS.forEach(function (c, i) { if (!ocultas[c.key] && !vacias[i]) visibles.push(i); });
         // Las `entero` con lo que pide cada celda (cfg.anchosCelda) ceden
         // pixel a pixel donde ese pixel tapa menos texto: cuántas celdas
         // quedan cortadas a ese ancho, por el peso de la columna. Un nombre
@@ -640,7 +1143,7 @@ function crearTabla(cfg) {
           while (total() > disp) {
             var mejor = -1, costo = Infinity;
             grupo.forEach(function (i) {
-              if (ws[i] <= COLS[i].min) return;
+              if (ws[i] <= minDe(i)) return;
               var c = peso(i) * cortadas(celdas[COLS[i].key], ws[i] - 1);
               if (c < costo || (c === costo && ws[i] > ws[mejor])) { mejor = i; costo = c; }
             });
@@ -648,21 +1151,53 @@ function crearTabla(cfg) {
             ws[mejor] -= 1;
           }
         };
+        // Primero la que ESTÁ para recortarse (`clip`, el resumen de Mis
+        // pacientes y de Mis turnos): antes de que una fecha baje de línea o
+        // se corte (Mis pacientes a 1440: el resumen se quedaba con 233 px y
+        // «Miércoles 2 de diciembre, 14:20» partía en dos).
+        achicar(elasticas.filter(function (i) { return !peso(i) && COLS[i].clip; }));
         achicar(elasticas.filter(function (i) { return !peso(i); }));
+        // Un ancho guardado a mano no manda la tabla a la barra de scroll
+        // (Mis pacientes a 1180, demo: «Entrevista previa» guardada en 294):
+        // se respeta mientras las elásticas llegan a su min; después devuelve
+        // lo que tiene de más sobre el ancho que le daría el motor, y si
+        // todavía no entra, cede como cualquier otra columna.
+        var usuarias = visibles.filter(function (i) { return USER_W[COLS[i].key] > 0; });
+        if (usuarias.length && total() > disp) {
+          var auto = {};
+          usuarias.forEach(function (i) { auto[i] = Math.min(ws[i], anchoDe(COLS[i], i, false, true)); });
+          achicar(usuarias, function (i) { return auto[i]; });
+          if (total() > disp) usuarias.forEach(function (i) { if (COLS[i].flex && elasticas.indexOf(i) === -1) elasticas.push(i); });
+        }
+        // Antes de cortar un nombre (admin-1180, la mesa a 1180 px): una
+        // columna fija cede hasta lo que pide su celda más ancha; la que está
+        // para recortarse baja de su min hasta su título; y la que envuelve,
+        // hasta su palabra más ancha — la fecha baja de línea. Recién
+        // entonces se recortan los nombres, y nada termina en scroll.
+        achicar(visibles.filter(function (i) { return pisoFija(i) != null; }), pisoFija);
+        achicar(elasticas.filter(function (i) { return COLS[i].clip; }), pisoBajo);
+        achicar(elasticas.filter(function (i) { return !COLS[i].clip && (COLS[i].envuelve || envuelve[i]); }), pisoBajo);
         var enteras = elasticas.filter(function (i) { return peso(i) > 0; });
         if (enteras.length && enteras.every(function (i) { return celdas[COLS[i].key]; })) {
           recortarEnteras(enteras);
         } else {
           achicar(elasticas);
         }
-      }
+        // Con los nombres en su min y todavía sin lugar, el valor corto de
+        // una fecha se parte en dos, y recién después la fecha baja a una
+        // tercera línea antes que la tabla vaya a la barra de scroll.
+        var fechas = elasticas.filter(function (i) { return COLS[i].envuelve && dos[i]; });
+        achicar(fechas, function (i) { return pisoBajo(i, 1); });
+        achicar(fechas, function (i) { return pisoBajo(i, 2); });
+    }
+    if (elasticas.length) {
       // Cuadre final: el redondeo del reparto deja 1-2px de más o de menos y
       // 1px de más ya dibuja una barra de scroll. Se ajusta contra la columna
-      // elástica más ancha (nunca por debajo de su min).
+      // elástica más ancha (nunca por debajo de su piso).
       var resto = disp - total();
       if (resto && (resto < 0 || cfg.fill !== false)) {
         var ancha = elasticas.reduce(function (m, i) { return ws[i] > ws[m] ? i : m; }, elasticas[0]);
-        ws[ancha] = Math.max(COLS[ancha].min, ws[ancha] + resto);
+        ws[ancha] = Math.max(Math.min(minDe(ancha), ws[ancha]), ws[ancha] + resto);
       }
     }
 
@@ -681,7 +1216,7 @@ function crearTabla(cfg) {
         // tabla entera —y a todas las del grupo, cada una con sus columnas
         // en otra vertical—. Para el resto se compara contra lo que la
         // columna dice que necesita (`max`), no contra lo que mide.
-        if (COLS[i].clip) return false;
+        if (COLS[i].clip || COLS[i].envuelve || envuelve[i]) return false;
         var techo = Math.min(nat[i], COLS[i].max || 9999);
         return !(USER_W[COLS[i].key] > 0) && techo && ws[i] < techo * 0.6;
       });
@@ -813,6 +1348,7 @@ function crearTabla(cfg) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    quitarLinea();
     if (cuadro !== null) { window.cancelAnimationFrame(cuadro); cuadro = null; }
     if (observadorDeMedio) observadorDeMedio.disconnect();
     observadorDeMedio = null;
@@ -837,6 +1373,7 @@ function crearTabla(cfg) {
     autoFit: autoFit,
     programarFit: programarFit,
     _vaciasDesfasadas: vaciasDesfasadas,
+    _quitarComun: quitarLinea,
     // los usa el arrastre global, que no sabe de qué instancia es la tabla
     _drag: function (i) { return { w0: ANCHOS ? ANCHOS[i] : 0, ok: !disposed && !!ANCHOS && !apilado() }; },
     _mover: function (i, w) {
@@ -1000,7 +1537,10 @@ function barrer() {
   var vistas = {};
   Array.prototype.forEach.call(document.querySelectorAll("table"), function (tb) {
     // las que ya tienen dueño (cola, o cualquier módulo que llame a crear)
-    if (tb._sanaAnchos || tb.closest("[data-sin-anchos]")) return;
+    // data-tbl-propia: the screen fits this table with its own instance, even
+    // in the frames before that instance exists (the queue's server table,
+    // whose boot script may run after the first sweep — 2026-11-16).
+    if (tb._sanaAnchos || tb.closest("[data-sin-anchos]") || tb.hasAttribute("data-tbl-propia")) return;
     if (RESERVADAS.some(function (s) { return tb.matches(s); })) return;
     var k = claveDe(tb);
     if (!k) return;
@@ -1009,8 +1549,20 @@ function barrer() {
   });
   Object.keys(vistas).forEach(function (k) {
     if (!AUTO[k]) {
+      // Read once, when the list is first set up: the attribute is in the
+      // screen's own markup, so a later sweep never finds it changed.
+      var natural = vistas[k].some(function (tb) { return tb.hasAttribute("data-tbl-natural"); });
       AUTO[k] = registrar(crearTabla({
         clave: k,
+        // data-tbl-natural: a short list keeps every column as wide as its
+        // content and leaves the rest of the row empty at the end (admin
+        // review 2026-11-08, C15: Captura de sintomas spread four columns
+        // over 1630 px, the checkbox 900 px from the doctor's name).
+        // It is measured at its natural width too (admin-direct.css,
+        // .tbl-natural-midiendo), or the 100% wide table hands every column
+        // its stretched width as what the content asks for.
+        fill: natural ? false : undefined,
+        medirClase: natural ? "tbl-natural-midiendo" : undefined,
         tablas: function () {
           return Array.prototype.slice.call(document.querySelectorAll("table"))
             .filter(function (tb) {
@@ -1022,6 +1574,8 @@ function barrer() {
     }
     AUTO[k].programarFit();
   });
+  // A list whose table left the page (an empty search) takes its line with it.
+  Object.keys(AUTO).forEach(function (k) { if (!vistas[k]) AUTO[k]._quitarComun(); });
 }
 function pedirBarrido() {
   if (barridoPend) return;
@@ -1101,9 +1655,12 @@ function columnas(cfg) {
       // ONE place on every list (the product owner 05.09: «the gear in one place»):
       // the right end of the screen's toolbar row, first in `.cnt-toolbar-right`,
       // just before the screen's create action — where Pacientes, Usuarios,
-      // Médicos, Servicios, Centros and Solicitudes (`.adm-sol-tools-r`, next
-      // to «Crear turno») already had it. A list with no create action
-      // (Mis pacientes, Mis turnos) keeps it at the right end of its band.
+      // Médicos and Servicios have it; Solicitudes ends its search row with it
+      // (`#adm-sol-gear`, A13). A list with no create action (Mis pacientes,
+      // Mis turnos) keeps it at the right end of its band. A list with no
+      // toolbar row (no search, filters or bulk actions: Centros while short)
+      // carries it at the right end of the title's line, before its create
+      // action (admin review 2026-11-22).
       var opts = todas.filter(function (c) { return !c.always && c.label; }).map(function (c) {
         return '<label class="cnt-gear-opt"><input type="checkbox" data-tblcol="' + escAttr(c.key)
           + '"' + (visibles.indexOf(c.key) !== -1 ? " checked" : "") + "><span>"
@@ -1220,7 +1777,8 @@ document.addEventListener("change", function (e) {
 //   on a <th>       data-export-skip (an action column), data-export="<text>"
 //                   (the header's words; by default its visible text)
 //   on a <td>       data-export="<text>" (the value of an icon-only cell),
-//                   data-export-skip (its whole row is not data: a free slot)
+//                   data-export-skip with colspan (its whole row is not data: a free
+//                   slot); without colspan it only leaves its column out (the checkbox)
 //   inside a cell   data-export-omit (buttons of an action), data-export="<text>"
 //                   (the full value of a part the screen cuts)
 //   on a <tr>       data-export-dni (the patient, for the access log),
@@ -1332,6 +1890,8 @@ function exportHeadText(node) {
 // and those columns stay.
 function columnHidden(tb, th, i) {
   if (th.hidden) return true;
+  // Said once above the table (the same value in every row): still a column of the file.
+  if (th.hasAttribute("data-tbl-comun")) return false;
   var cs = window.getComputedStyle ? window.getComputedStyle(th) : null;
   if (!cs || cs.display !== "none") return false;
   var sample = null;
@@ -1379,7 +1939,9 @@ function collectExport(scope) {
     Array.prototype.forEach.call(tb.tBodies, function (body) {
       Array.prototype.forEach.call(body.rows, function (tr) {
         if (tr.hasAttribute("data-export-skip") || hiddenEl(tr)) return;
-        if (Array.prototype.some.call(tr.cells, function (td) { return td.hasAttribute("data-export-skip"); })) return;
+        // A skipped cell that spans the row is a free slot; a single skipped cell under a
+        // skipped heading (the selection checkbox) is only its column, the row is data.
+        if (Array.prototype.some.call(tr.cells, function (td) { return td.hasAttribute("data-export-skip") && td.colSpan > 1; })) return;
         if (tr.cells.length === 1 && tr.cells[0].colSpan > 1) return;   // empty state / band
         var row = cols.map(function (c) { var td = tr.cells[c.index]; return td ? exportText(td) : ""; });
         if (!row.some(function (v) { return v; })) return;

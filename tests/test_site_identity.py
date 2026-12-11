@@ -480,5 +480,242 @@ class TestOverridesDeSettings(unittest.TestCase):
             self.assertFalse(site_identity.get("data_controller"))
 
 
+class TestHomeLedeEnteraTraducida(unittest.TestCase):
+    """Usability round 23 J4: the Portuguese home read «os serviços de os
+    centros de saúde» — the catalog sentence and the pack's link fragment were
+    translated apart, so «de os» never became «dos». The whole sentence, with
+    its link, is one sweep entry now; a miss keeps the old two-halves render."""
+
+    LINKS = 'de <a class="stz-link" href="/centers">los centros de salud de Sampleton</a>'
+    PT = ('Agende consultas e encontre os serviços dos '
+          '<a class="stz-link" href="/centers">centros de saúde de Sampleton</a>.')
+
+    def setUp(self):
+        from unittest.mock import patch
+        from app.core import i18n, translate
+        self.i18n = i18n
+        site_identity._CACHE.clear()
+        self.addCleanup(site_identity._CACHE.clear)
+        self.sitio = {"network_links_html": self.LINKS}
+        orig = site_identity._load
+        site_identity._load = lambda: self.sitio
+        self.addCleanup(setattr, site_identity, "_load", orig)
+        p = patch.object(translate, "pack_language", return_value="es")
+        p.start()
+        self.addCleanup(p.stop)
+        self.cache = {}
+
+        def cached(key, text, lang, pack_lang=None):
+            hit = self.cache.get((key, i18n.primary_language(lang)))
+            return hit[1] if hit and hit[0] == text else text
+        p2 = patch.object(translate, "cached_text", side_effect=cached)
+        p2.start()
+        self.addCleanup(p2.stop)
+
+    def _in(self, lang):
+        _, token = self.i18n.bind_lang(lang)
+        self.addCleanup(self.i18n.unbind, token)
+        return site_identity.get("home_lede_html")
+
+    def test_la_frase_entera_va_al_barrido_con_su_enlace(self):
+        entries = dict(site_identity.sitio_entries())
+        src = entries[site_identity.HOME_LEDE_KEY]
+        self.assertIn("servicios " + self.LINKS, src)
+        self.assertTrue(src.endswith("."))
+
+    def test_pt_con_la_frase_en_cache_dice_dos(self):
+        src = dict(site_identity.sitio_entries("pt"))[site_identity.HOME_LEDE_KEY]
+        self.cache[(site_identity.HOME_LEDE_KEY, "pt")] = (src, self.PT)
+        out = self._in("pt")
+        self.assertEqual(out, self.PT)
+        self.assertNotIn("de os", out)
+
+    # Usability round 26 J10: the Portuguese demo read «Saque turnos e encontre…»,
+    # the machine's version of the Spanish sentence, over the catalog's own
+    # «Agende consultas e encontre os serviços …». The stock sentence is the
+    # catalog's in every language; the sweep only fits the pack's link fragment
+    # into it.
+    MAQUINA = ('Saque turnos e encontre os serviços dos '
+               '<a class="stz-link" href="/centers">centros de saúde de Sampleton</a>.')
+
+    def test_la_fuente_del_barrido_es_la_frase_del_catalogo_del_idioma(self):
+        src = dict(site_identity.sitio_entries("pt"))[site_identity.HOME_LEDE_KEY]
+        self.assertEqual(src, "Agende consultas e encontre os serviços " + self.LINKS + ".")
+        # castellano e inglés (escritos a mano) y el idioma del pack: la frase del pack
+        pack = dict(site_identity.sitio_entries())[site_identity.HOME_LEDE_KEY]
+        self.assertIn("servicios " + self.LINKS, pack)
+        self.assertEqual(dict(site_identity.sitio_entries("en"))[site_identity.HOME_LEDE_KEY], pack)
+
+    def test_la_frase_de_maquina_del_castellano_no_tapa_la_del_catalogo(self):
+        pack = dict(site_identity.sitio_entries())[site_identity.HOME_LEDE_KEY]
+        self.cache[(site_identity.HOME_LEDE_KEY, "pt")] = (pack, self.MAQUINA)
+        out = self._in("pt")
+        self.assertTrue(out.startswith("Agende consultas e encontre os serviços "), out)
+        self.assertNotIn("Saque", out)
+
+    def test_una_respuesta_que_cambia_las_palabras_del_catalogo_no_se_muestra(self):
+        src = dict(site_identity.sitio_entries("pt"))[site_identity.HOME_LEDE_KEY]
+        self.cache[(site_identity.HOME_LEDE_KEY, "pt")] = (src, self.MAQUINA)
+        out = self._in("pt")
+        self.assertTrue(out.startswith("Agende consultas e encontre os serviços "), out)
+        self.assertNotIn("Saque", out)
+        self.assertIn('href="/centers"', out)
+
+    def test_un_idioma_sin_frase_propia_toma_la_traduccion_entera(self):
+        # sin catálogo para el idioma la frase es la del pack: la traduce entera
+        src = dict(site_identity.sitio_entries("nl"))[site_identity.HOME_LEDE_KEY]
+        self.assertEqual(src, dict(site_identity.sitio_entries())[site_identity.HOME_LEDE_KEY])
+        nl = 'Maak afspraken bij <a class="stz-link" href="/centers">de gezondheidscentra</a>.'
+        self.cache[(site_identity.HOME_LEDE_KEY, "nl")] = (src, nl)
+        self.assertEqual(self._in("nl"), nl)
+
+    def test_el_barrido_pide_las_entradas_del_idioma(self):
+        for rel in ("app/ops/translate_warmup.py", "scripts/translate_pack.py", "scripts/export_pack_l10n.py"):
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+                src = f.read()
+            self.assertIn("site_identity.sitio_entries(lang)", src, rel)
+            self.assertNotIn("site_identity.sitio_entries()", src, rel)
+
+    def test_traduccion_vieja_o_ausente_cae_a_las_dos_mitades(self):
+        self.cache[(site_identity.HOME_LEDE_KEY, "pt")] = ("otro texto", self.PT)
+        out = self._in("pt")
+        self.assertNotEqual(out, self.PT)
+        self.assertIn('href="/centers"', out)
+
+    def test_castellano_es_la_frase_del_pack(self):
+        out = self._in("es")
+        self.assertIn("servicios " + self.LINKS, out)
+
+    def test_un_hero_lede_propio_no_entra_al_barrido(self):
+        self.sitio["hero_lede"] = "Accedé a turnos médicos desde un solo lugar."
+        keys = [k for k, _ in site_identity.sitio_entries()]
+        self.assertNotIn(site_identity.HOME_LEDE_KEY, keys)
+
+    def test_el_ingles_escrito_a_mano_gana_a_la_frase_de_maquina(self):
+        src = dict(site_identity.sitio_entries())[site_identity.HOME_LEDE_KEY]
+        machine = 'Book and find the services of <a href="/centers">x</a>.'
+        self.cache[(site_identity.HOME_LEDE_KEY, "en")] = (src, machine)
+        out = self._in("en")
+        self.assertNotEqual(out, machine)
+        self.assertTrue(out.startswith(self.i18n.t("home.hero.lede", "en").split("{{")[0]))
+
+    def test_el_castellano_tampoco_toma_una_frase_cacheada(self):
+        src = dict(site_identity.sitio_entries())[site_identity.HOME_LEDE_KEY]
+        self.cache[(site_identity.HOME_LEDE_KEY, "es")] = (src, "otra cosa")
+        self.assertNotEqual(self._in("es"), "otra cosa")
+
+    def test_un_sitio_en_la_frase_del_catalogo_se_resuelve(self):
+        from unittest.mock import patch
+        self.sitio["city"] = "Sampleton"
+        orig = self.i18n.t_or
+
+        def t_or(key, default, lang=None, **kw):
+            if key == "home.hero.lede":
+                return "Turnos en {{sitio.city}}: los servicios {{sitio.network_links_html}}."
+            return orig(key, default, lang, **kw)
+        with patch.object(self.i18n, "t_or", side_effect=t_or):
+            for lang in ("es", "en", "pt"):
+                out = self._in(lang)
+                self.assertIn("Turnos en Sampleton:", out)
+                self.assertNotIn("{{sitio.", out)
+                src = dict(site_identity.sitio_entries())[site_identity.HOME_LEDE_KEY]
+                self.assertNotIn("{{sitio.", src)
+
+    def test_la_home_usa_la_frase_entera(self):
+        with open(os.path.join(ROOT, "templates", "index.html"), encoding="utf-8") as f:
+            self.assertIn("sitio('home_lede_html')", f.read())
+
+
+class TestChipsDelCorpusTraducido(unittest.TestCase):
+    """Usability round 23 J5: the Portuguese demo showed the Spanish chips
+    (no `search_examples_pt`). With no generated list, each chip becomes the
+    corpus's own localized text for the service field it names."""
+
+    CANON = [
+        {"id": "ped", "nombre": "Pediatría", "palabras": ["niños"]},
+        {"id": "odo", "nombre": "Odontología general", "palabras": []},
+        {"id": "eg", "nombre": "Ecografía general", "palabras": []},
+        {"id": "ea", "nombre": "Ecografía abdominal", "palabras": []},
+        {"id": "eo", "nombre": "Ecografía obstétrica", "palabras": []},
+        {"id": "clin", "nombre": "Medicina General", "palabras": ["fiebre", "gripe"]},
+    ]
+    PT = [
+        {"id": "ped", "nombre": "Pediatria", "palabras": ["crianças"]},
+        {"id": "odo", "nombre": "Odontologia geral", "palabras": []},
+        {"id": "eg", "nombre": "Ultrassonografia geral", "palabras": []},
+        {"id": "ea", "nombre": "Ultrassonografia abdominal", "palabras": []},
+        {"id": "eo", "nombre": "Ultrassonografia obstétrica", "palabras": []},
+        {"id": "clin", "nombre": "Clínica Geral", "palabras": ["febre", "gripe"]},
+    ]
+    CHIPS = ["Pediatría", "Odontología", "Ecografía", "Fiebre", "Lakeview", "Karam"]
+
+    def setUp(self):
+        from unittest.mock import patch
+        from app.core import i18n, translate
+        from app.patient_web import site_catalog
+        site_identity._CACHE.clear()
+        self.addCleanup(site_identity._CACHE.clear)
+        self.sitio = {"search_examples": list(self.CHIPS)}
+        orig = site_identity._load
+        site_identity._load = lambda: self.sitio
+        self.addCleanup(setattr, site_identity, "_load", orig)
+        site_identity._CHIPS_MEMO.clear()
+        self.addCleanup(site_identity._CHIPS_MEMO.clear)
+        self.state = object()
+        self.calls = 0
+
+        def services(localize=True):
+            self.calls += 1
+            return [dict(r) for r in (self.PT if localize else self.CANON)]
+        for p in (patch.object(translate, "pack_language", return_value="es"),
+                  patch.object(site_catalog, "_services", side_effect=services),
+                  patch.object(site_catalog, "services_state",
+                               side_effect=lambda lang: self.state),
+                  patch.object(site_catalog, "services_state_eq",
+                               side_effect=lambda a, b: a is b)):
+            p.start()
+            self.addCleanup(p.stop)
+        _, token = i18n.bind_lang("pt")
+        self.addCleanup(i18n.unbind, token)
+
+    def test_un_nombre_que_conserva_la_palabra_la_conserva(self):
+        self.CANON = [{"id": "g", "nombre": "Guardia Pinamar", "palabras": []}]
+        self.PT = [{"id": "g", "nombre": "Pronto-socorro Pinamar", "palabras": []}]
+        self.assertEqual(site_identity._chips_from_corpus(["Pinamar"]), ["Pinamar"])
+
+    def test_un_voto_dividido_deja_el_chip(self):
+        self.CANON = [{"id": "a", "nombre": "Control de niño", "palabras": []},
+                      {"id": "b", "nombre": "Control prenatal", "palabras": []}]
+        self.PT = [{"id": "a", "nombre": "Acompanhamento infantil da criança", "palabras": []},
+                   {"id": "b", "nombre": "Consulta pré-natal de rotina", "palabras": []}]
+        self.assertEqual(site_identity._chips_from_corpus(["Control"]), ["Control"])
+
+    def test_los_chips_se_calculan_una_vez_por_estado(self):
+        first = site_identity._chips_from_corpus(list(self.CHIPS))
+        calls = self.calls
+        self.assertEqual(site_identity._chips_from_corpus(list(self.CHIPS)), first)
+        self.assertEqual(self.calls, calls)
+        self.state = object()  # the catalog or its translations moved
+        self.PT = [dict(r) for r in self.CANON]
+        self.assertEqual(site_identity._chips_from_corpus(list(self.CHIPS)), self.CHIPS)
+        self.assertGreater(self.calls, calls)
+
+    def test_pt_sin_lista_generada_usa_el_texto_del_corpus(self):
+        self.assertEqual(site_identity._search_examples(self.sitio),
+                         ["Pediatria", "Odontologia", "Ultrassonografia", "Febre",
+                          "Lakeview", "Karam"])
+        html = site_identity.get("search_examples_html")
+        self.assertIn('href="/?q=Ultrassonografia"', html)
+        self.assertNotIn("Ecografía", html)
+
+    def test_una_lista_generada_gana(self):
+        self.sitio["search_examples_pt"] = ["Criança", "Dentes"]
+        self.assertEqual(site_identity._search_examples(self.sitio), ["Criança", "Dentes"])
+
+    def test_sin_traduccion_en_cache_queda_el_chip(self):
+        self.PT = [dict(r) for r in self.CANON]
+        self.assertEqual(site_identity._search_examples(self.sitio), self.CHIPS)
+
+
 if __name__ == "__main__":
     unittest.main()

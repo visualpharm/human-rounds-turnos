@@ -24,7 +24,6 @@ _env.process_defaults(TURNOS_SKIP_HSI="1")
 _env.process_defaults(TURNOS_ADMIN_USER="admin")
 _env.process_defaults(TURNOS_ADMIN_PASS="test-pass-123")
 _env.process_defaults(TURNOS_ADMIN_TOTP_SECRET="")
-_env.process_set(ENABLED_MODULES="turnos")
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -38,31 +37,14 @@ config.ENV_PATH = ""
 config._reset_cache_para_tests()
 
 
+def setUpModule():
+    # Only for this file's tests, put back when they are done: set at import it stayed in the process and
+    # switched modules off for every file run after it in the one-process run.
+    _env.set_env_for_module(ENABLED_MODULES="turnos")
+    config._reset_cache_para_tests()
+
+
 def tearDownModule():
-    # Pop ENABLED_MODULES back to unset — NOT "restore whatever
-    # os.environ.get('ENABLED_MODULES') returned before this module's
-    # import-time os.environ[...] = 'turnos'". A capture-then-restore
-    # pattern is unsound here: both unittest's discover() and pytest import
-    # every test module up front in a collection phase before running any
-    # of them, so a SIBLING file's own import-time mutation (e.g.
-    # test_admin_patients_router.py doing the identical thing) can already
-    # be sitting in os.environ at the moment this module's top-level code
-    # runs, and "restore to captured original" would then just put back
-    # that sibling's leaked value instead of true-unset. Unconditionally
-    # popping converges on the one value the rest of the suite actually
-    # relies on — "unset ENABLED_MODULES means every module enabled" (see
-    # core/app_modules.py's enabled_ids()) — regardless of import order.
-    #
-    # A bare os.environ[...] = "turnos" with no restoration at all used to
-    # leak into every test module that ran AFTER this one in the same
-    # process (env vars are real process-global state, not per-module).
-    # That leak is what made test_w2b_intake_native_routers.py see "intake"
-    # as disabled only during the full backend suite (passing fine in
-    # isolation): this module runs early alphabetically and pinned
-    # ENABLED_MODULES=turnos for the rest of the run, so any later module
-    # reading config.get("ENABLED_MODULES") with no DB override (a fresh
-    # throwaway test db has none) fell through to this stale env value.
-    _env.process_set(ENABLED_MODULES=None)
     config._reset_cache_para_tests()
 
 _FIXTURE_TOKEN = "fixture-admin"
@@ -108,7 +90,7 @@ class TestNativeAdminAppointmentsRouter(unittest.TestCase):
     def test_slots_no_appointments_offered(self):
         from app.patient_web import site_availability
         with patch.object(catalog, "services", return_value=[_SERVICIO]), \
-             patch.object(site_availability, "_offers_appointments", return_value=False):
+             patch.object(site_availability, "_books_by_mode", return_value=False):
             native = self.client.get(
                 "/api/admin/appointment-slots?servicio_id=svc-1", cookies=self.cookies,
             )

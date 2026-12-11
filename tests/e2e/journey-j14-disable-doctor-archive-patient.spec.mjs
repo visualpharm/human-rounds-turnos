@@ -171,7 +171,7 @@ test("J14 — disabling a doctor: the desk, the patient and the public pages agr
     const mine = patient.page.locator("#ms-host");
     await expect(mine.getByText("Diagnóstico por imágenes J14").first(), "her request is still on her account").toBeVisible();
     await expect(mine.locator(".mt-sec-note").first(), "…under the heading of requests still waiting for the hospital")
-      .toContainText("apenas el hospital confirme", { useInnerText: true });
+      .toContainText("apenas te confirmemos", { useInnerText: true });
     await expect(mine.locator(".pt-medico"), "…with no doctor line at all").toHaveCount(0);
     await expect(mine, "…and no longer names the disabled doctor").not.toContainText(SOFIA.nombre, { useInnerText: true });
     expect(patient.errors).toEqual([]);

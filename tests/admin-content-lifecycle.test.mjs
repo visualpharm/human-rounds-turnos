@@ -2,6 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mount } from '../static/platform/admin-content.mjs';
 import * as Hours from '../static/platform/admin-hours-editor.mjs';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+// The panel shell every admin page loads first (window.sanaLoadRetry, the
+// load-failure line), run unmodified against the fixture's window; a fixture
+// that records toasts keeps its own.
+const SHELL_JS = readFileSync(new URL('../static/root/admin-shell.js', import.meta.url), 'utf8');
+// admin/base.html loads the shell before any screen; the catalog needs its «could not load» line.
+function installShell(win) {
+  const shell = { window: {}, document: {} };
+  vm.runInNewContext(SHELL_JS, shell);
+  win.sanaLoadRetry = shell.window.sanaLoadRetry;
+  win.sanaEmptyState = shell.window.sanaEmptyState;
+}
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function deferred() {
@@ -36,6 +50,7 @@ function fixture(t, { screen = 'servicios', imports = null } = {}) {
     setTimeout, clearTimeout,
   });
   doc.defaultView = win;
+  installShell(win);
   const loader = imports || (() => Promise.resolve({ load: async () => {}, get: (_key, fallback) => fallback, set() {}, confirmar: async () => false }));
   const run = () => mount(doc, {
     window: win,
@@ -133,6 +148,7 @@ function formRuntimeFixture(t, { screen, item = null, saveError, fetchOverride }
     history: { pushState() {}, replaceState() {} }, setTimeout, clearTimeout, toast: msg => toasts.push(msg),
   });
   doc.defaultView = win;
+  installShell(win);
   const response = (status, body) => ({ status, ok: status >= 200 && status < 300, json: async () => body, clone() { return this; } });
   const importStatic = async name => {
     if (name === 'platform/admin-hours-editor.mjs') return {
@@ -144,6 +160,8 @@ function formRuntimeFixture(t, { screen, item = null, saveError, fetchOverride }
     if (name === 'platform/admin-session.mjs') return { confirmar: async () => false };
     if (name === 'platform/admin-users.mjs') return { mountDoctorUser: () => ({ dispose() {}, ready: Promise.resolve() }) };
     if (name === 'platform/islands.mjs') return { mount: async () => {}, unmount() {}, update() {} };
+    // The real Title block: the form's group headings are the panel's one heading.
+    if (name === 'platform/admin-title.mjs') return import('../static/platform/admin-title.mjs');
     return { get: (_key, fallback) => fallback, set() {}, load: async () => {} };
   };
   const run = () => mount(doc, { window: win, importStatic, fetch: async (url, options = {}) => {
@@ -218,6 +236,36 @@ test('a catalog GET 401 the session check confirms leaves the screen to the redi
   f.requests[0].resolve({ ok: false, status: 401, json: async () => ({}) });
   await flush(); await flush();
   assert.equal(f.section.innerHTML, 'departed owner');
+  owner();
+});
+
+test('the session module loads at the first 401, not at mount, and a failed load is retried by the next one', async t => {
+  const loaded = [], confirmed = [];
+  let sessionFails = true;
+  const imports = name => {
+    loaded.push(name);
+    if (name === 'platform/admin-session.mjs' && sessionFails) return Promise.reject(new TypeError('Failed to fetch dynamically imported module'));
+    return Promise.resolve({ load: async () => {}, get: (_key, fallback) => fallback, set() {},
+      confirmar: async () => { confirmed.push(true); return true; } });
+  };
+  const sessionLoads = () => loaded.filter(name => name === 'platform/admin-session.mjs').length;
+  const f = fixture(t, { imports }), owner = f.run();
+  owner.ready.catch(() => {});
+  await flush();
+  assert.equal(sessionLoads(), 0, 'nothing loads the session module before a 401 needs it');
+  f.requests[0].resolve({ ok: false, status: 401, json: async () => ({}) });
+  await flush(); await flush();
+  assert.equal(sessionLoads(), 1);
+  assert.match(f.section.innerHTML, /data-catalog-route-retry/);
+  sessionFails = false;
+  const retry = { disabled: false, isConnected: true };
+  f.doc.emit('click', { button: 0, target: { closest: selector => selector === '[data-catalog-route-retry]' ? retry : null }, preventDefault() {} });
+  await flush();
+  assert.equal(f.requests.length, 2, 'Reintentá reads the catalog again');
+  f.requests[1].resolve({ ok: false, status: 401, json: async () => ({}) });
+  await flush(); await flush();
+  assert.equal(sessionLoads(), 2, 'the failed load is not kept: the next 401 loads the module again');
+  assert.equal(confirmed.length, 1, 'and the session check now runs');
   owner();
 });
 

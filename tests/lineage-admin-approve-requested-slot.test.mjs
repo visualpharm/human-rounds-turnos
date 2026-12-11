@@ -26,11 +26,14 @@ function fixture(row, opts = {}){
   const card = {nodeType: 1, isConnected: true, dataset: {id: 'r1'}, querySelector: sel => nodes[sel] ?? null};
   const agenda = opts.fetch || (async () => new Response(JSON.stringify({libres: SLOTS.map(t => ({...t, medico: 'Doc'}))})));
   const context = runtime('static/root/admin-app.js',
-    ['turnoDefault', 'defaultsDe', 'medicoPorDefecto','executePending', 'poblarTurnoSel', 'slotsPara', 'turnoPreferido', 'agendaMarcar', 'agendaReintentar', 'svcDeTarjeta'], {
+    ['turnoDefault', 'defaultsDe', 'medicoPorDefecto','executePending', 'poblarTurnoSel', 'slotsPara', 'turnoPreferido', 'agendaMarcar', 'agendaReintentar', 'svcDeTarjeta', 'etiquetarMedico'], {
       ALL: [structuredClone(row)], EMR_SYNC_ACTIVE: false, CURRENT_ROLE: 'admin', recordarAprobada() {},
+      T: (key, vars, fallback) => String(fallback).replace(/\{(\w+)\}/g, (m, n) => (vars || {})[n] ?? m),
       toIsoWithOffset: x => x, esc: String, fmtTurno: String, toast() {},
+      document: {body: {}, activeElement: null},   // agendaMarcar keeps the focus it disables
       prefGeneral: () => '', nextWeekday9: () => '2026-09-18T09:00', esLab: () => false,
       medicosDe: () => [{nombre: 'Doc'}], defaultMotivo: () => '', approveError: () => 'err',
+      motivoSegunAgenda() {},   // the reject reason by agenda: tests/admin-solicitudes-clip.test.mjs
       fetch: async url => { asked.push(url); return agenda(url); },
       setTimeout: (fn, ms) => { (opts.timers || []).push({fn, ms}); },
       api: async (url, body) => {
@@ -100,4 +103,65 @@ test('a requested slot that is already taken preselects nothing', async () => {
   const r = await f.context.executePending(f.card, 'aprobar');
   assert.equal(r.ok, false);
   assert.equal(f.approves.length, 0, 'nothing is booked without an explicit time');
+});
+
+// Salud 30.11 (agendas desk): picking a doctor showed «Jue 7 ene 2027, 14:10» in
+// the time field while the doctor's first free hour was Thu 3 Dec. The field
+// shows one value; nothing told the desk the first free hour was weeks earlier.
+const LATE = {dia: '2027-01-07', hora: '14:10'};
+const EARLY = [{dia: '2026-12-03', hora: '14:00'}, {dia: '2026-12-03', hora: '14:10'},
+  {dia: '2026-12-10', hora: '14:00'}];
+
+function lateFixture(row, slots = EARLY){
+  const f = fixture(row, {fetch: async () => new Response(JSON.stringify({libres: slots.map(t => ({...t, medico: 'Doc'}))}))});
+  f.box = {dataset: {items: JSON.stringify([{v: 'Doc', t: 'Doc', s: '— libre jueves 3 de diciembre'}, {v: 'Otra', t: 'Otra', s: '— libre x'}])}};
+  f.nodes['.med-sel'].closest = () => f.box;
+  f.nodes['.turno-primero'] = {hidden: true, textContent: '', dataset: {}};
+  return f;
+}
+
+test('a requested slot far after the first free hour keeps being preselected but the first free one is plainly offered', async () => {
+  const f = lateFixture({id: 'r1', servicio_id: 'svc', turno_pedido: {...LATE, libre: true},
+    medico_sugerido: {nombre: 'Doc', slot_iso: '2027-01-07T14:10:00-03:00', pedido: true}});
+  await f.context.poblarTurnoSel(f.card); await flush();
+  assert.equal(f.nodes['.turno'].value, '2027-01-07T14:10', 'what the patient asked still wins');
+  const primero = f.nodes['.turno-primero'];
+  assert.equal(primero.hidden, false);
+  assert.equal(primero.dataset.v, '2026-12-03T14:00');
+  assert.match(primero.textContent, /2026-12-03T14:00/);
+  const html = f.nodes['.turno-sel'].innerHTML;
+  assert.ok(html.indexOf('value="2026-12-03T14:00"') < html.indexOf('value="2027-01-07T14:10"'),
+    'the dropdown is chronological: the requested slot is not put in front of earlier days');
+});
+
+test('no first-free line when the preselected hour already is the first free one', async () => {
+  const f = lateFixture({id: 'r1', servicio_id: 'svc'});
+  await f.context.poblarTurnoSel(f.card); await flush();
+  assert.equal(f.nodes['.turno'].value, '2026-12-03T14:00');
+  assert.equal(f.nodes['.turno-primero'].hidden, true);
+});
+
+test('the first-free button never outlives its agenda: it hides while loading and when the next doctor has none', async () => {
+  let slots = EARLY;
+  const f = fixture({id: 'r1', servicio_id: 'svc', turno_pedido: {...LATE, libre: true},
+      medico_sugerido: {nombre: 'Doc', slot_iso: '2027-01-07T14:10:00-03:00', pedido: true}},
+    {fetch: async () => new Response(JSON.stringify({libres: slots.map(t => ({...t, medico: 'Doc'}))}))});
+  f.nodes['.turno-primero'] = {hidden: true, textContent: '', dataset: {}};
+  await f.context.poblarTurnoSel(f.card); await flush();
+  assert.equal(f.nodes['.turno-primero'].hidden, false);
+  slots = [];
+  f.nodes['.med-sel'].value = 'Otra';   // another doctor: its own agenda, not the cached one
+  const p = f.context.poblarTurnoSel(f.card);
+  assert.equal(f.nodes['.turno-primero'].hidden, true, 'hidden while the next agenda loads');
+  await p; await flush();
+  assert.equal(f.nodes['.turno-primero'].hidden, true);
+  assert.equal(f.nodes['.turno-primero'].dataset.v, '');
+});
+
+test('the doctor label says the first free hour of the SAME desk list the time field offers', async () => {
+  const f = lateFixture({id: 'r1', servicio_id: 'svc'});
+  await f.context.poblarTurnoSel(f.card); await flush();
+  const items = JSON.parse(f.box.dataset.items);
+  assert.match(items.find(x => x.v === 'Doc').s, /2026-12-03T14:00/);
+  assert.match(items.find(x => x.v === 'Otra').s, /libre x/, 'other doctors are left as they were');
 });

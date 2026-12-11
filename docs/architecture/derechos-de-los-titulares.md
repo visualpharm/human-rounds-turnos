@@ -169,3 +169,10 @@ Every legal statement below is a **working reading, to be confirmed by the hospi
 - **Q7** Identity standard for remote requests, for deceased persons and for minors.
 - **Q8** Staff and doctors as data subjects: same procedure?
 - **Q9** Does an incomplete request stop the 10 / 5-day clock? What must a refusal cite?
+
+
+## Registry of personal data
+
+Moved here from CLAUDE.md (2026-11-27), unchanged:
+
+- **A new table, or a new column holding a DNI / phone / email / name / birth date / address / IP, goes in `core/personal_data.REGISTRY` in the same change** (2026-10-25, Ley 25.326 arts. 14-16): where the person's rows are found, what is a secret (never exported), what erasure does with them (erasure moves a DNI-keyed identity to a random `ANON-` key before it blanks anything — never blank columns under the DNI, the next person to register it would inherit the rest). `tests/test_personal_data.py` reads the live schema and fails when one is missing — the export of a person's data and the ledger of their requests are only as complete as the registry. Detail → [derechos-de-los-titulares.md](docs/architecture/derechos-de-los-titulares.md).

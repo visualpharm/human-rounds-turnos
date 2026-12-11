@@ -1,0 +1,119 @@
+{
+  "note": "Generado por scripts/generate_example_town_catalog.py — NO editar a mano. El catálogo global (packs/global/intake-estudios.json) con el ECG y la troponina también para medicina general.",
+  "estudios": [
+    {
+      "id": "hemograma",
+      "label": "Hemograma completo",
+      "categoria": "Laboratorio",
+      "especialidades": []
+    },
+    {
+      "id": "glucemia",
+      "label": "Glucemia",
+      "categoria": "Laboratorio",
+      "especialidades": []
+    },
+    {
+      "id": "orina",
+      "label": "Orina completa",
+      "categoria": "Laboratorio",
+      "especialidades": []
+    },
+    {
+      "id": "rx-torax",
+      "label": "Radiografía de tórax (frente y perfil)",
+      "categoria": "Imágenes",
+      "especialidades": []
+    },
+    {
+      "id": "eco-abdominal",
+      "label": "Ecografía abdominal",
+      "categoria": "Imágenes",
+      "especialidades": []
+    },
+    {
+      "id": "ecg",
+      "label": "Electrocardiograma (ECG) de reposo",
+      "categoria": "Cardiología",
+      "especialidades": [
+        "cardiologia",
+        "medicina general",
+        "geriatria"
+      ]
+    },
+    {
+      "id": "ecocardiograma",
+      "label": "Ecocardiograma Doppler",
+      "categoria": "Imágenes",
+      "especialidades": [
+        "cardiologia"
+      ]
+    },
+    {
+      "id": "ergometria",
+      "label": "Ergometría (prueba de esfuerzo)",
+      "categoria": "Cardiología",
+      "especialidades": [
+        "cardiologia"
+      ]
+    },
+    {
+      "id": "holter",
+      "label": "Holter de 24 horas",
+      "categoria": "Cardiología",
+      "especialidades": [
+        "cardiologia"
+      ]
+    },
+    {
+      "id": "mapa",
+      "label": "MAPA (presurometría 24 h)",
+      "categoria": "Cardiología",
+      "especialidades": [
+        "cardiologia"
+      ]
+    },
+    {
+      "id": "lab-lipidico",
+      "label": "Laboratorio: perfil lipídico",
+      "categoria": "Laboratorio",
+      "especialidades": [
+        "cardiologia"
+      ]
+    },
+    {
+      "id": "lab-troponina",
+      "label": "Laboratorio: troponina",
+      "categoria": "Laboratorio",
+      "especialidades": [
+        "cardiologia",
+        "medicina general",
+        "geriatria"
+      ]
+    },
+    {
+      "id": "lab-bnp",
+      "label": "Laboratorio: BNP / NT-proBNP",
+      "categoria": "Laboratorio",
+      "especialidades": [
+        "cardiologia"
+      ]
+    },
+    {
+      "id": "lab-renal",
+      "label": "Laboratorio: ionograma y función renal",
+      "categoria": "Laboratorio",
+      "especialidades": [
+        "cardiologia"
+      ]
+    },
+    {
+      "id": "coronariografia",
+      "label": "Coronariografía (derivación)",
+      "categoria": "Hemodinamia",
+      "especialidades": [
+        "cardiologia"
+      ]
+    }
+  ]
+}

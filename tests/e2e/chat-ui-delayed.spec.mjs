@@ -46,7 +46,7 @@ test.use({ appOptions: { dbName: "sana_turnos_test_e2e_chat_ui_delayed", request
 async function openChat(page) {
   // The nav measures itself after fonts settle; only then does the launcher
   // know whether it yields.
-  await expect(page.locator("#stznav .stznav-inner")).toBeAttached({ timeout: 10_000 });
+  await expect(page.locator("#stznav.stznav .stznav-inner")).toBeAttached({ timeout: 10_000 });
   await page.evaluate(async () => {
     await document.fonts.ready;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -146,7 +146,13 @@ test("booking bootstrap keeps delayed and rejected native chat controls out of s
       if (viewport.width <= 1100) {
         expect(before.controlPosition).toBe("static");
         expect(before.controlParent).toBe("stzc-booking-launcher-anchor");
-        expect(before.anchorHeight).toBe(76); // the anchor's reserved height (patient_web/site_*.py, 8/16/24/32 scale)
+        // The anchor's reserved height (patient_web/site_*.py, 8/16/24/32 scale).
+        // Round 36 review: where the expanded nav already shows its own chat
+        // button the anchor gives the room back (no two chat buttons).
+        const navChat = await delayed.evaluate(() => !!document.querySelector(
+          "#stznav:not(.stznav--collapsed):not(.stznav--compact) .stznav-btn--chat:not([hidden])"));
+        if (viewport.width <= 768) expect(navChat, `the burger nav has no chat button at ${viewport.width}px`).toBe(false);
+        expect(before.anchorHeight).toBe(navChat ? 0 : 76);
       }
     } finally {
       gate.release();
@@ -206,9 +212,11 @@ test("home holds the composer until native ChatUI arrives, never the retired glo
     expect(whileDelayed.manifestURL).toMatch(MODULE_PATH);
 
     // This managed fixture has no WhatsApp integration configured. Opening
-    // the real widget probes it; the native route deliberately returns 404.
+    // the real widget reads the code-less link from /api/ai-status, which
+    // answers 200 with no `whatsapp` (usability round 31, J13): opening the
+    // chat makes no request that ends in 404.
     const whatsappResponse = page.waitForResponse((response) =>
-      new URL(response.url()).pathname === "/api/chat/whatsapp");
+      new URL(response.url()).pathname === "/api/ai-status");
     await openChat(page);
 
     gate.release();
@@ -230,11 +238,8 @@ test("home holds the composer until native ChatUI arrives, never the retired glo
     expect(after.composer).toBe(true);
     expect(after.rawKeys).toBe(false);
     const whatsapp = await whatsappResponse;
-    expect(whatsapp.status()).toBe(404);
-    // Chromium's body retrieval for this intercepted browser context hung
-    // after the completed 404 response. Validate the native response bytes
-    // with a separately bounded local request, retaining the browser status
-    // and missing-action assertions rather than ignoring optional failures.
+    expect(whatsapp.status()).toBe(200);
+    // The old route keeps its contract for other callers: no line, 404.
     const optionalRoute = await fetch(app.baseUrl + "/api/chat/whatsapp", {
       signal: AbortSignal.timeout(5000),
     });
@@ -243,7 +248,7 @@ test("home holds the composer until native ChatUI arrives, never the retired glo
     expect(await page.locator("#stzc-wa").isVisible(),
       "an unconfigured optional integration must not offer a broken action").toBe(false);
     expect(seen.requested.some((pathname) => CLASSIC.test(pathname))).toBe(false);
-    expect(seen.failures).toEqual([{ path: "/api/chat/whatsapp", status: 404 }]);
+    expect(seen.failures).toEqual([]);
   } finally {
     gate.release();
   }
@@ -256,11 +261,11 @@ test("optional composer actions honor hidden and visible availability at phone a
     const unavailableContext = await newContext({ viewport });
     const unavailable = await unavailableContext.newPage();
     try {
-      const unavailableResponse = unavailable.waitForResponse((response) =>
-        new URL(response.url()).pathname === "/api/chat/whatsapp");
       await unavailable.goto(app.baseUrl + "/", { waitUntil: "load", timeout: 20_000 });
+      const unavailableResponse = unavailable.waitForResponse((response) =>
+        new URL(response.url()).pathname === "/api/ai-status");
       await openChat(unavailable);
-      expect((await unavailableResponse).status()).toBe(404);
+      expect((await unavailableResponse).status()).toBe(200);
       const hiddenAction = unavailable.locator("#stzc-wa");
       await expect(hiddenAction).toBeAttached({ timeout: 8_000 });
       expect(await hiddenAction.evaluate((node) => ({
@@ -277,9 +282,9 @@ test("optional composer actions honor hidden and visible availability at phone a
     const availableContext = await newContext({ viewport });
     const available = await availableContext.newPage();
     try {
-      await available.route("**/api/chat/whatsapp", (route) => route.fulfill({
+      await available.route("**/api/ai-status", (route) => route.fulfill({
         contentType: "application/json",
-        body: JSON.stringify({ link: "https://wa.me/5492254000000" }),
+        body: JSON.stringify({ disponible: true, whatsapp: "https://wa.me/5492254000000" }),
       }));
       await available.goto(app.baseUrl + "/", { waitUntil: "load", timeout: 20_000 });
       await openChat(available);

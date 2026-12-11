@@ -1,0 +1,30 @@
+{# The shared shell owns navigation and the #adm-h1 title band. The native controller owns this screen's
+   listeners, requests, table and the questions editor (Zoonosis admin only). #}
+{% extends "admin/base.html" %}
+{% from "admin/partials/empty.html" import empty_state %}
+
+{% block title %}{{ t('admin.animals.title', 'Animales') }}{% endblock %}
+
+{% block screen_title %}{{ t('admin.animals.title', 'Animales') }}{% endblock %}
+
+{% block content %}
+<div class="adm-content-wrap">
+  <div id="sec-animales"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<template id="animals-load-recovery">
+  {{ empty_state(t('admin.animals.load_error', 'No se pudo cargar.'), kind='error', action={'label': t('admin.content.common.reload', 'Recargar'), 'attrs': {'data-retry': true}}) }}
+</template>
+<script type="module">
+  import { bootScreen } from "{{ static('platform/screen-boot.mjs') }}";
+  const host = document.getElementById("sec-animales");
+  bootScreen({
+    host,
+    recovery: "animals-load-recovery",
+    load: () => import("{{ static('platform/admin-animals.mjs') }}"),
+    mount: (Animals, onError) => Animals.mount(host, { onError }),
+  });
+</script>
+{% endblock %}

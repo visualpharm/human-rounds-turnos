@@ -20,6 +20,7 @@ import * as Forecast from "../static/platform/attendance-forecast.mjs";
 import * as Prefs from "../static/platform/admin-preferences.mjs";
 import * as HsiSync from "../static/platform/hsi-sync.mjs";
 import * as Table from "../static/platform/admin-table.mjs";
+import * as QueueTable from "../static/platform/admin-queue-table.mjs";
 import * as CalendarGrid from "../static/platform/calendar-grid.mjs";
 
 export default {
@@ -41,6 +42,8 @@ const MODULES = {
   "platform/admin-session.mjs": { confirmar: async () => false },
   "platform/hsi-sync.mjs": HsiSync,
   "platform/admin-table.mjs": Table,
+  // The queue's column widths and drop order: the controller waits on it with the table engine.
+  "platform/admin-queue-table.mjs": QueueTable,
   "platform/calendar-grid.mjs": CalendarGrid,
 };
 function importStatic(name) {

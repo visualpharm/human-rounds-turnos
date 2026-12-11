@@ -88,7 +88,7 @@ def _appointment_cases():
                     case["center_name"]["%s:%r" % (label, slug)] = _try(mod._center_name, slug)
         with mock.patch("app.patient_web.catalog.centers", _raiser()):
             case["center_name"]["raises"] = _try(mod._center_name, "hospital")
-        with mock.patch("app.notifications.send._friendly_appointment_time", lambda dt: "el %s" % (dt,)):
+        with mock.patch("app.notifications.send._friendly_appointment_time", lambda dt, lang=None: "el %s" % (dt,)):
             for dt in INSTANTS:
                 case["friendly"][repr(dt)] = _try(mod._friendly_appointment, dt)
         with mock.patch("app.notifications.send._friendly_appointment_time", _raiser()):

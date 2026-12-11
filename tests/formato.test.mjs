@@ -136,6 +136,26 @@ test("el contacto del paciente dice de quién es (problems.md №4)", () => {
   assert.match(F.contactoQuienHtml({ contacto: "2254402237", contacto_de: "solicitud",
     contacto_cuenta: "2254100002", contacto_cuenta_de: "responsable" }), /En la cuenta de quien sacó el turno"/);
   assert.equal(icos(uno), 1);
+  // The second number says whose it is in visible text, not only in the tooltip (2026-12-02).
+  // Each pair is its own `.cnt-par` with its label FIRST; both pairs are labelled.
+  assert.match(dos, /<span class="cnt-par"><span class="cnt-quien-de">Dado al pedir el turno<\/span><a[\s\S]*<span class="cnt-par"><span class="cnt-quien-de">Del paciente<\/span><a/);
+  assert.equal((dos.match(/class="cnt-par"/g) || []).length, 2);
+  assert.match(F.contactoQuienHtml({ contacto: "2254402237", contacto_de: "paciente",
+    contacto_cuenta: "2254100002", contacto_cuenta_de: "responsable", contacto_responsable: "Ana Pérez" }),
+    /Del paciente<\/span>[\s\S]*<span class="cnt-par"><span class="cnt-quien-de">De Ana<\/span>/);
+  assert.match(F.contactoQuienHtml({ contacto: "2254402237", contacto_de: "solicitud",
+    contacto_cuenta: "2254100002", contacto_cuenta_de: "responsable" }), /<span class="cnt-quien-de">De quien sacó el turno<\/span>/);
+  assert.doesNotMatch(F.contactoQuienHtml({ contacto: "2254402237", contacto_de: "solicitud" }), /cnt-par/);
+  assert.doesNotMatch(uno, /cnt-quien-de/);
+  // Several channels in one contact: each its own icon, the mail a mailto of
+  // the mail alone, the phone with its WhatsApp (2026-11-29).
+  const varios = F.contactoQuienHtml({ contacto: "2254402237 / ana@ejemplo.com", contacto_de: "solicitud" });
+  assert.match(varios, /href="tel:\+542254402237"/);
+  assert.match(varios, /href="mailto:ana@ejemplo\.com"/);
+  assert.match(varios, /wa\.me\/5492254402237/);
+  assert.equal(icos(varios), 2);
+  assert.equal(icos(F.contactoQuienHtml({ contacto: "2254402237 / 2254 40-2237", contacto_de: "solicitud" })), 1,
+    "the same number twice is one icon");
   // «Mis turnos» y «Mis pacientes» lo escriben igual: un médico no ve dos
   // teléfonos del mismo paciente sin saber de quién es cada uno.
   const turnos = readFileSync(new URL("../static/platform/admin-my-appointments.mjs", import.meta.url), "utf8");
@@ -202,6 +222,44 @@ print(json.dumps([[format.tel_text(c), format.tel_e164(c), format.tel_wa(c), for
       `format.mjs y format.py no coinciden en ${JSON.stringify(c)}`
     );
   });
+});
+
+/* One hour on the whole patient site (demo review 2026-11-16: a doctor's
+   week strip, drawn by the server, said «9:00 – 12:00» next to «09:00» on
+   every client grid). hours.mjs `hora` is the formatter, week.mjs uses it,
+   format.py `hour_text` is its server twin: run both and compare. */
+test("hour: hours.mjs hora and format.py hour_text print the same «09:00»", async () => {
+  const H = await import("../static/platform/hours.mjs");
+  const casos = [0, 5, 59, 60, 540, 545, 600, 719, 720, 1439];
+  const py = spawnSync("python3", ["-c", `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(new URL("..", import.meta.url).pathname)})
+from app.core import format
+print(json.dumps([format.hour_text(c) for c in json.loads(sys.argv[1])]))
+`, JSON.stringify(casos)], { encoding: "utf8" });
+  assert.equal(py.status, 0, py.stderr);
+  assert.deepEqual(JSON.parse(py.stdout), casos.map(H.hora));
+  assert.equal(H.hora(540), "09:00");
+  assert.equal(H.hora(1439), "23:59");
+  // the client weekly grid prints the same hour
+  const W = await import("../static/platform/week.mjs");
+  const miercoles = W.bloques(H.parse("Miércoles de 9 a 12 h")).find((b) => b.horas.length);
+  assert.deepEqual(miercoles.horas, [H.ventana(540, 720)]);
+  assert.equal(H.ventana(540, 720), "de 9 a 12");
+});
+
+test("ventana de horas: «de 7 a 10», «de 7:30 a 9:15», igual en servidor y en cliente", async () => {
+  const H = await import("../static/platform/hours.mjs");
+  const casos = [[420, 600], [450, 555], [0, 60], [960, 1140]];
+  const py = spawnSync("python3", ["-I", "-c", `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(new URL("..", import.meta.url).pathname)})
+from app.core import format
+print(json.dumps([format.hour_window(a, b) for a, b in json.loads(sys.argv[1])]))
+`, JSON.stringify(casos)], { encoding: "utf8" });
+  assert.equal(py.status, 0, py.stderr);
+  assert.deepEqual(JSON.parse(py.stdout), casos.map(([a, b]) => H.ventana(a, b)));
+  assert.equal(H.ventana(450, 555), "de 7:30 a 9:15");
 });
 
 /* El link marca lo que la página muestra (revisión de la demo 15.11: la
@@ -289,6 +347,19 @@ test("dniHtml: el iconito de copiar mide lo mismo que los de teléfono y WhatsAp
   for (const d of dibujo) assert.deepEqual(d, [tel[1], tel[2]]);
 });
 
+// Admin review 2026-11-22, Centros at 390: in 44px tap boxes the phone and
+// WhatsApp glyphs of one number stood 24px apart, wider than the gap to the
+// address; the WhatsApp box tucks under the phone's so they read as a pair.
+test("teléfono y WhatsApp de un mismo número van juntos en el teléfono (cajas de 44px)", () => {
+  const src = readFileSync(new URL("../static/platform/format.mjs", import.meta.url), "utf8");
+  const regla = src.match(/@media\(max-width:640px\),\(pointer:coarse\)\{\.cnt-ico-link,\.cnt-wa-link\{width:(\d+)px;[^}]*\}" \+\s*"\.cnt-ico-link\+\.cnt-wa-link\{margin-left:-(\d+)px;\}\}/);
+  assert.ok(regla, "the touch rule and the pair rule are where this test looks");
+  const caja = +regla[1], tuck = +regla[2], dibujo = +src.match(/\.cnt-ico\{display:block;width:(\d+)px;/)[1];
+  assert.ok(caja >= 44, "the tap box stays 44px");
+  assert.ok(caja - dibujo - tuck <= 16, `the glyphs stand ${caja - dibujo - tuck}px apart, more than 16px`);
+  assert.ok(caja - tuck >= 36, "the WhatsApp box keeps most of its own tap area");
+});
+
 test("dniHtml: el iconito de copiar no ensancha ninguna tabla (ocupa 18px en la fila) y su caja no recorta el dibujo", () => {
   const src = readFileSync(new URL("../static/platform/format.mjs", import.meta.url), "utf8");
   const r = src.match(/\.dni-cp-ico\{display:inline-block;width:(\d+)px;height:(\d+)px;margin-left:(\d+)px;/);
@@ -310,12 +381,40 @@ test("dniHtml: el iconito de copiar no ensancha ninguna tabla (ocupa 18px en la 
 });
 
 test('schedule summaries share the same weekday ordering and interval format in Python and ES',()=>{
-  const bands=[{dias:[4,3],desde:'08:00',hasta:'14:00',cada_min:20},{dias:[0,1],desde:'09:00',hasta:'12:00',cada_min:30},{dias:[]}];
-  const result=spawnSync('python3',['-c','import json,sys; from app.core.format import schedule_band; print(json.dumps([schedule_band(band) for band in json.loads(sys.argv[1])],ensure_ascii=False))',JSON.stringify(bands)],
+  const bands=[{dias:[4,3],desde:'08:00',hasta:'14:00',cada_min:20},{dias:[0,1],desde:'09:00',hasta:'12:00',cada_min:30},{dias:[]},
+    {dias:[5,1,3,2,4],desde:'08:00',hasta:'12:30',cada_min:15},{dias:[6,0,5],desde:'14:00',hasta:'18:00',cada_min:20},{dias:[1,3,5],desde:'9:30',hasta:'12:00',cada_min:20}];
+  const result=spawnSync('python3',['-c','import json,sys; from app.core.format import schedule_band; bands=json.loads(sys.argv[1]); print(json.dumps([schedule_band(band) for band in bands]+[schedule_band(band, common=20) for band in bands],ensure_ascii=False))',JSON.stringify(bands)],
     {encoding:'utf8',env:{...process.env,TURNOS_ENV_FILE:'/tmp/slice6-empty-env',TURNOS_FAKE_AI:'1',TURNOS_SKIP_HSI:'1',DATABASE_URL:''}});
   assert.equal(result.status,0,result.stderr);
-  assert.deepEqual(bands.map(F.scheduleBand),JSON.parse(result.stdout));
-  assert.equal(F.scheduleBand(bands[0]),'Mié y jue, 08:00 a 14:00 · turnos de 20 min');
+  assert.deepEqual(bands.map(b=>F.scheduleBand(b)).concat(bands.map(b=>F.scheduleBand(b,20))),JSON.parse(result.stdout));
+  // A doctor's hours read as the hospital writes a service's hours
+  // («Lunes a viernes de 8 a 12 h», critical review 2026-11-08, B15).
+  assert.equal(F.scheduleBand(bands[0]),'Miércoles y jueves de 8 a 14 h, turnos de 20 min');
+  assert.equal(F.scheduleBand(bands[1]),'Lunes y domingo de 9 a 12 h, turnos de 30 min');
+  assert.equal(F.scheduleBand(bands[3]),'Lunes a viernes de 8 a 12:30 h, turnos de 15 min');
+  assert.equal(F.scheduleBand(bands[4],20),'Viernes a domingo de 14 a 18 h');
+  assert.equal(F.scheduleBand(bands[5],20),'Lunes, miércoles y viernes de 9:30 a 12 h');
+  assert.equal(F.scheduleBand(bands[1],20),'Lunes y domingo de 9 a 12 h, turnos de 30 min','another length keeps its tail');
+  // Padded times trim the same in both runtimes, and the length compares as a number.
+  const padded={dias:[1],desde:' 9:15 ',hasta:'x ',cada_min:'20'};
+  const py=spawnSync('python3',['-c','import json,sys; from app.core.format import schedule_band; print(json.dumps(schedule_band(json.loads(sys.argv[1]), common=20),ensure_ascii=False))',JSON.stringify(padded)],
+    {encoding:'utf8',env:{...process.env,TURNOS_ENV_FILE:'/tmp/slice6-empty-env',TURNOS_FAKE_AI:'1',TURNOS_SKIP_HSI:'1',DATABASE_URL:''}});
+  assert.equal(py.status,0,py.stderr);
+  assert.equal(F.scheduleBand(padded,20),'Lunes de 9:15 a x h');
+  assert.equal(JSON.parse(py.stdout),F.scheduleBand(padded,20));
+});
+
+test('schedule summaries: a weekday is lower case inside the phrase wherever the language writes it so, in both runtimes', ()=>{
+  // Admin review 2026-11-22: only Spanish lowered the catalog's «Lunes»;
+  // French, Italian, Portuguese, Russian and Ukrainian read «Lundi au Vendredi».
+  const mjs=readFileSync(new URL('../static/platform/format.mjs', import.meta.url),'utf8');
+  const py=readFileSync(new URL('../app/core/format.py', import.meta.url),'utf8');
+  const js=JSON.parse(mjs.match(/const DIAS_EN_MINUSCULA=(\[[^\]]*\]);/)[1].replace(/'/g,'"'));
+  const pyList=JSON.parse('['+py.match(/_DAYS_LOWER_CASE = \(([^)]*)\)/)[1].replace(/'/g,'"')+']');
+  assert.deepEqual(js,pyList);
+  assert.deepEqual([...js].sort(),['es','fr','it','pt','ru','uk']);
+  const en=JSON.parse(readFileSync(new URL('../locales/en/admin.doctor.json', import.meta.url),'utf8'));
+  assert.ok(!/ h\b/.test(en['admin.doctor.schedule_line_short']) && !/ h /.test(en['admin.doctor.schedule_line']), 'English writes no «h» after the hour');
 });
 
 /* «Resuelta por» (Hospital, 2026-11-13): la base guarda auto:web, mesa:<usuario> o
@@ -330,10 +429,10 @@ test("resueltaPor escribe quién resolvió la solicitud, igual en format.py", ()
   ];
   assert.equal(F.resueltaPor("auto:web"), "Automática: el paciente sacó el turno en la página");
   assert.equal(F.resueltaPor("auto:web", null, true), "Automática (web)");
-  assert.equal(F.resueltaPor("mesa:lucia"), "Mesa de entrada · lucia");
-  assert.equal(F.resueltaPor("mesa:lucia", "Lucía Gómez"), "Mesa de entrada · Lucía Gómez");
-  assert.equal(F.resueltaPor("medico:drperez", "PEREZ JUAN"), "Médico · Perez Juan");
-  assert.equal(F.resueltaPor("medico:drperez"), "Médico · drperez");
+  assert.equal(F.resueltaPor("mesa:lucia"), "Mesa de entrada: lucia");
+  assert.equal(F.resueltaPor("mesa:lucia", "Lucía Gómez"), "Mesa de entrada: Lucía Gómez");
+  assert.equal(F.resueltaPor("medico:drperez", "PEREZ JUAN"), "Médico: Perez Juan");
+  assert.equal(F.resueltaPor("medico:drperez"), "Médico: drperez");
   assert.equal(F.resueltaPor("whatsapp:bot"), "bot");
   assert.equal(F.resueltaPor("lucia"), "lucia");
   assert.equal(F.resueltaPor(""), "");
@@ -347,4 +446,54 @@ print(json.dumps([format.resolved_by_text(v, n, c) for v, n, c in json.loads(sys
     env: { ...process.env, TURNOS_ENV_FILE: "/tmp/slice6-empty-env", TURNOS_FAKE_AI: "1", TURNOS_SKIP_HSI: "1", DATABASE_URL: "" } });
   assert.equal(py.status, 0, py.stderr);
   assert.deepEqual(casos.map(([v, n, c]) => F.resueltaPor(v, n, c)), JSON.parse(py.stdout));
+});
+
+/* Searching by typing: one rule for every list of the panel (format.mjs coincide), mirrored by
+   format.py words_match. Both run over the same cases. */
+const BUSCAR_CASOS = [
+  ["María Pérez", "mar per", true],
+  ["María Pérez", "per mar", true],
+  ["María Pérez", "gom", false],
+  ["Gómez, Marta", "Gomez", true],
+  ["Gomez Marta", "GÓMEZ", true],
+  ["Marta López", "mart lop", true],
+  ["Marta López", "lop mart", true],
+  ["Marta López", "marta lopes", false],
+  ["Benítez Ana", "itez", true],
+  ["Benítez Ana", "itez ana", false],
+  ["Muñoz Ana", "muno", true],
+  ["Muñoz Ana", "MUNOZ a", true],
+  ["Ana-María O'Brien", "maria bri", true],
+  ["Ana.lopez@hospital.gob.ar", "ana lop", true],
+  ["30.009.042 María", "30009042", true],
+  ["30.009.042 María", "009", true],
+  ["30.009.042 María", "30009043", false],
+  ["30.009.042 25/11 María", "04225", false], // short digits never span fields
+  ["30.009.042 25/11 María", "2 11", true],   // each is a word start, in any order
+  ["Cardiología Hospital de Pinamar", "card hosp", true],
+  ["Cardiología Hospital de Pinamar", "hosp card", true],
+  ["Cardiología", "", true],
+  ["Cardiología", "   ", true]
+];
+
+test("coincide: cada palabra es el comienzo de una palabra, en cualquier orden, sin tildes ni mayúsculas", () => {
+  for (const [texto, q, esperado] of BUSCAR_CASOS) {
+    assert.equal(F.coincide(texto, q), esperado, `${JSON.stringify(texto)} con ${JSON.stringify(q)}`);
+  }
+});
+
+test("format.py words_match busca exactamente igual que format.mjs coincide", () => {
+  const py = spawnSync("python3", ["-c", `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(new URL("..", import.meta.url).pathname)})
+from app.core import format
+casos = json.loads(sys.argv[1])
+print(json.dumps([format.words_match(t, q) for t, q, _ in casos]))
+`, JSON.stringify(BUSCAR_CASOS)], { encoding: "utf8",
+    env: { ...process.env, TURNOS_ENV_FILE: "/tmp/slice6-empty-env", TURNOS_FAKE_AI: "1", TURNOS_SKIP_HSI: "1", DATABASE_URL: "" } });
+  assert.equal(py.status, 0, py.stderr);
+  const desdePython = JSON.parse(py.stdout);
+  BUSCAR_CASOS.forEach(([texto, q], i) => {
+    assert.equal(desdePython[i], F.coincide(texto, q), `format.py y format.mjs no coinciden en ${texto} / ${q}`);
+  });
 });

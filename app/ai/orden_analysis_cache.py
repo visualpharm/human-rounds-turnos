@@ -1,13 +1,16 @@
 """Bounded, content-addressed cache for expensive referral AI reads.
 
-The cache deliberately contains only the structured AI result, never an
-uploaded file, token, account id, or request metadata. A caller still gets a
-fresh pending token and file, and account-specific reconciliation runs again.
-The key includes the document bytes, selected service and analysis contract.
+The cache contains only the structured AI result — never an uploaded file, token, account id or request
+metadata — but that result is what was read off the order, so it CAN hold the patient's name, DNI and
+what the order asks for: personal data, kept 24 hours at most, removed by an erasure with the person's
+order (`forget_order`), and never in a backup. A caller still gets a fresh pending token and file, and
+account-specific reconciliation runs again. The key includes the document bytes, selected service and
+analysis contract.
 
-This is filesystem-backed because Sana already has a persistent ``/app/data``
-volume; Redis is not a runtime dependency. Files are private, short-lived and
-bounded in count.
+Kept in core/file_store under `cache/orden-analysis/` (2026-11-30): the reading job runs in the queue
+worker and the reprocess in the web, so both read the same cache. With the local store the files live in
+`TURNOS_ORDEN_ANALYSIS_CACHE_DIR`, else a private folder of the system's temporary directory — never the
+code tree nor the backed-up data volume. Redis is not a runtime dependency. Bounded in count.
 """
 
 import copy
@@ -18,6 +21,7 @@ import tempfile
 import time
 
 from app.core import config
+from app.core import file_store
 
 
 _FORMAT = "orden-analysis-cache-v1"
@@ -30,7 +34,11 @@ def _root():
     configured = str(config.get("TURNOS_ORDEN_ANALYSIS_CACHE_DIR", "") or "").strip()
     if configured:
         return configured
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "ordenes", "analysis-cache")
+    return os.path.join(tempfile.gettempdir(), "hr-orden-analysis-cache")
+
+
+def _area():
+    return file_store.Area("cache/orden-analysis/", _root)
 
 
 def _bounded_int(name, default, minimum, maximum):
@@ -62,10 +70,10 @@ def key_for(orden_bytes, orden_mime, servicio_id, analysis_contract):
     return digest.hexdigest()
 
 
-def _path(key):
+def _name(key):
     if not isinstance(key, str) or len(key) != _KEY_LEN or any(c not in "0123456789abcdef" for c in key):
         return None
-    return os.path.join(_root(), f"{key}.json")
+    return f"{key}.json"
 
 
 def _is_cacheable(ai_json):
@@ -81,76 +89,73 @@ def _is_cacheable(ai_json):
 
 def get(key, now=None):
     """Return a detached cached AI result, or ``None`` when absent/expired."""
-    path = _path(key)
-    if not path:
+    name = _name(key)
+    if not name:
         return None
     now = time.time() if now is None else now
     try:
-        if now - os.path.getmtime(path) > _ttl_seconds():
-            os.remove(path)
-            return None
-        with open(path, encoding="utf-8") as f:
-            payload = json.load(f)
+        payload = json.loads(_area().get(name))
         if payload.get("format") != _FORMAT or payload.get("key") != key:
+            return None
+        if now - float(payload.get("created") or 0) > _ttl_seconds():
+            _area().delete(name)
             return None
         result = payload.get("ai")
         if not _is_cacheable(result):
             return None
         return copy.deepcopy(result)
-    except (OSError, ValueError, TypeError, AttributeError):
+    except (OSError, ValueError, TypeError, AttributeError, file_store.Missing):
         return None
 
 
 def put(key, ai_json, now=None):
     """Best-effort private write. Returns whether a cacheable result was kept."""
-    path = _path(key)
-    if not path or not _is_cacheable(ai_json):
+    name = _name(key)
+    if not name or not _is_cacheable(ai_json):
         return False
     now = time.time() if now is None else now
     try:
-        os.makedirs(_root(), mode=0o700, exist_ok=True)
-        os.chmod(_root(), 0o700)
+        if isinstance(file_store.store(), file_store.LocalStore):
+            os.makedirs(_root(), mode=0o700, exist_ok=True)
+            os.chmod(_root(), 0o700)
         # Cached results must never be interpreted as the cost of this upload.
         result = copy.deepcopy(ai_json)
         result["costo_usd"] = 0.0
         payload = {"format": _FORMAT, "key": key, "created": now, "ai": result}
-        fd, tmp = tempfile.mkstemp(prefix=".analysis-", dir=_root(), text=True)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
-        finally:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
+        _area().put(name, json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                    "application/json")
         cleanup(now)
         return True
     except (OSError, TypeError, ValueError):
         return False
 
 
+def forget(key):
+    """Removes the entry under `key` (an erasure); a missing one is not an error."""
+    name = _name(key)
+    if name:
+        _area().delete(name)
+
+
 def cleanup(now=None):
     """Remove expired entries and cap storage by least-recently-written files."""
     now = time.time() if now is None else now
     try:
+        area = _area()
         entries = []
-        for name in os.listdir(_root()):
-            if not name.endswith(".json") or _path(name[:-5]) is None:
+        for name, when in area.entries():
+            if not name.endswith(".json") or _name(name[:-5]) is None:
                 continue
-            path = os.path.join(_root(), name)
             try:
-                mtime = os.path.getmtime(path)
-                if now - mtime > _ttl_seconds():
-                    os.remove(path)
+                if when and now - when > _ttl_seconds():
+                    area.delete(name)
                 else:
-                    entries.append((mtime, path))
+                    entries.append((when, name))
             except OSError:
                 continue
-        for _mtime, path in sorted(entries)[:-_max_entries()]:
+        for _when, name in sorted(entries)[:-_max_entries()]:
             try:
-                os.remove(path)
+                area.delete(name)
             except OSError:
                 pass
     except OSError:

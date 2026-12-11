@@ -39,6 +39,18 @@ import unittest
 _MISSING = object()
 
 
+# Read while the tests run, not when the application is imported: set for the whole interpreter at
+# import, the one-process run (which imports every file first) hands it to every file run after.
+_NOT_FOR_THE_PROCESS = frozenset({"ENABLED_MODULES"})
+
+
+def _for_the_process(values):
+    for key in values:
+        if key in _NOT_FOR_THE_PROCESS:
+            raise TypeError("%s is read while the tests run: set it with set_env_for_module / set_env" % key)
+    return values
+
+
 def _checked(values):
     for key, value in values.items():
         if value is not None and not isinstance(value, str):
@@ -82,7 +94,7 @@ def process_defaults(mapping=None, **values):
     `TURNOS_SKIP_HSI`): a key that is already set wins, like `os.environ.setdefault`. Not for a value
     a single test needs - that is `set_env`.
     """
-    for key, value in _merge(mapping, values).items():
+    for key, value in _for_the_process(_merge(mapping, values)).items():
         if value is None:
             raise TypeError("process_defaults(%s=None): a default needs a value" % key)
         os.environ.setdefault(key, value)
@@ -95,7 +107,7 @@ def process_set(mapping=None, **values):
     overwrites. Only for what the module needs before it imports the application, which reads the
     environment once; everything a test body needs is `set_env` / `patched_env`.
     """
-    for key, value in _merge(mapping, values).items():
+    for key, value in _for_the_process(_merge(mapping, values)).items():
         if value is None:
             os.environ.pop(key, None)
         else:

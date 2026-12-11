@@ -107,6 +107,18 @@
     return mes === -1 ? null : new Date(Number(m[3]), mes, Number(m[1]));
   }
 
+  // The same count, but waiting for HSI to paint a readable heading: right
+  // after the grid loads or a week button is pressed the heading is empty or
+  // half drawn for a moment, and giving up on that one reading cost a
+  // «cargá a mano» that a retry would not have shown. `esperar(cond)` is the
+  // content script's own wait; null = never became legible.
+  function esperarSemana(iso, leerTitulo, esperar) {
+    return esperar(function () {
+      var faltan = semanasHasta(iso, fechaDeTitulo(leerTitulo()));
+      return faltan == null ? null : { faltan: faltan };
+    }, 15000).then(function (r) { return r ? r.faltan : null; });
+  }
+
   // Which column of the week grid is the day: headers read "Miércoles oct 14".
   function columnaDelDia(iso, encabezados) {
     var d = fecha(iso);
@@ -314,6 +326,23 @@
     return d.length > 3 ? "…" + d.slice(-3) : d;
   }
 
+  // The whole identity of a turno that did not save, for the popup. It comes
+  // from session memory only (background.js `recordarDni`), never from disk.
+  // "  bella  cruz " -> "Bella Cruz"; the particles of a surname stay lower case.
+  function nombreCompleto(paciente) {
+    var PARTICULAS = ["de", "del", "la", "las", "los", "y", "da", "di"];
+    return String(paciente || "").trim().split(/\s+/).filter(Boolean).map(function (p, i) {
+      var m = p.toLowerCase();
+      return i > 0 && PARTICULAS.indexOf(m) !== -1 ? m : m.charAt(0).toUpperCase() + m.slice(1);
+    }).join(" ");
+  }
+
+  // "90100101" -> "DNI 90.100.101"
+  function dniCompleto(dni) {
+    var d = soloDigitos(dni);
+    return d ? "DNI " + d.replace(/\B(?=(\d{3})+(?!\d))/g, ".") : "";
+  }
+
   // A message that will be kept on disk: any document-like run of digits (7 or
   // more, with or without the dots people type) collapses, so a pasted DNI or
   // phone can never leak into it.
@@ -484,6 +513,13 @@
     return m ? soloDigitos(m[1]) : "";
   }
 
+  // Whether the turno window on screen is this DNI's: the proof that a taken
+  // slot is the turno already loaded, not somebody else's.
+  function esMismoPaciente(textoDeVentana, dni) {
+    var uno = dniDeVentana(textoDeVentana);
+    return !!uno && uno === soloDigitos(dni);
+  }
+
   // "2026-10-29", "09:00" -> "29/10 09:00": a place as the desk says it.
   function diaYHora(dia, hora) {
     var d = fecha(dia);
@@ -512,9 +548,11 @@
     soloDigitos: soloDigitos, sexoHsi: sexoHsi, contacto: contacto,
     telefonoPartes: telefonoPartes, origen: origen, patronDeOrigen: patronDeOrigen,
     nombreCorto: nombreCorto, dniCorto: dniCorto, sinDnis: sinDnis,
+    nombreCompleto: nombreCompleto, dniCompleto: dniCompleto,
     turnoPorDni: turnoPorDni, nombreYApellido: nombreYApellido,
     fechaDdmmaaaa: fechaDdmmaaaa, faltantesParaAlta: faltantesParaAlta,
     debeOfrecer: debeOfrecer, fecha: fecha, semanasHasta: semanasHasta, fechaDeTitulo: fechaDeTitulo,
+    esperarSemana: esperarSemana, esMismoPaciente: esMismoPaciente,
     columnaDelDia: columnaDelDia, filaDeLaHora: filaDeLaHora,
     esElHorario: esElHorario, agendaVigente: agendaVigente
   };

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mount } from "../static/platform/admin-hsi.mjs";
 import { API_ERROR_STUB } from "./fixtures/api-error-stub.mjs";
+import { installEmptyState } from "./helpers/shell-empty-state.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 async function drain(turns = 16) {
@@ -139,6 +140,12 @@ class Element {
 const I18N_SRC = "export const t=(key,vars,fallback)=>{var out=String(fallback==null?key:fallback);if(!vars)return out;return out.replace(/\\{(\\w+)\\}/g,(m,k)=>vars[k]===undefined?m:String(vars[k]))}" + API_ERROR_STUB;
 const DATES_SRC = "export function corta(dia,hora){globalThis.__hsiDateCalls.push({fn:'corta',dia:dia,hora:hora});return 'Mié 10 sep, '+hora} export function relativo(iso){globalThis.__hsiDateCalls.push({fn:'relativo',iso:iso});return 'hace 2 h'}";
 const FORMAT_SRC = "export function nombre(value){globalThis.__hsiNameCalls.push(value);return value==='ANA PEREZ'?'Ana Pérez':String(value==null?'':value)}";
+// The shared centers list (centrosHtml) is the real module: it resolves its
+// own i18n/format through the same manifest.
+const HSI_SYNC_URL = new URL("../static/platform/hsi-sync.mjs", import.meta.url).href;
+// The real Title block: the screen's group headings are the panel's one heading.
+const TITLE_URL = new URL("../static/platform/admin-title.mjs", import.meta.url).href;
+const FILTERS_URL = new URL("../static/platform/admin-filter-controls.mjs", import.meta.url).href;
 const SESSION_SRC = [
   "export function confirmar(response, parsedBody, isCurrent) {",
   "  var current = typeof isCurrent === 'function' ? isCurrent : null;",
@@ -248,14 +255,18 @@ function fixture({ routes, confirm = () => true, manifest = null, search = "", w
   };
   globalThis.history = { replaceState(...args) { replaces.push(args); } };
   const windowBase = {
-    SANA_STATIC: manifest || {
+    // The table head is the real shared one in every case; a test that
+    // wants it missing sets it to undefined.
+    SANA_STATIC: Object.assign({ "platform/admin-filter-controls.mjs": FILTERS_URL }, manifest || {
       "platform/admin-session.mjs": dataUrl(SESSION_SRC),
       "platform/i18n.mjs": dataUrl(I18N_SRC),
       "platform/dates.mjs": dataUrl(DATES_SRC),
       "platform/format.mjs": dataUrl(FORMAT_SRC),
-    },
+      "platform/hsi-sync.mjs": HSI_SYNC_URL,
+      "platform/admin-title.mjs": TITLE_URL,
+    }),
   };
-  globalThis.window = windowBase;
+  globalThis.window = installEmptyState(windowBase);
   windowBase.location = globalThis.location;
   windowBase.history = globalThis.history;
   windowBase.confirm = globalThis.confirm;
@@ -340,7 +351,7 @@ function defaultRoutes(over = {}) {
 function applyButton(f) { return f.child("[data-hsi-apply]"); }
 function altSelect(f) { return f.child(".hsi-alt"); }
 
-test("import is inert: mount waits for all four manifested dependencies before any fetch", async (t) => {
+test("import is inert: mount waits for all six manifested dependencies before any fetch", async (t) => {
   const datesGate = deferred();
   globalThis.__datesGate = datesGate.promise;
   t.after(() => { delete globalThis.__datesGate; });
@@ -351,6 +362,8 @@ test("import is inert: mount waits for all four manifested dependencies before a
       "platform/i18n.mjs": dataUrl(I18N_SRC),
       "platform/dates.mjs": dataUrl("await globalThis.__datesGate; export function corta(d,h){return h} export function relativo(){return 'rel'}"),
       "platform/format.mjs": dataUrl(FORMAT_SRC),
+      "platform/hsi-sync.mjs": HSI_SYNC_URL,
+      "platform/admin-title.mjs": TITLE_URL,
     },
   }, t);
   const dispose = f.run();
@@ -375,7 +388,7 @@ test("a valid panel paints hero, six columns, alternative select, patient link, 
   await dispose.ready;
   assert.match(f.host.innerHTML, /85%/);
   assert.match(f.host.innerHTML, /de los turnos futuros aprobados están agendados en HSI/);
-  assert.match(f.host.innerHTML, /<th class="cnt-th">Fecha<\/th>/);
+  assert.match(f.host.innerHTML, /<th scope="col" class="cnt-th">Fecha<\/th>/);
   assert.match(f.host.innerHTML, /Paciente/);
   assert.match(f.host.innerHTML, /Médico/);
   assert.match(f.host.innerHTML, /Problema/);
@@ -424,6 +437,9 @@ for (const missing of [
   "platform/i18n.mjs",
   "platform/dates.mjs",
   "platform/format.mjs",
+  "platform/hsi-sync.mjs",
+  "platform/admin-title.mjs",
+  "platform/admin-filter-controls.mjs",
 ]) {
   test("missing " + missing + " fails closed: onError, no fetch, host untouched", async (t) => {
     const manifest = {
@@ -431,8 +447,10 @@ for (const missing of [
       "platform/i18n.mjs": dataUrl(I18N_SRC),
       "platform/dates.mjs": dataUrl(DATES_SRC),
       "platform/format.mjs": dataUrl(FORMAT_SRC),
+      "platform/hsi-sync.mjs": HSI_SYNC_URL,
+      "platform/admin-title.mjs": TITLE_URL,
     };
-    delete manifest[missing];
+    manifest[missing] = undefined;
     const f = fixture({ routes: defaultRoutes(), manifest }, t);
     let failed = null;
     const dispose = f.run({ onError: (err) => { failed = err; } });
@@ -451,6 +469,8 @@ test("a rejected dates import never falls back to a local date formatter", async
       "platform/i18n.mjs": dataUrl(I18N_SRC),
       "platform/dates.mjs": "data:text/javascript,throw new Error('dates exploded')",
       "platform/format.mjs": dataUrl(FORMAT_SRC),
+      "platform/hsi-sync.mjs": HSI_SYNC_URL,
+      "platform/admin-title.mjs": TITLE_URL,
     },
   }, t);
   let failed = null;
@@ -469,6 +489,8 @@ test("without onError a rejected session import paints one finite load-error lin
       "platform/i18n.mjs": dataUrl(I18N_SRC),
       "platform/dates.mjs": dataUrl(DATES_SRC),
       "platform/format.mjs": dataUrl(FORMAT_SRC),
+      "platform/hsi-sync.mjs": HSI_SYNC_URL,
+      "platform/admin-title.mjs": TITLE_URL,
     },
   }, t);
   const dispose = f.run();
@@ -508,7 +530,7 @@ test("HTTP 200 with panel:null is a retryable load failure, not a blank success"
   const dispose = f.run();
   await dispose.ready;
   assert.match(f.host.innerHTML, /id="hsi-retry-btn"/);
-  assert.doesNotMatch(f.host.innerHTML, /hsi-vacio/);
+  assert.doesNotMatch(f.host.innerHTML, /data-empty-state="empty"/);
 });
 
 test("unparsable JSON and a rejected GET each show Retry; Retry recovers with one extra GET", async (t) => {
@@ -953,14 +975,17 @@ test("without the HSI connector the state is the screen and the journal is never
   await dispose.ready;
   assert.deepEqual(f.order, [STATE_URL]);
   assert.equal(f.requests.length, 0, "the journal API is a 404 without the connector: never asked");
-  assert.match(f.host.innerHTML, /<h2 class="hsi-modo" data-hsi-mode="extension">Carga con la extensión del navegador<\/h2>/);
+  // The mode is a lead sentence, not a heading that outranks the screen title.
+  assert.match(f.host.innerHTML, /<p class="hsi-modo" data-hsi-mode="extension">Carga con la extensión del navegador<\/p>/);
+  assert.doesNotMatch(f.host.innerHTML, /<h[12] class="hsi-modo"/);
   assert.match(f.host.innerHTML, /<p class="hsi-motivo">El conector HSI no está activo, así que el servidor no envía turnos\.<\/p>/);
-  assert.match(f.host.innerHTML, /<h2>Instituciones en HSI<\/h2>/);
+  assert.match(f.host.innerHTML, /<h2 class="adm-group-h">Instituciones en HSI<\/h2>/);
   assert.match(f.host.innerHTML, /<a href="\/admin\/centers\?item=hospital">Hospital<\/a>/);
   assert.match(f.host.innerHTML, />1086<\/td>/);
-  // The center with no number is called out, with the warning mark: here the
-  // extension loads the turnos, and it is the one that reads the number.
-  assert.match(f.host.innerHTML, /<span class="hsi-falta" data-hsi-missing><span class="hsi-falta-dot"><\/span>Sin número<\/span>/);
+  // The center with no number gets the action that sets it, opening the
+  // center on that field, with the warning mark: here the extension loads
+  // the turnos, and it is the one that reads the number.
+  assert.match(f.host.innerHTML, /<a class="hsi-agregar" data-hsi-missing href="\/admin\/centers\?item=caps-norte&amp;field=hsi_institution"><span class="hsi-falta-dot" aria-hidden="true"><\/span>Agregar número<\/a>/);
   assert.equal(f.children("[data-hsi-missing]").length, 1);
   assert.equal(f.child("#hsi-rescan-btn"), null);
   assert.equal(f.child("#hsi-retry-btn"), null);
@@ -974,9 +999,18 @@ test("with HSI off a missing number is named without the warning mark", async (t
   const dispose = f.run();
   await dispose.ready;
   assert.match(f.host.innerHTML, /data-hsi-mode="apagado">Apagado</);
-  assert.match(f.host.innerHTML, /<span class="hsi-falta" data-hsi-missing>Sin número<\/span>/);
+  assert.match(f.host.innerHTML, /<a class="hsi-agregar" data-hsi-missing href="[^"]+">Agregar número<\/a>/);
   assert.doesNotMatch(f.host.innerHTML, /hsi-falta-dot/);
   assert.equal(f.requests.length, 0);
+});
+
+test("someone who cannot edit centers reads «Sin número» with no link to a screen they cannot open", async (t) => {
+  const f = fixture({ routes: defaultRoutes(), state: () => ok(STATE_EXTENSION) }, t);
+  f.windowRef.CURRENT_PERMISSIONS = ["hsi"];
+  const dispose = f.run();
+  await dispose.ready;
+  assert.match(f.host.innerHTML, /<span class="hsi-falta" data-hsi-missing><span class="hsi-falta-dot" aria-hidden="true"><\/span>Sin número<\/span>/);
+  assert.doesNotMatch(f.host.innerHTML, /href="\/admin\/centers/);
 });
 
 test("with the server sending, the journal follows the state and the centers close the page", async (t) => {
@@ -988,7 +1022,7 @@ test("with the server sending, the journal follows the state and the centers clo
   assert.doesNotMatch(html, /hsi-modo/, "the synced share already says the server sends");
   assert.match(html, /85%/);
   assert.ok(html.indexOf("Instituciones en HSI") > html.indexOf("Conflictos"), "centers come after the journal");
-  assert.match(html, /<span class="hsi-falta" data-hsi-missing>Sin número<\/span>/);
+  assert.match(html, /<a class="hsi-agregar" data-hsi-missing href="[^"]+">Agregar número<\/a>/);
 });
 
 test("the connector selected but not sending: the mode and its reason head the journal", async (t) => {

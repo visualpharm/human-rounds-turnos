@@ -17,7 +17,7 @@ function barrier() {
   return { promise: new Promise(resolve => { release = resolve; }), release: () => release() };
 }
 
-async function fixture({ delayed, rejected = false } = {}) {
+async function fixture({ delayed, rejected = false, boot = 'window.SANA_I18N={lang:"es",catalog:{}};' } = {}) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   ceil(page);
   const errors = [], requests = [];
@@ -33,13 +33,10 @@ async function fixture({ delayed, rejected = false } = {}) {
     if (path === '/api/account/me') return route.fulfill({ json: { usuario: { nombre: 'Synthetic', apellido: 'Patient' } } });
     if (path === '/api/ai-status') return route.fulfill({ json: { disponible: true } });
     if (path === '/api/account/config') return route.fulfill({ json: { auth_mode: 'password' } });
-    if (path === '/api/account/photo') {
-      if (new URL(route.request().url()).searchParams.has('probe')) return route.fulfill({ json: { source: 'upload' } });
-      return route.fulfill({ contentType: 'image/webp', body: photo });
-    }
+    if (path === '/api/account/photo') return route.fulfill({ contentType: 'image/webp', body: photo });
     if (path === '/account') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="es"><head>
       <meta name="viewport" content="width=device-width,initial-scale=1">
-      <script>window.SANA_STATIC={"platform/i18n.mjs":"/i18n.mjs"};window.SANA_I18N={lang:"es",catalog:{}};
+      <script>window.SANA_STATIC={"platform/i18n.mjs":"/i18n.mjs"};${boot}
       localStorage.setItem('st_nav',JSON.stringify({loggedIn:true,iniciales:'SP',authMode:'password'}));</script>
       </head><body><header id="stznav" class="external-owner"></header><main><p id="emergency">Call 107</p></main>
       <script type="module">import * as nav from '${moduleUrl}';window.navModule=nav;</script></body></html>` });
@@ -94,9 +91,10 @@ test('actual native header suspends, restores once, refreshes the avatar, and di
   } finally { await page.close(); }
 });
 
+// Without an inline catalog the first render waits for platform/i18n.mjs.
 test('delayed real i18n cannot mount a hidden document, then restored navigation becomes usable', async () => {
   const delayed = { requested: barrier(), response: barrier() };
-  const { page, errors, requests } = await fixture({ delayed });
+  const { page, errors, requests } = await fixture({ delayed, boot: 'window.SANA_I18N={lang:"es"};' });
   try {
     await delayed.requested.promise;
     await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
@@ -112,8 +110,26 @@ test('delayed real i18n cannot mount a hidden document, then restored navigation
   } finally { delayed.response.release(); await page.close(); }
 });
 
+// The server inlines the catalog in <head>: the whole menu is in the first
+// frame, translated from that catalog, while platform/i18n.mjs is still in
+// flight (demo review 2026-11-16: links popped in 50-150 ms after the brand).
+test('inline catalog paints the full translated menu before platform/i18n.mjs arrives', async () => {
+  const delayed = { requested: barrier(), response: barrier() };
+  const { page, errors } = await fixture({ delayed, boot: 'window.SANA_I18N={lang:"en",catalog:{"nav.doctors":"Doctors","nav.studies":"Tests","nav.centers":""}};' });
+  try {
+    await delayed.requested.promise;
+    await page.locator('#stznav.stznav').waitFor({ state: 'attached', timeout: 5000 });
+    assert.equal(await page.locator('a[data-nav-key="medicos"]').textContent(), 'Doctors');
+    assert.equal(await page.locator('a[data-nav-key="estudios"]').textContent(), 'Tests');
+    // A key present with "" stays "" (the i18n.mjs makeT rule), not the fallback.
+    assert.equal(await page.locator('a[data-nav-key="centros"]').textContent(), '');
+    assert.deepEqual(errors, []);
+  } finally { delayed.response.release(); await page.close(); }
+});
+
 test('rejected i18n retains usable fallback navigation and emergency link', async () => {
-  const { page, errors } = await fixture({ rejected: true });
+  // No inline catalog: the first render waits for the module, which fails.
+  const { page, errors } = await fixture({ rejected: true, boot: 'window.SANA_I18N={lang:"es"};' });
   try {
     await page.locator('.stznav-brand').waitFor();
     assert.equal(await page.locator('a[data-nav-key="medicos"]').getAttribute('href'), '/doctors');

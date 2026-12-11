@@ -258,7 +258,9 @@ def _browser_frames(stack):
 def browser_event(report):
     """The Sentry event for one browser error report, already scrubbed."""
     report = report if isinstance(report, dict) else {}
-    kind = "unhandledrejection" if report.get("kind") == "unhandledrejection" else "error"
+    # `load`: a panel module that did not arrive even on its retry; the screen
+    # already shows the failure line with «Recargar» (static/root/admin-shell.js).
+    kind = report.get("kind") if report.get("kind") in ("unhandledrejection", "load") else "error"
     message = _browser_text(report.get("message")) or "(sin mensaje)"
     screen = _scrub_path(report.get("screen")) or "/admin"
     frames = _browser_frames(report.get("stack"))
@@ -276,7 +278,7 @@ def browser_event(report):
         "logger": "browser",
         "transaction": screen,
         "exception": {"values": [{"type": "BrowserError", "value": message,
-                                   "mechanism": {"type": kind, "handled": False},
+                                   "mechanism": {"type": kind, "handled": kind == "load"},
                                    "stacktrace": frames}]},
         "request": {"method": "GET", "url": screen},
     }

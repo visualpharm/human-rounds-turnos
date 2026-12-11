@@ -32,7 +32,7 @@ async def api_login_panel_contenido(request: Request):
     # El idioma del visitante decide qué memes sirve el panel: castellano
     # → traducidos, cualquier otro → los originales en inglés (responsable del producto,
     # 2026-09-18: el meme en español en la interfaz inglesa es inaceptable).
-    return _json_response(request, panel_login.contenido_payload(i18n.resolve_lang(request)))
+    return _json_response(request, panel_login.contenido_payload(i18n.active()))
 
 
 def _no_content():

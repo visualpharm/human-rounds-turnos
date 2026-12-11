@@ -288,7 +288,9 @@ class TestErasureBlockerEdges(DbCase):
         self._request(referral_path=None)
         self._request(dni=Q, referral_path="/data/q.pdf")
         with db._connect() as conn, conn.cursor() as cur:
-            self.assertEqual(subject_erase._referral_paths(cur, self.subject), ["/data/a.pdf"])
+            self.assertEqual(subject_erase._referral_paths(cur, self.subject),
+                         [{"orden_path": "/data/a.pdf", "orden_key": None, "orden_mime": None,
+                           "servicio_id": "lab"}])
 
 
 class TestWhereClauseIsTheWhereSql(DbCase):

@@ -136,6 +136,8 @@ class TestScript(AppRoleCase):
     def _boot(self, env):
         app_url = env["DATABASE_URL"]
         db_schema._ensured.clear()
+        # Every boot is a fresh process: a refused one does not pause the next (db_schema._failed).
+        db_schema._failed.clear()
         try:
             with _env.patched_env({"TURNOS_DB_MIGRATION_URL": None, **env}):
                 with db._connect() as conn, conn.cursor() as cur:
@@ -145,6 +147,7 @@ class TestScript(AppRoleCase):
                     return cur.fetchone()
         finally:
             db_schema._ensured.discard(app_url)
+            db_schema._failed.clear()
             db.close_pools()
 
     def test_3_boot_as_app_role_migrates_through_the_owner(self):
@@ -178,6 +181,7 @@ class TestScript(AppRoleCase):
             self.assertIn("TURNOS_DB_MIGRATION_URL", str(ctx.exception))
         finally:
             db_schema._ensured.discard(app_url)
+            db_schema._failed.clear()
             db.close_pools()
 
 

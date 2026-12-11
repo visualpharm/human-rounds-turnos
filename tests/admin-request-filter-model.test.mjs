@@ -81,7 +81,7 @@ test('the 409 link opens Solicitudes filtered to the doctor and status', () => {
 test('the 409 link lists only upcoming appointments, never past ones', () => {
   const empty={q:'',medico:'',especialidad:'',servicio:'',centro:'',verdict:'',sug:''};
   const context={SOLO_PROXIMOS:true, FILTERS:empty, Date};
-  vm.runInNewContext(take('matchesFilters')+'\nglobalThis.m=matchesFilters;', context);
+  vm.runInNewContext("const SIN_MEDICO_VALOR='__sin_medico__';"+take('sinMedicoAprobada')+take('matchesFilters')+'\nglobalThis.m=matchesFilters;', context);
   const day=24*3600*1000;
   assert.equal(context.m({turno_dt:new Date(Date.now()+day).toISOString()}), true);
   assert.equal(context.m({turno_dt:new Date(Date.now()-day).toISOString()}), false);

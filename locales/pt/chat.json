@@ -43,11 +43,15 @@
   "chat.send_label": "Enviar mensagem",
   "chat.sign_in": "Entrar",
   "chat.slot_aria": "Marcar consulta em {fecha} às {hora}",
+  "chat.slot_aria_change": "Mudar a consulta para {fecha} às {hora}",
+  "chat.slot_aria_change_when": "Mudar a consulta: {when}",
+  "chat.slot_aria_when": "Agendar o turno {when}",
   "chat.slot_center_times": "{centro} às {horas}",
   "chat.slot_join_and": " e ",
   "chat.sources": "Ver fontes",
   "chat.title": "Chat com IA",
   "chat.typing": "Digitando…",
   "chat.whatsapp_switch": "Ir para o WhatsApp",
-  "chat.whatsapp_tooltip": "Continuar esta conversa pelo WhatsApp"
+  "chat.whatsapp_tooltip": "Continuar esta conversa pelo WhatsApp",
+  "chat.animal_book_on_web": "este agendamento é feito pelo site, escolhendo o animal: use o botão Agendar consulta na página do serviço"
 }

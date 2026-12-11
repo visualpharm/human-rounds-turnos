@@ -216,6 +216,9 @@ test("every admin screen of the sidebar reads English", async ({ context, page, 
     await settle(page);
     for (const { text, where } of await interfaceStrings(page)) {
       if (MACHINE.test(text) || fromPack(text) || !isSpanish(interfacePart(text))) continue;
+      // The changelog's entries are content, translated into the model's cache after a deploy (cold in a fresh
+      // test database, they read in their Spanish original by contract); the screen's own labels stay swept.
+      if (href === "/admin/novedades" && /^(p|b|i|li|a|strong|em)$/.test(where)) continue;
       findings.push(`${href} ${where}: ${text.slice(0, 140)}`);
     }
     if (href.includes("?")) continue;
@@ -248,7 +251,8 @@ for (const width of [390, 1280]) {
     await page.goto("/admin/solicitudes", { waitUntil: "load", timeout: 20000 });
     await settle(page);
     const summary = page.locator(".adm5-menu > summary");
-    if (await summary.count()) expect((await summary.innerText()).trim()).toBe("Menu");
+    // The menu's unread-news badge («Menu16») rides on the same summary: the word is what is pinned.
+    if (await summary.count()) expect((await summary.innerText()).trim().replace(/\s*\d+$/, "")).toBe("Menu");
     const nudge = page.locator(".adm-2fa-nudge");
     if (await nudge.count()) {
       const text = await nudge.innerText();

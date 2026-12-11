@@ -16,6 +16,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import _env  # noqa: E402
+import _clock  # noqa: E402
 _env.process_set(TURNOS_FAKE_AI="1", TURNOS_SKIP_HSI="1", TURNOS_DEMO_SEED_REAL_AI="0")
 
 from app.core import db  # noqa: E402
@@ -49,12 +50,20 @@ def tearDownModule():
     _db.tear_down()
 
 
+# The seed's own people: since 2026-11-29/30 their requests no longer all carry
+# the marker in the contact (a phone has none), so the DNIs tell them: the named
+# ones and the agenda's range (`seed_demo_all._de_agenda`).
+_DNIS_MARCADOS = sorted(seed_demo_all._DNIS_SEMBRADOS) + [
+    str(d) for d in range(seed_demo_all._DNI_AGENDA_DESDE, seed_demo_all._DNI_AGENDA_HASTA + 1,
+                          seed_demo_all._DNI_AGENDA_PASO)]
+
+
 def _counts():
     """Row counts of every table `seed()` populates, marker-scoped so a
     reused test DB never mixes this module's rows with another's."""
     with db._connect() as conn, conn.cursor() as cur:  # noqa: SLF001
-        cur.execute("SELECT COUNT(*) AS n FROM booking_requests WHERE contact LIKE %s",
-                    ("%" + seed_demo_all.MARCA,))
+        cur.execute("SELECT COUNT(*) AS n FROM booking_requests WHERE (contact LIKE %s OR dni = ANY(%s))",
+                    ("%" + seed_demo_all.MARCA, _DNIS_MARCADOS))
         solicitudes = cur.fetchone()["n"]
         cur.execute("SELECT COUNT(*) AS n FROM users WHERE email LIKE %s",
                     ("%" + seed_demo_all.MARCA,))
@@ -103,6 +112,11 @@ class TestSeedIdempotente(unittest.TestCase):
         if not HAVE_DB:
             self.skipTest(DB_SKIP_REASON or "Postgres no disponible")
         self.enterContext(_env.patched_env(TURNOS_DEMO_MODE="1"))
+        # The doctor's day follows the clock (by design): two seeds on either side of a slot boundary
+        # deal a different number of requests. One instant for both seeds of the test.
+        self.clock = _clock.freeze(self, self.SEED_AT)
+
+    SEED_AT = None  # None: the wall clock, read once
 
     def test_seed_dos_veces_deja_los_mismos_conteos(self):
         seed_demo_all.seed()
@@ -132,7 +146,8 @@ class TestSeedIdempotente(unittest.TestCase):
         primero = _counts()
         marca = "%" + seed_demo_all.MARCA
         with db._connect() as conn, conn.cursor() as cur:  # noqa: SLF001
-            cur.execute("SELECT id FROM booking_requests WHERE contact LIKE %s LIMIT 1", (marca,))
+            cur.execute("SELECT id FROM booking_requests WHERE (contact LIKE %s OR dni = ANY(%s)) LIMIT 1",
+                        (marca, _DNIS_MARCADOS))
             rid = cur.fetchone()["id"]
             cur.execute("INSERT INTO slot_holds (service_id, day, time, token, expires, request_id) "
                         "VALUES ('s', '2030-01-01', '09:00', 'fk-seed', now() + interval '1 day', %s)", (rid,))
@@ -158,9 +173,17 @@ class TestSeedIdempotente(unittest.TestCase):
                         ("%" + seed_demo_all.MARCA,))
             filas = cur.fetchall()
         self.assertGreater(len(filas), 0)
+        # Los contactos del demo son distintos a proposito (12ce24343): una
+        # cuenta puede no tener telefono, pero si lo tiene va en `contact` como
+        # celular E.164 y nunca un correo.
+        con_telefono = 0
         for fila in filas:
-            self.assertRegex(fila["contact"] or "", r"^\+549\d{10}$", fila)
+            if not fila["contact"]:
+                continue
+            con_telefono += 1
+            self.assertRegex(fila["contact"], r"^\+549\d{10}$", fila)
             self.assertEqual(format.tel_e164(fila["contact"]), fila["contact"])
+        self.assertGreater(con_telefono, 0)
 
     def test_seed_reemplaza_las_cuentas_de_antes_con_el_email_en_telefono(self):
         # Las cuentas que ya están en el demo se sembraron con el marcador en
@@ -245,6 +268,10 @@ class TestDiaDeHoyCasiLleno(unittest.TestCase):
         if not HAVE_DB:
             self.skipTest(DB_SKIP_REASON or "Postgres no disponible")
         self.enterContext(_env.patched_env(TURNOS_DEMO_MODE="1"))
+        # The featured doctor's day follows the clock (`_asegurar_dia_demo`):
+        # pin an afternoon (Wed 14:00 ART: from noon the doctor's rows sit on
+        # the agenda's own hours, decisions 2026-11) so it is red at no hour.
+        _clock.freeze(self, "2026-12-02T17:00:00Z")
 
     def _turnos_de_hoy(self):
         hoy = seed_demo_all._now().date()
@@ -252,9 +279,9 @@ class TestDiaDeHoyCasiLleno(unittest.TestCase):
             cur.execute(
                 """SELECT service_id, appointment_at, assigned_doctor_id, attendance
                      FROM booking_requests
-                    WHERE contact LIKE %s AND appointment_at::date = %s
+                    WHERE (contact LIKE %s OR dni = ANY(%s)) AND appointment_at::date = %s
                     ORDER BY appointment_at""",
-                ("%" + seed_demo_all.MARCA, hoy),
+                ("%" + seed_demo_all.MARCA, _DNIS_MARCADOS, hoy),
             )
             return cur.fetchall()
 
@@ -288,8 +315,17 @@ class TestDiaDeHoyCasiLleno(unittest.TestCase):
                         for f in filas
                         if f["service_id"] == svc_id
                         and f["assigned_doctor_id"] == medico_id}
-            self.assertTrue(esperadas <= ocupadas,
-                            f"{svc_id}: horarios sin turno {sorted(esperadas - ocupadas)}")
+            if medico_id == seed_demo_all._MEDICO_DESTACADO:
+                # El día del médico del recorrido sigue al reloj
+                # (`_asegurar_dia_demo`, 2026-11-29): sus turnos se re-horarian
+                # junto a «ahora» sobre horarios REALES de la agenda, la misma
+                # cantidad que sin reloj, sin los huecos fijos de la grilla.
+                self.assertTrue(ocupadas <= set(horas),
+                                f"{svc_id}: turnos fuera de la agenda {sorted(ocupadas - set(horas))}")
+                self.assertGreaterEqual(len(ocupadas), len(esperadas), svc_id)
+            else:
+                self.assertTrue(esperadas <= ocupadas,
+                                f"{svc_id}: horarios sin turno {sorted(esperadas - ocupadas)}")
             libres_totales += len(set(horas) - esperadas)
         # …y siempre queda algún hueco para dar en el mostrador.
         self.assertGreater(libres_totales, 0, "sin horarios libres no hay nada que mostrar")
@@ -306,8 +342,8 @@ class TestDiaDeHoyCasiLleno(unittest.TestCase):
         with db._connect() as conn, conn.cursor() as cur:  # noqa: SLF001
             cur.execute(
                 """SELECT DISTINCT dni, last_name FROM booking_requests
-                    WHERE contact LIKE %s AND appointment_at::date = %s""",
-                ("%" + seed_demo_all.MARCA, hoy))
+                    WHERE (contact LIKE %s OR dni = ANY(%s)) AND appointment_at::date = %s""",
+                ("%" + seed_demo_all.MARCA, _DNIS_MARCADOS, hoy))
             de_hoy = cur.fetchall()
         self.assertTrue(de_hoy)
         for fila in de_hoy:
@@ -322,12 +358,12 @@ class TestDiaDeHoyCasiLleno(unittest.TestCase):
         órdenes de ejemplo sin mirar el servicio. Una orden que nombra una
         especialidad va sólo a una solicitud de esa especialidad."""
         seed_demo_all.seed()
-        alias = {"cardiology": "cardiologia"}
+        alias = seed_demo_all._ESPECIALIDAD_ALIAS
         with db._connect() as conn, conn.cursor() as cur:  # noqa: SLF001
             cur.execute(
                 """SELECT service_id, ai_json FROM booking_requests
-                    WHERE contact LIKE %s AND ai_json IS NOT NULL""",
-                ("%" + seed_demo_all.MARCA,))
+                    WHERE (contact LIKE %s OR dni = ANY(%s)) AND ai_json IS NOT NULL""",
+                ("%" + seed_demo_all.MARCA, _DNIS_MARCADOS))
             filas = cur.fetchall()
         con_especialidad = 0
         for fila in filas:

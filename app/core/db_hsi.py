@@ -791,6 +791,18 @@ def hsi_conflict_open(entity_type, entity_id, reason):
             t.c.reason == str(reason)[:2000], t.c.resolved_at.is_(None)).limit(1)).fetchone() is not None
 
 
+def hsi_resolve_open_conflicts(entity_type, entity_id, reason, resolucion, resuelto_por="hsi:inbound"):
+    """Closes every unresolved conflict of `entity_id` with exactly this reason (the cause went away by
+    itself). Returns how many were closed."""
+    t = sm.hsi_sync_conflicts
+    with db._connect() as conn, conn.cursor() as cur:
+        return len(sqlcore.run(cur, sa.update(t).values(
+            resolved_at=sa.func.now(), resolution=db_values._json_clean(resolucion or {}),
+            resolved_by=resuelto_por,
+        ).where(t.c.entity_type == entity_type, t.c.entity_id == str(entity_id),
+                t.c.reason == str(reason)[:2000], t.c.resolved_at.is_(None)).returning(t.c.id)).fetchall())
+
+
 def hsi_sync_status(limit=100):
     """Observable recovery state for the authenticated operations API."""
     outbox, conflicts = sm.hsi_outbox, sm.hsi_sync_conflicts

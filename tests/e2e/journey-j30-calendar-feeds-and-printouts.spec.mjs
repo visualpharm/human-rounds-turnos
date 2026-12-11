@@ -324,7 +324,7 @@ test("J30 — the doctor's feed lists only his approved turnos, without the pati
     await page.goto("/admin/mis-turnos", { waitUntil: "load" });
     // The button is in the server's first document but is heard only once the screen has mounted (a dynamic
     // import after «load»); a click before that is lost. The screen replaces its «Cargando» line when it has.
-    await expect(page.locator("#sec-mis-turnos .mt-loading")).toHaveCount(0);
+    await expect(page.locator('#sec-mis-turnos [data-empty-state="loading"]')).toHaveCount(0);
     await page.click("#mt-cal-open");
     const address = page.locator("#mt-cal .mt-cal-url input");
     await expect(address).toBeVisible();
@@ -415,9 +415,8 @@ test("J30 — the door poster's QR is the doctor's own entry address, and the pr
     expect(html.status()).toBe(200);
     expect(html.headers()["content-type"]).toMatch(/^text\/html/);
     run.posterHtml = await html.text();
-    const printed = run.posterHtml.match(/<p class="cartel-url">([^<]+)<\/p>/);
-    expect(printed, "the poster prints the address under the QR").toBeTruthy();
-    run.entryUrl = printed[1];
+    // The poster prints no address (one headline and the QR): the address is the doctor's door token on the site origin.
+    run.entryUrl = (await runFixture(app, "door", { doctor: LEVIN.id })).entry_url;
     const door = await runFixture(app, "door", { doctor: LEVIN.id, url: run.entryUrl });
     run.token = door.token;
     expect(new URL(run.entryUrl).pathname, "the printed address is the doctor's own door token").toBe(`/e/${run.token}`);
@@ -428,15 +427,19 @@ test("J30 — the door poster's QR is the doctor's own entry address, and the pr
     expect(hash, "the PDF is the poster of that same address").toBe(door.pdf_sha256);
   });
 
-  await test.step("2. the poster names the doctor, the specialty and the matrícula", async () => {
+  await test.step("2. the poster is one headline, bigger than the QR under it, and nothing else", async () => {
     const page = admin.page;
     await page.goto(`/api/admin/intake/door/${LEVIN.id}`, { waitUntil: "load" });
+    await expect(page, "the doctor's name stays in the window title").toHaveTitle(new RegExp(LEVIN.name));
     const sheet = page.locator(".hoja");
-    await expect(sheet.locator(".cartel-doc")).toHaveText(LEVIN.name);
-    await expect(sheet.locator(".cartel-esp")).toHaveText(`Cardiología · Mat. ${LEVIN.matricula}`);
-    await expect(sheet).toContainText("Mientras esperás, contanos qué te pasa", { useInnerText: true });
+    await expect(sheet.locator(".cartel-titulo")).toHaveText("Mientras esperás, contanos qué te pasa", { useInnerText: true });
     await expect(sheet.locator(".cartel-qr svg"), "a QR is drawn, not the fallback text").toHaveCount(1);
-    await expect(sheet.locator(".cartel-url")).toHaveText(run.entryUrl);
+    await expect(sheet, "no name, specialty, small print or address on the sheet").not.toContainText(LEVIN.name);
+    await expect(sheet.locator(".cartel-url")).toHaveCount(0);
+    const title = await sheet.locator(".cartel-titulo").boundingBox();
+    const qr = await sheet.locator(".cartel-qr svg").boundingBox();
+    expect(title.height, "the headline is bigger than the QR").toBeGreaterThan(qr.height);
+    expect(title.y + title.height, "the QR sits under the headline").toBeLessThanOrEqual(qr.y);
     await expect(page.locator(".print-bar button"), "the toolbar is there on screen").toBeVisible();
     await page.emulateMedia({ media: "print" });
     await expect(page.locator(".print-bar"), "…and not on the paper").toBeHidden();
@@ -467,7 +470,8 @@ test("J30 — the door poster's QR is the doctor's own entry address, and the pr
     expect((await reader.context.request.get(`/e/${run.token}`)).status(), "the old poster opens nothing").toBe(404);
     expect((await reader.context.request.get(`/e/${next.token}`)).status(), "the new one opens the entry page").toBe(200);
     const html = await (await admin.page.request.get(`/api/admin/intake/door/${LEVIN.id}`)).text();
-    expect(html, "the poster now prints the new address").toContain(`/e/${next.token}</p>`);
+    const nextDoor = await runFixture(app, "door", { doctor: LEVIN.id, url: next.entry_url });
+    expect(html, "the poster's QR now encodes the new address").toContain(nextDoor.qr_svg);
   });
 
   await test.step("5. the doctor issues a receta and an orden for the patient of the day", async () => {

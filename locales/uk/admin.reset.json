@@ -15,5 +15,12 @@
   "admin.reset.db_unavailable": "База даних недоступна.",
   "admin.reset.expired": "Термін дії посилання закінчився або воно вже використане. Запитай нове.",
   "admin.reset.invalid_json": "Некоректний JSON.",
-  "admin.reset.username": "Твоє ім'я користувача"
+  "admin.reset.username": "Твоє ім'я користувача",
+  "admin.reset.register_title": "Створи свій доступ",
+  "admin.reset.register_save": "Увійти",
+  "admin.reset.email": "Твій email",
+  "admin.reset.password_choose": "Обери пароль (мінімум 8 символів)",
+  "admin.reset.email_taken": "Цей email вже використовується. Спробуй інший.",
+  "admin.reset.show": "Показати",
+  "admin.reset.hide": "Приховати"
 }

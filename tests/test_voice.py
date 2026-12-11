@@ -208,5 +208,48 @@ class TestConfiguracion(unittest.TestCase):
                 self.assertIs(voice.admin_status_payload()["fal_configurado"], expected)
 
 
+class TestWindowPerPatient(unittest.TestCase):
+    """salud 2026-11-18: every patient comes from the portal gateway's one
+    address, so an IP window was one window of 20 dictations for the town."""
+
+    _GATEWAY = "10.20.30.40"
+
+    def setUp(self):
+        voice._HITS.clear()
+        self.addCleanup(voice._HITS.clear)
+
+    def test_patients_behind_one_address_each_have_their_window(self):
+        for n in range(25):
+            self.assertTrue(voice._allowed(self._GATEWAY, f"301{n:05d}"))
+
+    def test_one_patient_meets_her_own_window(self):
+        got = [voice._allowed(self._GATEWAY, "30100000") for _ in range(21)]
+        self.assertEqual(got, [True] * 20 + [False])
+        self.assertTrue(voice._allowed(self._GATEWAY, "30100001"))
+        self.assertTrue(voice._allowed(self._GATEWAY), "the anonymous IP window is its own")
+
+    def test_the_route_counts_the_signed_in_patient(self):
+        import asyncio
+        from starlette.requests import Request
+        from app.cuentas import accounts
+        from app.modules.chat import voice_router
+        req = Request({"type": "http", "method": "POST", "path": "/api/chat/transcribe",
+                       "headers": [], "query_string": b"", "client": (self._GATEWAY, 4000)})
+        with patch.object(accounts, "current_user", return_value={"dni": "30.100.009"}), \
+             patch.object(voice, "_allowed", return_value=False) as window:
+            answer = asyncio.run(voice_router.transcribe(req))
+        self.assertEqual(answer.status_code, 429)
+        self.assertEqual(window.call_args.args, (self._GATEWAY, "30100009"))
+
+    def test_the_session_patient_is_the_mcp_user_on_an_mcp_request(self):
+        from types import SimpleNamespace
+        from app.cuentas import accounts, session_user
+        req = SimpleNamespace(_usuario_mcp={"dni": "30.100.010"})
+        with patch.object(accounts, "current_user", side_effect=AssertionError("not read")):
+            self.assertEqual(session_user.limit_dni(req), "30100010")
+        with patch.object(accounts, "current_user", return_value=None):
+            self.assertIsNone(session_user.limit_dni(SimpleNamespace()))
+
+
 if __name__ == "__main__":
     unittest.main()

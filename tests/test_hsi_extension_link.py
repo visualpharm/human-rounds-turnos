@@ -131,8 +131,10 @@ class TestLinkExtensionLoadedTurno(ExtensionLinkCase):
         sid = self._approved("30200002", at)
         self.assertEqual(self._observe("7002", "30200002", at)[0], "confirmed")
         status, _source = self._observe("7002", "30200002", at, state="cancelled")
-        self.assertEqual(status, "conflict")
-        self.assertEqual(self._conflicts(sid), ["remote_appointment_cancelled_or_blocked"])
+        # Since 2026-11-25 a removal in HSI cancels the turno here by itself (test_hsi_autocancel).
+        self.assertEqual(status, "cancelled")
+        self.assertEqual(db_booking.get_booking_request(sid)["estado"], "cancelada")
+        self.assertEqual(self._conflicts(sid), [])
 
     def test_two_candidates_are_a_conflict_and_neither_is_linked(self):
         at = "2026-11-20T10:30:00-03:00"

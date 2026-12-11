@@ -51,5 +51,9 @@
   "backup.probe_ok_kept": "Connection verified. The test object stays in the bucket: on this installation the application does not delete.",
   "backup.rotation_ignored.label": "Backup rotation",
   "backup.rotation_ignored.value": "Ignored on this installation",
-  "backup.rotation_ignored.detail": "TURNOS_BACKUP_RETENTION_APPLY=1 is ignored on this installation: the application does not delete or overwrite backups (the municipality handles rotation on its own). Set it to 0."
+  "backup.rotation_ignored.detail": "TURNOS_BACKUP_RETENTION_APPLY=1 is ignored on this installation: the application does not delete or overwrite backups (the municipality handles rotation on its own). Set it to 0.",
+  "backup.key_copy.label": "Second copy of the key",
+  "backup.key_copy.never": "Not checked",
+  "backup.key_copy.days": "Checked {n} days ago",
+  "backup.key_copy.detail": "Keep the key outside the server and check it with python3 -m app.manage backup key-check (every 90 days and after each rotation)."
 }

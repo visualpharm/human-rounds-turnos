@@ -23,7 +23,9 @@ class InventoryTest(unittest.TestCase):
             self.assertTrue(row["reason"].strip())
         # Enumerate names only, never read real installation bytes. Reconstruct
         # EVERY top-level entry under a synthetic data root and prove capture.
-        names = {p.name for p in (archive.ROOT / "data").iterdir()}
+        # A fresh checkout has no data/ until the app first runs; the fixed names below still cover it.
+        live = archive.ROOT / "data"
+        names = {p.name for p in live.iterdir()} if live.is_dir() else set()
         names |= {"ordenes", "cuenta-fotos", "medico-fotos", "centro-fotos", "marca", "avatar-sprite", "private", "packs"}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

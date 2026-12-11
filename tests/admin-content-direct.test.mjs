@@ -63,9 +63,10 @@ test("every in-screen and cross-editor link goes through the one href helper", (
   assert.match(JS, /href="' \+ esc\(itemHref\("medicos", idOf\("medicos", it\)\)\) \+ '"/);
   // «Nuevo …» lives on the title's own line (one screen header, 2026-11-08).
   assert.match(JS, /var createAction = puedeAltaBaja\(tipo\) \? titleAction\(itemHref\(tipo, "nuevo"\), addLbl\) : null;/);
-  assert.match(JS, /a\.className = "btn btn-accent adm-title-action";/);
+  // The action and the crumb are the panel's one screen header (admin-title.mjs).
+  assert.match(JS, /Title\.action\(\{ href: href, label: label, owner: "catalog", doc: document \}\)/);
   assert.doesNotMatch(JS, /class="btn btn-ok cnt-add"/);
-  assert.match(JS, /class="adm-crumb" href="' \+ esc\(listHref\(tipo\)\) \+ '"/);
+  assert.match(JS, /Title\.crumb\(TITLES\[tipo\], listHref\(tipo\), titulo, \{ doc: document, tail: sub \}\)/);
   assert.doesNotMatch(JS, /href="#centers\//);
   assert.doesNotMatch(JS, /href="#doctors\//);
   assert.doesNotMatch(JS, /\/nuevo">/);
@@ -74,7 +75,7 @@ test("every in-screen and cross-editor link goes through the one href helper", (
 });
 
 test("direct shell confirms expiry from each response without an admin-app gate", () => {
-  assert.match(JS, /function sessionGate\(response\) \{\s*if \(!response\) return Promise\.resolve\(false\);\s*var version = mountVersion;\s*return sessionReady\.then\(function \(mod\) \{\s*if \(!current\(version\)\) throw cancelled\(\);\s*return mod\.confirmar\(response, undefined, function \(\) \{ return current\(version\); \}\);/);
+  assert.match(JS, /function sessionGate\(response\) \{\s*if \(!response\) return Promise\.resolve\(false\);\s*var version = mountVersion;\s*return loadSession\(\)\.then\(function \(mod\) \{\s*if \(!current\(version\)\) throw cancelled\(\);\s*return mod\.confirmar\(response, undefined, function \(\) \{ return current\(version\); \}\);/);
   assert.match(JS, /function afterSessionGate\(response, continueWithResponse\) \{[\s\S]*?\? sessionGate\(response\) : Promise\.resolve\(false\);[\s\S]*?if \(transitioned\) throw new Error\("redirect"\);/);
   assert.doesNotMatch(JS, /showGate/);
   assert.match(JS, /if \(window\.toast\) \{ window\.toast\(msg\); return; \}/);
@@ -94,9 +95,9 @@ test("content.html gives services the shared capacity helper and keeps the docto
   assert.match(TPL, /<p class="adm-sub" id="adm-sub" style="display:none;"><\/p>/);
   const scripts = TPL.slice(TPL.indexOf("{% block scripts %}"));
   const all = cohort(scripts);
-  const shared = ["platform/admin-control-fit.mjs", "platform/admin-content.mjs"];
+  const shared = ["platform/admin-control-fit.mjs", "platform/photo-zoom.mjs", "platform/admin-content.mjs"];
   const doctorsOnly = ["islands/MedCal.mjs"];
-  assert.deepEqual(all, ["platform/admin-control-fit.mjs", "islands/MedCal.mjs",
+  assert.deepEqual(all, ["platform/admin-control-fit.mjs", "platform/photo-zoom.mjs", "islands/MedCal.mjs",
     "platform/screen-boot.mjs", "platform/admin-content.mjs"]);
   assertSharedShellContract(assert, TPL, all.filter((asset) => asset !== "platform/screen-boot.mjs"));
   // Account/user, appointment, and the MedCal island stay doctor-gated.
@@ -165,27 +166,33 @@ test("same-screen clicks stay in-page; other-screen links and modified clicks na
 test("catalog inputs stay at least 16px and narrow tables become business-card rows", () => {
   const CSS = readFileSync(join(ROOT, "static", "root", "admin-direct.css"), "utf8");
   assert.match(CSS, /\.cnt-toolbar-filters \.adm-sel\{[^}]*font-size:16px/);
-  assert.match(JS, /\.cnt-toolbar-filters \.adm-sel\{width:var\(--control-fit-width,auto\)/);
-  assert.match(JS, /\.cnt-toolbar-filters \.adm-sel\{width:100%;min-width:0;\}/);
-  assert.match(JS, /@media\(max-width:1024px\)\{\.cnt-toolbar-filters\{display:grid/);
+  // The search row is ONE shared rule in admin-direct.css; the catalog keeps no copy (2026-11-30).
+  assert.match(CSS, /\.cnt-toolbar-filters \.adm-sel\{width:var\(--control-fit-width,auto\)/);
+  assert.doesNotMatch(JS, /\.cnt-toolbar-filters[^"]*\{/);
   assert.match(JS, /\.adm-content-wrap:has\(> #sec-servicios:not\(\[style\*='none'\]\)\)[^}]*\{width:100%;min-width:0;\}/);
   assert.match(JS, /\.cnt-table-wrap\{width:100%;min-width:0;\}/);
-  assert.match(JS, /@media\(max-width:1024px\)/);
-  assert.match(JS, /#sec-servicios \.cnt-table thead,#sec-centros \.cnt-table thead,#sec-medicos \.cnt-table--medicos thead\{display:none;\}/);
-  // The doctors' cards carry hours, next day and occupancy without a label:
-  // their three names are said once, on one line over the list (ui-expert 08.11).
-  assert.match(JS, /#sec-medicos \.cnt-table--medicos thead\{display:block;width:100%;\}/);
-  assert.match(JS, /#sec-medicos \.cnt-table--medicos thead th\{display:none;\}/);
-  for (const col of ["horas_semana", "proximo_dia", "ocupacion_14d"]) {
-    assert.match(JS, new RegExp(`thead th\\[data-col=${col}\\][^{]*\\{display:block;`));
+  // The catalog's card extras follow the list's width (840px threshold), not the window.
+  assert.match(JS, /"@container tbl-card \(min-width:0\)\{" \+/);
+  assert.match(JS, /data-cards-below="840"/);
+  // The three catalog lists stack through the table engine's ONE phone card
+  // rule (`tbl-cards`, admin-direct.css), never a copy of their own.
+  assert.match(JS, /var tableClass = "cnt-table tbl-cards" \+/);
+  assert.doesNotMatch(JS, /#sec-servicios \.cnt-table thead|#sec-servicios \.cnt-table tr\{display:flex/);
+  assert.match(CSS, /table\.cnt-table\.tbl-cards thead,table\.cnt-table\.tbl-cards colgroup\{display:none;\}/);
+  // The doctors' cards read hours, next day and occupancy as phrases («40 h
+  // por semana», «atiende mañana», «agenda al 35%»), so no legend line over
+  // the list (review 16.11); the wide table and the CSV keep the bare value.
+  assert.doesNotMatch(JS, /cnt-table--medicos thead\{display:block/);
+  for (const key of ["card_hours_week", "card_next_today", "card_next_tomorrow", "card_next_day", "card_occupancy"]) {
+    assert.match(JS, new RegExp(`admin\\.content\\.catalog\\.doctors\\.${key}`));
   }
-  // Readable size, the panel's label ink (ui-expert 08.11, product owner 04.11).
-  assert.match(JS, /thead th\[data-col=ocupacion_14d\]\{display:block;[^}]*font-size:14px;[^}]*color:var\(--hint-ink/);
+  assert.match(JS, /<span class="tbl-desk-only" data-export="' \+ esc\(bare\) \+ '">/);
+  assert.match(JS, /<span class="tbl-card-only" data-export-omit>/);
   // Those phone rules belong to the doctors' LIST only: the Calendario day
   // table lives in the same section and, caught by them, stretched a 390
   // phone page to 1066 px (pinamar-turnos 04.11). It restacks on its own.
   assert.doesNotMatch(JS, /#sec-medicos \.cnt-table\{display:block/);
-  assert.match(JS, /#sec-medicos \.cnt-table-wrap:has\(>\.cnt-table--medicos\)\{overflow:visible;contain:none;\}/);
+  assert.doesNotMatch(JS, /medcal-table[^"]*tbl-cards/);
   assert.match(JS, /"@media\(max-width:1024px\)\{" \+\s+"#med-cal \.medcal-table\{display:block;width:100%!important;min-width:0!important;/);
   assert.match(JS, /#med-cal \.medcal-table td\[data-col=hora\]\{order:1;[^}]*margin-left:-68px;/);
   assert.match(JS, /#med-cal \.medcal-table td\.medcal-vacio\{display:none;\}/);
@@ -197,11 +204,27 @@ test("catalog inputs stay at least 16px and narrow tables become business-card r
   assert.doesNotMatch(JS, /medcal-table td\[data-col=edad\]\[data-unit\]/);
   assert.match(JS, /pac \+= '<span class="medcal-edad-junto" data-export-omit>, ' \+ edad/);
   assert.match(JS, /\(vacia \? "" : html\)/);
+  // «¿Ya está en HSI?» next to each turno (la mesa, 24.11): the ONE shared
+  // control (hsi-sync.mjs) fed by what the server already knows (`hsi_estado`,
+  // `hsi_vinculado`) — no second source; the extension's own hook where the
+  // server never sent it.
+  assert.match(JS, /importStatic\("platform\/hsi-sync\.mjs"\)/);
+  assert.match(JS, /function medCalHsi\(t, diaIso\)/);
+  assert.match(JS, /HsiSync\.serverHtml\("ok", \{ id: t\.id, linea: true \}\)/);
+  assert.match(JS, /HsiSync\.extensionHtml\(\{ id: t\.id, dia: diaIso, linea: true \}\)/);
+  assert.match(JS, /celda\("hsi", medCalHsi\(t, diaIso\)\)/);
+  assert.match(JS, /hsi: T\("admin\.content\.catalog\.doctors\.calendar_col_hsi", null, "HSI"\)/);
+  // The HSI header is plain: no turno field to sort it by. The head itself
+  // is the panel's one (Filters.headHtml).
+  assert.match(JS, /sortable: key !== "hsi"/);
+  assert.match(JS, /Filters\.headHtml\(heads, sort, \{ sortable: sortable \}\)/);
+  assert.doesNotMatch(JS, /th\(L\.hsi, "hsi"\)/);
+  assert.match(JS, /#med-cal \.medcal-table td\[data-col=hsi\]\{order:5;\}/);
   assert.doesNotMatch(JS, /celda\("(?:servicio|centro|dni|edad)", [^)]*"—"/);
   assert.match(JS, /#med-cal \.medcal-table td\[data-col=paciente\],#med-cal \.medcal-table td\[data-col=servicio\]\{white-space:normal;overflow:visible;text-overflow:clip;/);
   // Product owner 2026-09-15: name on its own line, the rest inline without labels,
   // a label only where a bare number would be ambiguous (dates, hours).
-  assert.match(JS, /td\[data-col=nombre\]\{display:block;/);
+  assert.match(CSS, /table\.cnt-table\.tbl-cards td:is\(\[data-col=nombre\],\[data-card=title\]\)\{order:0;/);
   assert.match(JS, /td\[data-label\]:before\{content:none;\}/);
   assert.match(JS, /td\[data-col=created\]:before[^{]*\{content:attr\(data-label\) \\" \\";/);
   assert.match(JS, /data-label="' \+ esc\(c\.label\) \+ '"/);
@@ -211,7 +234,7 @@ test("catalog inputs stay at least 16px and narrow tables become business-card r
   // no rows of its own take the phone gutter from ONE shared list, never a
   // literal. The geometry itself is pinned by tests/e2e/admin-left-edge.spec.mjs.
   assert.match(CSS, /:root\{--adm-gutter:16px;\}/);
-  assert.match(CSS, /\.adm-content-wrap>:is\(#sec-servicios,#sec-centros,#sec-medicos,#sec-usuarios,#sec-knowledge,#sec-prompts,#sec-settings,\s*#sec-reportes,#sec-legal,#sec-sistema,#sec-preparaciones,#sec-roles,#roles-status,#sec-plan,#sec-mis-turnos\),[^{]*\{padding-left:var\(--adm-gutter\);padding-right:var\(--adm-gutter\);box-sizing:border-box;\}/);
+  assert.match(CSS, /\.adm-content-wrap>:is\(#sec-servicios,#sec-centros,#sec-medicos,#sec-usuarios,#sec-knowledge,#sec-prompts,#sec-settings,\s*#sec-reportes,#sec-legal,#sec-sistema,#sec-preparaciones,#sec-roles,#roles-status,#sec-plan,#sec-mis-turnos,#sec-novedades,#sec-animales\),[^{]*\{padding-left:var\(--adm-gutter\);padding-right:var\(--adm-gutter\);box-sizing:border-box;\}/);
   // The AI notice and status line beside those sections and the queue share
   // the same phone edge (the product owner 2026-10-19: the notice sat at 0px on
   // Médicos, then on Cola, Wiki, Instrucciones de la IA and Datos e idiomas).
@@ -221,6 +244,17 @@ test("catalog inputs stay at least 16px and narrow tables become business-card r
   assert.match(CSS, /#sec-solicitudes>p\{padding-left:var\(--adm-gutter\);padding-right:var\(--adm-gutter\);\}/);
   // A table's first cell has no inset of its own: its text starts on the edge.
   assert.match(CSS, /\.adm-content-wrap>:not\(#sec-cola\) :is\(\.cnt-table,\.sis-tabla\) :is\(th,td\):first-child\{padding-left:0;\}/);
+  // On the phone a list in those sections runs full bleed (admin review
+  // 2026-11-08, A14): the wrap takes the gutter back, card rows keep it as a
+  // margin and draw their separator across it, table cells inset onto it.
+  assert.match(CSS, /\.adm-content-wrap>:is\(#sec-servicios,#sec-centros,#sec-medicos,#sec-usuarios,#sec-preparaciones,#sec-roles\)>\.cnt-table-wrap\{margin-left:calc\(-1\*var\(--adm-gutter\)\);margin-right:calc\(-1\*var\(--adm-gutter\)\);max-width:none;width:auto;\}/);
+  // The card row itself (margin + separator across it) is the shared engine's,
+  // fed by --card-inset; the catalog lists and Usuarios only set the token.
+  assert.ok(CSS.includes(".adm-content-wrap>:is(#sec-servicios,#sec-centros,#sec-medicos,#sec-usuarios)>.cnt-table-wrap>table.tbl-cards{--card-inset:var(--adm-gutter);}"));
+  assert.ok(CSS.includes("margin:0 var(--card-inset,0px);padding:12px 0;"));
+  assert.ok(CSS.includes("border-image:linear-gradient(var(--border),var(--border)) 0 0 1 0/0 0 1px 0/0 var(--card-inset,0px);"));
+  assert.match(CSS, /\.adm-content-wrap>:is\(#sec-preparaciones,#sec-roles\)>\.cnt-table-wrap>\.cnt-table :is\(th,td\):first-child\{padding-left:var\(--adm-gutter\);\}/);
+  assert.ok(!CSS.includes("#sec-usuarios>.cnt-table-wrap>.cnt-table tr{padding-left"));
   // The settings sub-nav lines up with the title at both widths.
   assert.match(readFileSync(join(ROOT, "templates", "admin", "settings.html"), "utf8"), /\.set-subnav\{[^}]*padding:0 16px;/);
 });
@@ -232,5 +266,6 @@ test("the doctor calendar writes the patient's phones like «Mis turnos»: whose
   assert.match(JS, /function medCalContacto\(t\) \{[\s\S]*?return Format\.contactoQuienHtml\(t, ""\);/);
   assert.match(JS, /celda\("contacto", medCalContacto\(t\)\)/);
   // The request modal shows its phone as the shared icon, never as text.
-  assert.match(JS, /s\.contacto \? ' · <span class="cnt-muted">' \+ Format\.contactoIconoHtml\(s\.contacto\)/);
+  assert.match(JS, /var contacto = s\.contacto \? Format\.contactoIconoHtml\(s\.contacto\) : "";/);
+  assert.match(JS, /var persona = \[Format\.dniHtml\(s\.dni, "DNI "\)[^\]]*, contacto, /);
 });

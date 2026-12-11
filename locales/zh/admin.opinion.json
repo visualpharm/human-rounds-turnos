@@ -1,0 +1,16 @@
+{
+  "_comment": "The panel's «Tu opinión» screen (static/platform/admin-opinion.mjs).",
+  "admin.opinion.title": "你的意见",
+  "admin.opinion.button": "您的意见",
+  "admin.opinion.screenshot": "附加此页面的屏幕截图",
+  "admin.opinion.label": "你觉得还缺少什么？你希望系统能实现什么功能？",
+  "admin.opinion.placeholder": "请不要填写患者的个人信息。",
+  "admin.opinion.send": "发送",
+  "admin.opinion.sending": "正在发送…",
+  "admin.opinion.thanks": "谢谢，我们会查看的。",
+  "admin.opinion.another": "再写一条",
+  "admin.opinion.retry": "重试",
+  "admin.opinion.err_message": "请写下你的建议后再发送。",
+  "admin.opinion.err_limit": "你已经提交过多次了。请稍后再试。",
+  "admin.opinion.err_generic": "发送失败，请重试。"
+}

@@ -179,6 +179,23 @@ test('disposing a live owner preserves externally supplied host classes', async 
   assert.equal(f.observers.filter(o => o.active).length, 0);
 });
 
+test('pagehide and dispose hand the header back to the server-painted brand, never an empty band', async t => {
+  const f = fixture(t);
+  const server = '<div class="stznav-inner"><a class="stznav-brand" href="/"><span class="stznav-mark"></span><span class="stznav-name">Human Rounds</span></a></div>';
+  f.host.markup = server;
+  const c = f.start();
+  await c.ready;
+  assert.notEqual(f.host.innerHTML, server, 'the mounted bar replaces the server brand');
+  f.win.fire('pagehide');
+  assert.equal(f.host.innerHTML, server);
+  assert.equal(f.host.classList.contains('stznav'), false);
+  f.win.fire('pageshow', { persisted: true });
+  await settle();
+  assert.notEqual(f.host.innerHTML, server);
+  c.dispose();
+  assert.equal(f.host.innerHTML, server);
+});
+
 test('repeated persisted pageshow cannot accumulate listeners or observers', async t => {
   const f = fixture(t), c = f.start();
   await c.ready;
@@ -221,30 +238,37 @@ test('detached host cannot publish late reconcile results', async t => {
   assert.equal(f.writes.length, 0);
 });
 
-test('live avatar response uses a callable owner and late image callbacks cannot mutate after dispose', async t => {
+test('the avatar is one image request with a callable owner and late image callbacks cannot mutate after dispose', async t => {
   const f = fixture(t, true), c = f.start();
   await c.ready;
   const av = f.avatars[0];
-  const probe = f.requests.find(r => r.url.includes('photo?probe'));
-  assert.ok(probe);
-  probe.resolve({ ok: true, json: async () => ({ source: 'uploaded' }) });
-  await settle();
+  // one request, straight to the image: no ?probe=1 fetch before it
+  assert.equal(f.requests.some(r => r.url.includes('/api/account/photo')), false);
   assert.match(av.img.src, /^\/api\/account\/photo\?v=/);
+  assert.equal(av.classList.contains('noimg'), true);
   const lateLoad = av.img.onload;
   assert.equal(typeof lateLoad, 'function');
+  lateLoad();
+  assert.equal(av.classList.contains('noimg'), false);
+  av.img.onerror();
+  assert.equal(av.classList.contains('noimg'), true, 'an empty 204 (no photo) keeps the initials');
   c.dispose();
   lateLoad();
   assert.equal(av.classList.contains('noimg'), true);
 });
 
-test('pagehide aborts every controller-owned GET, including the avatar probe', async t => {
+test('pagehide aborts every controller-owned GET and drops the avatar callbacks', async t => {
   const f = fixture(t, true), c = f.start();
   await c.ready;
-  assert.equal(f.requests.length, 4);
+  assert.equal(f.requests.length, 3);
+  const av = f.avatars[0], lateLoad = av.img.onload;
   f.win.fire('pagehide');
   for (const request of f.requests) {
     assert.equal(request.options.signal.aborted, true, request.url);
   }
+  assert.equal(av.img.onload, null);
+  lateLoad();
+  assert.equal(av.classList.contains('noimg'), true);
   assert.equal(f.observers.filter(o => o.active).length, 0);
 });
 
@@ -252,36 +276,24 @@ test('avatar refresh only reaches the current owner and rejects stale same-rende
   const f = fixture(t, true), old = f.start();
   await old.ready;
   const oldAvatar = f.avatars.at(-1);
-  const oldProbe = f.requests.find(request => request.url.includes('photo?probe'));
+  const oldLoad = oldAvatar.img.onload;
   const fresh = f.start();
   await fresh.ready;
   const currentAvatar = f.avatars.at(-1);
-  const firstCurrentProbe = [...f.requests].reverse().find(request => request.url.includes('photo?probe'));
+  oldLoad();
+  assert.equal(oldAvatar.classList.contains('noimg'), true, 'a replaced render never repaints');
+  const firstSrc = currentAvatar.img.src, firstLoad = currentAvatar.img.onload;
+  assert.match(firstSrc, /^\/api\/account\/photo\?v=/);
 
   refreshAvatar();
-  const secondCurrentProbe = f.requests.at(-1);
-  assert.notEqual(secondCurrentProbe, firstCurrentProbe);
-  assert.equal(firstCurrentProbe.options.signal.aborted, true);
-  assert.equal(oldProbe.options.signal.aborted, true);
-
-  oldProbe.resolve({ ok: true, json: async () => ({ source: 'uploaded' }) });
-  firstCurrentProbe.resolve({ ok: true, json: async () => ({ source: 'uploaded' }) });
-  await settle();
-  assert.equal(oldAvatar.img.src, '');
-  assert.equal(currentAvatar.img.src, '');
-
-  secondCurrentProbe.resolve({ ok: true, json: async () => ({ source: 'uploaded' }) });
-  await settle();
-  assert.match(currentAvatar.img.src, /^\/api\/account\/photo\?v=/);
+  assert.match(currentAvatar.img.src, /^\/api\/account\/photo\?v=\d+$/);
+  firstLoad();
+  assert.equal(currentAvatar.classList.contains('noimg'), true);
   const staleLoad = currentAvatar.img.onload;
 
   refreshAvatar();
-  const finalProbe = f.requests.at(-1);
-  assert.equal(secondCurrentProbe.options.signal.aborted, true);
   staleLoad();
   assert.equal(currentAvatar.classList.contains('noimg'), true);
-  finalProbe.resolve({ ok: true, json: async () => ({ source: 'uploaded' }) });
-  await settle();
   const finalLoad = currentAvatar.img.onload;
   fresh.dispose();
   assert.equal(currentAvatar.img.onload, null);

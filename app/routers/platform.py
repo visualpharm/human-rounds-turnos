@@ -60,6 +60,8 @@ from app.admin_panel import admin_root_screen
 from app.admin_panel import admin_preferences_router
 from app.admin_panel import client_errors_router
 from app.admin_panel import table_export_router
+from app.admin_panel import support_chat_router
+from app.admin_panel import admin_jobs_router
 from app.admin_panel import roles_router
 from app.admin_panel import admin_settings_screen
 from app.admin_panel import admin_users_screen
@@ -133,6 +135,12 @@ ORDERED = (
     # The panel's «Descargar» of a small table (admin_panel/table_export.py)
     # — its path overlaps nothing above.
     table_export_router.router,
+    # The staff's «Ayuda» button settings (admin_panel/support_chat.py) —
+    # its path overlaps nothing above.
+    support_chat_router.router,
+    # The answer of a staff action that ran as a background job (core/admin_jobs.py) — its path
+    # overlaps nothing above.
+    admin_jobs_router.router,
     # The API documentation (/openapi.json, /docs), admin-only; everyone
     # else still gets the native terminal's answer — overlaps nothing above.
     api_docs.router,

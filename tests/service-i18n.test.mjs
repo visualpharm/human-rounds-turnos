@@ -58,7 +58,7 @@ test('T(...) en service.js pasa el castellano EXACTO como fallback (el render en
   const CASES = [
     ['service.prep_heading', 'Cómo prepararte'],
     ['service.slots.notice_taken', 'Ese horario lo acaba de tomar otra persona. Elegí otro.'],
-    ['service.prep.title_for', 'Cómo prepararte · {nombre}'],
+    ['service.prep.title_for', 'Cómo prepararte: {nombre}'],
     ['service.doc.warning', 'Este documento parece ser {tipo}, no una orden médica. Por favor, subí la orden médica.'],
     ['service.submit.generic_error', 'No pudimos enviar la solicitud. Probá de nuevo o llevá la orden a la mesa de admisión.'],
     ['service.patient.switch_account', 'Ingresá con otra cuenta'],

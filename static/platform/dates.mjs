@@ -25,6 +25,11 @@
      corta(diaIso, hora?, now?)    -> "Hoy, 14:40" | "Mié 29 jul, 10:00" — versión
                                       abreviada para CONTROLES del admin (combos),
                                       donde la fecha entera no entra
+     cortaSemana / diaSemana / amigableSemana(diaIso, hora?, now?) -> lo mismo
+                                      que corta / diaFechado / amigable, pero un
+                                      día de los próximos seis va sin el mes
+                                      ("Vie 20, 15:20", "Viernes 20"): lo que el
+                                      sitio público OFRECE en pantalla
      dia(diaIso, now?)             -> la palabra sola ("Mañana", "Martes 14 de julio")
                                       para comparar o recortar, no para escribir
      larga(diaIso, hora?, now?)    -> SIEMPRE absoluta ("Martes 14 de julio, 14:40",
@@ -266,26 +271,99 @@
     return fmt(tpl, { day: day, day_lower: day.charAt(0).toLowerCase() + day.slice(1), n: d.getDate() });
   }
 
+  // Japanese and Chinese write a short date month first and the weekday last,
+  // as Intl.DateTimeFormat gives it (ja «11月24日(火)», zh «11月24日周二»);
+  // every other language keeps «Mar 24 nov». Code, not a catalog key: the
+  // ja/zh catalogs are generated, and a new shape key would be re-translated
+  // for every language. Applies only when the catalog has the month (the
+  // pieces are CJK). The hour follows a space, not «, » (Intl: «11月24日(火)
+  // 17:00»). Twin: site_schedule._SHORT_SHAPES.
+  var FORMAS_CORTAS = {
+    ja: { mes: "{month}{n}日({day})", anio: "{year}年{month}{n}日({day})", semana: "{n}日({day})", hora: " ",
+      sinDia: "{month}{n}日", sinDiaAnio: "{year}年{month}{n}日" },
+    zh: { mes: "{month}{n}日{day}", anio: "{year}年{month}{n}日{day}", semana: "{n}日{day}", hora: " ",
+      sinDia: "{month}{n}日", sinDiaAnio: "{year}年{month}{n}日" }
+  };
+
+  function formaActiva() {
+    var lang = String(I18n && I18n.activeLang ? I18n.activeLang() : "es").split("-")[0];
+    var forma = FORMAS_CORTAS[lang];
+    return forma && T("date.month.1", null, "") ? forma : null;
+  }
+
+  // «Mar 24 nov» | «Mar 24 nov 2027» | «Mar 24» (conMes false) — the short
+  // date's pieces in the active language's order (forma: formaActiva()).
+  function formaCorta(d, conMes, conAnio, forma) {
+    var vars = { day: dayShort(d.getDay()), n: d.getDate(), month: monthShort(d.getMonth()), year: d.getFullYear() };
+    if (forma) return fmt(!conMes ? forma.semana : conAnio ? forma.anio : forma.mes, vars);
+    if (!conMes) return vars.day + " " + vars.n;
+    return vars.day + " " + vars.n + " " + vars.month + (conAnio ? " " + vars.year : "");
+  }
+
+  // The short date and its hour: «Mar 24 nov, 17:00» | «11月24日(火) 17:00».
+  function conHoraCorta(base, hora, forma) {
+    var h = String(hora == null ? "" : hora).trim();
+    return h ? base + (forma ? forma.hora : ", ") + h : base;
+  }
+
   // corta(diaIso, hora?, now?) -> "Hoy, 12:00" | "Mié 29 jul, 10:00".
   // Misma voz que amigable() pero abreviada, para CONTROLES del admin donde la
   // fecha entera ("Miércoles 29 de julio, 10:00") obliga a un combo enorme y
   // empuja Aprobar/Rechazar a otra línea (responsable del producto, 2026-07-22). Es para el panel
   // interno: al paciente se le sigue escribiendo la fecha completa. Sin "de"
-  // entre las piezas en NINGÚN idioma (siempre fue así), así que no hace
-  // falta una clave de armado — sólo traducir día y mes.
+  // entre las piezas en NINGÚN idioma; el orden de las piezas lo pone
+  // formaCorta() (ja/zh: mes, día, día de la semana — FORMAS_CORTAS).
   function corta(diaIso, hora, now) {
     var d = parseIso(diaIso);
     if (!d) return "";
+    var forma = formaActiva();
     var hoy = hoyInstalacion(now);
     var man = new Date(hoy.getTime());
     man.setDate(man.getDate() + 1);
     var base;
     if (sameDay(d, hoy)) base = T("date.today", null, "Hoy");
     else if (sameDay(d, man)) base = T("date.tomorrow", null, "Mañana");
-    else {
-      base = dayShort(d.getDay()) + " " + d.getDate() + " " + monthShort(d.getMonth());
-      if (d.getFullYear() !== hoy.getFullYear()) base += " " + d.getFullYear();
-    }
+    else base = formaCorta(d, true, d.getFullYear() !== hoy.getFullYear(), forma);
+    return conHoraCorta(base, hora, forma);
+  }
+
+  // What the public site OFFERS on screen (a booking button, a list row, the
+  // wizard's grid): a day of the next six is named without its month — the
+  // weekday and the number already say which one — further on with it
+  // (ui review 2026-11-16: one month rule on the whole site). The panel and
+  // what is read days later (a mail, the account's history) keep corta() /
+  // amigable() / larga(). Twins: site_schedule._short_date(week=True),
+  // _friendly_date(week=True).
+  function enSemana(d, now) {
+    var hoy = hoyInstalacion(now);
+    var dias = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) -
+      Date.UTC(hoy.getFullYear(), hoy.getMonth(), hoy.getDate())) / 864e5);
+    // a day of next month keeps its month: on 29 Nov «Martes 1» read as a
+    // day of November (usability round 16, J4; twin of site_schedule)
+    return dias >= 2 && dias <= 6 && d.getMonth() === hoy.getMonth();
+  }
+
+  // "Hoy, 12:00" | "Mañana, 12:00" | "Vie 20, 15:20" | "Mié 2 dic, 10:00".
+  function cortaSemana(diaIso, hora, now) {
+    var d = parseIso(diaIso);
+    if (!d) return "";
+    if (!enSemana(d, now)) return corta(diaIso, hora, now);
+    // corta()'s own shape, not date.weekday_n (full weekdays: «Freitag, 20.»)
+    var forma = formaActiva();
+    return conHoraCorta(formaCorta(d, false, false, forma), hora, forma);
+  }
+
+  // "Hoy" | "Mañana, martes 17" | "Viernes 20" | "Miércoles 2 de diciembre".
+  function diaSemana(diaIso, now) {
+    var d = parseIso(diaIso);
+    if (!d) return "";
+    if (!enSemana(d, now)) return diaFechado(diaIso, now);
+    return fmt(T("date.weekday_n", null, "{day} {n}"), { day: dayName(d.getDay()), n: d.getDate() });
+  }
+
+  function amigableSemana(diaIso, hora, now) {
+    var base = diaSemana(diaIso, now);
+    if (!base) return "";
     var h = String(hora == null ? "" : hora).trim();
     return h ? base + ", " + h : base;
   }
@@ -295,9 +373,21 @@
   function cortaFija(diaIso, now) {
     var d = parseIso(diaIso);
     if (!d) return "";
-    var base = dayShort(d.getDay()) + " " + d.getDate() + " " + monthShort(d.getMonth());
-    if (d.getFullYear() !== hoyInstalacion(now).getFullYear()) base += " " + d.getFullYear();
-    return base;
+    return formaCorta(d, true, d.getFullYear() !== hoyInstalacion(now).getFullYear(), formaActiva());
+  }
+
+  // "27 nov" | "27 nov 2025" | «11月27日»: the short date without its weekday,
+  // for a narrow list cell that only dates a row (an animal's latest visit).
+  // Always the date, never «Hoy»; the year only when it is not this one. Same
+  // month names and order as corta(); the CJK shape is in FORMAS_CORTAS.
+  function cortaSinDia(diaIso, now) {
+    var d = parseIso(diaIso);
+    if (!d) return "";
+    var conAnio = d.getFullYear() !== hoyInstalacion(now).getFullYear();
+    var vars = { n: d.getDate(), month: monthShort(d.getMonth()), year: d.getFullYear() };
+    var forma = formaActiva();
+    if (forma) return fmt(conAnio ? forma.sinDiaAnio : forma.sinDia, vars);
+    return vars.n + " " + vars.month + (conAnio ? " " + vars.year : "");
   }
 
   function amigable(diaIso, hora, now) {
@@ -334,7 +424,55 @@
     return h ? base + ", " + h : base;
   }
 
-  // relativo(iso, now) — "recién" / "hace 20 minutos" / "hace 3 horas" y, más
+  // «hace 35 min» / «hace 3 h»: the short words, in every list of the panel
+  // and the site (the product owner, 2026-11-29: «35 minutes ago» is too long).
+  function minutosAtras(diff) {
+    var m = Math.max(1, Math.round(diff / 60));
+    return Tn("date.minutes_ago", m, { m: m }, "hace {n} min", "hace {m} min");
+  }
+  function horasAtras(diff) {
+    var h = Math.max(1, Math.round(diff / 3600));
+    return Tn("date.hours_ago", h, { h: h }, "hace {n} h", "hace {h} h");
+  }
+
+  // antiguedad(iso, now) — how long ago, at every distance, for a list cell
+  // that dates something the reader compares at a glance (a patient's last
+  // interview): «recién», «hace 35 min», «hace 3 h», «ayer», «hace 4 días»,
+  // «hace una semana», «hace 3 meses», «el año pasado», «hace 3 años». Never
+  // a clock date: the doctor asked how long, not when (2026-11-29).
+  function antiguedad(iso, now) {
+    var d = new Date(String(iso == null ? "" : iso).replace(" ", "T"));
+    if (isNaN(d.getTime())) return "";
+    var ahora = now instanceof Date ? now : new Date();
+    var diff = Math.round((ahora.getTime() - d.getTime()) / 1000);
+    if (diff < 0) diff = 0;
+    if (diff < 45) return T("date.just_now", null, "recién");
+    // The cut-offs sit where the rounded number would reach the next unit:
+    // never «hace 60 min» or «hace 24 h».
+    if (diff < 3570) return minutosAtras(diff);
+    if (diff < 23.5 * 3600) return horasAtras(diff);
+    // «ayer» and «el año pasado» name a calendar day and year, so the day
+    // count is of calendar days (Friday 23:00 read on Sunday is two days).
+    var dias = Math.round((new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate()).getTime()
+      - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
+    if (dias < 1) dias = 1;
+    if (dias < 2) return T("date.yesterday_ago", null, "ayer");
+    if (dias < 7) return Tn("date.days_ago", dias, { d: dias }, "hace {n} día", "hace {d} días");
+    if (dias < 30) {
+      var w = Math.floor(dias / 7);
+      return Tn("date.weeks_ago", w, { w: w }, "hace una semana", "hace {w} semanas");
+    }
+    var anios = ahora.getFullYear() - d.getFullYear();
+    if (dias < 365 && anios < 2) {
+      var mo = Math.min(11, Math.max(1, Math.floor(dias / 30)));
+      return Tn("date.months_ago", mo, { mo: mo }, "hace un mes", "hace {mo} meses");
+    }
+    if (anios < 2) return T("date.last_year_ago", null, "el año pasado");
+    var y = anios;
+    return Tn("date.years_ago", y, { y: y }, "hace {n} año", "hace {y} años");
+  }
+
+  // relativo(iso, now) — "recién" / "hace 20 min" / "hace 3 h" y, más
   // atrás, la fecha amigable con hora ("Hoy, 14:09" / "Martes 14 de julio,
   // 14:09"). Para timestamps que se LEEN al momento (ej: "Solicitado …"), no
   // para fechas que se guardan y se releen días después (esas usan larga()).
@@ -348,14 +486,8 @@
     var diff = Math.round((ahora.getTime() - d.getTime()) / 1000);
     if (diff < 0) diff = 0;
     if (diff < 45) return T("date.just_now", null, "recién");
-    if (diff < 5400) {
-      var m = Math.max(1, Math.round(diff / 60));
-      return Tn("date.minutes_ago", m, { m: m }, "hace {n} minuto", "hace {m} minutos");
-    }
-    if (diff < 6 * 3600) {
-      var h = Math.round(diff / 3600);
-      return Tn("date.hours_ago", h, { h: h }, "hace {n} hora", "hace {h} horas");
-    }
+    if (diff < 5400) return minutosAtras(diff);
+    if (diff < 6 * 3600) return horasAtras(diff);
     var p = function (n) { return String(n).length < 2 ? "0" + n : "" + n; };
     var diaIso = d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
     var base = diaDesde(diaIso, hoyLocal(ahora));
@@ -374,6 +506,17 @@
     return m ? amigable(m[1], m[2], now) : "";
   }
 
+  // cortaServidor(iso, now) -> cortaSemana() of a server datetime, read off
+  // its text like delServidor(): «Mañana, 08:20», «Hoy, 10:40», «Vie 4,
+  // 09:00», «Mié 2 dic, 10:00». For a list cell of the panel that says when
+  // something comes next: «Mañana» needs no weekday there (the product
+  // owner, 2026-11-29: «just tomorrow 8:20»), and a short date keeps the
+  // row on one line. "" if it does not parse.
+  function cortaServidor(iso, now) {
+    var m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(String(iso == null ? "" : iso));
+    return m ? cortaSemana(m[1], m[2], now) : "";
+  }
+
   // instanteServidor(iso, now) — an instant the SERVER reports with the
   // installation's offset («the last transmission to HSI»): «hace 5 minutos»
   // while it is fresh — a difference between two instants, the same on every
@@ -387,6 +530,22 @@
     return ahora.getTime() - d.getTime() < 6 * 3600 * 1000 ? relativo(iso, ahora) : delServidor(iso, ahora);
   }
 
+  // hace(iso, now) — when something ARRIVED, for a list read at a glance
+  // (the requests queue's «Recibida»): «hace 20 minutos», «hace 2 horas» for
+  // a whole day, then the installation's short date and hour («Sáb 28 nov,
+  // 14:09»). A day of clock times («Hoy, 14:09») made the desk subtract to
+  // learn how long a request has waited (the product owner, 2026-11-29).
+  function hace(iso, now) {
+    var d = new Date(String(iso == null ? "" : iso).replace(" ", "T"));
+    if (isNaN(d.getTime())) return "";
+    var ahora = now instanceof Date ? now : new Date();
+    var diff = Math.round((ahora.getTime() - d.getTime()) / 1000);
+    if (diff < 3300) return relativo(iso, ahora);
+    if (diff < 24 * 3600) return horasAtras(diff);
+    var w = paredInstalacion(iso);
+    return (w && corta(w.dia, w.hora, ahora)) || relativo(iso, ahora);
+  }
+
   // nacimiento(iso) -> "28 de octubre de 1978". El eco de una fecha que la
   // persona TIPEÓ se escribe en palabras (responsable del producto, 2026-07-12): con "28/10/1978"
   // sigue teniendo que adivinar cuál número es el mes. Sin día de la semana:
@@ -398,7 +557,9 @@
     return fmt(tpl, { n: d.getDate(), month: monthFull(d.getMonth()), year: d.getFullYear() });
   }
 
-export { amigable, corta, cortaFija, dia, diaFechado, larga, pasada, relativo, delServidor, instanteServidor, nacimiento,
-  hoyIsoInstalacion, conHusoInstalacion, paredInstalacion, ahoraInstalacion };
-export default { amigable, corta, cortaFija, dia, diaFechado, larga, pasada, relativo, delServidor, instanteServidor,
-  nacimiento, hoyIsoInstalacion, conHusoInstalacion, paredInstalacion, ahoraInstalacion };
+export { amigable, amigableSemana, corta, cortaFija, cortaSemana, cortaSinDia, dia, diaFechado, diaSemana, larga, pasada, relativo,
+  hace, antiguedad, delServidor, cortaServidor, instanteServidor, nacimiento, hoyIsoInstalacion, conHusoInstalacion, paredInstalacion,
+  ahoraInstalacion };
+export default { amigable, amigableSemana, corta, cortaFija, cortaSemana, cortaSinDia, dia, diaFechado, diaSemana, larga, pasada,
+  relativo, hace, antiguedad, delServidor, cortaServidor, instanteServidor, nacimiento, hoyIsoInstalacion, conHusoInstalacion,
+  paredInstalacion, ahoraInstalacion };

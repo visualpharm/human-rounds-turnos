@@ -77,6 +77,49 @@ def _hsi_conflicts_apply_core(identity, body):
     return 200, out
 
 
+def resolver_request(identity):
+    """POST /api/admin/hsi-sync/resolver: (status, body) — one pass of the conflict resolver (tens of HSI
+    calls × 30 s), or, where the heavy-queue worker runs, «trabajando» and the staff job's id."""
+    from app.core import admin_jobs
+    return admin_jobs.run("hsi.resolve", "resolver", {"accion": "resolver"}, identity, _hsi_resolver_run_core)
+
+
+def conflicts_request(identity, body):
+    """POST /api/admin/hsi-sync/conflicts: (status, body) — the resolution applied to the flagged conflicts,
+    or, where the heavy-queue worker runs, «trabajando» and the staff job's id."""
+    from app.core import admin_jobs
+    args = {"accion": "conflictos", "identity": admin_jobs.staff_identity(identity), "body": body}
+    return admin_jobs.run("hsi.resolve", "conflictos", args, identity,
+                          lambda: _hsi_conflicts_apply_core(identity, body))
+
+
+def _resolve_job(accion, identity=None, body=None):
+    if accion == "resolver":
+        return _hsi_resolver_run_core()
+    return _hsi_conflicts_apply_core(identity, body or {})
+
+
+def retry_request(sid, identity):
+    """POST /api/admin/requests/<id>/retry-hsi: (status, body) — what `_retry_hsi_core` answers, or, where the
+    heavy-queue worker runs, «trabajando» and the staff job's id (core/admin_jobs.py): the retry waits for
+    HSI's answer (up to six calls × 30 s)."""
+    from app.core import admin_jobs
+    return admin_jobs.run("hsi.retry", str(int(sid)), {"sid": int(sid)}, identity, lambda: _retry_hsi_core(int(sid)))
+
+
+def _retry_job(sid):
+    return _retry_hsi_core(int(sid))
+
+
+def _register_jobs():
+    from app.core import admin_jobs
+    admin_jobs.body("hsi.retry")(_retry_job)
+    admin_jobs.body("hsi.resolve")(_resolve_job)
+
+
+_register_jobs()
+
+
 def _retry_hsi_core(sid):
     """Pure domain function behind `_retry_hsi` (see that function's own
     docstring for the full behavior — unchanged verbatim here; the legacy
@@ -88,6 +131,8 @@ def _retry_hsi_core(sid):
     if not row:
         return 404, {"error": i18n.t_or("admin.srv.error.solicitud_no_encontrada", "solicitud no encontrada", i18n.active())}
     turno_dt = row.get("turno_dt")
+    if not bkr._emr_sync_enabled(row.get("centro_slug")):
+        return 409, {"error": "hsi_desactivado"}
     if row.get("estado") != "aprobada" or not turno_dt:
         return 400, {"error": i18n.t_or("admin.srv.retryhsi.no_aprobada", "solicitud no aprobada", i18n.active())}
     if row.get("hsi_estado") == "ok":

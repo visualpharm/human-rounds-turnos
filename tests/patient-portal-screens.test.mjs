@@ -13,7 +13,8 @@ const read = (p) => readFileSync(join(ROOT, p), "utf8");
 const form = read("static/platform/account-form.mjs");
 const nav = read("static/platform/nav.mjs");
 const account = read("static/platform/account.mjs");
-const wizard = read("app/modules/turnos/service.mjs");
+// The wizard's pure logic lives in service-logic.mjs; its wrappers stay in service.mjs.
+const wizard = read("app/modules/turnos/service.mjs") + "\n" + read("app/modules/turnos/service-logic.mjs");
 const catalog = (lang, name) => JSON.parse(read(`locales/${lang}/${name}.json`));
 
 test("portal mode paints one portal entry instead of every form, or the remedy when refused", () => {
@@ -66,8 +67,13 @@ test("«Ingresar» goes to the portal with this page as the way back (the produc
   assert.ok(form.includes("return " + entry + ";"), "account-form builds the entry href");
   // The nav's «Ingresar» is the same entry on a portal installation, our
   // login page elsewhere.
-  assert.ok(nav.includes('state.authMode === "portal" && typeof location !== "undefined"\n        ? ' + entry),
+  assert.ok(nav.includes('state.authMode === "portal" && typeof location !== "undefined"\n        ? "/account/portal-login?next=" + encodeURIComponent(signInReturn(location))'),
     "nav «Ingresar» goes through the portal entry");
+  // From the home page the way back is Mis turnos (usability round 26.11).
+  const ret = new Function(/function signInReturn\(loc\) \{[\s\S]*?\n\}/.exec(nav)[0] + "; return signInReturn;")();
+  assert.equal(ret({ pathname: "/", search: "" }), "/account");
+  assert.equal(ret({ pathname: "/", search: "?q=x" }), "/account");
+  assert.equal(ret({ pathname: "/doctors", search: "?q=x" }), "/doctors?q=x");
   assert.match(nav, /: "\/account\?mode=login" \}\);/);
 });
 
@@ -79,8 +85,10 @@ test("/account goes to the portal by itself once, never bouncing between the sit
   assert.match(guard, /catch \(e\) \{\s*return false;/);
 });
 
-test("account page has no «Cerrar sesión» for a portal session", () => {
-  assert.match(account, /portalSession\(\)\?"":'<div class="rail-foot">/);
+test("account page has «Cerrar sesión» for a portal session only through the portal's own sign-out", () => {
+  assert.match(account, /portalSession\(\)&&!portalLogoutUrl\(\)\?"":'<div class="rail-foot">/);
+  assert.match(account, /window\.location\.assign\(portalOut\)/);
+  assert.match(account, /b&&b\.portal_logout/);
   assert.match(account, /b&&b\.acceso_portal/);
 });
 
@@ -92,8 +100,18 @@ test("a portal session has no assistant (MCP) tab, button, panel or token reques
   assert.match(account, /if\(!mcpClosed\(\)\) renderMcp\(/);
 });
 
+test("booking for a person in care, the holder's name step says it is the holder's own (round 7, #46)", () => {
+  // Under «Para Lucía Prueba · Hijo/a» a bare «¿Cómo te llamás?» read as the daughter's name.
+  assert.match(wizard, /\(faltaNombre\(u\) \? nombreSection\(u, paciente !== wiz\.usuario\) : ""\)/);
+  assert.match(wizard, /T\("service\.confirm\.name_title_holder", null, "Y vos, ¿cómo te llamás\?"\)/);
+  const es = catalog("es", "service");
+  const en = catalog("en", "service");
+  assert.equal(es["service.confirm.name_title_holder"], "Y vos, ¿cómo te llamás?");
+  assert.ok(en["service.confirm.name_title_holder"]);
+});
+
 test("Confirmá asks for the name when the account has none and saves it with the contact", () => {
-  assert.match(wizard, /\(faltaNombre\(u\) \? nombreSection\(u\) : ""\)/);
+  assert.match(wizard, /\(faltaNombre\(u\) \? nombreSection\(u(, paciente !== wiz\.usuario)?\) : ""\)/);
   assert.match(wizard, /id="wz-name-' \+ key \+ '"/);
   // The name travels in the account update built by cuentaAActualizar (the
   // phone typed here stays on the turn unless «Guardar también en mi cuenta»).
@@ -110,7 +128,7 @@ test("a nameless person is never drawn as a dash: «Para vos» or nothing, and t
   assert.match(wizard, /function pacienteDelTurno\(\)/);
   // Both the Confirmá screen and the sent summary read the patient through it.
   assert.equal((wizard.match(/var paciente = pacienteDelTurno\(\);/g) || []).length, 2);
-  assert.match(wizard, /if \(personName\(paciente\)\) rows\.push\(/);
+  assert.match(wizard, /if \(personName\(paciente\)\) \{[^}]*rows\.push\(\[T\("service\.success\.row_patient"/);
 });
 
 test("portal copy exists in Spanish and English with matching fallbacks", () => {

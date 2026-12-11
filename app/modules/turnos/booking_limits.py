@@ -118,6 +118,22 @@ def check(dni, servicio_id, medico_id=None):
         "limite": limite,
         "abiertas": abiertas,
         "servicio_id": servicio_id,
-        "servicio_nombre": (servicio or {}).get("nombre") or _service_name(servicio_id),
+        "servicio_nombre": _display_name(servicio) or _service_name(servicio_id),
     }
     return abiertas < limite, info
+
+
+def _display_name(servicio):
+    """The service as the patient met it: a group's sub-type by its own name
+    («Salud de la mujer», not «Medicina general - Salud de la mujer»), the
+    same rule as the home search rows (site_listing._services_enriched;
+    usability study 2026-11-26, round 3)."""
+    if not servicio:
+        return None
+    from app.core import format
+    nombre = servicio.get("nombre")
+    corto = format.service_short_names([servicio]).get(servicio.get("id"))
+    grupo = format._fold(servicio.get("grupo"))
+    if corto and corto != nombre and grupo and grupo in format._fold(nombre):
+        return corto
+    return nombre

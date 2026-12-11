@@ -9,6 +9,8 @@ Split out of `core/db.py` (the DB split of 2026-10-30): it imports no other `cor
 import logging
 import os
 import threading
+import time
+from typing import NamedTuple
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql as _pg
@@ -30,6 +32,17 @@ _ensured = set()  # URLs cuyo esquema ya garantizamos en este proceso
 # once, under the migrations lock; every later connection re-reads the stamp alone
 # (one SELECT, no lock, no Alembic) and is refused again while it is unchanged.
 _refused = {}
+# URL -> UpgradeFailure: databases whose bootstrap (pre-Alembic check, Alembic upgrade,
+# trigram indexes, built-in roles) failed in this process (2026-11-19). Before, every `db._connect()` ran Alembic again
+# right away: a local database with a duplicate that broke one revision logged the same
+# Postgres ERROR 9.45 million times. The next attempt waits a pause that doubles with
+# every failure, up to `_RETRY_MAX_S`; until then a connection is refused in memory.
+_failed = {}
+_RETRY_FIRST_S = 30
+_RETRY_MAX_S = 300  # a transient failure never keeps the app down longer than this
+# The pause is a timeout, so it runs on the monotonic clock (core/clock.py): a wall clock set
+# back after a VM resume must not stretch it past `_RETRY_MAX_S`. Tests replace this name.
+_monotonic = time.monotonic
 _log = logging.getLogger("turnos.schema")
 
 
@@ -47,6 +60,41 @@ class UnknownRevision(RuntimeError):
             "respaldo de antes de esa migración. Bajar la base de revisión se hace con la "
             "versión nueva (alembic downgrade), nunca con esta. docs/UPGRADING.md"
             % (", ".join(self.stored), head))
+
+
+class UpgradeFailure(NamedTuple):
+    """The last failed bootstrap of one database: its cause, the pause it set and when it ends
+    (on `_monotonic`)."""
+    cause: str
+    delay_s: int
+    retry_at: float
+
+
+class UpgradeBackoff(RuntimeError):
+    """A connection refused without touching the schema: the last upgrade failed and its pause
+    is not over."""
+
+
+def _raise_if_backing_off(url):
+    failure = _failed.get(url)
+    if failure is None:
+        return
+    left = failure.retry_at - _monotonic()
+    if left > 0:
+        raise UpgradeBackoff(
+            "la migración del esquema falló (%s); próximo intento en %d s (pausa de %d s)"
+            % (failure.cause, max(1, round(left)), failure.delay_s))
+
+
+def _record_failure(url, exc):
+    previous = _failed.get(url)
+    delay = _RETRY_FIRST_S if previous is None else min(previous.delay_s * 2, _RETRY_MAX_S)
+    # The refusal names the cause like the first failure does (`db._connect` reports `{e}`);
+    # the log line carries only its type and SQLSTATE (test_logs_pii). Alembic's errors come
+    # wrapped by SQLAlchemy, whose `.orig` holds the psycopg error with the SQLSTATE.
+    _failed[url] = UpgradeFailure(str(exc), delay, _monotonic() + delay)
+    _log.error("schema bootstrap failed (%s); next attempt in %d s",
+               log_pii.exc(getattr(exc, "orig", None) or exc), delay)
 
 
 # The schema's FIRST Alembic revision, frozen (2026-10-25). It is the text
@@ -120,10 +168,12 @@ def _owner_conn_same_db(conn, owner_url):
 def _ensure_schema(conn, url):
     if url in _ensured:
         return
+    _raise_if_backing_off(url)
     _raise_if_still_refused(conn, url)
     with _lock:
         if url in _ensured:
             return
+        _raise_if_backing_off(url)
         _raise_if_still_refused(conn, url)
         # Cross-PROCESS lock (2026-08-05 tier 14 fix), held on THIS
         # connection/session across the whole bootstrap: the pre-Alembic
@@ -135,25 +185,36 @@ def _ensure_schema(conn, url):
         # process would crash with `UniqueViolation: duplicate key value
         # violates unique constraint "pg_type_typname_nsp_index"` instead of
         # finishing clean.
-        with conn.cursor() as cur:
-            sqlcore.run(cur, sa.select(sa.func.pg_advisory_lock(
-                sa.cast(db_locks._lock_key("turnos:migrations"), sa.BigInteger))))
         try:
-            _refuse_pre_alembic(conn)
-            _upgrade_to_head(conn, url)
-        finally:
-            with conn.cursor() as cur:
-                sqlcore.run(cur, sa.select(sa.func.pg_advisory_unlock(
-                    sa.cast(db_locks._lock_key("turnos:migrations"), sa.BigInteger))))
-            conn.commit()
-        owner_url = _migration_url()
-        if owner_url:
-            with _owner_conn_same_db(conn, owner_url) as owner:
-                _apply_trigrams(owner)
-        else:
-            _apply_trigrams(conn)
-        _seed_builtin_roles(conn)
+            _bootstrap(conn, url)
+        except UnknownRevision:
+            raise  # decided once, re-checked by its stamp (`_refused`)
+        except Exception as e:
+            _record_failure(url, e)
+            raise
+        _failed.pop(url, None)
         _ensured.add(url)
+
+
+def _bootstrap(conn, url):
+    with conn.cursor() as cur:
+        sqlcore.run(cur, sa.select(sa.func.pg_advisory_lock(
+            sa.cast(db_locks._lock_key("turnos:migrations"), sa.BigInteger))))
+    try:
+        _refuse_pre_alembic(conn)
+        _upgrade_to_head(conn, url)
+    finally:
+        with conn.cursor() as cur:
+            sqlcore.run(cur, sa.select(sa.func.pg_advisory_unlock(
+                sa.cast(db_locks._lock_key("turnos:migrations"), sa.BigInteger))))
+        conn.commit()
+    owner_url = _migration_url()
+    if owner_url:
+        with _owner_conn_same_db(conn, owner_url) as owner:
+            _apply_trigrams(owner)
+    else:
+        _apply_trigrams(conn)
+    _seed_builtin_roles(conn)
 
 
 _known = {}  # "revisions" -> frozenset of every revision id of this checkout, "head" -> its head

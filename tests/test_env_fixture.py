@@ -131,6 +131,14 @@ class TestProcessSet(unittest.TestCase):
             _env.process_set(**{_KEY: 1})
         self.assertNotIn(_KEY, os.environ)
 
+    def test_the_enabled_modules_are_refused_for_the_whole_process(self):
+        # Read while the tests run: set at import it reached every file run after it in the one-process run.
+        before = os.environ.get("ENABLED_MODULES")
+        for write in (_env.process_set, _env.process_defaults):
+            with self.assertRaises(TypeError):
+                write(ENABLED_MODULES="turnos")
+        self.assertEqual(before, os.environ.get("ENABLED_MODULES"))
+
 
 class TestProcessDefaults(unittest.TestCase):
     def test_a_mapping_is_accepted_for_names_that_are_not_identifiers(self):

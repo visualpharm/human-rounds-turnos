@@ -145,6 +145,27 @@ class TestMensajeYTranscript(unittest.TestCase):
             headers=headers)
         self.assertEqual(h2.status_code, 429)
 
+    def _message_as(self, user, token, texto):
+        """A signed-in patient; `_CLIENT` is one address, as the salud portal
+        gateway is for every patient."""
+        with patch.object(booking_requests, "_get_user", lambda request: user):
+            return _CLIENT.post(f"/api/intake/t/{token}/message", json={"texto": texto})
+
+    def test_patients_behind_one_address_each_have_their_window(self):
+        # salud 2026-11-18: an IP window was one window for the whole town
+        _env.set_env(self, INTAKE_PER_HOUR="1")
+        for user in (_USER, _OTRO):
+            token = self._interview()["patient_token"]
+            self.assertEqual(self._message_as(user, token, "hola").status_code, 200)
+
+    def test_one_patient_meets_her_own_window(self):
+        _env.set_env(self, INTAKE_PER_HOUR="1")
+        token = self._interview()["patient_token"]
+        self.assertEqual(self._message_as(_USER, token, "uno").status_code, 200)
+        self.assertEqual(self._message_as(_USER, token, "dos").status_code, 429)
+        otro = self._interview()["patient_token"]
+        self.assertEqual(self._message_as(_OTRO, otro, "hola").status_code, 200)
+
     # ---- foto adjunta (2026-08-01, componente de chat compartido) ---------
 
     _PNG_1X1 = base64.b64decode(

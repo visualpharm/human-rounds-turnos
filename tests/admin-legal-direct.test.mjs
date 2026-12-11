@@ -33,10 +33,13 @@ test("direct in-page navigation is one delegated handler on plain left clicks on
   assert.match(legal, /event\.metaKey \|\| event\.ctrlKey \|\| event\.shiftKey \|\| event\.altKey/);
   assert.match(legal, /closest\("a\[data-legal-doc\]"\)/);
   assert.match(legal, /data-legal-doc/);
-  // cards, crumb and the error link all carry the marker through one helper
-  assert.equal((legal.match(/docAttr\(/g) || []).length, 4, "docAttr: definition + card + crumb + error link");
+  // cards carry the marker through one helper; the crumb is the shared title
+  // block's and the error line's link the shared empty state's, given the
+  // same marker
+  assert.equal((legal.match(/docAttr\(/g) || []).length, 2, "docAttr: definition + card");
+  assert.match(legal, /link: \{ href: legalHref\(""\), label: [^\n]*attrs: \{ "data-legal-doc": "" \} \}/);
+  assert.match(legal, /Title\.crumb\([^\n]*legalHref\(""\), it\.titulo, \{\s*attrs: \{ "data-legal-doc": "" \}/);
   assert.match(legal, /esc\(legalHref\(it\.id\)\)/);
-  assert.match(legal, /esc\(legalHref\(""\)\)/);
 });
 
 test("direct shell delegates only confirmed session transitions and keeps ordinary errors local", () => {

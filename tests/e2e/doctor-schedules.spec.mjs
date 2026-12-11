@@ -89,15 +89,48 @@ for (const width of [390, 1024, 1280, 1440]) {
   });
 }
 
-test("a schedule owned by the service: no edit button, the note once, inside its card", async ({ role }) => {
+// 2026-11-29: the hours stay the service's, the days off are the doctor's own - one button for them.
+test("a schedule owned by the service: the days-off button, the note once, inside its card", async ({ role }) => {
   const { page, errors } = await role({ viewport: { width: 390, height: 900 } });
   await signInStaff(page, LEVIN.usuario, LEVIN.password);
   await page.goto("/admin/my-schedules", { waitUntil: "load" });
   await expect(page.locator(".dw-agendas .dw-card").first()).toBeVisible();
-  await expect(page.locator("#doctor-workspace .btn-accent")).toHaveCount(0);
+  const main = page.locator("#doctor-workspace .btn-accent");
+  await expect(main).toHaveCount(1);
+  await expect(main).toHaveText("Cargar días sin atención");
   const note = page.getByText("El horario lo define el servicio. Lo cambia el administrador.");
   await expect(note).toHaveCount(1);
   await expect(page.locator(".dw-agendas .dw-card").first()).toContainText("El horario lo define el servicio. Lo cambia el administrador.");
   await expect(page.locator("[data-site-holidays]")).toHaveCount(1);
   expect(errors, "no page errors").toEqual([]);
 });
+
+for (const width of [390, 1440]) {
+  test(`a doctor under a service schedule loads their own days off (${width})`, async ({ role }, testInfo) => {
+    const { page, errors } = await role({ viewport: { width, height: 900 } });
+    await signInStaff(page, LEVIN.usuario, LEVIN.password);
+    await page.goto("/admin/my-schedules", { waitUntil: "load" });
+    await page.locator("#doctor-workspace .btn-accent").click();
+    await expect(page.locator("#cnt-form")).toBeVisible();
+    await page.locator("[data-add-excepcion]").first().click();
+    const row = page.locator(".cnt-exc-row").last();
+    const from = artDay(width === 390 ? 50 : 60), to = artDay(width === 390 ? 53 : 63);
+    await row.locator("[data-exc-desde-fecha]").fill(from);
+    await row.locator("[data-exc-hasta-fecha]").fill(to);
+    await row.locator("[data-exc-motivo]").fill("Vacaciones");
+    // Whole days off: no hours and no appointment length to ask for.
+    await expect(row.locator(".hor-c--cada")).toBeHidden();
+    await expect(row.locator(".hor-c--horas")).toBeHidden();
+    await saveShot(testInfo, page, testInfo.outputPath(`dias-sin-atencion-${width}.png`));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), "nothing scrolls sideways").toBeLessThanOrEqual(0);
+    const saved = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/admin/content/doctors/" + LEVIN.id && r.request().method() === "PUT");
+    await page.locator('button[form="cnt-form"][type="submit"]').click();
+    expect((await saved).status()).toBe(200);
+    // Cold reload: the days off are on «Mis agendas», the service's hours are still there.
+    await page.goto("/admin/my-schedules", { waitUntil: "load" });
+    await expect(page.locator(".dw-agendas .dw-closure").filter({ hasText: "Vacaciones" })).not.toHaveCount(0);
+    await expect(page.locator(".dw-agendas .dw-card").first()).toContainText("El horario lo define el servicio. Lo cambia el administrador.");
+    await saveShot(testInfo, page, testInfo.outputPath(`mis-agendas-cierre-${width}.png`));
+    expect(errors, "no page errors").toEqual([]);
+  });
+}

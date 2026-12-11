@@ -1,6 +1,7 @@
 {
   "_comment": "A center's own page (/center/<slug>): services/doctors block chrome, no-booking note, photo/review folds and meta description.",
   "center.services_title": "Услуги",
+  "center.services_jump": "{n} услуг",
   "center.no_online_booking": "Этот центр не принимает запись через приложение. Свяжись с ним напрямую:",
   "center.contact_or": "или",
   "center.photos": "Фотографии",

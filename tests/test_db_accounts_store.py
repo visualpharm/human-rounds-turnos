@@ -477,8 +477,44 @@ class TestUsersAdminList(DbCase):
             items, total = db_accounts.users_admin_list(q)
             self.assertEqual([i["dni"] for i in items], ["30009042"], q)
             self.assertEqual(total, 1, q)
-        # Letras con puntos siguen siendo texto: no se reducen a dígitos.
-        self.assertEqual(db_accounts.users_admin_list("A. Gómez")[1], 0)
+        # Letras con puntos siguen siendo texto (no se reducen a dígitos): «A. Gómez» es una inicial y un apellido.
+        self.assertEqual([i["dni"] for i in db_accounts.users_admin_list("A. Gómez")[0]], ["30009042"])
+        self.assertEqual(db_accounts.users_admin_list("B. Gómez")[1], 0)
+
+    def test_search_words_are_prefixes_of_any_part_of_the_name_in_any_order(self):
+        _raw_user("1", first_name="María Elena", last_name="Pérez Ñandú")
+        _raw_user("2", first_name="Mario", last_name="Perrone")
+        _raw_user("3", first_name="Marta", last_name="de la Torre")
+        _raw_user("4", first_name="Ana", last_name="Gómez-Ruiz")
+        for q, expected in (("mar per", ["1", "2"]), ("perez maria", ["1"]), ("m p", ["1", "2"]),
+                            ("MARÍA PÉREZ", ["1"]), ("elena ñan", ["1"]), ("elena nandu", ["1"]),
+                            ("maria elena perez nandu", ["1"]), ("torre mar", ["3"]), ("mar de la", ["3"]),
+                            ("ruiz ana", ["4"]), ("gomez ruiz", ["4"]), ("per mari", ["1", "2"]),
+                            ("mar zzz", []), ("mario perez", []), ("ana perez", [])):
+            items, total = db_accounts.users_admin_list(q)
+            self.assertEqual(sorted(i["dni"] for i in items), expected, q)
+            self.assertEqual(total, len(expected), q)
+
+    def test_search_words_only_match_at_the_start_of_a_word_once_there_are_several(self):
+        _raw_user("1", first_name="Bruno", last_name="Alvarez")
+        # a lone word still matches inside the name (kept from before); with two it must start a word
+        self.assertEqual(db_accounts.users_admin_list("varez")[1], 1)
+        self.assertEqual(db_accounts.users_admin_list("bruno varez")[1], 0)
+
+    def test_search_puts_whole_words_before_prefixes(self):
+        _raw_user("1", first_name="Maria", last_name="Perezzi")
+        _raw_user("2", first_name="Mariana", last_name="Perez")
+        _raw_user("3", first_name="Maria", last_name="Perez")
+        _raw_user("4", first_name="Zoe", last_name="Amaria")
+        items, _ = db_accounts.users_admin_list("maria perez")
+        self.assertEqual([i["dni"] for i in items], ["3", "2", "1"])
+        self.assertEqual([i["dni"] for i in db_accounts.users_admin_list("maria")[0]], ["3", "1", "2", "4"])
+
+    def test_search_a_digit_word_still_finds_the_dni(self):
+        _raw_user("30009042", first_name="Ana", last_name="Gómez")
+        _raw_user("27111222", first_name="Bruno", last_name="Díaz")
+        self.assertEqual([i["dni"] for i in db_accounts.users_admin_list("gomez 3000")[0]], ["30009042"])
+        self.assertEqual(db_accounts.users_admin_list("diaz 3000")[1], 0)
 
     def test_search_term_is_stripped_and_blank_means_everything(self):
         self._people()
@@ -486,10 +522,17 @@ class TestUsersAdminList(DbCase):
         self.assertEqual(db_accounts.users_admin_list("   ")[1], 4)
         self.assertEqual(db_accounts.users_admin_list(None)[1], 4)
 
-    def test_percent_and_underscore_are_wildcards_in_the_search(self):
+    def test_percent_and_underscore_are_literal_characters_in_the_search(self):
+        # Changed 2026-11-25 (review): they used to act as SQL wildcards («%» listed everybody,
+        # «Br_no» found Bruno). A typed «%» or «_» now matches only a name that contains it.
         self._people()
-        self.assertEqual(db_accounts.users_admin_list("%")[1], 4)
-        self.assertEqual([i["dni"] for i in db_accounts.users_admin_list("Br_no")[0]], ["20"])
+        self.assertEqual(db_accounts.users_admin_list("%")[1], 0)
+        self.assertEqual(db_accounts.users_admin_list("Br_no")[1], 0)
+        self.assertEqual(db_accounts.users_admin_list("br\\no")[1], 0)
+        _raw_user("77", first_name="Ana", last_name="O_Brien 100%")
+        self.assertEqual([i["dni"] for i in db_accounts.users_admin_list("o_brien")[0]], ["77"])
+        self.assertEqual([i["dni"] for i in db_accounts.users_admin_list("100%")[0]], ["77"])
+        self.assertEqual(db_accounts.users_admin_list("o brien")[1], 0)
 
     def test_total_counts_the_whole_match_not_the_page(self):
         for i in range(5):
@@ -1550,12 +1593,51 @@ class TestUserClaimPortal(DbCase):
         _raw_user("1", active=None)
         self.assertEqual(db_accounts.user_claim_portal("p1", "1")["dni"], "1")
 
-    def test_account_already_bound_is_refused_even_to_the_same_portal_id(self):
-        _raw_user("1", portal_user_id="other")
+    def test_account_bound_to_the_same_portal_id_is_returned_untouched(self):
+        _raw_user("1", portal_user_id="p1", email="propio@y.com")
         before = _row("1")
-        self.assertIsNone(db_accounts.user_claim_portal("p1", "1", "x@y.com"))
-        self.assertIsNone(db_accounts.user_claim_portal("other", "1"))
+        self.assertEqual(db_accounts.user_claim_portal("p1", "1", "x@y.com")["dni"], "1")
         self.assertEqual(_row("1"), before)
+
+    def test_account_bound_to_another_portal_id_moves_and_loses_what_the_old_binding_issued(self):
+        # The portal holds one CUIT per portal account: "p1" asserting this DNI means "other" no
+        # longer does (a validation corrected on the portal, 2026-11-18).
+        _raw_user("1", portal_user_id="other", email="del-otro@y.com", contact="2254000111",
+                  first_name="Ana", mcp_token="m" * 40, mcp_token_hint="mmmm", feed_token="f" * 40,
+                  feed_token_hint="ffff")
+        user = db_accounts.user_claim_portal("p1", "1", "duena@y.com")
+        self.assertEqual(user["dni"], "1")
+        row = _row("1")
+        self.assertEqual((row["portal_user_id"], row["email"], row["contact"], row["first_name"]),
+                         ("p1", "duena@y.com", None, "Ana"))
+        self.assertEqual([row[c] for c in ("mcp_token", "mcp_token_hint", "feed_token", "feed_token_hint")],
+                         [None] * 4)
+        # With no portal email the stale holder's is dropped all the same.
+        _raw_user("2", portal_user_id="other2", email="del-otro@y.com")
+        db_accounts.user_claim_portal("p2", "2")
+        self.assertIsNone(_row("2")["email"])
+
+    def test_release_lets_the_account_go_only_from_its_own_portal_account(self):
+        _raw_user("1", portal_user_id="p1", mcp_token="m" * 40, feed_token="f" * 40)
+        self.assertIs(db_accounts.user_release_portal("1", "p2"), False)
+        self.assertEqual(_row("1")["portal_user_id"], "p1")
+        self.assertIs(db_accounts.user_release_portal("1", "p1"), True)
+        row = _row("1")
+        self.assertEqual((row["portal_user_id"], row["mcp_token"], row["feed_token"]), (None, None, None))
+        self.assertIs(db_accounts.user_release_portal("1", "p1"), False)
+        self.assertIs(db_accounts.user_release_portal("", "p1"), False)
+        self.assertIs(db_accounts.user_release_portal("1", None), False)
+
+    def test_release_drops_the_contacts_and_keeps_the_rest_of_the_account(self):
+        # Nothing tells whether the email and the phone are the owner's or the stale holder's:
+        # both go, and the owner's portal login brings the email back.
+        _raw_user("1", portal_user_id="p1", email="beto@y.com", contact="2254000111",
+                  first_name="Ana", lang="en")
+        db_accounts.user_release_portal("1", "p1")
+        row = _row("1")
+        self.assertEqual((row["email"], row["contact"], row["first_name"], row["lang"]),
+                         (None, None, "Ana", "en"))
+        self.assertEqual(db_accounts.user_claim_portal("p9", "1", "ana@y.com")["email"], "ana@y.com")
 
     def test_a_portal_id_already_bound_elsewhere_loses_cleanly_on_a_new_dni(self):
         _raw_user("1", portal_user_id="p1")

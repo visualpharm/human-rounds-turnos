@@ -41,6 +41,8 @@ async function removeCenterPhoto(slug) {
   for (const ext of ["jpg", "jpeg", "png", "webp"]) {
     await fs.rm(path.join(ROOT, "data", "centro-fotos", slug + "." + ext), { force: true });
   }
+  // core/file_store (local backend): the photo's versions live in a folder of its own
+  await fs.rm(path.join(ROOT, "data", "centro-fotos", slug), { force: true, recursive: true });
 }
 
 test.use({

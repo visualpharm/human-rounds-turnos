@@ -103,7 +103,12 @@ class TestAiHealthRouterNative(unittest.TestCase):
                 _env.set_env(self, TURNOS_AI_FORCE=forzado)
                 native = self.client.get("/api/ai-status")
                 self.assertEqual(native.status_code, 200)
-                self.assertEqual(native.json(), {"disponible": esperado})
+                self.assertEqual(native.json(), {"disponible": esperado, "lectura_ordenes": esperado})
+
+    def test_la_lectura_apagada_se_ve_con_la_ia_viva(self):
+        _env.set_env(self, TURNOS_AI_FORCE="up", TURNOS_AI_REFERRAL_READING="0")
+        self.assertEqual(self.client.get("/api/ai-status").json(),
+                         {"disponible": True, "lectura_ordenes": False})
 
 
 class TestLabResultsRouterNative(unittest.TestCase):

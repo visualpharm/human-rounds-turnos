@@ -20,7 +20,7 @@
   "directory.wait.none": "Keine Online-Termine",
   "directory.wait.today": "Termin heute",
   "directory.wait.tomorrow": "Termin morgen",
-  "directory.wait.week_one": "Termin in ca. {n} Woche",
+  "directory.wait.weeks_one": "Termin in ca. {n} Woche",
   "directory.wait.weeks": "Termin in ca. {n} Wochen",
   "directory.walkin_sub": "Ohne Termin, nach Ankunft"
 }

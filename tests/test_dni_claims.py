@@ -216,6 +216,16 @@ class UnverifiedAccountSeesNoClinicalDataTest(unittest.TestCase):
         self.assertEqual(len(booking_patient.patient_rows(DNI)), 1)
         self.assertEqual(booking_patient._patient_detail_core(self.user, self.sid)[0], 200)
 
+    def test_only_ids_projects_just_those_requests(self):
+        # «Mis animales» reads the public row of its few turns ahead, not the whole history
+        from app.modules.turnos import booking_patient
+        rows = booking_patient.patient_rows(DNI, only_ids={self.sid})
+        self.assertEqual([r['id'] for r in rows], [self.sid])
+        self.assertEqual(rows[0]['servicio_id'], 'clinica-medica')
+        self.assertEqual(booking_patient.patient_rows(DNI, only_ids={self.sid + 1000}), [])
+        self.open_claim()
+        self.assertEqual(booking_patient.patient_rows(DNI, only_ids={self.sid}), [])
+
     def test_unverified_account_sees_no_requests(self):
         from app.modules.turnos import booking_patient
         self.open_claim()

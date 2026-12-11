@@ -126,7 +126,7 @@ New: `known-cities.json` (`server.py:_KNOWN_CITIES` — city names for stripping
 
 **`test_golden_pages.py`'s pre-migration snapshot fixture got a second tuple**, `_MOVED_TO_PINAMAR_PACK`, symlinked back from `packs/ar-b-pinamar/` in `setUpClass` (parallel to `_MOVED_TO_GLOBAL`'s symlink from `packs/global/`) — required because these 4 files no longer exist in `webdata/` at all, so the "reconstructed pre-move webdata/" snapshot needed them symlinked back in to stay honest.
 
-**`novedades` (patient-facing changelog):** does NOT exist as a `webdata/` file — `site_news._NEWS` is a Python literal (curated dev-history prose maintained via the `novedades-changelog` skill), not locality DATA in the pack sense. Left as-is; flagged here so the next agent doesn't go looking for a file that was never there.
+**`novedades` (patient-facing changelog):** does NOT exist as a `webdata/` file — `site_news_items._NEWS` is a Python literal (curated dev-history prose maintained via the `novedades-changelog` skill), not locality DATA in the pack sense. Left as-is; flagged here so the next agent doesn't go looking for a file that was never there.
 
 **~40 hardcoded "Pinamar" SEO/schema.org strings in the original public-page renderers** were replaced with `site_identity` lookups (same resolved value in the current chain, so no rendered-output change). The de-linked directory, clinic, and coverage renderers were retired in earlier server slices. Two dynamic routes were genuinely live: `/<specialty>/` and `/<specialty>/<doctor>`. Their renderer, insurance-logo helper, and late route owner now live together in `patient_web.availability_pages`; `routers/legacy_http_transport.py` keeps one delegation at the exact old precedence point. Frozen synthetic doctor and specialty bytes plus handler transport tests pin the move. The live `/datos` renderer similarly lives in `patient_web.health_data`. The remaining genericity work is in `patient_web/site_*.py`'s canonical `/doctors`, `/doctor/<id>`, and `/d/<cluster>` pages.
 
@@ -354,7 +354,7 @@ Attempted this slice, **reverted before committing** — not a design failure, a
 
 **Full field inventory** (read from `catalog.py:_validate_service`/`_validate_doctor` + the real data files, not guessed):
 
-- `servicios.json` per-entry: `id`, `top`, `top_label` (already English); `nombre`, `centro`, `modo`, `horario`, `cartel`, `categoria`, `edad` (`{min,max}`), `pami`, `cluster` (already English), `palabras`, `palabras_excluidas`, `sede`, `consultorio`, `foto`, `horario_nota`, `agenda` (`{franjas,excepciones}`), `auto_confirmar`, `apertura_mismo_dia`.
+- `servicios.json` per-entry: `id`, `top`, `top_label` (already English); `nombre`, `centro`, `modo`, `horario`, `cartel`, `categoria`, `edad` (`{min,max}`), `pami`, `cluster` (already English), `palabras`, `palabras_excluidas`, `sede`, `consultorio`, `foto`, `horario_nota`, `agenda` (`{franjas,excepciones}`), `auto_confirmar`, `apertura_mismo_dia`, `turno_en_admision` (`true` or a center id; walk-in modes only — [catalogo-y-datos.md](catalogo-y-datos.md)), `grupo` and `variante` (optional, 2026-11-19: the group and sub-heading of the service on its area page — [listados-y-busqueda.md](listados-y-busqueda.md)).
 - `medicos.json` per-entry: `id` (already English); `nombre`, `nombre_pila`, `apellido`, `especialidad`, `cluster` (already English), `centro`, `centros` (list of `{centro, franjas, excepciones}` — the real multi-center schedule, `centro`/`agenda` are a derived "primary center" compat shim over `centros[0]`), `fuente_nombre`, `matricula` (nested REFEPS/colmed9 object: `numero`/`provincia`/`estado`/`confianza`/`fuente`/`verify_url`/`foto_url`), `rol`, `nota`, `agenda`.
 
 **Real per-field consumer counts** (grepped `"<key>"` across `.py`/`.js`/`.html`, non-test files, whole repo — not scoped to servicio/medico objects yet, that scoping is exactly the work that turned out too big):
@@ -439,6 +439,14 @@ The problem this closes: `conocimiento.json` was never registered in `_COMPOSABL
 
 **Safety net**: `tests/test_knowledge_pack_split.py`. `TestPinamarChainComposedSetUnchanged` composes the real Pinamar chain and diffs it against `tests/golden/conocimiento/pre_split_pinamar_chain.json` (the exact pre-split file, pulled via `git show` before this slice touched it; lives under `tests/golden/`, not `tests/cassettes/`, since `scripts/audit_cassettes.py` globs the latter expecting a network-connector replay shape) — asserts the SAME 23 ids, and byte-identical article dicts for all 22 EXCEPT `guardia-o-turno`, whose rewrite is asserted separately (moved to `l1`, `parent_id: null`, no `911`/`107`/Argentina.gob.ar in its content). `TestRagContextBothChains` proves `knowledge.rag_context()` finds a guardia/turno article for both `"tengo tos y fiebre"` and `"cuándo ir a la guardia"` on BOTH the Pinamar chain (`guardia-pinamar` wins both queries — the local article's `l4` weight beats the `l1` global one) and the example-town chain (`guardia-ojo-manso` wins both — no Pinamar content leaks in). Full suite: 3299 Python (was 3295) + 931 JS (unchanged), both green.
 
+## A pack delivery and the panel overlay (2026-11-29)
+
+A panel row replaces its pack record whole, so a pack edit can be invisible on a live site that has a row for the record. `palabras` is merged (pack ∪ row) so new search words always arrive; for every other field, a delivery runs `python3 -m app.manage catalog shadow` in the installation and reads the WARNING lines (field, ids). The report warns only: a stale copy and a hand edit look the same. Details → `docs/architecture/catalogo-y-datos.md`.
+
+**A pack edit that does not show on a live site: look at the overlay row first.** Read the record's `catalogo` row (`db_catalog.catalog_get(tipo, id)` inside the container) before suspecting the delivery or the cache; compare it with the pack record. To let the pack show again, delete the row with `db_catalog.catalog_delete_row(tipo, id)`, which is the panel's «volver al original»; save a copy of the row first, because a hand edit and a stale copy look the same. `catalog_mark_deleted` and `catalog_upsert(borrado=True)` HIDE the entity and are not the way back. A one-off correction on a live site without the panel goes through `admin_content.edit_item` in the container (a script that is deleted afterwards). Copy that exists only in the pack never reaches an entity the panel edited unless the field is in `PACK_ONLY_FIELDS` or `PACK_UNION_FIELDS`.
+
+**Every edit of a file in an installation's private pack regenerates its `INVENTORY.json` in the same commit** (`core.data_packs.write_inventory`): the delivery compares the inventory with the files and rolls back on a mismatch, a change of a file that has no photo included. The public packs of this tree (`packs/ar`, `ar-b`, `example-town`, `global`) carry no inventory, so no test here can hold this rule; it lives in the private pack's own checks.
+
 ## Demo-vs-prod pack expectations — the decision registry (2026-08-08)
 
 The empty-assistant-wiki bug above was the first instance of a whole CLASS:
@@ -484,6 +492,7 @@ in the registry):
 | `country.json` | AR literals are the hardcoded fallback in `app/core/format.py`, `app/core/tz.py`, `patient_web/patient_site.py` — same semantics for an AR-flavored fictional town |
 | `endpoints.json` | PUCO/REFEPS/RENAPER connectors keep their hardcoded national URLs; connectors degrade per docs/connectors.md anyway |
 | `msd-institutions.json`, `msd_turnos.json` | MiSalud Digital is PBA/Pinamar-only; the wizard's "Cuándo" step falls back to solicitud-con-orden (`msd_data.py:6`) |
+| `postal-codes.json` | the province's postal code per town (`packs/ar-b`, usability round 54): the patient forms' «Localidad» suggests its towns after the installation's own and fills «Código postal» from it (`site_identity.localities()`); the demo's fictional towns have no code, so its form leaves the field to the patient with no hint |
 | `clinicas.json`, `clinic-maps-urls.json` | demo `medicos.json` has zero `clinica` values — the private-clinics surface is structurally N/A for the demo town |
 | `estudios-preparacion-meta.json` | the not-offered veto is LOCAL data by module design (`remedies.py` docstring: no overlay → no veto). Two flagged loose ends: the overlay key is Pinamar-named (`no_ofrecidos_actualmente_hospital_pinamar`), and the generator-computed `_meta.no_ofrecidos_actualmente` in the demo's base file is currently read by nothing |
 | `centros-galeria.json` | the gallery fold simply isn't drawn (`site_centers._centers_gallery` degrades to `{}`); galleries are a separate enrichment workstream even for Pinamar |
@@ -501,6 +510,19 @@ _load_official_sources()` walks the chain itself and UNIONS every pack's
 `domains` list, falling back to a hardcoded Pinamar tuple only when the union
 is empty. It predates `compose()`; if a second union-shaped file ever
 appears, register it in `_COMPOSABLE` instead of copying this pattern.
+
+**The patient forms' «Localidad» list is pack data (usability round 54, J2).**
+`site_identity.localities()` reads `sitio.json`'s `city`, then
+`example-localities.json` and `postal-codes.json`, each through `path()`
+(whole-file override, the most specific pack wins). So a town pack's
+`example-localities.json` is also the list the sign-up and «Datos personales»
+suggest, followed by every town of `postal-codes.json` (in `packs/ar-b` for the
+province), deduplicated ignoring case and accents, each with its code (code review
+R1: Pinamar's own file lists four towns, and the hospital also serves Montecarlo,
+General Madariaga, Villa Gesell and Mar de las Pampas). The demo's chain has no
+`postal-codes.json`, so it offers only its own towns, with no code. Both files are
+parsed once per process while the resolved file stays the same (R6). The front end
+holds no town of its own any more.
 
 ## Private roots and required-pack readiness (Tier 6 slice 0, 2026-08-10)
 

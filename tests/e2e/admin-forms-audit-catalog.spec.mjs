@@ -29,7 +29,9 @@ const uniqueName = (name) => name + " " + randomUUID().slice(0, 8);
 async function removePhotos(kind, id) {
   if (kind === "center") {
     for (const ext of ["jpg", "jpeg", "png", "webp"]) await fs.rm(path.join(ROOT, "data", "centro-fotos", id + "." + ext), { force: true });
+    await fs.rm(path.join(ROOT, "data", "centro-fotos", id), { force: true, recursive: true });
   } else {
+    await fs.rm(path.join(ROOT, "data", "medico-fotos", id), { force: true, recursive: true });
     await fs.rm(path.join(ROOT, "data", "medico-fotos", id + ".webp"), { force: true });
     await fs.rm(path.join(ROOT, "data", "medico-fotos", ".originals", id), { force: true, recursive: true });
   }
@@ -169,6 +171,33 @@ test("Centers: a non-number «Institución en HSI» is refused at the field, not
   await write(page, endpoint, () => saveButton(page).click());
 });
 
+test("Doctors: a job title as the name is refused at the name field with its remedy, not a toast", async ({ adminPage: page }, testInfo) => {
+  // 2026-11-19: «Tecnica/o» was saved as a doctor on the municipal installation.
+  await openEditor(page, "/admin/doctors?item=new");
+  await page.fill("#med-nombre-pila", "Tecnica/o");
+  const refused = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/admin/content/doctors"
+    && r.request().method() === "POST");
+  await saveButton(page).click();
+  expect((await refused).status()).toBe(400);
+  const field = page.locator("#med-nombre-pila");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  const message = page.locator("#med-nombre-pila + .cnt-msg--mal");
+  await expect(message).toHaveText("Escribí nombre y apellido del profesional.");
+  await expect(page.getByText("nombre_no_es_persona")).toHaveCount(0);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width > 600 ? 900 : 844 });
+    await field.scrollIntoViewIfNeeded();
+    await expect(message).toBeVisible();
+    await saveShot(testInfo, page, path.join(artifactPath("pinamar-turnos", "doctor-name-rule"), `name-error-${width}.png`));
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // a person's name clears the notice and the doctor is saved
+  await page.fill("#med-nombre-pila", "Rosa");
+  await page.fill("#med-apellido", uniqueName("Gómez"));
+  await expect(message).toHaveCount(0);
+  await write(page, "/api/admin/content/doctors", () => saveButton(page).click());
+});
+
 test("Services and doctors: empty optional fields say «opcional», the email and the schedule show no gray sample", async ({ adminPage: page }) => {
   // a gray «PAP» or «Más solicitado» read on a screenshot as a configured value
   await openEditor(page, "/admin/services?item=new");
@@ -267,8 +296,9 @@ test("Doctors: «Invitar» after creating a doctor and «Desactivar» on its Use
   await page.fill("#med-apellido", "Cuenta");
   await write(page, "/api/admin/content/doctors", () => saveButton(page).click());
   await page.waitForURL((u) => !!u.searchParams.get("item") && u.searchParams.get("item") !== "new");
+  // No email on the new doctor: «Invitar» makes the one-use link (invite-link), not the email one.
   await expect(page.locator("#med-account-invite")).toBeVisible();
-  await write(page, "/api/admin/users/actions/invite", () => page.click("#med-account-invite"));
+  await write(page, "/api/admin/users/actions/invite-link", () => page.click("#med-account-invite"));
   const userTab = async () => {
     await page.reload();
     await expect(page.locator("#cnt-form")).toBeVisible();
@@ -344,9 +374,9 @@ test("Doctors: bulk symptom capture saves the complete doctors and counts an inc
   expect(await intakeOf(pack), "the complete doctor was saved").toBe(true);
 });
 
-test("Doctors: the Síntomas tab button reopens in the state it was saved", async ({ adminPage: page }) => {
+test("Doctors: the Entrevista previa tab button reopens in the state it was saved", async ({ adminPage: page }) => {
   const id = "wu-carlos";
-  // One button: «Activar captura de síntomas» (data-…="1") while off,
+  // One button: «Activar entrevista previa» (data-…="1") while off,
   // «Desactivar» (data-…="0") while on.
   for (const enabled of [true, false]) {
     await openEditor(page, "/admin/doctors?item=" + id);
@@ -441,7 +471,12 @@ test("Catalog lists: service and doctor filters, the sort column and the centers
 
   await page.goto("/admin/centers");
   // The shared column picker of admin-table.mjs (one picker for every list).
-  const picker = '#sec-centros [data-tblcol-grupo="catalog-centros"]';
+  // A short list with no search (Centros) has no row of its own for it: the
+  // picker and the download sit on the title's line, before «Nuevo centro».
+  const picker = '.adm-h1row #cnt-title-tools [data-tblcol-grupo="catalog-centros"]';
+  await expect(page.locator(picker)).toHaveCount(1);
+  await expect(page.locator(".adm-h1row #cnt-title-tools [data-tbl-export]")).toHaveCount(1);
+  await expect(page.locator("#sec-centros .cnt-toolbar")).toHaveCount(0);
   await page.click(`${picker} [data-tblcol-gear]`);
   const box = page.locator(`${picker} input[data-tblcol]`).last();
   const key = await box.getAttribute("data-tblcol");

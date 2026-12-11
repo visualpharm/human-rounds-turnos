@@ -22,6 +22,9 @@ const css = ["tokens.css", "human-rounds.css", "admin-gate.css", "admin-shell.cs
 // rendering rather than masking untranslated fallbacks with a fixture dictionary.
 const translations = {};
 const countryPhone = JSON.parse(read("packs/ar/country.json")).phone;
+// The panel's shell, as on every panel page: the modules draw their empty and
+// could-not-load lines through it. Before the page's own loader, which replaces the shell's.
+const shellScript = "<script>" + read("static/root/admin-shell.js") + "</script>";
 const doctor = { id: "diego-arturo-rivera", nombre: "Diego Arturo Rivera" };
 let items = [
   { usuario: "owner", es_dueno: true, rol: "admin" },
@@ -32,10 +35,12 @@ let items = [
 let failure = false, requests = [];
 const html = `<!doctype html><html lang="es" data-theme="pinamar"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head>
 <body><div class="adm5-shell"><aside class="adm5-side"><a class="adm5-brand" href="/">Pinamar Turnos</a><details class="adm5-menu"><summary>Menú</summary><nav class="adm5-nav"><a href="/admin/requests">Solicitudes</a><a class="on" href="/admin/doctors">Médicos</a><a href="/admin/users">Usuarios</a></nav></details></aside>
-<main class="adm5-main"><header class="adm-topbar"><div class="adm-h1row"><h1 class="adm-h1">Médicos / Diego Arturo Rivera</h1></div></header><div class="adm-content-wrap"><section><form id="cnt-form" class="cnt-form"><div role="tablist" class="cnt-tabs"><button type="button" class="cnt-tab">Horarios de atención</button><button type="button" class="cnt-tab">Calendario</button><button type="button" class="cnt-tab">Información básica</button><button type="button" class="cnt-tab">Síntomas</button><button type="button" class="cnt-tab on">Usuario</button></div><div id="med-user-panel"></div></form></section></div></main></div></body></html>`;
+<main class="adm5-main"><header class="adm-topbar"><div class="adm-h1row"><h1 class="adm-h1">Médicos / Diego Arturo Rivera</h1></div></header><div class="adm-content-wrap"><section><form id="cnt-form" class="cnt-form"><div role="tablist" class="cnt-tabs"><button type="button" class="cnt-tab" aria-label="Horarios de atención"><span class="cnt-tab-full">Horarios de atención</span><span class="cnt-tab-short" aria-hidden="true">Horarios</span></button><button type="button" class="cnt-tab">Calendario</button><button type="button" class="cnt-tab" aria-label="Información básica"><span class="cnt-tab-full">Información básica</span><span class="cnt-tab-short" aria-hidden="true">Datos</span></button><button type="button" class="cnt-tab" aria-label="Entrevista previa"><span class="cnt-tab-full">Entrevista previa</span><span class="cnt-tab-short" aria-hidden="true">Entrevista</span></button><button type="button" class="cnt-tab on">Usuario</button></div><div id="med-user-panel"></div></form></section></div></main></div>${shellScript}</body></html>`;
 const browser = await chromium.launch();
 try {
-  const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"], viewport: { width: 1440, height: 900 } });
+  // The 44 px tap target is the panel's touch rule (@media pointer:coarse, admin-direct.css),
+  // so the context is a touch one; a fine pointer keeps the compact 36 px button.
+  const context = await browser.newContext({ hasTouch: true, permissions: ["clipboard-read", "clipboard-write"], viewport: { width: 1440, height: 900 } });
   context.setDefaultTimeout(8000);
   const page = await context.newPage();
   const errors = [];
@@ -113,13 +118,16 @@ try {
     await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
     const overflow = await page.evaluate(() => {
       const vw = document.documentElement.clientWidth;
+      // The tab row is a static stand-in: the panel moves the tabs that do not fit
+      // into «Más» (wireTabEdges, admin-content-ui.test.mjs), the stand-in just
+      // scrolls. The row itself is still held inside the screen.
       return [...document.querySelectorAll("body *")].filter(el => {
         const r = el.getBoundingClientRect();
-        return r.width > 0 && r.right > vw + 1;
+        return r.width > 0 && r.right > vw + 1 && !(el.parentElement && el.parentElement.closest(".cnt-tabs"));
       }).map(el => el.className);
     });
     assert.deepEqual(overflow, [], `overflow at ${width}`);
-    const createFields = await page.locator('#doctor-user-create-form .cnt-in').evaluateAll(fields => fields.map(field => {
+    const createFields = await page.locator('#doctor-user-create-form .cnt-in, #doctor-user-create-form .adm-sel').evaluateAll(fields => fields.map(field => {
       const rect = field.getBoundingClientRect();
       const container = field.closest('.cnt-field').getBoundingClientRect();
       return { left: rect.left, right: rect.right, width: rect.width, containerLeft: container.left, containerRight: container.right };
@@ -148,8 +156,9 @@ try {
   }
   await page.click('#doctor-user-link-form button');
   await page.waitForSelector(".doctor-user-summary");
-  // The account's actions are one group: one row on a wide screen, one
-  // column with one left edge on a phone — never a ragged wrap.
+  // The account's actions are one group: one row on a wide screen; on a phone they
+  // wrap like text (blind review 05.11: «Restablecer contraseña» and «Restablecer 2FA»
+  // share the first line), each row starting at the one left edge, none past the screen.
   const actionBoxes = () => page.locator('.doctor-user-actions button').evaluateAll(buttons => buttons.map(button => {
     const r = button.getBoundingClientRect();
     return { left: r.left, top: r.top, width: r.width };
@@ -160,8 +169,13 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   const narrow = await actionBoxes();
   assert.ok(narrow.every(box => box.width < 300), "natural-width buttons at 390");
-  assert.ok(narrow.every(box => Math.abs(box.left - narrow[0].left) <= 1), "one left edge at 390");
-  assert.ok(narrow.every((box, i) => i === 0 || box.top > narrow[i - 1].top), "one column at 390");
+  assert.ok(narrow.every(box => box.left >= 0 && box.left + box.width <= 390), "no button past the screen at 390");
+  const rowTops = [...new Set(narrow.map(box => Math.round(box.top)))];
+  assert.ok(rowTops.length >= 2 && rowTops.length < narrow.length, "wrapped rows, not one column, at 390");
+  for (const top of rowTops) {
+    const first = narrow.filter(box => Math.round(box.top) === top).sort((x, y) => x.left - y.left)[0];
+    assert.ok(Math.abs(first.left - narrow[0].left) <= 1, "each row starts at the one left edge at 390");
+  }
   assert.equal(requests.at(-1).usuario, "diego.rivera");
   items = items.filter(item => item.usuario !== "diego.rivera");
   await render();
@@ -208,10 +222,10 @@ try {
   consumer.on("pageerror", error => consumerErrors.push(error.message));
   let usersMode = "reject";
   const consumerDoc = { id: doctor.id, nombre: doctor.nombre, especialidad: "Clínica médica", centros: [{ centro: "hospital", franjas: [], excepciones: [] }], activo: true };
-  const consumerHtml = `<!doctype html><html><body><nav id="adm-nav"></nav><h1 id="adm-h1"></h1><p id="adm-sub"></p><div id="sec-medicos"></div><p id="content-status"></p><script>window.SANA_ADMIN_SCREEN="medicos";window.CURRENT_ROLE="admin";window.SANA_COUNTRY_PHONE=${JSON.stringify(countryPhone)};window.SANA_STATIC=${JSON.stringify({ "platform/hours.mjs": "/static/platform/hours.mjs", "platform/dates.mjs": "/static/platform/dates.mjs", "platform/format.mjs": "/static/platform/format.mjs", "platform/admin-combo.mjs": "/static/platform/admin-combo.mjs", "platform/admin-preferences.mjs": "/static/platform/admin-preferences.mjs", "platform/admin-session.mjs": "/static/platform/admin-session.mjs", "platform/admin-table.mjs": "/static/platform/admin-table.mjs", "platform/i18n.mjs": "/static/platform/i18n.mjs", "platform/search.mjs": "/static/platform/search.mjs", "platform/admin-hours-editor.mjs": "/static/platform/admin-hours-editor.mjs", "platform/admin-filter-controls.mjs": "/static/platform/admin-filter-controls.mjs", "platform/admin-users.mjs": "/static/platform/admin-users.mjs", "platform/islands.mjs": "/static/platform/islands.mjs", "platform/calendar-grid.mjs": "/static/platform/calendar-grid.mjs" })};window.sanaImportStatic=n=>import(window.SANA_STATIC[n]);window.SANA_ISLAND_URLS={};</script><script type="module">import("/static/platform/admin-content.mjs").then(m=>m.mount(document).ready)</script></body></html>`;
+  const consumerHtml = `<!doctype html><html><body><nav id="adm-nav"></nav><h1 id="adm-h1"></h1><p id="adm-sub"></p><div id="sec-medicos"></div><p id="content-status"></p>${shellScript}<script>window.SANA_ADMIN_SCREEN="medicos";window.CURRENT_ROLE="admin";window.SANA_COUNTRY_PHONE=${JSON.stringify(countryPhone)};window.SANA_STATIC=${JSON.stringify({ "platform/hours.mjs": "/static/platform/hours.mjs", "platform/dates.mjs": "/static/platform/dates.mjs", "platform/format.mjs": "/static/platform/format.mjs", "platform/admin-combo.mjs": "/static/platform/admin-combo.mjs", "platform/admin-preferences.mjs": "/static/platform/admin-preferences.mjs", "platform/admin-session.mjs": "/static/platform/admin-session.mjs", "platform/admin-table.mjs": "/static/platform/admin-table.mjs", "platform/i18n.mjs": "/static/platform/i18n.mjs", "platform/search.mjs": "/static/platform/search.mjs", "platform/admin-hours-editor.mjs": "/static/platform/admin-hours-editor.mjs", "platform/admin-filter-controls.mjs": "/static/platform/admin-filter-controls.mjs", "platform/admin-title.mjs": "/static/platform/admin-title.mjs", "platform/admin-users.mjs": "/static/platform/admin-users.mjs", "platform/islands.mjs": "/static/platform/islands.mjs", "platform/calendar-grid.mjs": "/static/platform/calendar-grid.mjs" })};window.sanaImportStatic=n=>import(window.SANA_STATIC[n]);window.SANA_ISLAND_URLS={};</script><script type="module">import("/static/platform/admin-content.mjs").then(m=>m.mount(document).ready)</script></body></html>`;
   await consumer.route("https://doctor-consumer.test/**", route => {
     const url = new URL(route.request().url()), pathname = url.pathname;
-    const consumerFiles = { "/static/platform/admin-content.mjs": "static/platform/admin-content.mjs", "/static/platform/hours.mjs": "static/platform/hours.mjs", "/static/platform/dates.mjs": "static/platform/dates.mjs", "/static/platform/format.mjs": "static/platform/format.mjs", "/static/platform/admin-combo.mjs": "static/platform/admin-combo.mjs", "/static/platform/admin-preferences.mjs": "static/platform/admin-preferences.mjs", "/static/platform/admin-session.mjs": "static/platform/admin-session.mjs", "/static/platform/admin-table.mjs": "static/platform/admin-table.mjs", "/static/platform/i18n.mjs": "static/platform/i18n.mjs", "/static/platform/search.mjs": "static/platform/search.mjs", "/static/platform/admin-hours-editor.mjs": "static/platform/admin-hours-editor.mjs", "/static/platform/admin-filter-controls.mjs": "static/platform/admin-filter-controls.mjs", "/static/platform/admin-users.mjs": "static/platform/admin-users.mjs", "/static/platform/islands.mjs": "static/platform/islands.mjs", "/static/platform/calendar-grid.mjs": "static/platform/calendar-grid.mjs" };
+    const consumerFiles = { "/static/platform/admin-content.mjs": "static/platform/admin-content.mjs", "/static/platform/hours.mjs": "static/platform/hours.mjs", "/static/platform/dates.mjs": "static/platform/dates.mjs", "/static/platform/format.mjs": "static/platform/format.mjs", "/static/platform/admin-combo.mjs": "static/platform/admin-combo.mjs", "/static/platform/admin-preferences.mjs": "static/platform/admin-preferences.mjs", "/static/platform/admin-session.mjs": "static/platform/admin-session.mjs", "/static/platform/admin-table.mjs": "static/platform/admin-table.mjs", "/static/platform/i18n.mjs": "static/platform/i18n.mjs", "/static/platform/search.mjs": "static/platform/search.mjs", "/static/platform/admin-hours-editor.mjs": "static/platform/admin-hours-editor.mjs", "/static/platform/admin-filter-controls.mjs": "static/platform/admin-filter-controls.mjs", "/static/platform/admin-title.mjs": "static/platform/admin-title.mjs", "/static/platform/admin-users.mjs": "static/platform/admin-users.mjs", "/static/platform/islands.mjs": "static/platform/islands.mjs", "/static/platform/calendar-grid.mjs": "static/platform/calendar-grid.mjs" };
     if (pathname === "/admin/doctors") return route.fulfill({ contentType: "text/html", body: consumerHtml });
     if (pathname === "/static/platform/admin-users.mjs" && usersMode === "reject") return route.abort("failed");
     if (consumerFiles[pathname]) return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: read(consumerFiles[pathname]) });

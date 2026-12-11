@@ -1,0 +1,15 @@
+{
+  "note": "Derivaciones que el médico puede indicar desde la consulta de la entrevista previa (modules/intake/intake_catalog.py): a la guardia o a otro servicio. Van en la orden, debajo de los estudios. `especialidades: []` = genérica (aparece para cualquier especialidad), igual que en intake-estudios.json.",
+  "derivaciones": [
+    { "id": "guardia", "label": "Guardia", "especialidades": [] },
+    { "id": "cardiologia", "label": "Cardiología", "especialidades": [] },
+    { "id": "clinica-medica", "label": "Clínica médica", "especialidades": [] },
+    { "id": "cirugia-general", "label": "Cirugía general", "especialidades": [] },
+    { "id": "traumatologia", "label": "Traumatología", "especialidades": [] },
+    { "id": "endocrinologia", "label": "Endocrinología", "especialidades": [] },
+    { "id": "neumonologia", "label": "Neumonología", "especialidades": [] },
+    { "id": "kinesiologia", "label": "Kinesiología", "especialidades": [] },
+    { "id": "nutricion", "label": "Nutrición", "especialidades": [] },
+    { "id": "salud-mental", "label": "Salud mental", "especialidades": [] }
+  ]
+}

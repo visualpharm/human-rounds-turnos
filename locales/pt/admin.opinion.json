@@ -1,0 +1,16 @@
+{
+  "_comment": "The panel's «Tu opinión» screen (static/platform/admin-opinion.mjs).",
+  "admin.opinion.title": "Sua opinião",
+  "admin.opinion.button": "Sua opinião",
+  "admin.opinion.screenshot": "Anexar uma captura de tela desta tela",
+  "admin.opinion.label": "O que está faltando? O que você gostaria que o sistema fizesse?",
+  "admin.opinion.placeholder": "Sem dados de pacientes, por favor.",
+  "admin.opinion.send": "Enviar",
+  "admin.opinion.sending": "Enviando…",
+  "admin.opinion.thanks": "Obrigado, nós vamos ler.",
+  "admin.opinion.another": "Escrever outra",
+  "admin.opinion.retry": "Tentar novamente",
+  "admin.opinion.err_message": "Escreva algumas palavras para poder enviar.",
+  "admin.opinion.err_limit": "Você já escreveu várias vezes. Tente novamente mais tarde.",
+  "admin.opinion.err_generic": "Não foi possível enviar. Tente de novo."
+}

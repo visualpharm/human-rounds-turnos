@@ -20,6 +20,7 @@ action `agenda_impresa`) before the sheet is built.
 from datetime import date, datetime
 
 from app.core import access_log
+from app.core import animal_text
 from app.core import db_slots
 from app.core import format as display_format
 from app.core import i18n
@@ -127,6 +128,7 @@ def print_row(row, cuentas=None):
         "credencial": credencial,
         "telefono": _phone(contact),
         "estado": _state(row),
+        "animal": animal_text.line(row.get("animal")),
     }
 
 

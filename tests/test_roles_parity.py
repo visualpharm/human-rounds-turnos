@@ -90,6 +90,15 @@ def get_all_routes():
     return out
 
 
+def _no_zoonosis_center(case):
+    """An installation without a Zoonosis center. With one, the hospital's world holds no `animales`
+    (`admin_auth.animals_hidden`) and the gate rightly denies the animal screens to these operator-less
+    test accounts; that rule has its own tests."""
+    patcher = mock.patch.object(admin_auth, "zoonosis_center_ids", return_value=frozenset())
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
 def _h(rol):
     """Create a fake request with a valid session token for a role."""
     class FakeRequest:
@@ -104,6 +113,7 @@ class TestRolesParity(unittest.TestCase):
 
     def setUp(self):
         _env.set_env(self, DATABASE_URL=_TEST_URL)
+        _no_zoonosis_center(self)
 
     def test_walk_routes_and_verify_parity(self):
         """Walk every admin route and verify legacy roles get the same result."""
@@ -223,6 +233,7 @@ class TestEveryMenuScreenOpens(unittest.TestCase):
 
     def setUp(self):
         _env.set_env(self, DATABASE_URL=_TEST_URL)
+        _no_zoonosis_center(self)
 
     def test_each_builtin_role_opens_every_screen_of_its_menu(self):
         from app.core.screen_nav import nav_items

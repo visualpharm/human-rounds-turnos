@@ -434,8 +434,24 @@ def _calentar_traducciones(filas):
         _log(f"no se pudo calentar la traducción: {log_pii.exc(e)}")
 
 
+def job_subject(dni):
+    """The job `lab.analyze`'s subject for a DNI: its HMAC (`access_log.dni_hash`), never the DNI — the
+    same value an erasure finds the person's rows by (core/personal_data)."""
+    from app.core import access_log
+    return access_log.dni_hash(dni)
+
+
 def _schedule_ia(dni):
-    """Un pase sync en background; no-op si ese DNI ya está en vuelo."""
+    """Un pase sync en background; no-op si ese DNI ya está en vuelo. With the heavy worker (core/jobs)
+    the pass is the job `lab.analyze` — one live per person — instead of a thread of the web process."""
+    from app.core import jobs
+    if jobs.queued_mode():
+        try:
+            jobs.submit("lab.analyze", job_subject(dni), {"dni": dni})
+            return True
+        except Exception as e:  # noqa: BLE001 — the GET already answered; the next one asks again
+            _log(f"no se pudo pedir el pase de {log_pii.dni(dni)}: {log_pii.exc(e)}")
+            return False
     with _INFLIGHT_LOCK:
         if dni in _INFLIGHT:
             return False
@@ -453,6 +469,19 @@ def _schedule_ia(dni):
     threading.Thread(target=_run, name=f"lab-analysis-{dni}",
                      daemon=True).start()
     return True
+
+
+from app.core import jobs as _jobs  # noqa: E402
+
+
+@_jobs.body("lab.analyze")
+def _analyze_job(subject, dni=None):
+    """The AI pass over a person's lab reports (the job `lab.analyze`); the readings go to
+    `lab_report_analysis`, the result is only how many still wait."""
+    if not dni or job_subject(dni) != subject:
+        raise _jobs.Failed("persona_ausente")
+    _resueltos, pendiente, _estados = analizar(dni, sync=True)
+    return {"pendiente": int(pendiente)}
 
 
 def analizar(dni, *, sync=False):

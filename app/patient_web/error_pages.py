@@ -12,13 +12,13 @@ NOT_FOUND_CSS = ("<style>body>main.wrap>footer,#stzc-page>main.wrap>footer"
 
 
 def not_found_body():
-    """Render the branded Spanish 404 document."""
-    from app.core import jinja_env
+    """Render the branded 404 document in the visitor's language."""
+    from app.core import i18n, jinja_env
     return site_shell._shell(
-        f"Página no encontrada | {theme.brand_name()}",
+        f"{i18n.t_or('page.not_found.title', 'Página no encontrada', i18n.active())} | {theme.brand_name()}",
         "",
         jinja_env.render("fragments/not-found.html"),
-        desc="La página que buscás no existe.",
+        desc=i18n.t_or("page.not_found.desc", "La página que buscás no existe.", i18n.active()),
         index=False,
         head_extra=NOT_FOUND_CSS,
     )

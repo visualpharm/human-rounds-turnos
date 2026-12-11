@@ -13,9 +13,11 @@ this module and is not re-exported: a copy on `patient_web/site_*.py` would go s
 import re
 import time
 
+from app.core import given_names
 from app.patient_web import avatar_sprite
 from app.patient_web import doctor_photos
 
+from app.core import format as fmt
 from app.patient_web import site_base
 from app.patient_web import site_catalog
 from app.patient_web import site_centers
@@ -23,11 +25,9 @@ from app.patient_web import site_centers
 
 def _avatar(nombre):
     """(initials, color index) for a professional's avatar."""
-    parts = [p for p in str(nombre or "").split()
-             if p and p[0].isalpha() and p not in ("Dr./Dra.", "Dr.", "Dra.", "Lic.")]
-    ini = ((parts[0][0] + (parts[-1][0] if len(parts) > 1 else "")).upper()
-           if parts else "?")
-    return ini, sum(ord(ch) for ch in str(nombre or "")) % 6
+    # The colour index is the panel's (photo editor); the patient site draws
+    # every doctor's initials on the same neutral circle (review P37).
+    return (fmt.initials(nombre) or "?"), sum(ord(ch) for ch in str(nombre or "")) % 6
 
 
 def _name_tokens(s):
@@ -103,6 +103,9 @@ def _guess_sex(nombre):
         return "m"
     if key in _NAMES_F:
         return "f"
+    known = given_names.sex_for(key)  # RENAPER dictionary: clearer than the ending guess
+    if known:
+        return known.lower()
     if key.endswith("a") and key not in _NAMES_A_MALE:
         return "f"
     if key.endswith("o"):
@@ -142,13 +145,20 @@ def _avatar_sprite():
         return memo[1]
     epoca = avatar_sprite._epoch
     try:
-        out = avatar_sprite.styles([m.get("id") for m in site_catalog._professionals()],
-                                   extra=site_centers._center_faces())
+        ids, extra = sprite_inputs()
+        out = avatar_sprite.styles(ids, extra=extra)
     except Exception:
         return {}
     _sprite_memo = (epoca, out)
-    _sprite_deadline = time.monotonic() + avatar_sprite.TTL
+    # Where the heavy-queue worker builds the atlas, its manifest's window (it may publish any moment).
+    _sprite_deadline = time.monotonic() + avatar_sprite.memo_ttl()
     return out
+
+
+def sprite_inputs():
+    """(ids, extra) of the site's one atlas: the whole roster and the centers' faces. The heavy-queue
+    worker builds the same one (avatar_sprite.publish)."""
+    return [m.get("id") for m in site_catalog._professionals()], site_centers._center_faces()
 
 
 def warm_avatar_sprite():
@@ -157,7 +167,20 @@ def warm_avatar_sprite():
     pays for it — a rebuild always costs something (fractions of a second
     locally, more on a small box), and there is no reason the person who
     happens to load the page first has to be the one who pays it. Same {}
-    on failure as `_avatar_sprite()`; nobody is waiting on this call."""
+    on failure as `_avatar_sprite()`; nobody is waiting on this call.
+    Where the heavy-queue worker builds it, this only reads what the worker
+    published (cache_warmup calls it every 2 s: it never asks a rebuild)."""
+    _avatar_sprite()
+
+
+def boot_avatar_sprite():
+    """The web's start (web_runtime's avatar-warmup thread): where the heavy-queue
+    worker builds the atlas, ask it once — a deploy may ship new portraits;
+    elsewhere build it, as `warm_avatar_sprite` always did."""
+    from app.core import jobs
+    if jobs.queued_mode():
+        avatar_sprite.ask()
+        return
     _avatar_sprite()
 
 
@@ -208,8 +231,7 @@ def _doctor_avatar_fields(m):
     ph = _photo_style(m.get("id") or "", chico=True)
     if ph:
         return {"avatar": ph}
-    ini, color = _avatar(m.get("nombre"))
-    return {"avatar_ini": ini, "avatar_c": color}
+    return {"avatar_ini": _avatar(m.get("nombre"))[0]}
 
 
 # Specialty in the patient's own words (the product owner, 2026-07-16): in the directory
@@ -301,18 +323,33 @@ def _doctor_specialty_labels(m, gendered=True):
 
 
 def _doctor_row_specialty(m, servicio=None):
-    """The specialty cell of a doctor's row: their title(s), plus the name of
-    what the row books when it belongs to another area than the doctor's own
-    (Pinamar's cardiologist whose schedule is all Ergometría read
-    «Cardiólogo» while «Subí tu orden» booked an ergometry — demo review
-    2026-11-15, P4): «Cardiólogo · Ergometría»."""
-    texto = " · ".join(_doctor_specialty_labels(m))
+    """The specialty cell of a doctor's row: their title(s); when the row books
+    a service of another area than the doctor's own, the name of that service
+    alone (Pinamar's cardiologist whose schedule is all Ergometría reads
+    «Ergometría», not «Cardiólogo, Ergometría»: the title before the service only
+    repeated the obvious — product owner, 2026-11-24, replacing P4 of the
+    2026-11-15 review)."""
+    texto = ", ".join(_doctor_specialty_labels(m))
     sv = servicio or {}
     propias = {str(x).strip().lower() for x in _doctor_specialties(m)}
     if (sv.get("nombre") and sv.get("cluster") and sv["cluster"] not in site_catalog._doctor_clusters(m)
             and str(sv["nombre"]).strip().lower() not in propias):
-        texto = f'{texto} · {sv["nombre"]}' if texto else str(sv["nombre"])
+        return str(sv["nombre"])
     return texto
+
+
+def _doctor_row_specialty_href(m, servicio=None):
+    """Where the specialty cell of a doctor's row leads: the very service the
+    row books (/service/<id>: «Ecografista» opens Ecografía, not all of
+    Diagnóstico — product owner, 2026-11-24); without one, the specialty's
+    page /d/<cluster>."""
+    sv = servicio or {}
+    sid = str(sv.get("id") or "").strip()
+    suyo = sid and (sv.get("centro") == m.get("centro")
+                    or any(str(t.get("id")) == sid for t in _doctor_tagged_services(m)))
+    if suyo:
+        return f"/service/{sid}"
+    return f'/d/{m["cluster"]}' if m.get("cluster") else ""
 
 
 def _doctor_tagged_services(m, by_id=None):
@@ -327,9 +364,11 @@ def _doctor_tagged_services(m, by_id=None):
         ag = m.get("agenda") or {}
         franjas = ag.get("franjas") or ([ag] if ag.get("dias") else [])
         centros = [{"centro": m.get("centro"), "franjas": franjas}] if franjas else []
+    from app.modules.turnos import schedule_policy
     propios, vistos = [], set()
     for c in centros:
-        for fr in ((c or {}).get("franjas") or []):
+        # Hours that already ended no longer say what the doctor does.
+        for fr in schedule_policy.live((c or {}).get("franjas")):
             sid = str((fr or {}).get("servicio") or "").strip()
             if not sid or sid in vistos:
                 continue
@@ -412,9 +451,16 @@ def _doctor_service(m):
     propio = _doctor_tagged_service(m)
     if propio:
         return propio
+    return _inferred_service(m, site_catalog._services())
+
+
+def _inferred_service(m, servicios):
+    """`_doctor_service` without the schedule's tags, among `servicios`:
+    specialty by name (same center first), then the cluster (same center
+    first)."""
     esps = [site_base._norm_name(e) for e in (m.get("especialidad"), m.get("especialidad_2")) if e]
     if esps:
-        por_esp = [s for s in site_catalog._services() if any(site_base._norm_name(s.get("nombre")) == esp
+        por_esp = [s for s in servicios if any(site_base._norm_name(s.get("nombre")) == esp
                                                  or site_base._norm_name(s.get("nombre")).startswith(esp + " ")
                                                  for esp in esps)]
         en_centro_esp = [s for s in por_esp if s.get("centro") == m.get("centro")]
@@ -423,7 +469,7 @@ def _doctor_service(m):
                 for s in pool:
                     if s.get("modo") == modo:
                         return s
-    same = [s for cid in site_catalog._doctor_clusters(m) for s in site_catalog._services() if s.get("cluster") == cid]
+    same = [s for cid in site_catalog._doctor_clusters(m) for s in servicios if s.get("cluster") == cid]
     en_centro = [s for s in same if s.get("centro") == m.get("centro")]
     for pool in (en_centro, same):
         for modo in _CLUSTER_MODE_ORDER:
@@ -431,6 +477,32 @@ def _doctor_service(m):
                 if s.get("modo") == modo:
                     return s
     return None
+
+
+def _doctor_service_at(m, centro):
+    """The service of center `centro` a doctor whose hours there are not
+    their home center's books into, or None. A service tagged on THOSE hours
+    first; else the doctor's specialty among that center's services only —
+    the tags of the home center's hours name the home center's service and
+    must not hide this one (usability round 11 J15: two cardiologists with
+    untagged Wednesday hours at CAPS Valeria were on neither its page nor
+    its «Quién atiende», because their hospital tag won)."""
+    from app.modules.turnos import doctor_windows, schedule_policy
+    # Hours that already ended no longer bring the doctor here.
+    aqui = [(s, schedule_policy.live(s.get("franjas"))) for s in doctor_windows.sources(m)[0]
+            if (s.get("centro") or "") == centro]
+    aqui = [(s, vivas) for s, vivas in aqui if vivas]
+    if not aqui:
+        return None
+    sids = [s["servicio"] for s, _v in aqui if s.get("servicio")]
+    sids += [str((fr or {}).get("servicio") or "").strip() for _s, vivas in aqui for fr in vivas]
+    svc = next((x for x in (site_catalog._service_by_id(sid) for sid in sids if sid)
+                if x and x.get("centro") == centro), None)
+    # Untagged: the specialty, then the cluster, among THIS center's services
+    # only — a same-name service at home must not win over a differently
+    # named one here.
+    return svc or _inferred_service(dict(m, centro=centro),
+                                    [s for s in site_catalog._services() if s.get("centro") == centro])
 
 
 def _doctor_referral(m):

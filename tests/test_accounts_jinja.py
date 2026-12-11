@@ -515,8 +515,21 @@ class TestThemedPass(unittest.TestCase):
 class TestDemoBanner(unittest.TestCase):
     def test_banner_on_account_and_reset_absent_on_auth(self):
         with _Env(TURNOS_DEMO_MODE="1", TURNOS_AUTH_MODE="password"):
+            # The bare address opens the demo patient (2026-11-29); the pages
+            # that stay a form on the demo carry the banner.
+            from unittest import mock
+            from app.ops import demo_installation
+            with mock.patch.object(demo_installation, "patient_seeded", lambda: True):
+                st_n, _body, hdr_n = _native(accounts_router.render_account, "/account")
+            self.assertEqual(st_n, 302)
+            self.assertEqual(hdr_n.get("location"), "/account/demo-access")
+            # a demo without its patient keeps the form (never a raw 503)
+            with mock.patch.object(demo_installation, "patient_seeded", lambda: False):
+                st_n, _body, _h = _native(accounts_router.render_account, "/account")
+            self.assertEqual(st_n, 200)
             for path, render in (
-                    ("/account", accounts_router.render_account),
+                    ("/account?password=1", accounts_router.render_account),
+                    ("/account?mode=register", accounts_router.render_account),
                     ("/account/reset", accounts_router.render_reset)):
                 with self.subTest(path=path):
                     st_n, body_n, _hn = _native(render, path)

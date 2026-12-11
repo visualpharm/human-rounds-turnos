@@ -109,6 +109,58 @@ class TestPrepLineas(unittest.TestCase):
         lineas = notifications._prep_lines(prep)
         self.assertIn("- No necesita preparación especial.", lineas)
 
+    # Round 5 J3 (2026-11-27): a service that only attends with an order said
+    # «La orden o derivación, si te la dieron» in «Qué llevar». The mail shows
+    # the wording the service's mode asks for, in both formats.
+    _CONSULTA = {"nombre": "Consulta médica", "ayuno": {"required": False},
+                 "traer": ["DNI", "Estudios anteriores"],
+                 "orden": {"opcional": "La orden o derivación, si te la dieron",
+                           "requerida": "La orden o derivación: sin ella no te atienden"}}
+
+    def test_orden_obligatoria_en_un_servicio_con_orden(self):
+        for modo in ("solicitud_con_orden", "walkin_con_orden"):
+            texto = "\n".join(notifications._prep_lines([self._CONSULTA], modo=modo))
+            self.assertIn("Qué llevar:\n- La orden o derivación: sin ella no te atienden\n- DNI", texto)
+            self.assertNotIn("si te la dieron", texto)
+            listas = [b["items"] for b in notifications._prep_blocks([self._CONSULTA], modo=modo)
+                      if b.get("type") == "list"]
+            self.assertIn("La orden o derivación: sin ella no te atienden", listas[0])
+            self.assertNotIn("La orden o derivación, si te la dieron", sum(listas, []))
+
+    def test_orden_opcional_sin_servicio_con_orden(self):
+        for modo in ("solicitud", None):
+            texto = "\n".join(notifications._prep_lines([self._CONSULTA], modo=modo))
+            self.assertIn("- Estudios anteriores\n- La orden o derivación, si te la dieron", texto)
+            self.assertNotIn("sin ella no te atienden", texto)
+
+    def test_el_modo_sale_del_servicio_del_turno(self):
+        orig = notifications._service_mode
+        row = {"servicio_id": "x", "ai_json": {"preparacion": [self._CONSULTA]}}
+        llevar = {}
+        try:
+            for modo in ("solicitud_con_orden", "solicitud"):
+                notifications._service_mode = lambda row, srv=None, modo=modo: modo
+                llevar[modo] = notifications._wa_fields(row, "es")[5]
+        finally:
+            notifications._service_mode = orig
+        self.assertIn("la orden médica", llevar["solicitud_con_orden"])
+        self.assertNotIn("si te la dieron", llevar["solicitud_con_orden"])
+        self.assertIn("la orden o derivación, si te la dieron", llevar["solicitud"])
+
+    def test_un_turno_con_orden_subida_la_pide_aunque_el_servicio_no(self):
+        # The same mail already says «llevá la orden»: the guide must not
+        # answer «si te la dieron» right below it.
+        orig = notifications._service_mode
+        con = {"servicio_id": "x", "orden_path": "o.jpg"}
+        try:
+            notifications._service_mode = lambda row, srv=None: "solicitud"
+            self.assertEqual(notifications._prep_mode(con), "solicitud_con_orden")
+            self.assertEqual(notifications._prep_mode({"servicio_id": "x"}), "solicitud")
+            notifications._service_mode = lambda row, srv=None: "walkin_con_orden"
+            self.assertEqual(notifications._prep_mode(con), "walkin_con_orden")
+        finally:
+            notifications._service_mode = orig
+
     def test_multi_estudio_encabeza_cada_uno(self):
         prep = [
             {"nombre": "Glucemia", "ayuno": {"required": True, "horas": 8},
@@ -210,7 +262,7 @@ class TestNotificarRecibida(SendCaptureMixin, unittest.TestCase):
         self.assertIn("Recibimos tu solicitud", subject)
         self.assertIn("Recibimos tu solicitud", body)
         self.assertIn("Martes 21 de julio", body)
-        self.assertIn("revisa tu solicitud", body)
+        self.assertIn("Revisamos tu solicitud", body)
         # El HTML es la MISMA información en el layout compartido: un
         # documento completo, con el nombre del servicio adentro.
         self.assertIsNotNone(html)
@@ -261,6 +313,29 @@ class TestNotificarAprobada(SendCaptureMixin, unittest.TestCase):
         self.assertIn("Cómo prepararte", html)
         self.assertIn("<li", html)  # la preparación es una lista real, no '- ' de texto
 
+    def test_todos_mis_turnos_abre_la_tarjeta_de_este_turno(self):
+        """The mails' «Todos mis turnos» carries `?turno=<id>`, so Mis turnos
+        opens on this appointment's card (2026-11-30); a row without an id
+        keeps the plain list."""
+        self.con_email("30111222", "paciente@example.com")
+        row = {"id": 57, "nombre": "Juana", "dni": "30111222",
+               "solicitante_dni": "30111222", "servicio_id": "eco-abdominal",
+               "centro_slug": "hospital-pinamar",
+               "turno_dt": datetime(2026, 7, 20, 10, 0, tzinfo=timezone.utc)}
+        notifications.notify_approved(row)
+        notifications.notify_received(dict(row, id=None))
+        (_, _, body, html), (_, _, body_sin, _) = self.sent.calls
+        self.assertIn("/my-requests?turno=57", body)
+        self.assertIn("/my-requests?turno=57", html)
+        self.assertNotIn("?turno=", body_sin)
+
+    def test_cancelado_y_rechazado_llevan_a_la_lista(self):
+        """Mis turnos lands only on a live card: a cancelled or rejected one
+        would open the list at the top anyway, so those links say the list."""
+        self.assertTrue(notifications._my_requests_url({"id": 57}).endswith("/my-requests?turno=57"))
+        for estado in ("cancelada", "rechazada"):
+            self.assertTrue(notifications._my_requests_url({"id": 57, "estado": estado}).endswith("/my-requests"), estado)
+
 
 class TestNotificarAprobadaAgregaCalendario(SendCaptureMixin, unittest.TestCase):
     """"Al calendario" al lado de la fecha/hora (2026-08-03) — el link de
@@ -295,6 +370,19 @@ class TestNotificarAprobadaAgregaCalendario(SendCaptureMixin, unittest.TestCase)
             self.assertIn("Al calendario", parte)
             self.assertIn("Todos mis turnos", parte)
         self.assertNotIn("Detalle y calendario en Mis solicitudes", texto)
+
+    def test_lleva_cambiar_dia_al_selector_de_horarios_de_ese_turno(self):
+        """«Cambiar día» (2026-11-27): the e-mail opens the booking's own day picker on this turno."""
+        self.con_email("30111222", "paciente@example.com")
+        notifications.notify_approved(self._row())
+        _to, _asunto, texto, html = self.sent.calls[0]
+        self.assertIn("Cambiar día u hora: ", texto)
+        self.assertIn("/service/eco-abdominal/book?slots=1&change=51", texto)
+        self.assertIn("/service/eco-abdominal/book?slots=1&amp;change=51", html)
+        # with no day there is nothing to change
+        self.sent.calls.clear()
+        notifications.notify_approved(self._row(turno_dt=None))
+        self.assertNotIn("change=", self.sent.calls[0][2])
 
     def test_sin_token_no_rompe_el_email(self):
         db_booking.booking_request_confirm_token = lambda sid: None
@@ -342,6 +430,45 @@ class TestNotificarAprobadaNombraAlMedico(SendCaptureMixin, unittest.TestCase):
         linea = "Te atiende: Dra. Ana Gómez."
         self.assertIn(linea, self.sent.calls[0][2])
         self.assertIn(linea, self.sent.calls[1][2])
+
+
+class TestMailNamesTheAnimal(SendCaptureMixin, unittest.TestCase):
+    """A booking made for an animal (Zoonosis) names it in every mail about that appointment: the
+    person with several animals reads which one it is for. Any other booking carries no such line."""
+
+    def _row(self, **extra):
+        row = {
+            "id": 53, "nombre": "Juana", "apellido": "Pérez", "dni": "30111222",
+            "solicitante_dni": "30111222", "servicio_id": "castracion-perro",
+            "centro_slug": "zoonosis",
+            "turno_dt": datetime(2026, 7, 20, 10, 0, tzinfo=timezone.utc),
+            "ai_json": {"preparacion": []},
+            "animal": {"id": 7, "nombre": "Rocky", "especie": "perro"},
+        }
+        row.update(extra)
+        return row
+
+    def _send_all(self, row):
+        notifications.notify_received(row)
+        notifications.notify_approved(row)
+        notifications.notify_reminder(row)
+        notifications._email_cancelled(row)
+        self.assertEqual(len(self.sent.calls), 4)
+        return self.sent.calls
+
+    def test_the_four_mails_name_the_animal_in_text_and_html(self):
+        self.con_email("30111222", "paciente@example.com")
+        for _to, asunto, texto, html in self._send_all(self._row()):
+            self.assertIn("Animal: Rocky.", texto, asunto)
+            self.assertIn("Animal: Rocky.", html, asunto)
+
+    def test_a_booking_without_an_animal_has_no_such_line(self):
+        self.con_email("30111222", "paciente@example.com")
+        for animal in (None, {}, {"nombre": "  "}, "Rocky"):
+            self.sent.calls.clear()
+            for _to, asunto, texto, html in self._send_all(self._row(animal=animal)):
+                self.assertNotIn("Animal:", texto, asunto)
+                self.assertNotIn("Animal:", html, asunto)
 
 
 class TestRecordatorioTick(unittest.TestCase):
@@ -623,6 +750,69 @@ class TestRecordatorioWhatsApp(SendCaptureMixin, unittest.TestCase):
             notifications._turnos_remedies = original
 
 
+class TestWhatsAppNamesTheAnimal(unittest.TestCase):
+    """The WhatsApp about an appointment made for an animal (Zoonosis) names it, like the mails:
+    a line «Animal: Rocky.» in the free text, and the name next to the service in the template's
+    values (an approved template keeps its number of parameters). Any other booking is untouched."""
+
+    def setUp(self):
+        from app.notifications import otp_send
+        self.calls = []
+        originales = (otp_send.notificacion_permitida, otp_send.enviar_notificacion,
+                      db_accounts.get_user)
+        otp_send.notificacion_permitida = lambda tel: True
+        otp_send.enviar_notificacion = (
+            lambda tel, txt, plantilla=None, params=None:
+            self.calls.append((txt, plantilla, list(params or []))) or True)
+        db_accounts.get_user = lambda dni: {"dni": dni}
+
+        def restore():
+            (otp_send.notificacion_permitida, otp_send.enviar_notificacion,
+             db_accounts.get_user) = originales
+        self.addCleanup(restore)
+
+    def _row(self, **extra):
+        row = {
+            "id": 54, "nombre": "Juana", "apellido": "Pérez", "dni": "30111222",
+            "solicitante_dni": "30111222", "contacto": "2254-400000",
+            "servicio_id": "castracion-perro", "centro_slug": "zoonosis",
+            "turno_dt": datetime(2026, 7, 20, 10, 0, tzinfo=timezone.utc),
+            "ai_json": {"preparacion": []},
+            "animal": {"id": 7, "nombre": "Rocky", "especie": "perro"},
+        }
+        row.update(extra)
+        return row
+
+    def _send_all(self, row):
+        self.calls.clear()
+        notifications._whatsapp_confirmation(row, "es")
+        notifications._whatsapp_reminder(row, "", {}, "", "", "es")
+        notifications._whatsapp_cancelled(row)
+        txt, fields = notifications._whatsapp_rescheduled_message(row, "es")
+        self.assertEqual(len(self.calls), 3)
+        return self.calls + [(txt, "reprogramacion", fields)]
+
+    def test_the_four_messages_name_the_animal(self):
+        sin = self._send_all(self._row(animal=None))
+        con = self._send_all(self._row())
+        for (txt, plantilla, fields), (txt0, _p, fields0) in zip(con, sin):
+            self.assertIn("\nAnimal: Rocky.\n", txt, plantilla)
+            self.assertEqual(txt.count("Rocky"), 1, plantilla)
+            # same number of template values, the name next to the service and nowhere else
+            self.assertEqual(len(fields), len(fields0), plantilla)
+            self.assertEqual(fields[1], fields0[1] + " (Rocky)", plantilla)
+            self.assertEqual(fields[:1] + fields[2:], fields0[:1] + fields0[2:], plantilla)
+
+    def test_a_booking_without_an_animal_is_untouched(self):
+        base = self._send_all(self._row(animal=None))
+        for animal in ({}, {"nombre": "  "}, "Rocky"):
+            otros = self._send_all(self._row(animal=animal))
+            self.assertEqual(otros, base, animal)
+            for txt, plantilla, fields in otros:
+                self.assertNotIn("Animal:", txt, plantilla)
+                self.assertNotIn("(", fields[1], plantilla)
+
+
 class TestRecordatorioPideConfirmacion(SendCaptureMixin, unittest.TestCase):
     """El recordatorio por email PIDE confirmación (2026-08-02). Hasta hoy la
     pregunta salía sólo por WhatsApp y el número institucional de Meta sigue en
@@ -692,6 +882,24 @@ class TestRecordatorioPideConfirmacion(SendCaptureMixin, unittest.TestCase):
         _to, _asunto, texto, _html = self.sent.calls[0]
         self.assertNotIn("/appointment/confirm/", texto)
         self.assertIn("tenés tu turno", texto)
+
+    def test_servicio_con_orden_pide_la_orden_sin_condicional(self):
+        # Round 5 J3: a turno whose service needs the referral says it flat;
+        # any other keeps the conditional line.
+        self.con_email("30111222", "paciente@example.com")
+        orig = notifications._service_mode
+        try:
+            notifications._service_mode = lambda row, srv=None: "solicitud_con_orden"
+            notifications.notify_reminder(self._row())
+            notifications._service_mode = lambda row, srv=None: "turno_directo"
+            notifications.notify_reminder(self._row())
+        finally:
+            notifications._service_mode = orig
+        con_orden = self.sent.calls[0][2]
+        sin_orden = self.sent.calls[1][2]
+        self.assertIn("Llevá tu DNI y la orden médica.", con_orden)
+        self.assertNotIn("si tu turno la necesita", con_orden)
+        self.assertIn("si tu turno la necesita", sin_orden)
 
 
 class TestSendMultipart(unittest.TestCase):

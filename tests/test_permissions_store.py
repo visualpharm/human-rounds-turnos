@@ -300,13 +300,13 @@ class TestListRoles(StoreCase):
         _role("beta", "Beta")
         got = [r["slug"] for r in perm.list_roles()]
         self.assertEqual(got, ["admin", "admisionista", "gestor_agendas", "medico", "reportes",
-                               "alfa", "beta", "zeta"])
+                               "zoonosis_admin", "zoonosis_mesa", "alfa", "beta", "zeta"])
 
     def test_custom_roles_sort_case_insensitively_by_name(self):
         _role("r1", "banana")
         _role("r2", "Apple")
         _role("r3", "cherry")
-        self.assertEqual([r["slug"] for r in perm.list_roles()][5:], ["r2", "r1", "r3"])
+        self.assertEqual([r["slug"] for r in perm.list_roles()][7:], ["r2", "r1", "r3"])
 
     def test_the_builtin_order_does_not_depend_on_the_names(self):
         _sql("UPDATE roles SET name='Zzz' WHERE slug='admin'")
@@ -322,7 +322,8 @@ class TestListRoles(StoreCase):
         self.assertIn("off", every)
         self.assertIn("reportes", every)
         only = [r["slug"] for r in perm.list_roles(enabled_only=True)]
-        self.assertEqual(only, ["admin", "admisionista", "gestor_agendas", "medico", "on"])
+        self.assertEqual(only, ["admin", "admisionista", "gestor_agendas", "medico",
+                                "zoonosis_admin", "zoonosis_mesa", "on"])
 
     def test_every_entry_has_the_public_shape_with_its_user_count(self):
         _role("jefatura", "Jefatura", ["usuarios"])
@@ -333,7 +334,7 @@ class TestListRoles(StoreCase):
         self.assertEqual(by["jefatura"], perm.get_role("jefatura", lang="es"))
         self.assertEqual({k: r["users"] for k, r in by.items()},
                          {"admin": 1, "admisionista": 1, "gestor_agendas": 0, "medico": 0,
-                          "reportes": 0, "jefatura": 1})
+                          "reportes": 0, "zoonosis_admin": 0, "zoonosis_mesa": 0, "jefatura": 1})
         self.assertEqual(set(by["admin"]), {"slug", "name", "description", "builtin", "enabled",
                                             "locked", "permissions", "users"})
 
@@ -482,7 +483,7 @@ class TestCreateRole(StoreCase):
         for args, code, field, status in cases:
             with self.subTest(args=args):
                 self.assertRoleError(code, field, status, perm.create_role, *args)
-        self.assertEqual(len(_sql("SELECT 1 FROM roles")), 5)
+        self.assertEqual(len(_sql("SELECT 1 FROM roles")), 7)
 
     def test_messages_are_the_spanish_texts(self):
         exc = self.assertRoleError("texto_requerido", "name", 400, perm.create_role, "", "dd", [])
@@ -726,7 +727,7 @@ class TestDeleteRole(StoreCase):
         self.assertIsNone(_stored("jefatura"))
         self.assertIsNone(perm.get_role("jefatura"))
         self.assertIsNotNone(_stored("otro"))
-        self.assertEqual(len(_sql("SELECT 1 FROM roles")), 6)
+        self.assertEqual(len(_sql("SELECT 1 FROM roles")), 8)
 
     def test_a_disabled_custom_role_without_people_can_be_deleted(self):
         _role("jefatura", enabled=False)
@@ -861,7 +862,7 @@ class TestSnapshot(StoreCase):
                                    "role_slug": "jefatura", "granted": ["hsi"], "denied": ["cola"]})
         self.assertEqual(len(ops), 2)
         self.assertEqual(set(roles), {"admin", "admisionista", "gestor_agendas", "medico", "reportes",
-                                      "jefatura"})
+                                      "zoonosis_admin", "zoonosis_mesa", "jefatura"})
         self.assertEqual(roles["jefatura"], {"slug": "jefatura", "enabled": False,
                                              "permissions": ["usuarios"]})
         self.assertEqual(roles["admin"]["enabled"], True)
@@ -872,7 +873,7 @@ class TestSnapshot(StoreCase):
         with db._connect() as conn, conn.cursor() as cur:
             ops, roles = perm._snapshot(cur)
         self.assertEqual(ops, [])
-        self.assertEqual(len(roles), 5)
+        self.assertEqual(len(roles), 7)
 
 
 class TestManagerCount(unittest.TestCase):

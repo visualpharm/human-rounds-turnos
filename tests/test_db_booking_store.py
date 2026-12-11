@@ -30,7 +30,7 @@ _env.process_defaults(TURNOS_FAKE_AI="1", TURNOS_SKIP_HSI="1")
 from psycopg.types.json import Json  # noqa: E402
 
 from app.core import clock, db  # noqa: E402
-from app.core import db_booking  # noqa: E402
+from app.core import db_attendance, db_booking  # noqa: E402
 from app.core import db_values  # noqa: E402
 from app.core import db_wire  # noqa: E402
 
@@ -314,6 +314,39 @@ class TestAssignPending(DbCase):
         self.assertIsNone(db_booking.assign_pending_booking_request(None, "X", "d1"))
 
 
+class TestAssignApprovedWithoutDoctor(DbCase):
+    """A confirmed future turno with no doctor gets one (reception, 2026-12-01); one that has a doctor,
+    a past one or one in another state is never touched."""
+
+    def _future(self):
+        from datetime import datetime, timedelta, timezone
+        return datetime.now(timezone.utc) + timedelta(days=5)
+
+    def test_names_the_doctor_and_logs_the_event(self):
+        sid = _ins(status="aprobada", appointment_at=self._future())
+        row = db_booking.assign_approved_without_doctor(sid, "Dra. Paz", "d2", "mesa:rosa")
+        self.assertEqual((row["medico_asignado"], row["medico_asignado_id"]), ("Dra. Paz", "d2"))
+        self.assertEqual(row["estado"], "aprobada")
+        stored = _row(sid)
+        self.assertEqual((stored["assigned_doctor"], stored["assigned_doctor_id"]), ("Dra. Paz", "d2"))
+        kinds = [(e["kind"], e["actor"]) for e in db_booking.appointment_events(sid)]
+        self.assertIn(("medico_asignado", "mesa:rosa"), kinds)
+
+    def test_a_turno_with_a_doctor_is_never_overwritten(self):
+        sid = _ins(status="aprobada", appointment_at=self._future(),
+                   assigned_doctor="Dr. Luis", assigned_doctor_id="d1")
+        self.assertIsNone(db_booking.assign_approved_without_doctor(sid, "Otra", "d2", "mesa:rosa"))
+        self.assertEqual(_row(sid)["assigned_doctor_id"], "d1")
+
+    def test_other_states_and_past_turnos_are_untouched(self):
+        from datetime import datetime, timedelta, timezone
+        past = datetime.now(timezone.utc) - timedelta(days=1)
+        for status, when in (("pendiente", self._future()), ("cancelada", self._future()), ("aprobada", past)):
+            sid = _ins(status=status, appointment_at=when)
+            self.assertIsNone(db_booking.assign_approved_without_doctor(sid, "Otra", "d2", "mesa:rosa"), status)
+            self.assertFalse(_row(sid)["assigned_doctor_id"])
+
+
 class TestUnassignPendingOfDoctor(DbCase):
     def test_releases_only_the_pending_requests_of_that_doctor(self):
         mine = _ins(assigned_doctor="Dr. Luis", assigned_doctor_id="d1")
@@ -355,7 +388,7 @@ class TestPendingAi(DbCase):
         rows = db_booking.booking_requests_pending_ai()
         self.assertEqual([r["id"] for r in rows], [a, b])
         self.assertEqual(sorted(rows[0]), sorted(
-            ["id", "dni", "nombre", "apellido", "servicio_id", "orden_path", "orden_mime"]))
+            ["id", "dni", "nombre", "apellido", "servicio_id", "orden_path", "orden_key", "orden_mime"]))
         self.assertEqual((rows[0]["nombre"], rows[0]["orden_path"], rows[0]["orden_mime"]),
                          ("A", "o/a.png", "image/png"))
 
@@ -393,7 +426,7 @@ class TestReferralRetention(DbCase):
         self.assertEqual(sorted(r["id"] for r in rows),
                          sorted([approved, rejected, rejected_no_resolution, cancelled,
                                  cancelled_by_resolution, cancelled_by_creation]))
-        self.assertEqual(sorted(rows[0]), ["id", "orden_path"])
+        self.assertEqual(sorted(rows[0]), ["id", "orden_key", "orden_path"])
         self.assertEqual({r["id"]: r["orden_path"] for r in rows}[approved], "o/1")
 
     def test_never_candidates(self):
@@ -426,7 +459,8 @@ class TestReferralRetention(DbCase):
 
 LIST_BY_DNI_KEYS = ["id", "dni", "nombre", "apellido", "solicitante_dni", "servicio_id", "centro_slug",
                     "estado", "turno_dt", "preferencia_horario", "medico_asignado", "medico_asignado_id",
-                    "motivo_rechazo", "created", "ai_json", "requested_at", "cancelled_actor"]
+                    "motivo_rechazo", "created", "ai_json", "requested_at", "animal", "slot_medico_id", "orden_path", "orden_key", "cancelled_actor",
+                    "cancelada_en"]
 
 
 class TestListByDni(DbCase):
@@ -507,11 +541,19 @@ class TestListAndCountAdmin(DbCase):
         self.assertEqual(db_booking.list_admin(limit=2, offset=10), [])
         self.assertEqual(db_booking.count_admin(), 4, "the count ignores the page")
 
-    def test_default_limit_is_three_hundred(self):
-        with mock.patch.object(db_booking, "_ADMIN_LIST_DEFAULT_LIMIT", 2):
-            self._seed()
-            self.assertEqual(len(db_booking.list_admin()), 2)
-            self.assertEqual(len(db_booking.list_admin(limit=0)), 2)
+    def test_default_limit_caps_only_the_resolved(self):
+        # The cap (300) bites the recent resolved rows; pending ones are never cut, the oldest included:
+        # newest-first over both hid the oldest pending requests from the queue (2026-11-18).
+        with mock.patch.object(db_booking, "_ADMIN_LIST_DEFAULT_LIMIT", 1):
+            ids = self._seed()
+            pend_older = _ins(status="pendiente", created=_at(-120))
+            want = [ids["pend_new"], ids["appr_new"], ids["pend_old"], pend_older]
+            self.assertEqual([r["id"] for r in db_booking.list_admin()], want)
+            self.assertEqual([r["id"] for r in db_booking.list_admin(limit=0)], want)
+            self.assertEqual([r["id"] for r in db_booking.list_admin("pendiente")],
+                             [ids["pend_new"], ids["pend_old"], pend_older])
+            self.assertEqual(len(db_booking.list_admin("aprobada")), 1, "a resolved tab keeps its cap")
+            self.assertEqual(len(db_booking.list_admin("pendiente", limit=1)), 1, "an explicit page still pages")
 
 
 class TestApprovedInRange(DbCase):
@@ -825,17 +867,17 @@ class TestAttendanceSummary(DbCase):
              "historial": []}
 
     def test_empty_input_and_blank_dnis(self):
-        self.assertEqual(db_booking.attendance_summary_by_dnis([]), {})
-        self.assertEqual(db_booking.attendance_summary_by_dnis([None, "", "  "]), {})
-        self.assertEqual(db_booking.attendance_summary_dni("404"), self.EMPTY)
-        self.assertEqual(db_booking.attendance_summary_dni(None), self.EMPTY)
+        self.assertEqual(db_attendance.attendance_summary_by_dnis([]), {})
+        self.assertEqual(db_attendance.attendance_summary_by_dnis([None, "", "  "]), {})
+        self.assertEqual(db_attendance.attendance_summary_dni("404"), self.EMPTY)
+        self.assertEqual(db_attendance.attendance_summary_dni(None), self.EMPTY)
 
     def test_counts_per_patient_and_the_block_threshold(self):
         for att in ("presente", "ausente", "ausente", None):
             _ins(dni="100", attendance=att)
         _ins(dni="200", attendance="presente")
         _ins(dni="300")
-        out = db_booking.attendance_summary_by_dnis([" 100 ", "200", "300", "400", "100"], limite=2)
+        out = db_attendance.attendance_summary_by_dnis([" 100 ", "200", "300", "400", "100"], limite=2)
         self.assertEqual(sorted(out), ["100", "200", "300", "400"])
         self.assertEqual({k: out["100"][k] for k in ("visitas", "presentes", "faltas", "faltas_hsi")},
                          {"visitas": 3, "presentes": 1, "faltas": 2, "faltas_hsi": 0})
@@ -844,11 +886,11 @@ class TestAttendanceSummary(DbCase):
                          (1, 0, False))
         self.assertEqual(out["300"], self.EMPTY)
         self.assertEqual(out["400"], self.EMPTY)
-        self.assertIs(db_booking.attendance_summary_by_dnis(["100"], limite=3)["100"]["bloqueado_web"], False)
-        self.assertIs(db_booking.attendance_summary_by_dnis(["100"], limite=1)["100"]["bloqueado_web"], True)
-        self.assertIs(db_booking.attendance_summary_by_dnis(["100"], limite=0)["100"]["bloqueado_web"], False,
+        self.assertIs(db_attendance.attendance_summary_by_dnis(["100"], limite=3)["100"]["bloqueado_web"], False)
+        self.assertIs(db_attendance.attendance_summary_by_dnis(["100"], limite=1)["100"]["bloqueado_web"], True)
+        self.assertIs(db_attendance.attendance_summary_by_dnis(["100"], limite=0)["100"]["bloqueado_web"], False,
                       "a falsy limit means the default of three")
-        self.assertIs(db_booking.attendance_summary_by_dnis(["100"], limite=None)["100"]["bloqueado_web"], False)
+        self.assertIs(db_attendance.attendance_summary_by_dnis(["100"], limite=None)["100"]["bloqueado_web"], False)
 
     def test_history_comes_from_the_attendance_events_newest_first(self):
         sid = _ins(dni="100", status="aprobada", appointment_at=_at(-1))
@@ -857,7 +899,7 @@ class TestAttendanceSummary(DbCase):
             _sql("INSERT INTO attendance_events (request_id, dni, attendance_from, attendance_to, operator, "
                  "source, created) VALUES (%s,%s,%s,%s,%s,%s,%s)",
                  (sid, "100", de, a, op, "sana", base + timedelta(hours=i)))
-        out = db_booking.attendance_summary_by_dnis(["100"])["100"]
+        out = db_attendance.attendance_summary_by_dnis(["100"])["100"]
         self.assertEqual([(e["de_asistencia"], e["a_asistencia"], e["operador"]) for e in out["historial"]],
                          [("presente", "ausente", "mesa:luis"), (None, "presente", "mesa:ana")])
         self.assertEqual(sorted(out["historial"][0]),
@@ -871,7 +913,7 @@ class TestAttendanceSummary(DbCase):
         for i in range(15):
             _sql("INSERT INTO attendance_events (request_id, dni, attendance_to, operator, created) "
                  "VALUES (%s,'100','presente','op',%s)", (sid, _at(-20 + i)))
-        self.assertEqual(len(db_booking.attendance_summary_by_dnis(["100"])["100"]["historial"]), 12)
+        self.assertEqual(len(db_attendance.attendance_summary_by_dnis(["100"])["100"]["historial"]), 12)
 
     def test_hsi_no_shows_count_until_a_request_is_linked(self):
         _hsi_no_show("100", "A1", "2030-01-02T10:00:00+00:00")
@@ -880,7 +922,7 @@ class TestAttendanceSummary(DbCase):
         _ins(dni="100", hsi_appointment_id="A3", attendance="ausente")     # linked: counted once
         _sql("INSERT INTO hsi_appointments (hsi_appointment_id, hsi_patient_id, payload) "
              "VALUES ('A4', 'P-100', %s)", (Json({"state": "attended", "scheduled_at": "2030-01-05"}),))
-        out = db_booking.attendance_summary_by_dnis(["100"])["100"]
+        out = db_attendance.attendance_summary_by_dnis(["100"])["100"]
         self.assertEqual((out["visitas"], out["faltas"], out["faltas_hsi"]), (3, 3, 2))
         hsi = [e for e in out["historial"] if e["origen"] == "hsi"]
         self.assertEqual([e["created"] for e in hsi],
@@ -895,13 +937,13 @@ class TestAttendanceSummary(DbCase):
              "VALUES (%s,'100','presente','op',%s)", (sid, _at(-30)))
         _hsi_no_show("100", "A1", "no es una fecha")
         _hsi_no_show("100", "A2", "2030-01-02T10:00:00+00:00")
-        history = db_booking.attendance_summary_by_dnis(["100"])["100"]["historial"]
+        history = db_attendance.attendance_summary_by_dnis(["100"])["100"]["historial"]
         self.assertEqual([e["origen"] for e in history], ["hsi", "sana", "hsi"])
         self.assertEqual(history[-1]["created"], "no es una fecha")
 
     def test_attendance_summary_dni_is_the_single_patient_view(self):
         _ins(dni="100", attendance="ausente")
-        out = db_booking.attendance_summary_dni(" 100 ", limite=1)
+        out = db_attendance.attendance_summary_dni(" 100 ", limite=1)
         self.assertEqual((out["faltas"], out["bloqueado_web"]), (1, True))
 
 
@@ -915,7 +957,7 @@ class TestRankingHistory(DbCase):
         _ins(dni="100", status="rechazada", appointment_at=_at(1))
         _ins(dni="300", status="aprobada", appointment_at=_at(1))
         _ins(dni="100", status="aprobada", appointment_at=_at(-5000))        # outside the window
-        rows = db_booking.booking_requests_for_ranking(["100", "200", " "])
+        rows = db_attendance.booking_requests_for_ranking(["100", "200", " "])
         self.assertEqual([r["id"] for r in rows], [a, c, b], "ordered by time, no time last")
         self.assertEqual(sorted(rows[0]), sorted(
             ["id", "dni", "servicio_id", "estado", "turno_dt", "asistencia", "confirmacion",
@@ -924,17 +966,17 @@ class TestRankingHistory(DbCase):
     def test_window_is_a_parameter_with_a_floor_of_thirty_days(self):
         old = _ins(dni="100", status="aprobada", appointment_at=_at(-100))
         recent = _ins(dni="100", status="aprobada", appointment_at=_at(-10))
-        self.assertEqual([r["id"] for r in db_booking.booking_requests_for_ranking(["100"], ventana_dias=200)],
+        self.assertEqual([r["id"] for r in db_attendance.booking_requests_for_ranking(["100"], ventana_dias=200)],
                          [old, recent])
-        self.assertEqual([r["id"] for r in db_booking.booking_requests_for_ranking(["100"], ventana_dias=50)],
+        self.assertEqual([r["id"] for r in db_attendance.booking_requests_for_ranking(["100"], ventana_dias=50)],
                          [recent])
-        self.assertEqual([r["id"] for r in db_booking.booking_requests_for_ranking(["100"], ventana_dias=1)],
+        self.assertEqual([r["id"] for r in db_attendance.booking_requests_for_ranking(["100"], ventana_dias=1)],
                          [recent])
 
     def test_empty_input(self):
         _ins(dni="100", status="aprobada", appointment_at=_at(1))
-        self.assertEqual(db_booking.booking_requests_for_ranking([]), [])
-        self.assertEqual(db_booking.booking_requests_for_ranking([None, ""]), [])
+        self.assertEqual(db_attendance.booking_requests_for_ranking([]), [])
+        self.assertEqual(db_attendance.booking_requests_for_ranking([None, ""]), [])
 
     def test_hsi_no_shows_become_synthetic_approved_absences(self):
         when = (datetime.now(UTC) - timedelta(days=20)).replace(microsecond=0)
@@ -946,7 +988,7 @@ class TestRankingHistory(DbCase):
              attendance="ausente")
         _sql("INSERT INTO hsi_appointments (hsi_appointment_id, hsi_patient_id, payload) VALUES "
              "('A5', 'P-100', %s)", (Json({"state": "no_show"}),))                          # no time
-        rows = db_booking.booking_requests_for_ranking(["100"])
+        rows = db_attendance.booking_requests_for_ranking(["100"])
         synthetic = [r for r in rows if r["id"] is None]
         self.assertEqual(len(synthetic), 1)
         self.assertEqual({k: synthetic[0][k] for k in ("dni", "servicio_id", "estado", "asistencia",

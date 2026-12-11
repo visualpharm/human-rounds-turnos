@@ -124,6 +124,8 @@ class DeskAppointmentOut(ResponseModel):
     paciente: str | None = None
     servicio: str | None = None
     hsi: DeskHsi | None = None
+    revision: int | None = None
+    revision_dia: str | None = None   # the local day `revision` counts: the turno's own, not the screen's
 
 
 # ---- patients, staff accounts and roles (stage 6) ----------------------------
@@ -139,6 +141,22 @@ class PatientIn(BodyModel):
     sexo: str | None = None
     nacimiento: str | None = None
     activo: bool | None = None
+
+
+class DniPhotoIn(BodyModel):
+    """A photo of the front of a DNI as a data URL."""
+    imageDataUrl: str | None = None
+
+
+class DniPhotoOut(ResponseModel):
+    """`estado`: «leyendo» while the reading is a background job (poll
+    GET /api/admin/dni-photo/{lectura}), «listo» once it ended; absent where
+    the reading ran in the request."""
+    ok: bool
+    patient: dict | None = None
+    motivo: str | None = None
+    estado: str | None = None
+    lectura: str | None = None
 
 
 class PatientDependentIn(BodyModel):
@@ -355,6 +373,7 @@ class PatientListItem(ResponseModel):
     identity_kind: str | None = None
     ultimo_contacto: str | None = None
     servicio: str
+    servicio_vista: str | None = None
     ranking: Ranking
     medicos: list[PatientDoctor]
     turnos: PatientAppointments
@@ -386,6 +405,7 @@ class PatientAppointment(ResponseModel):
     id: int
     estado: str
     servicio: str
+    servicio_vista: str | None = None
     servicio_id: str | None = None
     restaurable: bool
     centro: str
@@ -395,6 +415,9 @@ class PatientAppointment(ResponseModel):
     pedido: bool
     futuro: bool
     asistencia: str
+    cancelada_por: str | None = None
+    cancelada_dia: str | None = None
+    cancelada_hora: str | None = None
 
 
 class PatientDetailOut(ResponseModel):
@@ -442,10 +465,15 @@ class OverbookingSlot(ResponseModel):
 
 class AppointmentSlotsOut(ResponseModel):
     """The desk's free slots of a service. `medicos`: the doctors to choose from
-    when the slots name none; `motivo`: why there are none for the doctor asked."""
+    when the slots name none; `medicos_ocupados`: with two or more of them, the
+    «YYYY-MM-DD HH:MM» minutes among those slots each one already has;
+    `motivo`: why there are none for the doctor asked; `topes`: the days whose
+    «Turnos por día» cap the web has met (the desk still books them)."""
     libres: list[FreeSlot]
     sobreturnos: list[OverbookingSlot]
+    topes: list[str] | None = None
     medicos: list[str] | None = None
+    medicos_ocupados: dict[str, list[str]] | None = None
     motivo: str | None = None
 
 
@@ -466,11 +494,23 @@ class NextAppointment(ResponseModel):
     fecha: str
 
 
+class PatientHealthLine(ResponseModel):
+    """The one line the list says about a patient's health: the first field of
+    their health profile that says something (`tipo`: condiciones,
+    antecedentes or alergias) as short phrases."""
+    tipo: str
+    items: list[str]
+
+
 class DoctorPatient(ResponseModel):
-    """A patient of the doctor: how to reach them (theirs, the adult in charge,
-    the request's), their last pre-visit interview and next appointment."""
+    """A patient of the doctor: age, attendance, one line about their health,
+    how to reach them (theirs, the adult in charge, the request's), their last
+    pre-visit interview and next appointment."""
     dni: str
     nombre: str | None = None
+    nacimiento: str | None = None
+    ranking: Ranking | None = None
+    salud: PatientHealthLine | None = None
     contacto: str | None = None
     contacto_de: str | None = None
     contacto_responsable: str | None = None
@@ -478,6 +518,9 @@ class DoctorPatient(ResponseModel):
     contacto_cuenta_de: str | None = None
     ultima_entrevista: LastInterview | None = None
     proximo_turno: NextAppointment | None = None
+    # The day of the latest approved appointment with THIS doctor that has
+    # passed (YYYY-MM-DD, installation time): what «Último turno» filters on.
+    ultimo_turno: str | None = None
 
 
 class DoctorPatientsOut(ResponseModel):
@@ -571,7 +614,8 @@ class KnowledgeActionOut(ResponseModel):
 
 class ClientErrorIn(BodyModel):
     """One browser error of a staff screen (templates/admin/base.html): never the query string, the page
-    text or form values. `kind` is `error` or `unhandledrejection`."""
+    text or form values. `kind` is `error`, `unhandledrejection` or `load` (a module that did not load
+    even on its retry, already shown to the person with «Recargar»: reported as handled)."""
     kind: str | None = None
     message: str | None = None
     source: str | None = None
@@ -753,3 +797,70 @@ class TotpStartOut(ResponseModel):
 class PreferencesOut(ResponseModel):
     """Every panel preference of the caller, by key."""
     items: dict[str, Any]
+
+
+class StaffJobOut(RootModel[dict]):
+    """A staff action that ran as a background job (core/admin_jobs.py): `{"estado": "trabajando"}` while it
+    runs; then the body the action's own route answers (its own fields, documented there), at its own
+    status."""
+
+
+class SupportChatOut(ResponseModel):
+    """The «Ayuda» button's Chatwoot settings for the caller; only `enabled`
+    when the button is off on this installation."""
+    enabled: bool
+    base_url: str | None = None
+    website_token: str | None = None
+    identifier: str | None = None
+    identifier_hash: str | None = None
+    name: str | None = None
+    locale: str | None = None
+    attributes: dict[str, str] | None = None
+
+
+# ---- Zoonosis: Animales and the booking questions --------------------------------
+
+class AnimalVisit(ResponseModel):
+    fecha: str | None
+    servicio: str | None
+    estado: str | None
+    asistencia: str | None
+
+
+class AnimalOwner(ResponseModel):
+    dni: str
+    nombre: str
+    contacto: str
+
+
+class DeskAnimal(ResponseModel):
+    """One animal of the Animales table with its owner and its visits."""
+    id: int
+    especie: str
+    nombre: str
+    raza: str
+    sexo: str | None
+    anio_nacimiento: int | None
+    edad_anios: int | None
+    edad_meses: int | None = None
+    peso_kg: float | None
+    altura_cm: int | None
+    castrado: bool
+    castrado_en: str | None
+    dueno: AnimalOwner
+    visitas: list[AnimalVisit]
+
+
+class DeskAnimalsOut(ResponseModel):
+    animales: list[DeskAnimal]
+
+
+class AnimalQuestionsIn(BodyModel):
+    """The edited set: [{id?, texto, opciones, especies, sexos, requerida}]."""
+    preguntas: list[dict] | None = None
+
+
+class AnimalQuestionsOut(ResponseModel):
+    preguntas: list[dict]
+    ok: bool | None = None
+    editable: bool | None = None

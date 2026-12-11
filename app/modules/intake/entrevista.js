@@ -59,6 +59,14 @@
   var ACCOUNT_NEXT = host.getAttribute("data-account-next") || "";
   var DETALLE = host.getAttribute("data-detail") || "";
   var MODO = host.getAttribute("data-mode") || "post_booking";
+  // The door chat knows whose door it is: the urgent notice names that doctor.
+  var DOCTOR = host.getAttribute("data-doctor") || "";
+  var DOCTOR_SEXO = host.getAttribute("data-doctor-sex") || "";
+  // CERRADA: the interview ended and the field below now adds more details
+  // (its first send reopens it). URGENTE: it ended by sending the patient to
+  // the staff, so no "done" line is shown.
+  var CERRADA = false;
+  var URGENTE = false;
 
   var lista = null;
   var composer = null;
@@ -130,8 +138,8 @@
       '</header>' +
       '<div class="iv-msgs" id="iv-msgs" role="log" aria-live="polite" aria-label="' +
         esc(T("intake.entrevista.conversation_label", null, "Conversación")) + '"></div>' +
-      '<form class="iv-composer" id="iv-form"></form>' +
-      '<div class="iv-done" id="iv-done" hidden></div>';
+      '<div class="iv-done" id="iv-done" hidden></div>' +
+      '<form class="iv-composer" id="iv-form"></form>';
 
     var closeBtn = host.querySelector("[data-iv-close]");
     if (closeBtn) closeBtn.addEventListener("click", function () {
@@ -150,7 +158,10 @@
       attachLabel: T("intake.entrevista.attach_label", null, "Adjuntar una foto"),
       attachTitle: T("intake.entrevista.attach_title", null,
         "Adjuntar una foto (por ejemplo, de una zona de la piel o un estudio)"),
-      onEnviar: enviarMensaje,
+      onEnviar: function (texto, adjunto) {
+        if (CERRADA) reabrir(texto, adjunto);
+        else enviarMensaje(texto, adjunto);
+      },
     });
 
     // `#iv-msgs` ocupa el espacio disponible entre la cabecera y el composer.
@@ -195,31 +206,69 @@
   var AUTO_REABRIR = /(^|[?&])actualizar=1(&|$)/.test(location.search);
 
   function showDone() {
-    // La conversación queda visible (el paciente puede releer lo que
-    // contó); lo único que desaparece es el compositor.
+    // The conversation stays on screen and so does the ordinary field: it
+    // now reads «Agregá más detalles» and its first send reopens the
+    // interview (2026-11-28; it used to be a full-width button).
     var composerEl = document.getElementById("iv-form");
     var done = document.getElementById("iv-done");
-    if (composerEl) composerEl.hidden = true;
-    // El compositor queda ESCONDIDO pero utilizable: así reabrir() sólo tiene
-    // que mostrarlo, y nunca queda un campo visible que no acepta texto.
+    CERRADA = true;
+    if (composerEl) composerEl.hidden = false;
     if (composer) composer.setDisabled(false);
+    ponerPlaceholder(T("intake.entrevista.add_more_placeholder", null, "Agregá más detalles"));
     if (!done) return;
-    var actualizarBtn = '<button type="button" class="iv-primary-btn" id="iv-update-btn">' +
-      esc(T("intake.entrevista.add_info_btn", null, "Agregar información")) + '</button>';
-    if (MODO === "qr") {
-      done.innerHTML = "<p>" + esc(T("intake.entrevista.done_qr", null,
-        "Listo — el médico va a leer tus respuestas durante la consulta.")) + "</p>" + actualizarBtn;
-    } else {
-      done.innerHTML =
-        "<p>" + esc(T("intake.entrevista.done_default", null,
-          "Listo — gracias por contarnos. El médico va a leer tus respuestas durante la consulta.")) + "</p>" +
-        actualizarBtn +
-        (DETALLE ? '<a href="' + esc(DETALLE) + '">' +
-          esc(T("intake.entrevista.view_request", null, "Ver mi solicitud")) + '</a>' : "");
+    var enlace = (MODO !== "qr" && DETALLE) ? '<a href="' + esc(DETALLE) + '">' +
+      esc(T("intake.entrevista.view_request", null, "Ver mi solicitud")) + '</a>' : "";
+    // An urgent ending never says «Listo»: the alert above is the message.
+    var listo = URGENTE ? "" : "<p>" + esc(MODO === "qr"
+      ? T("intake.entrevista.done_qr", null,
+        "Listo — el médico va a leer tus respuestas durante la consulta.")
+      : T("intake.entrevista.done_default", null,
+        "Listo — gracias por contarnos. El médico va a leer tus respuestas durante la consulta.")) + "</p>";
+    done.innerHTML = listo + enlace;
+    done.hidden = !(listo || enlace);
+  }
+
+  function ponerPlaceholder(texto) {
+    var campo = host.querySelector("#iv-form .iv-input");
+    if (campo) campo.setAttribute("placeholder", texto);
+  }
+
+  // The urgent closing is an alert, not one more grey answer. At the door it
+  // says what to do right there and that the doctor already sees it; from
+  // home the server's own text (where to go, which number) fills the block.
+  function lineaMedico() {
+    // .replace: without the i18n module T() hands the fallback back as is.
+    if (DOCTOR && DOCTOR_SEXO === "f") {
+      return T("intake.entrevista.urgent_doctor_f", { name: DOCTOR },
+        "La Dra. {name} ya ve tu mensaje marcado como urgente.").replace("{name}", DOCTOR);
     }
-    done.hidden = false;
-    var btn = document.getElementById("iv-update-btn");
-    if (btn) btn.addEventListener("click", reabrir);
+    if (DOCTOR && DOCTOR_SEXO === "m") {
+      return T("intake.entrevista.urgent_doctor_m", { name: DOCTOR },
+        "El Dr. {name} ya ve tu mensaje marcado como urgente.").replace("{name}", DOCTOR);
+    }
+    return T("intake.entrevista.urgent_doctor_any", null,
+      "Tu médico ya ve tu mensaje marcado como urgente.");
+  }
+
+  function pintarUrgente(texto) {
+    var el = document.createElement("div");
+    el.className = "iv-urgent";
+    el.setAttribute("role", "alert");
+    el.innerHTML = MODO === "qr"
+      ? '<p class="iv-urgent-title">' + esc(T("intake.entrevista.urgent_title", null, "Avisá al personal ahora")) + '</p>' +
+        '<p>' + esc(T("intake.entrevista.urgent_body", null,
+          "Golpeá la puerta del consultorio o acercate a la mesa de entrada. No esperes tu turno.")) + '</p>' +
+        '<p>' + esc(lineaMedico()) + '</p>'
+      : '<p class="iv-urgent-title">' + esc(texto) + '</p>';
+    lista.el.appendChild(el);
+    lista.el.scrollTop = lista.el.scrollHeight;
+  }
+
+  // One saved message on screen: the urgent closing as the alert, the rest
+  // as bubbles.
+  function pintarGuardado(m) {
+    if (m.role === "assistant" && m.urgente) pintarUrgente(m.texto);
+    else lista.addBubble(m.role, m.texto);
   }
 
   // Cuántas burbujas ya están pintadas en pantalla — reabrir() lo usa para
@@ -240,8 +289,10 @@
 
   function pintarMensajes(mensajes, activa) {
     (mensajes || []).forEach(function (m, i) {
-      lista.addBubble(m.role, m.texto);
+      pintarGuardado(m);
       var esUltimo = i === mensajes.length - 1;
+      // Once told to seek help now, a later calm closing never takes it back.
+      if (m.role === "assistant" && m.urgente) URGENTE = true;
       if (esUltimo && activa && m.role === "assistant" &&
           m.opciones && m.opciones.length) {
         lista.addOpciones(m.opciones, function (etq) { enviarMensaje(etq); });
@@ -257,35 +308,49 @@
   // burbuja que ya estaba (p.ej. la respuesta de cierre que se ve arriba).
   // Nunca deja al paciente sin salida: si falla, vuelve a mostrar la
   // pantalla de cierre.
-  function reabrir() {
+  // `texto`/`adjunto` (optional): what the patient just wrote in the «add
+  // more details» field — sent as soon as the interview is open again.
+  function reabrir(texto, adjunto) {
     var done = document.getElementById("iv-done");
-    if (done) done.innerHTML = "<p>" + esc(T("intake.entrevista.preparing", null, "Preparando…")) + "</p>";
+    var pendiente = !!((texto || "").trim() || adjunto);
+    if (done) { done.hidden = true; done.innerHTML = ""; }
+    if (composer) composer.setDisabled(true);
+    if (lista) lista.setTyping(true);
+    function fallo() {
+      if (lista) lista.setTyping(false);
+      showDone();
+      // What they typed is not lost when the reopening fails.
+      if (pendiente && texto && composer) composer.setValue(texto);
+      if (pendiente && lista) {
+        lista.addBubble("assistant", T("intake.entrevista.answer_error", null,
+          "Tuvimos un problema para responderte. Probá de nuevo."));
+      }
+    }
     fetch("/api/intake/t/" + encodeURIComponent(TOKEN) + "/reopen", {
       method: "POST", credentials: "same-origin"
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
-      if (!res.ok || !res.j) { showDone(); return; }
-      if (done) { done.hidden = true; done.innerHTML = ""; }
-      var composerEl = document.getElementById("iv-form");
-      if (composerEl) composerEl.hidden = false;
-      // Hay que HABILITARLO, no sólo mostrarlo: el último envío lo dejó
-      // deshabilitado (enviarMensaje lo apaga mientras espera y el cierre
-      // llegó antes de volver a encenderlo), así que "Agregar información"
-      // devolvía un campo visible pero muerto — no se podía escribir.
-      composer.setDisabled(false);
+      if (!res.ok || !res.j) { fallo(); return; }
+      lista.setTyping(false);
+      CERRADA = false;
+      ponerPlaceholder(T("intake.entrevista.placeholder", null, "Escribí tu respuesta…"));
       var mensajes = res.j.mensajes || [];
       var nuevos = mensajes.slice(PINTADOS);
       nuevos.forEach(function (m, i) {
-        lista.addBubble(m.role, m.texto);
+        pintarGuardado(m);
         var esUltimo = i === nuevos.length - 1;
-        if (esUltimo && m.role === "assistant" && m.opciones && m.opciones.length) {
+        if (!pendiente && esUltimo && m.role === "assistant" && m.opciones && m.opciones.length) {
           lista.addOpciones(m.opciones, function (etq) { enviarMensaje(etq); });
         }
       });
       PINTADOS = mensajes.length;
+      if (pendiente) { enviarMensaje(texto, adjunto); return; }
+      // Hay que HABILITARLO: el último envío lo dejó deshabilitado, y un
+      // campo visible pero muerto no deja escribir.
+      composer.setDisabled(false);
       composer.focus();
-    }).catch(function () { showDone(); });
+    }).catch(fallo);
   }
 
   function cargar() {
@@ -354,7 +419,10 @@
         composer.setDisabled(false);
         return;
       }
-      burbujaGuardada("assistant", res.j.texto);
+      var urgente = !!(res.j.fin && res.j.urgente);
+      if (urgente) URGENTE = true;
+      if (urgente) { pintarUrgente(res.j.texto); PINTADOS += 1; }
+      else burbujaGuardada("assistant", res.j.texto);
       if (res.j.opciones && res.j.opciones.length) {
         lista.addOpciones(res.j.opciones, function (etq) { enviarMensaje(etq); });
       }

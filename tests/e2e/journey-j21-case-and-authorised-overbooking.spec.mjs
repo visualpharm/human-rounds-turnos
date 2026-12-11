@@ -127,8 +127,9 @@ test("J21 — the case of a patient who cannot wait, and the desk's authorised o
       await expect(page.locator(".wz-seg-opt"), "no time to pick").toHaveCount(0);
       await expect(page.locator("#svc-form-host")).toContainText("Si es una urgencia, llamá al 107", { useInnerText: true });
       // The case is the request: without an answer the wizard does not go on.
-      await page.locator("#wz-horario-next").click();
-      await expect(page.locator("#wz-caso-msg")).toHaveText("Contestá en la conversación para que el hospital evalúe tu caso.");
+      // The button looks off (aria-disabled) but stays clickable to say why; Playwright treats aria-disabled as disabled, so force.
+      await page.locator("#wz-horario-next").click({ force: true });
+      await expect(page.locator("#wz-caso-msg")).toHaveText("Contestá en la conversación para que podamos evaluar tu caso.");
       await chat.locator(".wzc-input").fill(p.caso);
       await chat.locator(".wzc-send").click();
       await expect(chat.locator(".wzc-msg--user"), "the answer stays in the conversation").toContainText(p.caso);
@@ -138,7 +139,7 @@ test("J21 — the case of a patient who cannot wait, and the desk's authorised o
       await expect(page.locator("#svc-form-host"), "Confirmá repeats the case the hospital will read").toContainText(p.caso, { useInnerText: true });
       await page.locator("#wz-send").click();
       await expect(page.locator("#svc-title")).toHaveText("Solicitud enviada");
-      await expect(page.locator("#svc-form-host")).toContainText("El hospital te va a contactar para evaluar tu caso.", { useInnerText: true });
+      await expect(page.locator("#svc-form-host")).toContainText("Te vamos a contactar para evaluar tu caso.", { useInnerText: true });
       const { requests } = await runFixture(app, "requests", { dni: p.dni });
       expect(requests.length).toBe(1);
       expect(requests[0].estado).toBe("pendiente");

@@ -56,15 +56,23 @@ test('the full list is fetched only when the panel opens', () => {
   assert.match(cargarLista[0], /api\("\/api\/admin\/intake\/alerts"\)/);
 });
 
-test('row actions build WhatsApp/Llamar links from canonical Format, never a new formatter', () => {
+test('a row is who, what and when: «Name, age», the marked summary, the quiet time — no chip, doctor, service or buttons', () => {
   const js = readFileSync(jsPath, 'utf8');
-  assert.match(js, /Format\.telWa\(a\.contacto\)/);
-  assert.match(js, /Format\.telE164\(a\.contacto\)/);
+  const fila = /function filaHtml\(a\) \{[\s\S]*?\n  \}/.exec(js);
+  assert.ok(fila, 'filaHtml debe existir');
+  // the canonical formatters, never a new one
   assert.match(js, /importStatic\("platform\/format\.mjs"\)/);
+  assert.match(fila[0], /Format\.nombre\(a\.paciente\)/);
+  assert.match(fila[0], /Format\.edad\(a\.nacimiento\)/);
+  assert.match(fila[0], /cuandoCorto\(a\.fecha\)/);
   assert.doesNotMatch(js, /SanaFormat/);
-  assert.match(js, /href="https:\/\/wa\.me\/' \+ esc\(wa\)/);
-  assert.match(js, /href="tel:' \+ esc\(telE164\)/);
-  assert.doesNotMatch(js, /function\s+telNacional/, 'no debe redefinir el formateador de teléfono');
+  // a person without a name is named by the localized ID label, not «Dni»
+  assert.match(fila[0], /T\("admin\.system\.alerts\.dni", \{ dni: a\.dni \}, "DNI \{dni\}"\)/);
+  // the summary with its key phrases
+  assert.match(fila[0], /resumenMarcado\(a\.resumen, a\.resumen_claves\)/);
+  // the menu is red triage by its name; the doctor reading it is the doctor named
+  assert.doesNotMatch(fila[0], /queue-triage|a\.medico|a\.servicio|wa\.me|tel:|alert-row-actions/);
+  assert.doesNotMatch(js, /alert-bell-title|Unseen red triage/);
 });
 
 test('each row links to the doctor-facing consulta view and can be marked seen', () => {
@@ -76,6 +84,9 @@ test('each row links to the doctor-facing consulta view and can be marked seen',
   assert.match(js, /"\/admin\/consult\?interview=" \+ encodeURIComponent\(a\.id\)/);
   assert.match(js, /href="' \+ consultaHref/);
   assert.match(js, /data-ack="' \+ esc\(a\.id\)/);
+  // the whole row is the link; the × after it marks seen, named for a screen reader
+  assert.match(js, /'<a class="alert-row-link" href="' \+ consultaHref \+ '">'/);
+  assert.match(js, /class="alert-row-ack hr-x" data-ack="' \+ esc\(a\.id\) \+ '" aria-label="' \+ esc\(visto\) \+ '" title="' \+ esc\(visto\) \+ '"><\/button>/);
 });
 
 test('ack posts to the alerts ack endpoint and refreshes the badge', () => {
@@ -87,14 +98,25 @@ test('ack posts to the alerts ack endpoint and refreshes the badge', () => {
   assert.match(ackWire[0], /poll\(\)/);
 });
 
-test('reuses the exact queue-triage--rojo chip class in the row, not a redefinition', () => {
-  const js = readFileSync(jsPath, 'utf8');
-  assert.match(js, /class="queue-triage queue-triage--rojo"/);
-});
+
 
 test('the alert control never exposes an icon-font token as visible fallback text', () => {
   const js = readFileSync(jsPath, 'utf8');
   assert.doesNotMatch(js, />notifications</);
   assert.match(js, /label\.className = "alert-bell-label"/);
   assert.match(js, /label\.textContent = T\("admin\.system\.alerts\.label", null, "Triage rojo"\)/);
+});
+
+test('a row says when with a quiet relative time, never the whole date within two days', () => {
+  const js = readFileSync(jsPath, 'utf8');
+  assert.match(js, /if \(h >= 6 && h < 48\) return Tn\("date\.hours_ago", h, \{ h: h \}, "hace \{n\} hora", "hace \{h\} horas"\);/);
+  assert.match(js, /var cuando = cuandoCorto\(a\.fecha\);/);
+});
+
+test('the Red triage menu writes every notification whole: no clamp, room for 2-4 lines', () => {
+  // 2026-11-30, the product owner: «plenty of room to write the notification whole»
+  const js = readFileSync(jsPath, 'utf8');
+  const sum = js.match(/\.alert-row-sum\{[^}]*\}/)[0];
+  assert.doesNotMatch(sum, /line-clamp|overflow:hidden|text-overflow/);
+  assert.match(js, /\.alert-bell-panel\{[^}]*width:min\(560px,90vw\);max-height:70vh;overflow:auto;/);
 });

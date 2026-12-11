@@ -48,7 +48,7 @@ class TestHsiBusy(unittest.TestCase):
                  (catalog, "doctor_doc", lambda i, **k: next((d for d in (_DOC, _OTHER) if d["id"] == i), None)),
                  (catalog, "services", lambda: [_SERVICE]),
                  (slot_holds.db_slots, "holds_active", lambda: []),
-                 (slot_holds, "_approved_future_slots", lambda: []),
+                 (slot_holds, "_approved_split", lambda: (set(), {})),
                  (slot_holds, "_live_offer_slots", lambda: []),
                  (booking_capacity.store, "approved_in_range", lambda *a, **k: []),
                  (hsi_journal, "_emr_selected", lambda: True),
@@ -63,8 +63,10 @@ class TestHsiBusy(unittest.TestCase):
     def test_a_scheduled_appointment_takes_the_doctors_hour_everywhere(self):
         self.rows = [_row("09:00")]
         day = datetime.fromisoformat(_DIA).date()
-        self.assertIn(("cardiologia", _DIA, "09:00"), slot_holds.taken())
-        self.assertFalse(slot_holds.try_take("cardiologia", _DIA, "09:00", "tok"))
+        # the doctor's minute, not the service's: another doctor of it would still have it free
+        self.assertEqual(slot_holds.doctors_busy_at("cardiologia", _DIA, "09:00"), {"dr-perez"})
+        self.assertFalse(slot_holds.try_take("cardiologia", _DIA, "09:00", "tok"))   # only one doctor offers it
+        self.assertFalse(slot_holds.try_take("cardiologia", _DIA, "09:00", "tok", doctor_id="dr-perez"))
         self.assertIn((_DIA, "09:00"), booking_capacity.doctor_busy_minutes("Pérez Juan", day, day))
         libres = doctor_appointments._free_of_day(_DOC, _DIA, set())
         self.assertNotIn("09:00", libres)

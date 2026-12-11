@@ -61,15 +61,26 @@ class LabResultsOut(ResponseModel):
     analisis_pendiente: int
     fuentes_estado: dict[str, str]
     clinico_href: str
+    cola: bool = False
     laboratorio_href: str | None
 
 
 class LabUploadOut(ResponseModel):
     """An uploaded result was stored; `sin_lectura` when the AI could not
-    read it (yet) — the file is kept either way."""
+    read it (yet) — the file is kept either way. `lectura: "en_proceso"` where
+    the heavy worker reads it: the account asks `/api/account/lab-results/status`."""
     ok: bool
     id: int
     sin_lectura: bool
+    lectura: str | None = None
+
+
+class LabReadingStateOut(ResponseModel):
+    """Whether a reading of the patient's lab files or their analysis is still under way (`leyendo`);
+    `cola` when the heavy worker reads them (without it the view keeps its one retry)."""
+    ok: bool
+    leyendo: bool
+    cola: bool
 
 
 # ---- the pre-visit chart summary ------------------------------------------------
@@ -79,15 +90,27 @@ class PatientSummaryOut(ResponseModel):
     trends with their full series, indicators, sources line — the model's
     reading or the deterministic one), when it was generated, which model
     wrote it (or why none did: `fake`, `sin_clave_api`, `ai_no_disponible`,
-    `fallback`), the doctor's specialty and the state of each clinical
+    `fallback`), the doctor's specialty (`especialidad_vista`: the same in the reader's
+    language, when it differs) and the state of each clinical
     archive consulted. `generado` is null and `external_history_enabled`
-    absent only when the summary could not be stored."""
-    resumen: dict
-    generado: str | None
-    modelo: str | None
-    especialidad: str | None
-    fuentes_estado: dict[str, str]
+    absent only when the summary could not be stored. Where the summary is a
+    background job: `estado` «generando» with the job's id (`lectura`, poll
+    GET /api/admin/patient-summary/estado/{lectura}) and no summary yet,
+    «listo» beside the stored one, «sin_resumen» when none could be asked."""
+    resumen: dict | None = None
+    generado: str | None = None
+    modelo: str | None = None
+    especialidad: str | None = None
+    especialidad_vista: str | None = None
+    fuentes_estado: dict[str, str] | None = None
     external_history_enabled: bool | None = None
+    estado: str | None = None
+    lectura: str | None = None
+
+
+class PatientSummaryStateOut(ResponseModel):
+    """The state of a summary's background job: «generando», «listo» or «sin_resumen»."""
+    estado: str
 
 
 # ---- the AI costs report ----------------------------------------------------------
@@ -122,8 +145,10 @@ class AiCostsOut(ResponseModel):
 
 
 class AiStatusOut(ResponseModel):
-    """Whether an AI-backed card (chat, DNI reading) should be offered now."""
+    """Whether an AI-backed card (chat, DNI reading) should be offered now, and «Subí tu orden»."""
     disponible: bool
+    lectura_ordenes: bool
+    whatsapp: str | None = None
 
 
 # ---- the editable prompts ----------------------------------------------------------

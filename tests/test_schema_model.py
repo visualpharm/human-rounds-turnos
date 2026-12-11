@@ -69,10 +69,15 @@ def _committed_snapshot():
 def _model_scope(text):
     """The part of a snapshot the model describes: the TABLE blocks (columns,
     constraints, indexes) and the SEQUENCE lines. The header comment, the
-    triggers and the function bodies are not part of the model."""
+    triggers and the function bodies are not part of the model. A constraint
+    trigger shows twice in the catalog — its trigger and its `CONSTRAINT …
+    TRIGGER` row — and is a trigger both times."""
     out = []
     for line in text.splitlines():
-        if line.startswith("--") or line.startswith("  CREATE TRIGGER "):
+        if (line.startswith("--") or line.startswith("  CREATE TRIGGER ")
+                or line.startswith("  CREATE CONSTRAINT TRIGGER ")
+                or (line.startswith("  CONSTRAINT ")
+                    and line.split(None, 2)[-1].startswith("TRIGGER "))):
             continue
         if line.startswith("CREATE OR REPLACE FUNCTION "):
             break
@@ -190,6 +195,14 @@ class TestDifferenceReport(unittest.TestCase):
         text = ("-- header\n\nTABLE a\n  id integer NOT NULL\n  CREATE TRIGGER t BEFORE ...\n\n"
                 "CREATE OR REPLACE FUNCTION public.f()\nBEGIN\nEND\n")
         self.assertEqual("\nTABLE a\n  id integer NOT NULL\n", _model_scope(text))
+
+    def test_model_scope_drops_both_lines_of_a_constraint_trigger(self):
+        text = ("TABLE a\n  id integer NOT NULL\n  CONSTRAINT a_pkey PRIMARY KEY (id)\n"
+                "  CONSTRAINT t TRIGGER DEFERRABLE INITIALLY DEFERRED\n"
+                "  CREATE CONSTRAINT TRIGGER t AFTER INSERT ON public.a DEFERRABLE INITIALLY DEFERRED "
+                "FOR EACH ROW EXECUTE FUNCTION f()\n")
+        self.assertEqual("TABLE a\n  id integer NOT NULL\n  CONSTRAINT a_pkey PRIMARY KEY (id)\n",
+                         _model_scope(text))
 
 
 class TestModelEqualsFreshInstall(unittest.TestCase):

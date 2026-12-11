@@ -61,23 +61,36 @@ def _linea_medicacion(m):
     return " — ".join(str(p) for p in partes if p)
 
 
-def _linea_diagnostico(d):
+def _linea_diagnostico(d, shown=False):
+    """`shown` = the line a reader sees (the system's name in the page
+    language); otherwise the stored wording, which the review compares."""
     label = str(d.get("label") or "").strip()
     codigo = d.get("codigo")
     sistema = d.get("sistema") or "CIE-10"
+    if shown and sistema == "CIE-10":
+        from app.core import i18n
+        sistema = i18n.t_or("admin.reports.consulta.sistema_cie10", "CIE-10", i18n.active())
     if codigo:
         return f"{label} ({sistema} {codigo})"
     return label
 
 
-def review_choices(diagnosticos, estudios, medicacion, notas):
-    """The exact human-readable choices that deterministic drafts preserve."""
-    return {
-        "diagnosticos": [_linea_diagnostico(d) for d in diagnosticos],
+def review_choices(diagnosticos, estudios, medicacion, notas, derivaciones=None, examen="",
+                   shown=False):
+    """The exact human-readable choices that deterministic drafts preserve.
+    `derivaciones` and `examen` are named only when the doctor filled them: a
+    consultation without them reviews the same four keys as before."""
+    out = {
+        "diagnosticos": [_linea_diagnostico(d, shown) for d in diagnosticos],
         "estudios": [e.get("label") or "" for e in estudios],
         "medicacion": [_linea_medicacion(m) for m in medicacion],
         "notas": notas,
     }
+    if derivaciones:
+        out["derivaciones"] = [d.get("label") or "" for d in derivaciones]
+    if examen:
+        out["examen"] = examen
+    return out
 
 
 def _header(doctor, paciente):
@@ -97,7 +110,8 @@ def _header(doctor, paciente):
     }
 
 
-def _compose_deterministic(doctor, paciente, diagnosticos, estudios, medicacion, notas):
+def _compose_deterministic(doctor, paciente, diagnosticos, estudios, medicacion, notas,
+                           derivaciones=None, examen=""):
     notas = (notas or "").strip()[:_MAX_NOTAS]
     hospital = site_identity.get("hospital")
 
@@ -119,6 +133,16 @@ def _compose_deterministic(doctor, paciente, diagnosticos, estudios, medicacion,
         "notas": notas,
         "pie": _pie(),
     })
+    # Only when the doctor filled them, so an order without referrals keeps
+    # its document byte for byte. `derivaciones` is what the order prints;
+    # `derivaciones_sel` and `examen` are the selection as saved, for the
+    # reopened screen and «Reemplazar» (the order never prints the findings).
+    seleccion = [d for d in (derivaciones or []) if d.get("label")]
+    if seleccion:
+        orden["derivaciones"] = [str(d.get("label")).strip() for d in seleccion]
+        orden["derivaciones_sel"] = seleccion
+    if (examen or "").strip():
+        orden["examen"] = examen.strip()[:_MAX_NOTAS]
     return receta, orden
 
 
@@ -249,7 +273,8 @@ def _ai_rewrite(kind, payload, list_keys):
         return payload
 
 
-def compose(doctor, paciente, diagnosticos, estudios, medicacion, notas, *, allow_ai=True):
+def compose(doctor, paciente, diagnosticos, estudios, medicacion, notas, *,
+            derivaciones=None, examen="", allow_ai=True):
     """Arma (receta_json, orden_json): composición determinística primero,
     después un pase de redacción opcional POR DOCUMENTO (nunca lanza).
 
@@ -258,7 +283,8 @@ def compose(doctor, paciente, diagnosticos, estudios, medicacion, notas, *, allo
     100% determinística, cero IA en cada confirmación; el hospital
     editando "entrevista_receta"/"entrevista_orden" la prende sin deploy.
     """
-    receta, orden = _compose_deterministic(doctor, paciente, diagnosticos, estudios, medicacion, notas)
+    receta, orden = _compose_deterministic(doctor, paciente, diagnosticos, estudios, medicacion, notas,
+                                           derivaciones, examen)
     if allow_ai and _modifier_edited("receta"):
         receta = _ai_rewrite("receta", receta, ["lineas"])
     if allow_ai and _modifier_edited("orden"):

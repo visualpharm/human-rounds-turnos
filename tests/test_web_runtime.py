@@ -64,7 +64,7 @@ class TestWebRuntime(unittest.TestCase):
                 "start",
                 self._starter("translation", True),
             ),
-            mock.patch.object(site_doctors, "warm_avatar_sprite", lambda: None),
+            mock.patch.object(site_doctors, "boot_avatar_sprite", lambda: None),
             mock.patch.object(web_runtime.threading, "Thread", _Thread),
             mock.patch.object(cache_warmup, "start", self._starter("cache", True)),
             mock.patch.object(hsi_resync, "start", self._starter("hsi-resync")),

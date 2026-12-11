@@ -61,5 +61,36 @@ class TestWalkinSinAgenda(unittest.TestCase):
                     f"tiene modo inválido {modo!r}")
 
 
+class TestTurnoEnAdmision(unittest.TestCase):
+    """`turno_en_admision` is `true` or the id of a center of the same pack,
+    on a walk-in service that does not open its list the same day. The
+    reader ignores anything else, so a typo would quietly turn the service
+    back into «come in today»."""
+
+    def test_el_campo_es_valido_donde_aparece(self):
+        for data_dir in _data_dirs():
+            pack = os.path.basename(data_dir)
+            centros_path = os.path.join(data_dir, "centros-salud.json")
+            slugs = None
+            if os.path.isfile(centros_path):
+                with open(centros_path, encoding="utf-8") as f:
+                    doc = json.load(f)
+                filas = doc.get("centros", []) if isinstance(doc, dict) else doc
+                slugs = {c.get("slug") for c in filas}
+            for s in _servicios(data_dir):
+                if "turno_en_admision" not in s:
+                    continue
+                raw = s["turno_en_admision"]
+                donde = f"{pack}: servicio '{s.get('id')}'"
+                self.assertIn(s.get("modo"), catalog._NO_APPOINTMENT_MODES,
+                              f"{donde}: turno_en_admision only on a walk-in mode")
+                self.assertFalse(s.get("apertura_mismo_dia"),
+                                 f"{donde}: turno_en_admision next to apertura_mismo_dia")
+                self.assertTrue(raw is True or (isinstance(raw, str) and raw.strip()),
+                                f"{donde}: turno_en_admision is true or a center id, got {raw!r}")
+                if isinstance(raw, str) and slugs is not None:
+                    self.assertIn(raw, slugs, f"{donde}: no center '{raw}' in the pack")
+
+
 if __name__ == "__main__":
     unittest.main()

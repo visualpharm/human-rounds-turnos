@@ -40,9 +40,12 @@ _DELEGATES = (
     "chat_first_user_message",
     "chat_new_session_marker_at",
     "chat_count_user_messages",
+    "chat_last_shown",
+    "chat_shown_slots",
     "get_dependent",
     "active_booking_request_by_slot",
     "list_by_dni",
+    "get_booking_request",
     "list_dependents",
 )
 

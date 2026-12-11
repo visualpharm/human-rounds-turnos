@@ -233,16 +233,20 @@ test("C01 native server screen renders the real profile and only its fingerprint
   expect(rendered.username).toBe(ADMIN_USER);
   expect(rendered.entry, "the browser loaded the native entry").toBeTruthy();
   expect(rendered.classic).toBe(false);
-  // At 390 «Cerrar sesión» is an item of the «Menú» (one screen header, 2026-11-08).
-  await page.locator("details.adm5-menu > summary").click();
-  await expect(page.locator("#adm-nav #adm-logout")).toBeVisible();
+  // At 390 «Cerrar sesión» is a button of the Account page header, never a row of the side
+  // column (the product owner, 2026-11-29): visible without opening the «Menú».
+  await expect(page.locator(".adm-h1row > #adm-logout")).toBeVisible();
+  await expect(page.locator(".adm5-side #adm-logout")).toHaveCount(0);
   const logout = await page.locator("#adm-logout").evaluate((button) => ({
-    label: button.textContent.trim(), expected: button.getAttribute("aria-label"),
+    label: button.textContent.trim(), name: button.getAttribute("aria-label"),
     width: button.getBoundingClientRect().width, height: button.getBoundingClientRect().height,
+    right: button.getBoundingClientRect().right,
     overflow: button.scrollWidth > button.clientWidth,
   }));
-  expect(logout.label, "visible localized sign-out label does not depend on an icon font").toBe(logout.expected);
+  expect(["Cerrar sesión", "Sign out"], "visible localized sign-out label does not depend on an icon font").toContain(logout.label);
+  expect(logout.name, "the visible text is the button's name").toBeNull();
   expect(logout.width >= 44 && logout.height >= 44 && !logout.overflow).toBe(true);
+  expect(logout.right, "the header button fits the phone").toBeLessThanOrEqual(390);
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
   record.assertionComplete = true;
@@ -527,8 +531,7 @@ test("C15 delayed Account security notice does not move the sign-out control sid
     return route.fulfill({ response });
   });
   await page.goto("/admin/account"); await read.arrived; await settle(page);
-  // At 360 «Cerrar sesión» is an item of the «Menú» (one screen header, 2026-11-08).
-  await page.locator("details.adm5-menu > summary").click();
+  // At 360 «Cerrar sesión» is a button of the page header (the product owner, 2026-11-29).
   const before = await stableBox(page.locator("#adm-logout"), "sign-out before the notice");
   read.release(); await accountReady(page); await settle(page);
   const after = await stableBox(page.locator("#adm-logout"), "sign-out after the notice");

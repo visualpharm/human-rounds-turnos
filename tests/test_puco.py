@@ -12,6 +12,7 @@ import os
 import sys
 import json
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -398,6 +399,29 @@ class TestEndpoint(unittest.TestCase):
         # otra IP no está limitada
         h3 = self._post("30123453", ip="8.8.8.8")
         self.assertEqual(h3.status_code, 200)
+
+    def _post_as(self, patient, dni):
+        """A signed-in patient behind the salud portal gateway (one address)."""
+        with mock.patch.object(accounts, "current_user", lambda request: {"dni": patient}):
+            return self._post(dni, ip="10.20.30.40")
+
+    def test_patients_behind_one_gateway_each_have_their_window(self):
+        # salud 2026-11-18: every patient comes from the portal gateway's one address
+        _env.set_env(self, TURNOS_PUCO_PER_HOUR="1")
+        for n in range(3):
+            self.assertEqual(self._post_as(f"3010000{n}", f"3012346{n}").status_code, 200)
+
+    def test_one_patient_meets_her_own_window(self):
+        _env.set_env(self, TURNOS_PUCO_PER_HOUR="1")
+        self.assertEqual(self._post_as("30100000", "30123460").status_code, 200)
+        self.assertEqual(self._post_as("30100000", "30123461").status_code, 429)
+        self.assertEqual(self._post_as("30100001", "30123462").status_code, 200)
+
+    def test_the_session_is_read_only_when_the_window_is(self):
+        # A malformed DNI answers before the window: no session lookup for it.
+        session = mock.Mock(return_value="30100000")
+        self.assertEqual(puco.procesar_consulta("12", "10.20.30.40", patient=session)[0], 400)
+        session.assert_not_called()
 
     def test_solo_post(self):
         self.assertEqual(self.client.get("/api/puco").status_code, 405)

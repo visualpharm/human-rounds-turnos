@@ -64,7 +64,7 @@ test("eval 1: ninguna línea queda con una palabra sola (text-wrap heredado)", (
 
 test("eval 1: nadie apaga el reparto de líneas heredado", () => {
   for (const nombre of ["static/root/human-rounds.css", "app/modules/intake/entrevista.css", "static/platform/account-requests.mjs",
-                        "static/platform/listing.mjs", "static/platform/tiles.mjs"]) {
+                        "static/platform/appointment-card.mjs", "static/platform/listing.mjs", "static/platform/tiles.mjs"]) {
     const src = leer(nombre);
     assert.doesNotMatch(src, /text-wrap:\s*(auto|wrap)\b/,
       `${nombre} desactiva el text-wrap heredado — si un bloque necesita otra cosa, ` +
@@ -156,6 +156,27 @@ print(json.dumps([format.person_age(c[0], c[1], c[2], ${JSON.stringify(HOY)}) fo
   });
 });
 
+// The age with its unit (Ivan 2026-11-25: «0 años» on a baby): years, then months under a year, then
+// «recién nacido» under a month. One phrase in both mirrors.
+const CASOS_EDAD_FRASE = [
+  ["1978-03-04", "48 años"], ["2025-11-02", "1 año"], ["2026-09-02", "2 meses"], ["2026-10-02", "1 mes"],
+  ["2026-10-30", "recién nacido"], ["2026-11-02", "recién nacido"], ["2025-11-03", "11 meses"], ["", ""], ["no-es-fecha", ""],
+];
+
+test("edad con unidad: años, meses bajo el año, nunca «0 años»; format.mjs y format.py coinciden", () => {
+  for (const [nac, esperado] of CASOS_EDAD_FRASE) assert.equal(F.edadFrase(nac, HOY), esperado, nac);
+  const py = spawnSync("python3", ["-c", `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(new URL("..", import.meta.url).pathname)})
+from app.core import format
+casos = json.loads(sys.argv[1])
+print(json.dumps([format.age_phrase(c[0], ${JSON.stringify(HOY)}, "es") for c in casos]))
+`, JSON.stringify(CASOS_EDAD_FRASE)], { encoding: "utf8" });
+  assert.equal(py.status, 0, py.stderr);
+  const desdePython = JSON.parse(py.stdout);
+  CASOS_EDAD_FRASE.forEach(([nac, esperado], i) => assert.equal(desdePython[i], esperado, `format.py: ${nac}`));
+});
+
 // «Con qué médico va» (responsable del producto, 2026-11-03): el de más turnos y «+N» por los otros.
 const CASOS_MEDICOS = [
   [[], "", ""],
@@ -233,38 +254,38 @@ test("eval 3: post-booking coverage reuses the account picker and its save is th
 
 test("eval 3: «Quién abrió sus datos» copies «Personas a cargo»: same section, heading and add-style button", () => {
   const source = leer("static/platform/admin-patients.mjs");
-  const deps = source.slice(source.indexOf("  function dependientesHtml("), source.indexOf("  function accesosHtml("));
+  // depAddHtml is the section's button (also drawn in the title line).
+  const deps = source.slice(source.indexOf("  function depAddHtml("), source.indexOf("  function accesosHtml("));
   const accesos = source.slice(source.indexOf("  function accesosHtml("), source.indexOf("  function accionTexto("));
   for (const control of [deps, accesos]) {
-    // «Personas a cargo» sin nadie omite el encabezado (queda sólo el botón).
+    // «Personas a cargo» sin nadie omite el encabezado (el botón va a la línea del título).
     assert.match(control, /<section id="pat-[a-z]+" class="pat-deps/);
-    assert.match(control, /<h2 class="pat-deps-h">/);
+    // Both headings are the panel's one group heading (admin-title.mjs).
+    assert.match(control, /Title\.groupHtml\(\{ text: T\("admin\.queue\.[a-z_]+\.title"/);
     assert.match(control, /<button type="button" class="btn btn-quiet pat-act" id="pac-[a-z-]+">/);
   }
 });
 
-test("eval 3: photo enhancement copies the clinical sync checkbox control", () => {
+test("eval 3: photo enhancement and the clinical sync are the same panel switch", () => {
   const settings = leer("static/platform/admin-settings.mjs");
-  const photo = settings.slice(settings.indexOf('data-key="TURNOS_PHOTO_AUTO_ENHANCE"'), settings.indexOf('data-msg="turnos"'));
-  const sync = settings.slice(settings.indexOf('name="HSI_ENABLED"'), settings.indexOf('data-msg="connectors"'));
-  assert.equal((settings.match(/<label class="set-toggle" data-admin-binary="editable"><input type="checkbox"/g) || []).length, 2);
-  for (const control of [photo, sync]) {
-    assert.match(control, /<span>/);
-    assert.match(control, /<\/span><\/label>/);
-  }
-  assert.match(settings, /\.set-toggle input\[type=checkbox\]\{[^}]*width:20px[^}]*font-size:20px/);
+  // One builder draws both on/off settings with the panel's .hor-switch
+  // (the queue's «Captura de síntomas» uses the same), never a raw checkbox.
+  assert.match(settings, /switchHtml\('data-key="TURNOS_PHOTO_AUTO_ENHANCE"'/);
+  assert.match(settings, /switchHtml\('name="HSI_ENABLED" data-connector-hsi'/);
+  assert.equal((settings.match(/<label class="set-switch" data-admin-binary="editable"><span class="hor-switch"><input type="checkbox" role="switch" /g) || []).length, 1);
+  assert.doesNotMatch(settings, /set-toggle/);
+  assert.match(leer("static/root/admin-direct.css"), /\.hor-switch input:checked\+span\{/);
 });
 
 test("eval 3: «Al calendario» conserva ícono y texto; junto a la fecha se lee como link", () => {
-  // La pendiente todavía necesita chrome de botón dentro del bloque de estado;
-  // la aprobada vive al lado de la fecha y por eso se lee como link. Es la
-  // razón estructural explícita permitida por ui-rules; texto e ícono siguen
-  // siendo exactamente los mismos.
-  assert.match(misTurnos, /class="req-btn req-btn-xs req-pref-cal"/);
-  assert.match(misTurnos, /class="pt-calendar-link"/);
-  const conIcono = misTurnos.match(/MT_CAL_ICON \+ T\("account\.mine\.requests\.to_calendar", null, "Al calendario"\)/g) || [];
-  assert.equal(conIcono.length, 2,
-    "los dos controles llevan el mismo ícono y la misma clave de texto («Al calendario»)");
+  // Un solo elemento (product owner, 2026-11-30): la pendiente y la aprobada
+  // llevan el mismo link, escrito una vez en `calendarLinkHtml`.
+  const tarjeta = leer("static/platform/appointment-card.mjs");
+  assert.doesNotMatch(tarjeta, /req-btn-xs|req-pref-cal/);
+  assert.equal((tarjeta.match(/class="pt-calendar-link"/g) || []).length, 1);
+  const conIcono = tarjeta.match(/ico\("calendar-plus-sf-regular\.svg", 16\) \+ T\("account\.mine\.requests\.to_calendar", null, "Al calendario"\)/g) || [];
+  assert.equal(conIcono.length, 1,
+    "un solo control con el ícono y la clave de texto («Al calendario»)");
 });
 
 test("eval 3: the invitation link copies the credentials control; every Invitar is the same button", () => {
@@ -286,8 +307,14 @@ test("eval 3: the invitation link copies the credentials control; every Invitar 
   // beside «Nuevo médico», named by their tooltip (one screen header, el responsable del producto
   // 2026-11-08); the import's file chooser is the portrait's control: the
   // native input hidden behind a labelled button.
-  assert.match(contenido, /class="cnt-gear-btn adm-tool adm-title-action" id="med-invite-open"[^>]*aria-label="' \+ inviteLbl/);
-  assert.match(contenido, /class="cnt-gear-btn adm-tool adm-title-action" id="med-import-open"[^>]*aria-label="' \+ importLbl/);
+  // Both come out of the title's one icon action (admin-title.mjs, { icon,
+  // label }): the framed cnt-gear-btn adm-tool button, label = name + tooltip.
+  assert.match(contenido, /\["med-invite-open", "med-invite", "invite", T\("admin\.content\.catalog\.doctors\.invite_doctor"/);
+  assert.match(contenido, /\["med-import-open", "med-import", "import", T\("admin\.content\.catalog\.doctors\.import_open"/);
+  assert.match(contenido, /Title\.action\(\{\s*id: b\[0\], owner: "catalog", icon: b\[2\], label: b\[3\]/);
+  const titleSrc = leer("static/platform/admin-title.mjs");
+  assert.match(titleSrc, /el\.className = "cnt-gear-btn adm-tool " \+ ACTION;/);
+  assert.match(titleSrc, /attr\(el, "aria-label", name\);\s*attr\(el, "title", name\);/);
   assert.match(contenido, /<input type="file" id="med-import-file" class="cnt-foto-file"/);
 });
 
@@ -353,7 +380,9 @@ test("eval 3: doctor and service reuse the same canonical booking-limit fields",
     const html=bookingLimitsHtml(prefix,{}, {patient:1,days:31});
     assert.match(html, new RegExp('id="'+prefix+'-turnos-max" min="1" max="60"'));
     // A limit is a plain number field, as in Ajustes › Turnos (decision 2a, 03.11).
-    assert.equal((html.match(/class="hor-in hor-in--limit"/g) || []).length,2);
+    // patient limit, days ahead, appointments per day (no inherited number: empty = no cap)
+    assert.equal((html.match(/class="hor-in hor-in--limit"/g) || []).length,3);
+    assert.match(html, new RegExp('id="'+prefix+'-turnos-dia" min="1" max="500"'));
     assert.doesNotMatch(html,/class="hor-stepper"/);
     assert.match(html,/Turnos pendientes por paciente/);
     assert.match(html,/value="" placeholder="1"/);
@@ -377,14 +406,19 @@ test("Horarios: the limit says whether it is the doctor's own or inherited, and 
   const {bookingLimitsHtml} = await import('../static/platform/admin-hours-editor.mjs');
   const fromService = bookingLimitsHtml('med', {}, {patient: 10, days: 31,
     patientFrom: {from: 'service', name: 'Kinesiología'}, daysFrom: {from: 'site'}});
-  assert.match(fromService, /Heredado del servicio Kinesiología: 10\./);
-  assert.match(fromService, /Heredado del sitio: 31\./);
+  assert.match(fromService, /Heredado del servicio Kinesiología\./);
+  assert.match(fromService, /Heredado del sitio\./);
   assert.match(fromService, /data-own-text="Propio de este médico\. Vacío: hereda 10\."/);
   const own = bookingLimitsHtml('med', {turnos_activos_max: 3}, {patient: '1–10', days: 31, patientFrom: {from: 'services'}});
   assert.match(own, />Propio de este médico\. Vacío: hereda 1–10\.</);
-  assert.match(own, /data-inherited-text="Heredado de sus servicios: 1–10\."/);
+  assert.match(own, /data-inherited-text="Heredado de sus servicios\."/);
   const service = bookingLimitsHtml('svc', {}, {patient: 1, days: 31});
-  assert.match(service, /Heredado del sitio: 1\./);
+  assert.match(service, /Heredado del sitio\./);
+  // The inherited number is said once, by the empty field's placeholder; the
+  // line under it names only where it comes from (critical review 2026-11-08, B11).
+  assert.match(fromService, /placeholder="31"/);
+  assert.doesNotMatch(fromService + service, /data-inherited-text="[^"]*\d/);
+  assert.doesNotMatch(fromService + service, /<span data-limit-origin [^>]*>Heredado[^<]*\d/);
   assert.match(service, /data-own-text="Propio de este servicio\. Vacío: hereda 1 del sitio\."/);
   assert.doesNotMatch(service + fromService, /servicio\/sitio/);
 });
@@ -395,12 +429,12 @@ test("Horarios: a center's own window is named for the center and says where its
   const windowOf = (html) => html.slice(html.indexOf('hor-limits--center'), html.indexOf('hor-cierres'));
   const fromDoctor = windowOf(editorHtml([centro], {diasAnticipacion: 7, daysDefault: 31, daysFrom: {from: 'site'}}));
   assert.match(fromDoctor, /<label for="med-ci0-dias-anticipacion">Días de anticipación en este centro<\/label>/);
-  assert.match(fromDoctor, /<p><span data-limit-origin [^>]*>Heredado del médico: 7\.<\/span><\/p>/);
+  assert.match(fromDoctor, /<p><span data-limit-origin [^>]*>Heredado del médico\.<\/span><\/p>/);
   assert.match(fromDoctor, /data-own-text="Propio de este centro\. Vacío: hereda 7\."/);
   assert.match(windowOf(editorHtml([centro], {daysDefault: 10, daysFrom: {from: 'service', name: 'Kinesiología'}})),
-    />Heredado del servicio Kinesiología: 10\.</);
-  assert.match(windowOf(editorHtml([centro], {daysDefault: 31, daysFrom: {from: 'site'}})), />Heredado del sitio: 31\.</);
-  assert.match(windowOf(editorHtml([centro], {daysDefault: 31})), />Heredado: 31\.</);
+    />Heredado del servicio Kinesiología\.</);
+  assert.match(windowOf(editorHtml([centro], {daysDefault: 31, daysFrom: {from: 'site'}})), />Heredado del sitio\.</);
+  assert.match(windowOf(editorHtml([centro], {daysDefault: 31})), />Heredado\.</);
   const own = windowOf(editorHtml([{...centro, dias_anticipacion: 14}], {diasAnticipacion: 7}));
   assert.match(own, /value="14"/);
   assert.match(own, />Propio de este centro\. Vacío: hereda 7\.</);
@@ -471,6 +505,7 @@ const BOCAS = [
   "app/modules/intake/entrevista.js", "app/modules/turnos/service.mjs", "patient_web/site_*.py", "app/notifications/send.py",
   "app/ai/prompts.py", "app/modules/intake/interview_agent.py",
   "app/modules/intake/interview_patient.py", "static/platform/account-requests.mjs",
+  "static/platform/appointment-card.mjs",
 ];
 const ANTES_RE = /(lee|leer|leerá|leerán|leyó)[^.\n]{0,60}antes de (atenderte|verte|la consulta|la visita|atenderlo|atenderla)/i;
 const ANTES_EN_RE = /read[^.\n]{0,60}(before (seeing|the visit|the consult|attending)|beforehand)/i;
@@ -563,10 +598,10 @@ test("eval 7: la etiqueta «Consultorio/Horario/Edad» ya no pesa más que su va
 });
 
 test("eval 7: listing.mjs no le pone negrita al texto secundario que acompaña al nombre en la fila", () => {
-  const listado = leer("static/platform/listing.mjs");
+  const listado = leer("static/platform/listing.css");
   for (const clase of ["lst-name--sub", "lst-person-specialty"]) {
     const reglas = listado.match(new RegExp("\\." + clase + "\\{[^}]*\\}", "g")) || [];
-    assert.ok(reglas.length >= 1, `no se encontró .${clase} en listing.mjs`);
+    assert.ok(reglas.length >= 1, `no se encontró .${clase} en listing.css`);
     for (const regla of reglas) {
       if (/color:var\(--text-[23]\)/.test(regla)) {
         assert.doesNotMatch(regla, /font-weight:\s*(bold|[6-9]00)\b/,
@@ -714,7 +749,7 @@ test("eval 8: (e) ninguna regla de link en texto de contenido declara font-weigh
 const archivosPaciente = [
   "static/platform/listing.mjs", "static/platform/chat-widget.mjs", "static/platform/chat-ui.mjs", "static/platform/account-form.mjs",
   "static/platform/dependents.mjs", "static/platform/week.mjs", "app/modules/turnos/confirm.mjs", "app/modules/turnos/service.mjs", "static/platform/account-requests.mjs",
-  "app/modules/turnos/upload-order.mjs", "app/modules/turnos/wz-upload.mjs", "static/root/human-rounds.css", "templates/index.html",
+  "static/platform/appointment-card.mjs", "app/modules/turnos/upload-order.mjs", "app/modules/turnos/wz-upload.mjs", "static/root/human-rounds.css", "templates/index.html",
   "templates/account.html",
 ];
 
@@ -1094,7 +1129,7 @@ test("eval 13: la barra usa UNA caja (44px) y UNA letra (15px) para todo control
     const regla = reglaDe(sel);
     // Un tema puede pisar el tamaño con --nav-size (Pinamar 17px, responsable del producto 2026-10-17:
     // «la letra del menú es muy chica»), pero lo pisa para TODOS a la vez.
-    for (const token of ["min-height:44px;", "font-size:var(--nav-size,15px);"]) {
+    for (const token of ["min-height:44px;", "font-size:var(--nav-size,16px);"]) {
       assert.ok(regla.includes(token),
         sel + " tiene que declarar " + token + " — la barra es un solo sistema métrico (responsable del producto 2026-09-19)");
     }
@@ -1120,18 +1155,27 @@ test("eval 13: un solo «Chateá con IA» visible — el launcher cede ante el n
     "chat-widget.mjs: el launcher flotante se esconde mientras el nav (server-rendered) muestra su botón de chat");
   assert.ok(chatBootstrap.includes(esperado),
     "_chat_bootstrap.html: misma regla en el bootstrap pre-hidratación — sin flash del launcher");
-  // la variante inline de la reserva NO se esconde: ahí el launcher ES el control
+  // la variante inline no se esconde por el nav solo: ahí el launcher ES el
+  // control; cede únicamente ante el botón de chat VISIBLE del nav desplegado
+  // (revisión de la ronda 36, hallazgo 9: usability-round36-review-launcher.test.mjs)
   assert.match(chatWidget, /#stz-chat-launcher\.stzc-booking-inline\{position:static/,
     "el launcher inline del booking conserva su propio posicionamiento");
 });
 
-test("el lugar del launcher bajo el pie (desde 601px) está también en el bootstrap, antes de que cargue el módulo", () => {
+test("el lugar del launcher bajo el pie (en todo ancho) está también en el bootstrap, antes de que cargue el módulo", () => {
   // El bootstrap pinta el launcher en el primer cuadro; el módulo llega después.
   // Si la regla sólo vive en chat-widget.mjs, en una conexión lenta el botón tapa
   // el texto del pie hasta que el módulo carga (flaky-6, 601–768px).
-  const esperado = "@media (min-width:601px){body:has(#stz-chat-launcher:not(.stzc-booking-inline)):not(:has(#stznav:not(.stznav--collapsed):not(.stznav--compact))) :is(footer.site,footer.about-footer,.wrap>footer){padding-bottom:76px;}}";
-  assert.ok(chatWidget.includes(esperado),
-    "chat-widget.mjs: el pie guarda 76px para el launcher desde 601px");
-  assert.ok(chatBootstrap.includes(esperado),
-    "_chat_bootstrap.html: la misma regla en el bootstrap — el pie no queda tapado mientras el módulo carga");
+  // El lugar es la franja del launcher + 16px: 20+52+16 = 88, en el celular 12+44+16 = 72
+  // (revisión ui 2026-11-16: también en el celular).
+  const cond = "body:has(#stz-chat-launcher:not(.stzc-booking-inline):not([hidden])):not(:has(#stznav:not(.stznav--collapsed):not(.stznav--compact))) :is(footer.site,footer.about-footer,.wrap>footer)";
+  for (const esperado of [
+    "@media screen{" + cond + "{padding-bottom:88px;}",
+    "@media screen and (max-width:480px){" + cond + "{padding-bottom:72px;}",
+  ]) {
+    assert.ok(chatWidget.includes(esperado), "chat-widget.mjs: " + esperado);
+    assert.ok(chatBootstrap.includes(esperado),
+      "_chat_bootstrap.html: la misma regla en el bootstrap — el pie no queda tapado mientras el módulo carga");
+  }
+  assert.ok(!chatWidget.includes("padding-bottom:76px"), "el pie ya no guarda los 76px de antes");
 });

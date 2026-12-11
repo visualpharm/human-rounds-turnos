@@ -23,10 +23,16 @@ every connector to be testable without its real provider):
     TURNOS_FAKE_<SYSTEM>=1  →  lookup_by_dni() serves sample_historias.json,
                             fully synthetic OCR-style patients keyed by the
                             demo DNIs of data/test-identities.json. Unknown
-                            DNI → a deterministic template history (hash-
-                            picked from the file's "plantillas", dates kept
-                            inside this system's coverage era), so any
-                            patient on the demo site has something on file.
+                            DNI → a deterministic template history (from
+                            the file's "plantillas", dates kept inside
+                            this system's coverage era), so any patient on
+                            the demo site has something on file. The
+                            template is the one of the person's age and
+                            sex when the installation knows them (`menor`
+                            for a child the template's weights fit,
+                            `adulto_f` / `adulto_m`); hash-picked only for
+                            a DNI nobody here knows (2026-11-30: an adult
+                            was shown a child's 24 kg).
 
 Entry shape (both modes must keep it): list of dicts with `fecha` (ISO),
 `tipo` (evolucion|laboratorio|receta|epicrisis|interconsulta|imagen|
@@ -70,16 +76,65 @@ class LegacySystem:
         return sorted(out, key=lambda e: e.get("fecha") or "")
 
     @staticmethod
-    def _template_for(dni, data):
-        """Deterministic fallback for a DNI the sample file doesn't know: pick a
-        plantilla by DNI hash so the demo never shows an empty prior history,
-        and the same DNI always gets the same one."""
+    def _person(dni):
+        """(whole years, "F"/"M", year of birth) of the account behind `dni`,
+        (None, None) when the installation has none or cannot say. Fake
+        mode only."""
+        try:
+            from datetime import date
+            from app.core import clock, db_accounts
+            u = db_accounts.get_user(dni) or {}
+            nacimiento = u.get("nacimiento")
+            if isinstance(nacimiento, str):
+                nacimiento = date.fromisoformat(nacimiento[:10])
+            if not nacimiento:
+                return None, u.get("sexo") or None
+            hoy = clock.today()
+            edad = hoy.year - nacimiento.year - ((hoy.month, hoy.day) < (nacimiento.month, nacimiento.day))
+            return edad, u.get("sexo") or None, nacimiento.year
+        except Exception:  # noqa: BLE001 - a sample history never breaks on the lookup
+            return None, None
+
+    @classmethod
+    def _template_for(cls, dni, data, person=None):
+        """Deterministic fallback for a DNI the sample file doesn't know, so
+        the demo never shows an empty prior history and the same DNI always
+        gets the same one. When the installation knows the person, the
+        history is one that can be theirs: the `menor` template only for a
+        person born in the years its own entries imply (the file's
+        `plantillas_nacido`), the
+        adult template of the person's sex, without the entries dated before
+        the person was 18; a minor outside the `menor` band has nothing on
+        file. A DNI nobody knows keeps the pick by hash."""
         plantillas = data.get("plantillas") or {}
         if not plantillas:
             return []
         keys = sorted(plantillas.keys())
         h = int(hashlib.sha256(str(dni).encode()).hexdigest(), 16)
-        return plantillas[keys[h % len(keys)]] or []
+        edad, sexo, *resto = person if person is not None else cls._person(dni)
+        # A template's prescription is on file for half of the people only (by
+        # DNI): "still taking X?" is asked of whoever has a medicine in the
+        # history, never of everyone.
+        con_receta = (h // 7) % 2 == 0
+
+        def sin_receta(entradas):
+            return [e for e in entradas or [] if con_receta or not e.get("medicamentos")]
+
+        if edad is None:
+            return sin_receta(plantillas[keys[h % len(keys)]])
+        from app.core import clock
+        nacido = resto[0] if resto else clock.today().year - edad
+        desde, hasta = (data.get("plantillas_nacido") or {}).get("menor") or (0, -1)
+        if "menor" in plantillas and desde <= nacido <= hasta:
+            return sin_receta(plantillas["menor"])
+        if edad < 18:
+            return []
+        propia = {"F": "adulto_f", "M": "adulto_m"}.get(sexo)
+        adultas = [k for k in keys if k != "menor"] or keys
+        elegida = propia if propia in plantillas else adultas[h % len(adultas)]
+        mayor_desde = str(nacido + 18)
+        return sin_receta([e for e in plantillas[elegida] or []
+                           if str(e.get("fecha") or "9999") >= mayor_desde])
 
     def _lookup_fake(self, dni):
         data = self._sample_data()

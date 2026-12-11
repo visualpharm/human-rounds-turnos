@@ -13,28 +13,27 @@
 {{ static_manifest() }}
 <style>
   .wrap{max-width:1120px;margin:0 auto;padding:26px 24px 80px;}
-  .h1{margin:26px 0 8px;font-size:34px;line-height:1.16;font-weight:680;letter-spacing:-.02em;}
-  .lede{margin:0 0 6px;font-size:16px;line-height:1.55;color:var(--text-2);max-width:620px;}
+  .h1{margin:26px 0 8px;font-size:var(--fs-display);line-height:1.16;font-weight:680;letter-spacing:-.02em;}
+  .lede{margin:0 0 6px;font-size:var(--fs-body);line-height:1.55;color:var(--text-2);max-width:620px;}
   /* This path runs when the native form itself did not load, so it cannot
      depend on that module's injected styles. Error copy is not a link. */
-  .account-load-error{margin:18px 0 0;font-size:16px;line-height:1.5;color:var(--danger);}
   a.stz-link{color:var(--link,var(--accent));}
   a.stz-link:hover{color:var(--accent-hover);}
-  footer.site{border-top:1px solid var(--border-strong);margin-top:52px;padding-top:24px;display:flex;flex-direction:column;gap:12px;}
-  footer.site .fmision{margin:0;font-size:13.5px;color:var(--text-3);line-height:1.55;}
+  footer.site{margin-top:52px;padding-top:24px;display:flex;flex-direction:column;gap:12px;}
+  footer.site .fmision{margin:0;font-size:var(--fs-body);color:var(--text-3);line-height:1.55;}
   footer.site .flinks{display:flex;flex-wrap:wrap;gap:8px 24px;}
-  footer.site a{color:var(--link,var(--accent));font-size:14px;}
+  footer.site a{color:var(--link,var(--accent));font-size:var(--fs-body);}
   footer.site a:hover{color:var(--link-hover,var(--accent-hover));}
-  @media(max-width:600px){.wrap{padding:18px 16px 60px;}.h1{font-size:28px;}}
+  @media(max-width:600px){.wrap{padding:18px 16px 60px;}.h1{font-size:var(--fs-title);}}
 </style>
 </head>
 <body>
-<header id="stznav" data-section=""></header>
+<header id="stznav" data-section="">{{ nav_brand() }}</header>
 <script type="module" src="{{ static('platform/nav.mjs') }}"></script>
 <div class="wrap">
   <h1 class="h1">{{ t('account.reset.h1', 'Elegí tu contraseña nueva') }}</h1>
   <p class="lede" id="reset-lede">{{ t('account.reset.lede', 'Escribí la contraseña con la que vas a ingresar de ahora en más.') }}</p>
-  <div id="reset-host"><p style="color:var(--text-3);font-size:14px;">{{ t('account.reset.cargando', 'Cargando…') }}</p></div>
+  <div id="reset-host"><p style="color:var(--text-3);font-size:var(--fs-body);">{{ t('account.reset.cargando', 'Cargando…') }}</p></div>
   {% include "_site_footer.html" %}
 </div>
 <script>
@@ -72,7 +71,7 @@ document.addEventListener("DOMContentLoaded", function () {
   if (!token) {
     lede.textContent = T("account.reset.link_invalido", null, "Este link no es válido.");
     var pedir = "/account" + (next ? "?mode=login&next=" + encodeURIComponent(next) : "");
-    host.innerHTML = '<p style="font-size:14.5px;"><a class="stz-link" href="' + pedir.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + '">' + T("account.reset.pedir_nuevo", null, "Pedí un link nuevo") + '</a></p>';
+    host.innerHTML = '<p style="font-size:var(--fs-body);"><a class="stz-link" href="' + pedir.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + '">' + T("account.reset.pedir_nuevo", null, "Pedí un link nuevo") + '</a></p>';
     return;
   }
   Account.renderReset(host, {

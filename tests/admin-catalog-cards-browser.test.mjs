@@ -18,13 +18,29 @@ const { chromium } = require("playwright");
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ORIGIN = "http://cards.test";
 
-// The card rules are the string pieces of admin-content.mjs inside its <=1024px block, read
-// as the module writes them (each source line is one quoted piece followed by `+`).
+// The card is the table engine's ONE phone rule (`tbl-cards`, admin-direct.css: the block
+// after `.tbl-card-only{display:none;}`), plus the catalogs' own additions: the string
+// pieces of admin-content.mjs inside its `@container tbl-card` block, read as the module writes them
+// (each source line is one quoted piece followed by `+`).
+function engineCss() {
+  const css = readFileSync(path.join(ROOT, "static/root/admin-direct.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const anchor = css.indexOf(".tbl-card-only{display:none;}");
+  assert.ok(anchor > 0, "the engine's card rule in admin-direct.css");
+  const open = css.indexOf("@container tbl-card (min-width:0){", anchor);
+  let depth = 0, end = open;
+  for (let i = css.indexOf("{", open); i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    else if (css[i] === "}" && --depth === 0) { end = i + 1; break; }
+  }
+  const block = css.slice(anchor, end);
+  assert.match(block, /table\.cnt-table\.tbl-cards tr\{display:flex;/);
+  return block;
+}
 function cardCss() {
   const lines = readFileSync(path.join(ROOT, "static/platform/admin-content.mjs"), "utf8").split("\n");
-  const start = lines.findIndex((l, i) => l.trim() === '"@media(max-width:1024px){" +'
-    && /#sec-servicios \.cnt-table-wrap/.test(lines[i + 1] || ""));
-  assert.ok(start > 0, "the stacked-card block of admin-content.mjs");
+  const start = lines.findIndex((l, i) => l.trim() === '"@container tbl-card (min-width:0){" +'
+    && lines.slice(i + 1, i + 12).some((n) => /#sec-servicios \.cnt-table td\[data-label\]:before/.test(n)));
+  assert.ok(start > 0, "the catalog block of admin-content.mjs");
   const pieces = [];
   for (let i = start; i < lines.length; i++) {
     const t = lines[i].trim();
@@ -33,9 +49,7 @@ function cardCss() {
     if (!m) break;
     pieces.push(JSON.parse(m[1]));
   }
-  const css = pieces.join("");
-  assert.match(css, /#sec-centros \.cnt-table tr,[^{]*\{display:flex;/);
-  return css;
+  return engineCss() + pieces.join("");
 }
 
 const CSS = cardCss();
@@ -64,14 +78,16 @@ const ROWS = {
 };
 
 function pageHtml() {
-  const table = (sec, cls, rows) => `<section id="sec-${sec}"><div class="cnt-table-wrap"><table class="${cls}"><tbody>`
+  // `tbl-as-cards`: what the table engine's switch (admin-table.mjs) sets on a catalog's
+  // list under its 840px threshold; this page loads the CSS alone.
+  const table = (sec, cls, rows) => `<section id="sec-${sec}"><div class="cnt-table-wrap tbl-as-cards"><table class="${cls}" data-cards-below="840"><tbody>`
     + rows.map((r) => `<tr data-row="${r.id}">` + Object.entries(r.cells)
       .map(([k, v]) => `<td data-col="${k}">${k === "nombre" ? `<a href="#">${v}</a>` : v}</td>`).join("") + "</tr>").join("")
     + "</tbody></table></div></section>";
   return `<!doctype html><html><head><meta charset="utf-8"><script>window.SANA_COUNTRY_PHONE=${JSON.stringify(COUNTRY_PHONE)};window.SANA_I18N={active:"es",catalog:{}};</script><style>${TOKENS}${CSS}</style></head><body>`
-    + table("centros", "cnt-table cnt-table--catalog cnt-table--centros", ROWS.centros)
-    + table("servicios", "cnt-table cnt-table--catalog cnt-table--servicios", ROWS.servicios)
-    + table("medicos", "cnt-table cnt-table--medicos", ROWS.medicos)
+    + table("centros", "cnt-table tbl-cards cnt-table--catalog cnt-table--centros", ROWS.centros)
+    + table("servicios", "cnt-table tbl-cards cnt-table--catalog cnt-table--servicios", ROWS.servicios)
+    + table("medicos", "cnt-table tbl-cards cnt-table--medicos", ROWS.medicos)
     + `<script type="module">
 import { contactoIconoHtml } from "${ORIGIN}/static/platform/format.mjs";
 for (const td of document.querySelectorAll("td")) if (td.textContent === "ICONS") td.innerHTML = contactoIconoHtml(${JSON.stringify(PHONE)});
@@ -93,7 +109,7 @@ function measure() {
       return {
         col: td.dataset.col, shown: getComputedStyle(td).display !== "none" && r.width > 0,
         left: r.left, right: r.right, top: r.top, bottom: r.bottom, inked: ink.length > 0,
-        dot: after.content === "\"·\"", dotRight: r.left, dotWidth: parseFloat(after.width) || 0,
+        dot: after.content === "\",\"", dotRight: r.left, dotWidth: parseFloat(after.width) || 0,
       };
     });
     const icons = [...tr.querySelectorAll(".cnt-ico")].map((s) => { const r = s.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; });
@@ -108,7 +124,7 @@ test.after(async () => { await browser?.close(); });
 
 // 360/390: a phone (44px tap boxes); 834: a tablet with a mouse, still stacked (32px boxes).
 for (const width of [360, 390, 834]) {
-  test(`catalog cards at ${width}px: icons on the address line, a dot only between two visible parts`, async () => {
+  test(`catalog cards at ${width}px: icons on the address line, a comma only between two visible parts`, async () => {
     const page = await openPage(browser, { viewport: { width, height: 900 } });
     try {
       await page.route(`${ORIGIN}/**`, (route) => {
@@ -126,20 +142,22 @@ for (const width of [360, 390, 834]) {
 
       for (const [id, card] of Object.entries(cards)) {
         const shown = card.parts.filter((p) => p.shown);
-        // An empty or "—" part leaves the card, so no dot is left in front of nothing.
+        // An empty or "—" part leaves the card, so no comma is left in front of nothing.
         for (const p of shown) assert.ok(p.inked, `${id}: ${p.col} is shown but has nothing in it at ${width}px`);
         for (const p of card.parts.filter((x) => !x.shown)) assert.ok(["phone", "medicos", "cuenta"].includes(p.col), `${id}: ${p.col} hidden at ${width}px`);
         for (const p of shown) {
-          assert.ok(p.dot, `${id}: ${p.col} carries the separating dot`);
+          // A comma separates text items; a group of icons (the phone) never takes one in front of it.
+          if (p.col === "phone" && (id === "short" || id === "long")) { assert.ok(!p.dot, `${id}: the icon group carries no comma`); continue; }
+          assert.ok(p.dot, `${id}: ${p.col} carries the separating comma`);
           const sameLine = shown.filter((q) => q !== p && q.right <= p.left + 0.5 && Math.min(q.bottom, p.bottom) - Math.max(q.top, p.top) > 4);
           if (sameLine.length) {
-            // The dot sits in the 16px gap, after the previous visible part on the same line.
+            // The comma sits in the 8px gap, after the previous visible part on the same line.
             const prev = Math.max(...sameLine.map((q) => q.right));
-            assert.ok(p.left - prev >= 15.5 && p.left - prev <= 16.5, `${id}: ${p.col} is 16px after the part before it (${(p.left - prev).toFixed(1)}) at ${width}px`);
+            assert.ok(p.left - prev >= 7.5 && p.left - prev <= 8.5, `${id}: ${p.col} is 8px after the part before it (${(p.left - prev).toFixed(1)}) at ${width}px`);
           } else {
-            // A part opening a line has its dot outside the card, past the clip margin.
-            const dotInkRight = p.dotRight - p.dotWidth / 2 + 2;
-            assert.ok(dotInkRight < card.left - card.clipMargin, `${id}: the dot before ${p.col} opens a line and must be clipped (${dotInkRight.toFixed(1)} vs ${card.left - card.clipMargin}) at ${width}px`);
+            // A part opening a line has its comma outside the card, past the clip margin.
+            const dotInkRight = p.dotRight - p.dotWidth + 4; // the comma glyph is about 4px wide, flush left in its gap
+            assert.ok(dotInkRight <= card.left - card.clipMargin, `${id}: the comma before ${p.col} opens a line and must be clipped (${dotInkRight.toFixed(1)} vs ${card.left - card.clipMargin}) at ${width}px`);
           }
         }
       }
@@ -157,9 +175,9 @@ for (const width of [360, 390, 834]) {
       const mid = (short.icons[0].top + short.icons[0].bottom) / 2;
       assert.ok(mid > address.top && mid < address.bottom, `the icons sit on the address line at ${width}px (icon middle ${mid.toFixed(1)}, address ${address.top.toFixed(1)}–${address.bottom.toFixed(1)})`);
       assert.ok(short.icons[0].left > address.right, `the phone icon follows the address at ${width}px`);
-      // The phone glyph stands as far after the dot as the dot after the address (8px each side).
+      // The phone glyph stands one gap (8px) after the address, the comma in it.
       const glyphGap = short.icons[0].left - address.right;
-      assert.ok(glyphGap >= 14 && glyphGap <= 18, `phone glyph ${glyphGap.toFixed(1)}px after the address at ${width}px`);
+      assert.ok(glyphGap >= 6 && glyphGap <= 10, `phone glyph ${glyphGap.toFixed(1)}px after the address at ${width}px`);
     } finally { await page.context().close(); }
   });
 }

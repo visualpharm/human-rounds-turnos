@@ -77,6 +77,12 @@ test("Mis agendas: the admin's agendas are one table, the doctor's view keeps it
   assert.match(dwHtml, /<a href="\/admin\/doctors\?item=\{\{ row\.doctor_id\|urlencode \}\}">/);
   assert.match(dwCss, /\.dw-list\{width:100%;border-collapse:collapse;/);
   assert.match(dwCss, /\.dw-list tbody tr:first-child,\.dw-list tbody tr\.dw-same\{border-top:0\}/);
+  // D2: the same center again names only its consultorio; on a phone an
+  // empty repeat leaves no gap (the server render is pinned in
+  // test_slice5_doctor_workspace).
+  assert.match(dwHtml, /\{% set same_center = same_doc and loop\.previtem\.centro == row\.centro %\}/);
+  const phone = dwCss.slice(dwCss.indexOf("@media(max-width:640px){"));
+  assert.match(phone, /\.dw-list \.dw-l-again:not\(:has\(\.dw-l-room\)\)\{margin:0\}/);
 });
 
 test("on a phone a list's column chooser opens leftwards from its button, inside the screen", () => {
@@ -85,4 +91,24 @@ test("on a phone a list's column chooser opens leftwards from its button, inside
   assert.ok(css.includes(".cnt-gear-pop[data-tblcol-pop]{left:auto;right:0;max-width:calc(100vw - 32px);}"));
   assert.ok(css.includes(".cnt-toolbar-right .cnt-gear-pop:not([data-tblcol-pop]){left:0;right:auto;}"));
   assert.ok(!css.includes(".cnt-toolbar-right .cnt-gear-pop{left:0;right:auto;}"));
+});
+
+test("Rechazar in Solicitudes is drawn as Aprobar, never red (critical review 2026-11-08, F14)", () => {
+  // Red is for errors only: rejecting a request is a decision.
+  const at = solicitudes.indexOf(".sol-res .btn-no,");
+  assert.ok(at >= 0, "the Solicitudes reject rule is present");
+  const end = solicitudes.indexOf(".sol-res .btn-no.btn-suggest:hover", at);
+  assert.ok(end > at, "the suggested Rechazar hover follows");
+  const block = solicitudes.slice(at, end);
+  assert.doesNotMatch(block, /--danger|--rojo/, "no red on Rechazar, Rechazar todas or the selection bar");
+  assert.ok(block.includes("background:var(--panel);color:var(--text);border:1px solid var(--border-strong);"), "outline like Aprobar");
+  assert.ok(block.includes("background:var(--hover-bg-soft);color:var(--text);"), "hover like Aprobar");
+  const fill = "background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);border-color:var(--btn-bg,var(--accent));";
+  assert.ok(solicitudes.includes(".sol-res .btn-ok.btn-suggest{" + fill + "}"), "suggested Aprobar fill");
+  assert.ok(block.includes(".sol-res .btn-no.btn-suggest,.adm5-main .sol-res .btn.btn-no.btn-suggest{" + fill + "}"),
+    "the AI's suggested Rechazar wears the same fill as a suggested Aprobar");
+  // The batch-reject dialog confirms with the panel's primary button, not the red one.
+  const tpl = read("templates/admin/solicitudes.html");
+  assert.ok(tpl.includes('<button class="btn btn-ok" type="button" id="bulk-reject-confirm">'), "dialog confirm is the primary button");
+  assert.doesNotMatch(tpl, /class="btn btn-no"/, "no red button left in the Solicitudes template");
 });

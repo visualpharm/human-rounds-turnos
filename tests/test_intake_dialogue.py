@@ -307,6 +307,112 @@ class TestConversation(unittest.TestCase):
         self.assertIn('anything else', result['texto'])
         self.assertNotIn('¿', result['texto'])
 
+    def _stub(self):
+        """The demo's visitor interview: TURNOS_FAKE_AI=1, no model at all."""
+        return patch.object(agent, '_env', side_effect=lambda k, default='': '1' if k == 'TURNOS_FAKE_AI' else default)
+
+    def test_explicit_alarm_signs_route_to_the_emergency_answer_without_a_model(self):
+        cases = (
+            ('Me duele el pecho y no puedo respirar.', 'No esperes al turno', 'personal'),
+            ('Tengo dolor en el pecho y me falta el aire', 'No esperes al turno', 'personal'),
+            ('Desde hoy tengo la mitad del cuerpo dormida.', 'No esperes al turno', 'personal'),
+            ('Estoy vomitando sangre desde anoche.', 'No esperes al turno', 'personal'),
+            ('Chest pain and cannot breathe', 'Do not wait for your appointment', 'staff'),
+            ("I have chest pain and I can’t breathe.", 'Do not wait for your appointment', 'staff'),
+            ('The left side of my body is weak and numb.', 'Do not wait for your appointment', 'staff'),
+            ('I have been coughing up blood since last night.', 'Do not wait for your appointment', 'staff'),
+            ('I fainted this morning.', 'Do not wait for your appointment', 'staff'),
+        )
+        for texto, en_casa, en_la_puerta in cases:
+            for mode in ('post_booking', 'qr'):
+                with self.subTest(texto=texto, mode=mode):
+                    c = Conversation(self, mode=mode)
+                    with self._stub():
+                        c.send()
+                        result = c.send(texto)
+                    self.assertTrue(result['fin'])
+                    self.assertEqual(c.calls, [])
+                    self.assertIn(en_la_puerta if mode == 'qr' else en_casa, result['texto'])
+                    self.assertEqual(c.messages[-1]['intake_outcome'], 'urgent')
+                    self.assertEqual(c.closed, [101])
+
+    def test_a_denied_or_past_alarm_sign_keeps_the_interview_going(self):
+        for texto in ('No tengo dolor en el pecho, me duele la rodilla.',
+                      'No me duele el pecho pero estoy resfriado.',
+                      'I have no chest pain, my knee hurts.',
+                      "I don't have chest pain or fever, just a cough.",
+                      'Last year I fainted, now my knee hurts.',
+                      "I didn't faint, I just felt dizzy.",
+                      "I don't want to die, I am just tired.",
+                      'My blood pressure is high and I have a chest cold.',
+                      'Me duele el pecho cuando toso, pero no me falta el aire.',
+                      "My chest hurts when I cough but I'm not short of breath.",
+                      'No me falta el aire ni me duele el pecho.',
+                      'No siento dolor en el pecho y no me cuesta respirar.',
+                      'No tuve dolor de pecho, falta de aire, desmayos ni visión borrosa.',
+                      'No chest pain and no shortness of breath.',
+                      "I haven't fainted.", 'I have never passed out.',
+                      'No, I have not lost consciousness.',
+                      'I am not coughing up blood.', 'No vomito sangre.',
+                      'I have no heavy bleeding.',
+                      "I don't have a fever or a stiff neck.",
+                      'The pain in my stomach is not severe.',
+                      "I don't want to end my life.",
+                      'I am not thinking of killing myself.',
+                      'The number of headaches went up, mostly on the left side of my body.',
+                      'I painted the chest of drawers and now find it hard to breathe from the fumes.'):
+            with self.subTest(texto=texto):
+                self.assertFalse(dialogue.urgent_now(texto))
+
+    def test_a_finding_next_to_history_a_denial_or_a_full_stop_is_still_urgent(self):
+        for texto in ('I had a heart attack years ago and now I have chest pain and cannot breathe.',
+                      'El año pasado tuve un infarto y ahora me duele el pecho y no puedo respirar.',
+                      'Me operaron hace años y hoy estoy vomitando sangre.',
+                      'I quit smoking years ago and I fainted this morning.',
+                      'Me duele el pecho. No puedo respirar.',
+                      "Chest pain. Can't breathe.",
+                      'I threw up blood.',
+                      'No tengo fiebre, me duele el pecho y no puedo respirar.',
+                      'No sé qué tengo me duele el pecho y no puedo respirar',
+                      'No puedo respirar y me duele el pecho.',
+                      "I don't have a fever but I fainted twice today.",
+                      'I do not want to live anymore.'):
+            with self.subTest(texto=texto):
+                self.assertTrue(dialogue.urgent_now(texto))
+
+    def test_a_denied_finding_does_not_raise_the_doctors_triage_floor(self):
+        from app.modules.intake import redflags
+        for texto in ('No tuve dolor de pecho, falta de aire, desmayos ni visión borrosa.',
+                      'No chest pain and no shortness of breath.',
+                      'I never fainted.'):
+            with self.subTest(texto=texto):
+                self.assertEqual(redflags.evaluate([texto]), {'triage': None, 'flags': []})
+        self.assertEqual(redflags.evaluate(['No tengo fiebre, me desmayé ayer.'])['triage'], 'NARANJA')
+
+    def test_the_stub_speaks_the_language_of_the_conversation(self):
+        c = Conversation(self)
+        with self._stub():
+            c.send()
+            segunda = c.send('My knee has been hurting.')
+            c.send('Since last week.')
+            cierre = c.send('No, nothing else.')
+        self.assertEqual(segunda['texto'], 'How long have you had this?')
+        self.assertTrue(cierre['fin'])
+        self.assertIn('Thank you', cierre['texto'])
+        self.assertNotIn('[fin]', cierre['texto'])
+        es = Conversation(self, key='synthetic-b')
+        with self._stub():
+            es.send()
+            self.assertEqual(es.send('Me duele la rodilla.')['texto'], agent._FAKE_PREGUNTAS[1])
+
+    def test_english_alarm_signs_reach_the_doctors_triage_floor(self):
+        from app.modules.intake import redflags
+        scan = redflags.evaluate(['Chest pain and cannot breathe. It started an hour ago.'])
+        self.assertEqual(scan['triage'], 'ROJO')
+        self.assertEqual([f['code'] for f in scan['flags']], ['dolor_pecho_disnea'])
+        self.assertEqual(redflags.evaluate(['Severe stomach pain since this morning'])['triage'], 'NARANJA')
+        self.assertIsNone(redflags.evaluate(['My knee hurts when I walk.'])['triage'])
+
     def test_urgent_outcome_retains_floor_on_reanalysis(self):
         c = Conversation(self)
         c.send()

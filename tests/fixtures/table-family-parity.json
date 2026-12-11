@@ -18,7 +18,33 @@
     "frozenAt": "origin/main 3700e108"
   },
   "after": null,
-  "changes": [],
+  "changes": [
+    {
+      "screen": "admin-queue.th",
+      "done": true,
+      "what": "2026-11-28: the day queue's head gained two heads that do not sort (the AI's summary and the visit's button), so the frozen slice is history"
+    },
+    {
+      "screen": "admin-patients.thead",
+      "done": true,
+      "what": "2026-11-29: the head comes from Filters.headHtml (admin-filter-controls.mjs), same bytes; cells from Filters.cellHtml"
+    },
+    {
+      "screen": "admin-users.theadHtml",
+      "done": true,
+      "what": "2026-11-29: the head comes from Filters.headHtml; it gained data-col, the sorted column's arrow and class, and its cells data-label"
+    },
+    {
+      "screen": "admin-content.catalog-th",
+      "done": true,
+      "what": "2026-11-29: the head comes from Filters.headHtml; it gained scope, aria-sort and Enter/Space sorting"
+    },
+    {
+      "screen": "admin-content.medcal-th",
+      "done": true,
+      "what": "2026-11-29: the head comes from Filters.headHtml; the th itself sorts (no button inside), arrows are the panel's"
+    }
+  ],
   "family": {
     "admin": {
       "engine": "static/platform/admin-table.mjs",

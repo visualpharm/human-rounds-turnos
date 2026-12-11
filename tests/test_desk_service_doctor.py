@@ -11,7 +11,9 @@ What this file pins:
     `_doctor_pool` the queue's approval offers) for the desk to choose from;
   - a lab never gets that list (a lab assigns no doctor, product owner 2026-07-19);
   - a doctor pinned by the caller, or minutes that already name a doctor, get no list;
-  - the doctor chosen there is the one the turno is booked with.
+  - the doctor chosen there is the one the turno is booked with;
+  - with two or more, `medicos_ocupados` names the minutes each one already
+    has elsewhere (2026-11-16: the calendar groups the hours by doctor).
 
 Run: TURNOS_FAKE_AI=1 python3 -W error::ResourceWarning -m unittest discover -s tests -p test_desk_service_doctor.py
 """
@@ -78,6 +80,8 @@ def _doc(did, nombre, especialidad, cluster, franjas=None, **extra):
 _SERVICIOS = {"servicios": [
     # owns its schedule; two kinesiologists share it
     _svc("kine-hosp", "Kinesiología", "kinesiologia", agenda=dict(_FRANJA)),
+    # the same two kinesiologists, another schedule of their own
+    _svc("kine-dom", "Kinesiología a domicilio", "kinesiologia", agenda=dict(_FRANJA)),
     # a lab owning its schedule, with a doctor in its cluster all the same
     _svc("lab-hosp", "Laboratorio", "laboratorio", agenda=dict(_FRANJA)),
     # a service whose minutes come from a doctor's own windows
@@ -147,6 +151,22 @@ class DeskServiceDoctorTestCase(unittest.TestCase):
         self.assertTrue(j["libres"])
         self.assertEqual({t["medico"] for t in j["libres"]}, {""}, "the service's own minutes name nobody")
         self.assertEqual(sorted(j.get("medicos") or []), ["Kara Kine", "Kevin Kine"])
+        self.assertEqual(j.get("medicos_ocupados"), {}, "nobody has any of these minutes yet")
+
+    def test_cada_medico_dice_que_minutos_ya_tiene(self):
+        # «Crear turno» lists each doctor's hours under the name (2026-11-16):
+        # a minute Kevin already gives in another service stays the service's,
+        # but is not his to give here (it would be `turno_medico_tomado`).
+        t = self._slots("kine-dom")["libres"][0]
+        h = _CLIENT.request("POST", "/api/admin/appointments", headers=_admin_headers(), json={
+            "dni": "30111222", "servicio_id": "kine-dom", "dia": t["dia"], "hora": t["hora"],
+            "medico": "Kevin Kine"})
+        self.assertEqual(h.status_code, 200, h.json())
+        j = self._slots("kine-hosp")
+        minuto = t["dia"] + " " + t["hora"]
+        self.assertIn(minuto, {x["dia"] + " " + x["hora"] for x in j["libres"]}, "the minute is still free here")
+        self.assertEqual(j.get("medicos_ocupados"), {"Kevin Kine": [minuto]})
+        self.assertNotIn("medicos_ocupados", self._slots("kine-hosp", "Kara Kine"), "a pinned doctor gets no map")
 
     def test_un_laboratorio_no_pide_medico(self):
         j = self._slots("lab-hosp")

@@ -53,9 +53,9 @@ test("the four role values are the same in admin-users.mjs, admin_users.py and a
 });
 
 test("user list has persisted search, role and status filters", () => {
-  assert.match(users, /id="usr-q"/);
-  assert.match(users, /id="usr-f-rol"/);
-  assert.match(users, /id="usr-f-estado"/);
+  assert.match(users, /search: \{ id: "usr-q", value: FILTERS\.q,/);
+  assert.match(users, /value: FILTERS\.rol, [^\n]*attrs: \{ id: "usr-f-rol" \}/);
+  assert.match(users, /value: FILTERS\.estado, [^\n]*attrs: \{ id: "usr-f-estado" \}/);
   assert.match(users, /prefsSet\("users\.filters"/);
   assert.match(users, /prefsSet\("users\.last_role"/);
 });
@@ -77,7 +77,8 @@ test("Médicos is the doctor-users list: account column, Invitar médico, no log
   assert.match(content, /key: "cuenta", label: T\("admin\.content\.catalog\.doctors\.col_account", null, "Cuenta"\), "default": true/);
   assert.doesNotMatch(content, /tiene_login/);
   assert.match(content, /fetch\("\/api\/admin\/users"/);
-  assert.match(content, /id="med-invite-open"/);
+  // «Invitar médico» is an icon action on the title's line (admin-title.mjs).
+  assert.match(content, /\["med-invite-open", "med-invite", "invite", T\("admin\.content\.catalog\.doctors\.invite_doctor"/);
   assert.match(content, /var doc = \{ _invitar: true \}/);
   assert.match(content, /Users\.showInviteOutcome/);
   assert.match(content, /admin\.content\.catalog\.doctors\.no_name", null, "Médico sin nombre"/);

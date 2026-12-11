@@ -1,0 +1,13 @@
+{
+  "cases": [
+    ["Julian", "M"], ["JULIAN", "M"], ["julián", "M"], ["Laura", "F"], ["Hugo", "M"], ["Matías", "M"],
+    ["Hernán", "M"], ["Inés", "F"], ["María", "F"], ["José", "M"], ["Juan Carlos", "M"], ["Ana", "F"],
+    ["Luca", "M"], ["Bautista", "M"], ["Rocío", "F"], ["Nicolás", "M"], ["Agustina", "F"], ["Agustín", "M"],
+    ["Guadalupe", "F"], ["Elia", "F"], ["Mirta", "F"], ["Raúl", "M"], ["Rubén", "M"], ["Nélida", "F"],
+    ["José María", "M"], ["María José", "F"], ["María del Carmen", "F"], ["Juan de Dios", "M"],
+    ["  maría   de los ángeles ", "F"], ["Ana-Laura", "F"],
+    ["Andrea", ""], ["Trinidad", ""], ["Ariel", ""], ["Alex", ""], ["Rosario", ""], ["Yael", ""],
+    ["Andrea María", "F"], ["Ariel Martín", "M"],
+    ["Xyzqw", ""], ["", ""], ["   ", ""], ["de la", ""], ["12345", ""]
+  ]
+}

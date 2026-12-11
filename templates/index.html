@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ '{{lang}}' }}" data-theme="{{ '{{tema}}' }}">
+<html lang="{{ '{{lang}}' }}" data-theme="{{ '{{tema}}' }}"{{ closed_days() }}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -23,25 +23,38 @@
 <meta name="twitter:image" content="{{ sitio('public_origin') }}/logo.png">
 {{ '{{fuentes}}' }}
 <link rel="stylesheet" href="{{ static('human-rounds.css') }}">
+{#- The directory and the search results are listing.mjs tables drawn on the
+    client, held unpainted until listing.css is in: fetched from here, not
+    first when the module loads, the sheet is there before them and blocks no
+    paint (no-flash, 2026-11-19). #}
+<link rel="preload" as="style" href="{{ static('platform/listing.css') }}">
 {{ static_manifest() }}
+{#- A query in the address: what its results replace is hidden from the first
+    paint, before the examples and the directory arrive (no-flash, 2026-11-19). #}
+<script>if (/[?&]q=[^&]/.test(location.search)) document.documentElement.classList.add("home-q");</script>
 <style>
+  /* html.home-res = results drawn: the citizen cards and the guides under them read as matches (round 10 J5) */
+  .home-res .citizen,.home-res .info-links,.home-q #ejemplos,.home-q #directorio-host,.home-q #centros-sec,.home-q .citizen,.home-q .info-links{display:none;}
   .wrap{--home-gap-s:12px;--home-gap-m:24px;--home-gap-l:40px;
     max-width:1120px;margin:0 auto;padding:0 24px 80px;}
-  /* nav.js mounts after the first parse. Reserve its measured flow footprint
-     on this direct Jinja shell so the hero does not move when the real nav
-     arrives. The compact phone nav is one pixel shorter because its 44px
-     burger, rather than the 45px desktop mark, is the tallest child. */
-  :root{--stznav-h:92px;}
-  #stznav:empty{display:block;min-height:92px;}
-  @media(max-width:420px){:root{--stznav-h:73px;}#stznav:empty{min-height:73px;}}
+  /* nav.js mounts after the first parse. The bar's brand ships in the HTML
+     and human-rounds.css (#stznav:not(.stznav)) gives it the mounted height,
+     so the hero does not move when the real nav arrives; --stznav-h is that
+     height (64px mark + 28px padding + 1px border; on a phone 44px burger)
+     for the sticky search before nav.js measures it. */
+  :root{--stznav-h:93px;}
+  @media(max-width:420px){:root{--stznav-h:73px;}}
   /* Link de contenido: sin `text-decoration:none` (el tema pinta el subrayado
      tenue) y sin peso propio — hereda el de la frase que lo contiene
      (the product owner, 2026-09-14: "if it's in regular text, regular"). */
   a.stz-link{display:inline-block;color:var(--link,var(--accent));}
   a.stz-link:hover{color:var(--accent-hover);}
-  .hero{margin:var(--home-gap-l) 0;}
-  .hero h1{margin:0 0 12px;font-size:clamp(30px,4.1vw,44px);line-height:1.14;font-weight:700;letter-spacing:-.035em;text-wrap:balance;}
-  .hero p{margin:0;font-size:18px;line-height:1.5;color:var(--text);max-width:620px;text-wrap:pretty;}
+  /* Subtitle -> field is ONE block gap (24px, --home-gap-m): the hero gives
+     none below and the search bar's own top margin is that gap (owner,
+     2026-12-02: the subtitle sat ~50px above the field). */
+  .hero{margin:var(--home-gap-l) 0 0;}
+  .hero h1{margin:0 0 12px;font-size:var(--fs-display);line-height:1.14;font-weight:700;letter-spacing:-.035em;text-wrap:balance;}
+  .hero p{margin:0;font-size:var(--fs-body);line-height:1.5;color:var(--text);max-width:620px;text-wrap:pretty;}
   /* Sólo el BUSCADOR queda fijo al scrollear; el menú superior NO (responsable del producto,
      2026-09-15: "make the search sticky, but not the menu"): la barra de nav
      de la portada vuelve a ser estática y se va con la página — el override
@@ -54,7 +67,7 @@
      conserva el lugar en reposo. La caja ya
      es casi opaca (--panel al 94 % + blur), así el encabezado del directorio
      no se lee a través del texto del campo. */
-  .searchbar{position:sticky;top:10px;z-index:5;background:transparent;padding:0;margin:10px 0 var(--home-gap-s);}
+  .searchbar{position:sticky;top:10px;z-index:5;background:transparent;padding:0;margin:var(--home-gap-m) 0 var(--home-gap-s);}
   /* Pegado arriba, el texto que pasa por debajo ya no queda rebanado por el
      borde de la caja (responsable del producto 05.11, a 1440 un renglón cortado por la mitad):
      detrás de la caja la página se funde con su propio fondo y se desvanece
@@ -79,17 +92,39 @@
   .searchbox-ico{flex-shrink:0;width:24px;height:24px;background:var(--text-2);
     -webkit-mask:url(/static/icons/search-sf-regular.svg) center/contain no-repeat;mask:url(/static/icons/search-sf-regular.svg) center/contain no-repeat;}
   .searchbox input{flex:1;min-width:0;border:0;background:none;outline:none;
-    min-height:44px;font-size:19px;color:var(--text);font-family:inherit;padding:0;}
+    min-height:44px;font-size:var(--fs-block);color:var(--text);font-family:inherit;padding:0;}
   .searchbox input::placeholder{color:var(--text-3);}
   .searchbox:focus-within{border-color:var(--focus-border);box-shadow:0 0 0 3px var(--focus-ring),var(--shadow-card);}
   /* Ejemplos de búsqueda (demo review 2026-11-15): oscuros y de 16px, y los
      MISMOS en el teléfono y en la computadora: si no entran en una línea
      pasan a la siguiente, nunca se esconden ni se cortan (antes 13.5px gris
      claro, una sola línea con los que no entraban ocultos). */
-  .ejemplos{margin:0 2px var(--home-gap-l);font-size:16px;line-height:1.4;color:var(--text);
+  /* Every chip owns its own 44px tap box (usability round 55, J1): a wrapped
+     row starts under the boxes of the row above, never inside them. The old
+     inline line (2026-11-30) hung each box's 44px off a 22px line as padding,
+     so a wrapped row's box covered the words above it and a tap on «Pediatría»
+     opened «Antitetánica». Same control as the listings' `.lst-examples`. The
+     11px the box adds above and below the words comes back out of the
+     margins, so the first row's words and the gap after the last stay put. */
+  .ejemplos{margin:0 2px calc(var(--home-gap-l) - 11px);font-size:var(--fs-body);line-height:1.4;color:var(--text);
     display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--home-gap-s);}
+  /* The label steps back so the examples stand out, and the line sits right
+     under its search box (owner, 2026-11-29). */
+  .ejemplos>span{color:var(--text-2);}
+  /* Right under the box only while no result sits between them. */
+  /* -12px starts the chips' tap boxes right under the field, never inside it,
+     and the first row's words about 13px under it: clearly apart from the
+     field's shadow, still one block with it (owner, 2026-12-02). */
+  #resultados[style*="display:none"]+.ejemplos,#resultados[style*="display: none"]+.ejemplos{margin-top:-12px;}
   .ejemplos a{display:inline-flex;align-items:center;min-height:44px;color:var(--link,var(--accent));white-space:nowrap;}
   .ejemplos a:hover{color:var(--link-hover,var(--accent-hover));}
+  /* The chat button's room under the search (usability round 36, J5): where
+     the button is not in the site bar, _chat_bootstrap.html moves it here, in
+     the page, painted with the search and never stepping aside; the floating
+     one hid over the home's first screen of cards and swallowed the tap. */
+  .stzc-booking-launcher-anchor{display:block;min-height:0;}
+  @media(max-width:1100px){.stzc-booking-launcher-anchor{min-height:52px;margin:0 0 var(--home-gap-l);}
+    .stzc-booking-launcher-anchor #stz-chat-launcher.stzc-booking-inline{margin:0;}}
   #directorio-host .dir-sec{margin:0;}
   #directorio-host .dir-sec+.dir-sec,.sec{margin:var(--home-gap-l) 0 0;}
   /* El directorio y las tiles de centros los dibuja el JS después de traer
@@ -116,33 +151,10 @@
      «Guías y trámites» miden lo mismo. */
   .sec-h{margin:0 0 var(--home-gap-s);font-size:var(--section-h-size);line-height:1.3;font-weight:var(--section-h-weight);letter-spacing:-.01em;color:var(--text);}
   .card{background:var(--panel);border:1px solid var(--border);border-radius:13px;overflow:hidden;}
-
-  /* filas de resultado de búsqueda: estado fuerte a la IZQUIERDA */
-  .srow{display:grid;grid-template-columns:118px 1fr;align-items:center;gap:14px;padding:12px 16px;
-    text-decoration:none;color:var(--text);border-top:1px solid var(--border);transition:background .1s;}
-  .srow:first-child{border-top:0;}
-  .srow:hover{background:var(--hover-bg);}
-  .s-status{display:flex;flex-direction:column;gap:2px;min-width:0;}
-  .ss-top{display:flex;align-items:center;gap:6px;font:600 13px/1.2 var(--font);letter-spacing:-.01em;}
-  .ss-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;background:currentColor;}
-  .ss-sub{font-size:13px;line-height:1.25;color:var(--text-4);}
-  .s-status--green .ss-top{color:var(--done);}
-  .s-status--amber .ss-top{color:var(--warn);}
-  .s-status--accent .ss-top{color:var(--accent);}
-  .s-status--neutral .ss-top{color:var(--text-2);}
-  .s-status--gray .ss-top{color:var(--text-4);}
-  .s-status--gray .ss-dot{background:var(--border-strong);}
-  .s-main{min-width:0;}
-  .s-name{font-weight:600;font-size:14.5px;letter-spacing:-.01em;}
-  /* Menos contraste (responsable del producto, 2026-09-14): tinta #2a2521 en vez de casi negro, y
-     el hover NO cambia de color — lo dice el subrayado del tema. */
-  :root[data-theme="humanrounds"] .s-name{color:#2a2521;}
-  .srow:hover .s-name{color:var(--link,var(--accent));}
-  .s-sub{font-size:13px;color:var(--text-3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .agenote{font-size:13px;color:var(--text-3);margin:10px 2px 0;}
+  .agenote{font-size:var(--fs-body);color:var(--text);margin:10px 2px 0;}
   .agenote a{color:var(--accent);}
 
-  .empty{padding:26px 4px;color:var(--text-4);font-size:14px;}
+  .empty{padding:20px 4px 4px;color:var(--text);font-size:var(--fs-body);}
   .citizen{margin:var(--home-gap-l) 0 0;}
   {#- Guías y trámites (sitio.json info_links): a plain list of the pack's
       informational pages, so the home page links each of them. Only when
@@ -154,18 +166,16 @@
       2026-11-15: six short links stretched over three wide columns). #}
   .info-list{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:0 32px;}
   .info-links h2{margin:0 0 var(--home-gap-s);font-size:var(--section-h-size);line-height:1.3;font-weight:var(--section-h-weight);letter-spacing:-.01em;}
-  .info-list a{display:flex;align-items:center;min-height:44px;font-size:16px;line-height:1.4;color:var(--link,var(--accent));}
+  .info-list a{display:flex;align-items:center;min-height:44px;font-size:var(--fs-body);line-height:1.4;color:var(--link,var(--accent));}
   .info-list a:hover{color:var(--link-hover,var(--accent-hover));}
   {%- endif %}
   .campaign-list{display:flex;flex-direction:column;gap:12px;}
   .campaign-banner{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center;
     padding:20px 22px;border:1px solid var(--border);border-radius:14px;background:var(--panel);}
-  .campaign-banner h3{margin:0 0 5px;font-size:19px;letter-spacing:-.015em;}
-  .campaign-banner p{margin:0;max-width:680px;color:var(--text);font-size:16px;line-height:1.48;text-wrap:pretty;}
+  .campaign-banner h3{margin:0 0 5px;font-size:var(--fs-block);letter-spacing:-.015em;}
+  .campaign-banner p{margin:0;max-width:680px;color:var(--text);font-size:var(--fs-body);line-height:1.48;text-wrap:pretty;}
   .campaign-cta{position:relative;display:inline-flex;align-items:center;justify-content:center;justify-self:start;min-height:44px;
-    padding:10px 16px;border-radius:var(--btn-radius,10px);background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);text-decoration:none;font-weight:650;white-space:nowrap;
-    transition:filter .12s,transform .1s,background .12s;overflow:hidden;}
-  .campaign-cta:hover{background-image:var(--hover-fill);color:var(--btn-fg,#fff);}.campaign-cta:active{transform:translateY(1px);}
+    padding:10px 16px;white-space:nowrap;overflow:hidden;}
   /* Los tres botones son iguales: rótulo solo, del ancho de su texto, sin
      flecha en uno y no en los otros (demo review 2026-11-15). */
   @media(min-width:900px){
@@ -182,15 +192,13 @@
     .wrap{padding:0 16px 60px;}
     .hero{margin-top:var(--home-gap-l);}
     .searchbox{gap:11px;padding:5px 16px;}
-    .searchbox input{font-size:18px;}
-    .srow{grid-template-columns:96px 1fr;gap:11px;padding:12px 14px;}
-    .s-sub{white-space:normal;}
+    .searchbox input{font-size:var(--fs-block);}
     .campaign-banner{grid-template-columns:1fr;gap:15px;padding:18px;}
   }
 </style>
 </head>
 <body>
-<header id="stznav"></header>
+<header id="stznav">{{ nav_brand() }}</header>
 {{ '{{i18n_bootstrap}}' }}
 <script type="module" src="{{ static('platform/nav.mjs') }}"></script>
 {% include "_chat_bootstrap.html" %}
@@ -201,13 +209,13 @@
         wins over the engine's; the emergency number lives in the footer of
         every page, so the lede no longer repeats it. #}
     <h1>{% if sitio('hero_title') %}{{ sitio('hero_title') }}{% else %}{{ t('home.hero.title', 'Turnos de la medicina pública de {{sitio.city}}') }}{% endif %}</h1>
-    <p>{% if sitio('hero_lede') %}{{ sitio('hero_lede') }}{% else %}{{ t('home.hero.lede', 'Sacá turnos y encontrá los servicios {{sitio.network_links_html}}.') }}{% endif %}</p>
+    <p>{% if sitio('hero_lede') %}{{ sitio('hero_lede') }}{% else %}{{ sitio('home_lede_html') }}{% endif %}</p>
   </section>
 
   <div class="searchbar">
     <label class="searchbox" for="q">
       <span class="searchbox-ico" aria-hidden="true"></span>
-      <input id="q" type="search" autocomplete="off" placeholder="{{ t('home.search.placeholder', 'Servicio, estudio o especialidad') }}" aria-label="{{ t('home.search.aria_label', 'Buscar servicio, estudio o especialidad') }}">
+      <input id="q" type="search" autocomplete="off" placeholder="{{ t('home.search.placeholder', 'Servicio, estudio o especialidad') }}" data-placeholder-short="{{ t('listing.search.placeholder_short', 'Buscar servicio') }}" aria-label="{{ t('home.search.aria_label', 'Buscar servicio, estudio o especialidad') }}">
     </label>
   </div>
   <script>
@@ -231,11 +239,15 @@
        en sitio.json → `search_examples`. Los términos NO se traducen: son
        consultas contra un catálogo escrito en el idioma del pack
        (the product owner/i18n.md, 2026-07-30). -->
-  <p class="ejemplos" id="ejemplos">{{ t('home.examples.label', 'Probá:') }}
+  <div id="resultados" style="display:none;"></div>
+  <p class="ejemplos" id="ejemplos"><span>{{ t('home.examples.label', 'Probá:') }}</span>
     {{ sitio('search_examples_html') }}
   </p>
+  {%- if ai_chat_configured() %}
+  <div id="stzc-booking-launcher-anchor" class="stzc-booking-launcher-anchor"></div>
+  <script>if (window.stzcPlaceChatControls) window.stzcPlaceChatControls();</script>
+  {%- endif %}
 
-  <div id="resultados" style="display:none;"></div>
   <div id="directorio-host"></div>
 
   {#- No heading over these three cards (Pinamar press office, 2026-10-22:
@@ -280,11 +292,8 @@
 "use strict";
 var directoryMod = import("{{ static('platform/directory.mjs') }}");
 directoryMod.catch(function () {});
-// The field is usable before deferred i18n/catalog boot completes. Remember
-// any edit immediately so a URL fallback never overwrites a fast typist —
-// including someone who explicitly clears the URL's suggested query.
+// The field is usable before deferred i18n/catalog boot completes.
 var homeQuery = document.getElementById("q");
-var homeQueryEdited = false;
 var initialQ = new URLSearchParams(window.location.search).get("q") || "";
 // URL state belongs to visible input, not successful catalog/module loading.
 // Keep one implementation for early typing, later typing and example clicks.
@@ -295,12 +304,75 @@ function syncUrl(q) {
     history.replaceState(null, "", u.pathname + u.search + u.hash);
   } catch (e) {}
 }
-if (homeQuery) homeQuery.addEventListener("input", function () {
-  homeQueryEdited = true;
+// A query in the address is in the field from the first paint; the head
+// script already hid what a search replaces (html.home-q), so the examples
+// and the directory never show before its results.
+if (homeQuery && initialQ && !homeQuery.value) homeQuery.value = initialQ;
+// Back from a result, the results this tab last drew for that query are on
+// the page from its first frame (usability round 9, J124): the search modules
+// still take about a second, and the real search then draws over them.
+var SNAP_KEY = "home-res:" + (document.documentElement.lang || "") + ":";
+function snapNorm(s) { return String(s || "").trim().toLowerCase(); }
+(function () {
+  var q0 = homeQuery && snapNorm(homeQuery.value);
+  if (!q0) return;
+  var snap = null;
+  try { snap = JSON.parse(sessionStorage.getItem(SNAP_KEY + q0) || "null"); } catch (e) { snap = null; }
+  var res = document.getElementById("resultados");
+  if (!snap || !snap.html || !res) return;
+  var css = window.SANA_STATIC && window.SANA_STATIC["platform/listing.css"];
+  if (css && document.head && !document.querySelector("link[data-lst-css]")) {
+    var link = document.createElement("link");
+    link.rel = "stylesheet"; link.href = css;
+    link.setAttribute("data-lst-css", "");
+    document.head.appendChild(link);
+  }
+  res.innerHTML = snap.html;
+  res.style.display = "";
+})();
+// Kept when she leaves for a result: what the page shows for that query.
+// Only a found list — an empty search keeps the examples and has no snapshot.
+window.addEventListener("pagehide", function () {
+  var res = document.getElementById("resultados");
+  var q0 = homeQuery && snapNorm(homeQuery.value);
+  if (!q0 || !res || res.style.display === "none" || !res.querySelector(".lst-table")) return;
+  try { sessionStorage.setItem(SNAP_KEY + q0, JSON.stringify({ html: res.innerHTML })); } catch (e) {}
+});
+// The search is drawn ONCE every list it searches (services, centers,
+// doctors, info links) and both modules are in: drawn earlier, a doctor's
+// surname said «No encontramos nada» until /api/doctors arrived (Ivan,
+// 2026-11-19). Until then the page keeps what it shows.
+var drawQuery = null;
+function restoreHome() {
+  document.documentElement.classList.remove("home-q", "home-res");
+  var res = document.getElementById("resultados");
+  if (res) { res.innerHTML = ""; res.style.display = "none"; }
+  ["ejemplos", "directorio-host", "centros-sec"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.style.display = "";
+  });
+}
+// A query typed or clicked before the search can draw hides what its results
+// replace, as one in the address does: the examples and «Más buscadas» stayed
+// under «Pediatría» until the results came (no-flash, 2026-11-19).
+function queryChanged() {
   syncUrl(homeQuery.value);
+  if (drawQuery) drawQuery(true);
+  else if (homeQuery.value.trim()) document.documentElement.classList.add("home-q");
+  else restoreHome();
+}
+if (homeQuery) homeQuery.addEventListener("input", queryChanged);
+// The examples fill the field without a reload from the first moment (the
+// href /?q= stays for middle-click and no-JS).
+var homeExamples = document.getElementById("ejemplos");
+if (homeQuery && homeExamples) homeExamples.addEventListener("click", function (ev) {
+  var a = ev.target.closest && ev.target.closest("a");
+  if (!a || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+  ev.preventDefault();
+  homeQuery.value = a.textContent;
+  queryChanged();
 });
 var Search = null;
-var searchFailed = false;
 var searchUrl = (typeof window !== "undefined" && window.SANA_STATIC && window.SANA_STATIC["platform/search.mjs"]) || null;
 if (!searchUrl && typeof console !== "undefined" && console.error) {
   console.error("[static] platform/search.mjs is not in window.SANA_STATIC (the shell must emit static_fingerprint.manifest_script())");
@@ -308,9 +380,8 @@ if (!searchUrl && typeof console !== "undefined" && console.error) {
 var searchReady = searchUrl
   ? import(searchUrl).then(function (m) { Search = m; return m; })
   : Promise.reject(new Error("[static] platform/search.mjs is not in window.SANA_STATIC"));
-searchReady = searchReady.catch(function () { searchFailed = true; Search = null; return null; });
+searchReady = searchReady.catch(function () { Search = null; return null; });
 var Listing = null;
-var listingFailed = false;
 var listingUrl = (typeof window !== "undefined" && window.SANA_STATIC && window.SANA_STATIC["platform/listing.mjs"]) || null;
 if (!listingUrl && typeof console !== "undefined" && console.error) {
   console.error("[static] platform/listing.mjs is not in window.SANA_STATIC (the shell must emit static_fingerprint.manifest_script())");
@@ -318,7 +389,7 @@ if (!listingUrl && typeof console !== "undefined" && console.error) {
 var listingReady = listingUrl
   ? import(listingUrl).then(function (m) { Listing = m; return m; })
   : Promise.reject(new Error("[static] platform/listing.mjs is not in window.SANA_STATIC"));
-listingReady = listingReady.catch(function () { listingFailed = true; Listing = null; return null; });
+listingReady = listingReady.catch(function () { Listing = null; return null; });
 /* Los imports de arriba no bloquean el primer pintado (el
    LCP de la home es el texto del hero). Este bloque
    -- que sí depende de Search/Listing -- se
@@ -356,10 +427,6 @@ i18nReady.then(function () {
 
 var SERV = [], CENT = {}, CENTLIST = [], MAPA = null, MEDS = [], ENLACES = [];
 var q = homeQuery || $("#q");
-if (initialQ && !homeQueryEdited && !q.value) {
-  q.value = initialQ;
-  $("#ejemplos").style.display = "none";
-}
 var ULTIMOS_RES = 0;  // resultados del último render — lo consume el log de búsquedas
 var NOW = new Date();
 var EDAD = null; // se decide para quién es el turno dentro del flujo, no en la home
@@ -381,14 +448,30 @@ function staticUrl(name) {
   return u || null;
 }
 var ageMod = null; // namespace de platform/age.mjs cuando el import resuelve
+/* The signed-in person's age, for the ORDER of the results only (usability
+   round 39, D3): nothing is hidden by it (EDAD, which filters, stays null on
+   the home). The site bar already reads the account (nav.mjs) and hands its
+   birth date over with `stz:account-birth`, kept in window.SANA_CUENTA_NAC
+   for a page that listens late: no request of its own. */
+var EDAD_CUENTA = null;
+function cuentaEdad() {
+  var nac = window.SANA_CUENTA_NAC;
+  var edad = (nac && ageMod && ageMod.edadDesde) ? ageMod.edadDesde(nac) : null;
+  edad = (typeof edad === "number" && isFinite(edad) && edad >= 0) ? edad : null;
+  if (edad === EDAD_CUENTA) return;
+  EDAD_CUENTA = edad;
+  if (q.value && drawQuery) drawQuery(false);
+}
+window.addEventListener("stz:account-birth", cuentaEdad);
 (function () {
   var u = staticUrl("platform/age.mjs");
   var carga = u ? import(u) : Promise.reject(new Error("[static] platform/age.mjs is not in window.SANA_STATIC"));
   carga.then(function (mod) {
     ageMod = mod;
-    // Sólo con el catálogo ya cargado: re-renderizar antes pintaría "no
-    // encontramos nada" para una búsqueda que sí tiene resultados.
-    if (q.value && SERV.length && Search && Listing) renderResultados(q.value);
+    cuentaEdad();
+    // Only once the search is drawable: earlier it would paint «No
+    // encontramos nada» for a query that has results.
+    if (q.value && drawQuery) drawQuery(false);
   }).catch(function () { /* fail-open: sin módulo no hay filtro por edad */ });
 })();
 
@@ -420,8 +503,8 @@ function servRow(s) {
 }
 /* Claves del registro canónico de listing.js — orden entidad-primero en todo
    el sitio: entidad · contexto · Orden · Próxima disponibilidad (la pastilla
-   ES el botón cuando hay turno reservable). */
-var SERV_COLS = ["servicio", { preset: "centro", label: T("home.results.context", null, "Atención") }, "orden", "proximo"];
+   ES el botón cuando hay turno reservable). Las columnas de servicio son las
+   de Search.servCols (una sola definición, usability round 41, J6). */
 var MED_COLS = ["medico", "especialidad", "orden", "proximo"];
 
 /* La búsqueda filtra servicios y médicos; sin búsqueda se ve el directorio.
@@ -432,11 +515,16 @@ var MED_COLS = ["medico", "especialidad", "orden", "proximo"];
 function campoServicio(s) {
   var c = CENT[s.centro] || {};
   return { principal: [s.nombre],
-           resto: [s.categoria, c.name, s.sede, s.horario].concat(s.palabras || []),
+           // the street of the center: «un clínico en Harbor Ave.» is the
+           // clinic on that street (usability study 2026-11-29, round 12)
+           resto: [s.categoria, c.name, c.address, s.sede, s.horario].concat(s.palabras || []),
+           // the row's own search words: one that is the whole query puts the
+           // row above a name that only starts with it (Search.buscar)
+           enteras: s.palabras || [],
            excluidas: s.palabras_excluidas || [] };
 }
 function campoMedico(m) {
-  return { principal: [m.nombre],
+  return { principal: [m.nombre], persona: true,
            resto: [m.especialidad, m.centro].concat(m.palabras || []),
            excluidas: m.palabras_excluidas || [] };
 }
@@ -447,11 +535,13 @@ function campoMedico(m) {
    el nombre pesa como principal y las palabras clave (síntomas incluidos)
    como resto, igual que un servicio y sus sinónimos. */
 function campoEnlace(e) {
-  return { principal: [e.nombre], resto: (e.palabras || []),
+  return { principal: [e.nombre], resto: (e.palabras || []), enteras: (e.palabras || []),
            excluidas: e.palabras_excluidas || [] };
 }
+// `enlace`: a link row, the one that stands for its centre
+// (Search.serviciosDeEnlaces); a centre row carries `slug_centro` too
 function enlaceRow(e) {
-  return { nombre: e.nombre, href: e.href, centro: e.descripcion || "", centro_href: "",
+  return { enlace: true, nombre: e.nombre, href: e.href, centro: e.descripcion || "", centro_href: "", slug_centro: e.centro || "",
            orden: null,
            proximo: { kind: "turno", action: e.accion_texto || "", nota: e.disponibilidad || "", sort: "0" },
            turno_href: e.accion_href || e.href, info_href: e.href };
@@ -472,8 +562,12 @@ function vocabMedico(m) {
 // stemming de profesiones (ginecólogo→Ginecología) + tiers nombre-primero
 // (un match en el NOMBRE gana a un match en sinónimos), popularidad dentro
 // de cada tier. El nombre va como campo principal; el resto desempata.
-function buscarTodo(q, verTodas) {
-  var svs = Search.buscar(SERV, q, campoServicio);
+// `ajena`: q is the word kept of a sentence in which someone else asks for
+// it — a search word that is the whole of it does not lead (Search.buscar)
+function buscarTodo(q, verTodas, ajena) {
+  // the signed-in person's age ranks the rows that serve it first (round 39, D3)
+  var opts = (ajena || EDAD_CUENTA != null) ? { ajena: !!ajena, edad: EDAD_CUENTA } : null;
+  var svs = Search.buscar(SERV, q, campoServicio, null, opts);
   var otras = [];
   if (EDAD != null && ageMod && !verTodas) {
     var aptos = [];
@@ -482,8 +576,8 @@ function buscarTodo(q, verTodas) {
     });
     svs = aptos;
   }
-  var mds = Search.buscar(MEDS, q, campoMedico);
-  var lnks = Search.buscar(ENLACES, q, campoEnlace);
+  var mds = Search.buscar(MEDS, q, campoMedico, null, opts);
+  var lnks = Search.buscar(ENLACES, q, campoEnlace, null, opts);
   // Los centros por su nombre y dirección («hospital» → el hospital, con su
   // dirección): mismo motor, filas del mismo componente que los servicios.
   var cens = Search.buscar(CENTLIST.map(Search.centroRow), q, Search.centroCampos);
@@ -497,9 +591,41 @@ function buscarTodo(q, verTodas) {
   return { svs: svs, mds: mds, otras: otras, lnks: filasLnk.concat(cens) };
 }
 
+/* A new query typed in the sticky bar while the page sits low in the old
+   list shows the new results from their first row, right under the bar
+   (usability study 2026-11-29, round 12 J35). A redraw of the same query
+   (a list that arrived late) leaves the scroll alone, and so does the first
+   draw of the page: a ?q= that came back with Back keeps the restored scroll. */
+var SUBIDA_Q = null;
+function subirAResultados(q) {
+  q = norm(q || "");
+  var primera = SUBIDA_Q === null;
+  if (q === SUBIDA_Q) return;
+  SUBIDA_Q = q;
+  if (primera || !q) return;
+  var res = $("#resultados"), bar = document.querySelector(".searchbar");
+  if (!res || !bar || res.style.display === "none" || !res.getBoundingClientRect) return;
+  var gap = res.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - 8;
+  if (gap < 0) window.scrollBy(0, gap);
+}
+/* What a word, or a group of words, of a sentence finds — kept across
+   keystrokes while the catalogues, the age, «ver todas» and the language stay
+   the same: each letter typed at the end of a sentence asks again about the
+   same words (code review of usability round 25). */
+var CONTADO = { m: new Map() };
+function contadoDe(verTodas) {
+  var c = CONTADO, lang = document.documentElement.lang || "";
+  if (c.serv !== SERV || c.meds !== MEDS || c.enlaces !== ENLACES || c.cent !== CENTLIST ||
+      c.edad !== EDAD || c.cuenta !== EDAD_CUENTA || c.ver !== !!verTodas || c.lang !== lang || c.m.size > 400) {
+    CONTADO = c = { serv: SERV, meds: MEDS, enlaces: ENLACES, cent: CENTLIST, edad: EDAD, cuenta: EDAD_CUENTA,
+                    ver: !!verTodas, lang: lang, m: new Map() };
+  }
+  return c.m;
+}
 function renderResultados(q, verTodas) {
   if (!Search || !Listing) return;
   var res = $("#resultados"), dir = $("#directorio-host"), cen = $("#centros-sec");
+  document.documentElement.classList.remove("home-q", "home-res");
   q = norm(q || "");
   $("#ejemplos").style.display = q ? "none" : "";
   if (!q) {
@@ -508,7 +634,19 @@ function renderResultados(q, verTodas) {
     cen.style.display = "";
     return;
   }
-  var r = buscarTodo(q, verTodas);
+  // «pediatra martes»: the weekday says when, not what — searched without it
+  // when the rest finds something (usability round 13)
+  var qt = Search.sinTiempo ? Search.sinTiempo(q) : null;
+  var r = qt ? buscarTodo(qt, verTodas) : null, qr = qt;
+  if (!r || (!r.svs.length && !r.mds.length && !r.otras.length && !r.lnks.length)) { r = buscarTodo(q, verTodas); qr = q; }
+  // A word that sits only in the description of what the sentence found never
+  // hides the service whose name another word of it starts: «estoy
+  // embarazada, primer control con obstetra» lists Obstetricia (usability
+  // round 36, J9). Fewer words find everything the sentence found, and more.
+  if (r.svs.length || r.otras.length) {
+    var qs = Search.sinPalabraSuelta ? Search.sinPalabraSuelta(SERV, qr, campoServicio) : null;
+    if (qs) r = buscarTodo(qs, verTodas);
+  }
   // Cero resultados → "quizás quisiste decir…" (como Google): se corrige el
   // query contra el vocabulario CURADO (especialidad/categoría + sinónimos,
   // nunca nombres propios) y, SOLO si el corregido trae algo, se muestra eso
@@ -522,15 +660,175 @@ function renderResultados(q, verTodas) {
       if (r2.svs.length || r2.mds.length || r2.otras.length || r2.lnks.length) { r = r2; sugerido = q2; }
     }
   }
+  // Still nothing and the query is a sentence: search by the words of it
+  // that do name something (usability study 2026-11-26).
+  // The search log keeps the sentence as a miss: staff see what people
+  // typed that the catalog does not say.
+  // `perdida`: the miss the log keeps, the first retry's alone; `reducido`:
+  // the words were read shortened, by either retry (code review of round 43,
+  // finding 2: the link pass logged «zoonosis» as a miss)
+  var reducido = false, perdida = false;
+  var vistos = contadoDe(verTodas), masReducido = {};
+  // «en la cocina de un geriátrico me piden la libreta»: the word is the
+  // one of whoever asks, so it is shown without the whole-word lead — a
+  // search apart from the same word counted as typed
+  var ajena = !!(Search.pedidoDeOtro && Search.pedidoDeOtro(q));
+  var todoDe = function (w, resto) {
+    var k = (resto ? "\n" : "") + w, v = vistos.get(k);
+    if (!v) vistos.set(k, v = { x: buscarTodo(w, verTodas, !!resto), c: null });
+    return v;
+  };
+  if (!sugerido && !r.svs.length && !r.mds.length && !r.otras.length && !r.lnks.length) {
+    var q3 = Search.reducirQuery(q, function (w) {
+      var v = todoDe(w), x = v.x;
+      if (v.c) return v.c;
+      var n = x.svs.length + x.mds.length + x.otras.length + x.lnks.length;
+      // the best tier: a word that names a service beats one that only
+      // sits in a description or a timetable
+      var tier = null, persona = false;
+      [[SERV, campoServicio], [ENLACES, campoEnlace], [MEDS, campoMedico]].forEach(function (c) {
+        var top = n && Search.buscarConPuntaje(c[0], w, c[1])[0];
+        if (top && (tier == null || top.score < tier)) {
+          tier = top.score;
+          // a doctor's name (tiers 0-2 sit in the name) found by a word of
+          // the sentence is a coincidence, not what the person asks for:
+          // «a mil» is not Milagros (usability study 2026-11-28, round 9)
+          persona = c[0] === MEDS && tier <= 2;
+          // «subir» in «me falta el aire al subir la escalera» names the
+          // platform's «Subí tu orden» page, not a need: it ranks after the
+          // word that names the specialty («pulmones», usability round 15)
+          if (c[0] === ENLACES && top.row && top.row.id === "subir-orden") persona = true;
+        }
+      });
+      // `filas`: what the word found, so reducirQuery never searches together
+      // words that share no row (a link row is built anew by each search: its
+      // address stands for it)
+      // `enteras`: the rows of which the word is a whole curated word or the
+      // name, so a row's own words read together before a longer chance
+      // group (usability round 51, J3)
+      v.c = { n: n, tier: tier, persona: persona,
+              filas: x.svs.concat(x.mds, x.otras, x.lnks.map(function (l) { return "lnk:" + l.href; })),
+              enteras: Search.filasEnteras ? Search.filasEnteras(x.svs, w, campoServicio) : null };
+      return v.c;
+    }, null, masReducido);
+    if (q3) { r = todoDe(q3, ajena).x; sugerido = q3; reducido = true; }
+    if (q3) perdida = true;
+    // the word that names a service and stayed out of the words read
+    // together is listed after them («…diabético… una herida en el pie»:
+    // Podología, then Curaciones; usability round 25)
+    if (q3 && masReducido.tambien) {
+      var r4 = todoDe(masReducido.tambien, ajena).x;
+      var sumar = function (a, b) { return a.concat(b.filter(function (x) { return a.indexOf(x) === -1; })); };
+      var yaLnk = {};
+      r.lnks.forEach(function (x) { yaLnk[x.href] = true; });
+      r = { svs: sumar(r.svs, r4.svs), mds: sumar(r.mds, r4.mds), otras: sumar(r.otras, r4.otras),
+            lnks: r.lnks.concat(r4.lnks.filter(function (x) { return !yaLnk[x.href]; })) };
+    }
+  }
+  // A link that is a centre's own page never hides that centre's services:
+  // «tengo que vacunar a mi perro contra la rabia» listed the Zoonosis link
+  // alone (usability round 43, J2). The words are read again for those
+  // services only; the link stays.
+  // One pass, shared with the test mirror (Search.conServiciosDeEnlaces). It
+  // reads the sentence shortened, but it is no miss for the search log.
+  var deEnlaces = (!sugerido || reducido) && Search.conServiciosDeEnlaces ? Search.conServiciosDeEnlaces(
+    r, q, function (w, a) { return todoDe(w, a).x; }, SERV, campoServicio, ajena) : null;
+  if (deEnlaces) {
+    r = deEnlaces.r;
+    sugerido = deEnlaces.q;
+    reducido = true;
+  }
   var svs = r.svs, mds = r.mds, otras = r.otras, lnks = r.lnks;
-  ULTIMOS_RES = svs.length + mds.length + otras.length + lnks.length;
+  // a doctor found by a walk-in service they also attend: their walk-in hours
+  if (Search.filasSinTurno) {
+    mds = Search.filasSinTurno(mds, [sugerido, qt, q, masReducido && masReducido.tambien], campoMedico);
+  }
+  var aptoEdad = function (s) { return EDAD == null || !ageMod || verTodas || ageMod.aptoPorEdad(s, EDAD).ok; };
+  // A shortened sentence also finds the service one of whose phrases it
+  // holds whole («herida en el pie» of a diabetic: Podología next to
+  // Curaciones, usability round 16, J5)
+  if (reducido && Search.porFrases) {
+    var porFrase = Search.porFrases(SERV, q, function (s) { return s.palabras; })
+      .filter(function (s) { return aptoEdad(s) && svs.indexOf(s) === -1; });
+    // ...after the service the sentence names («…que vea a un diabetólogo»:
+    // Diabetología above Nutrición's «azúcar alta», round 23 J3)
+    // ...and after what a referral cue asks for («…que me vea un cirujano»:
+    // Cirugía by its lay word, round 25)
+    if (porFrase.length) svs = Search.conFrases ? Search.conFrases(svs, porFrase, q, function (s) { return s.nombre; }, null, campoServicio)
+      : porFrase.concat(svs);
+  }
+  // a first row with no turno to offer now never hides the bookable row that
+  // does the same job: «…papanicolaou en la salita de Valeria…» lists Salud
+  // de la mujer there right after the empty Ginecología (usability round 53, J1)
+  if (Search.sinTurnoNoTapa) svs = Search.sinTurnoNoTapa(svs, SERV.filter(aptoEdad), q, campoServicio);
+  // the children's service of what was found comes with it (round 16, J2)
+  var hallados = svs;
+  if (Search.conVariantes) svs = Search.conVariantes(svs, SERV, aptoEdad, q);
+  // a word whose own first row is the 24-hour guard brings it after what the
+  // sentence found («guardia odontológica», usability round 36, J12)
+  if (Search.conGuardia) svs = Search.conGuardia(svs, SERV, sugerido || qt || q, campoServicio, null, aptoEdad);
+  // «psicóloga para mi hija de 9 años»: the children's service first, the
+  // adults' one last (usability round 15, J7); an adults' row the words found
+  // stays before the children's rows only the age brought (round 42, F1)
+  if (Search.porEdad) svs = Search.porEdad(svs, q, function (s) { return s.nombre; }, null, hallados);
+  // «…en la salita de Valeria»: the row at the center the sentence names
+  // before the same service at another center (usability round 28, J21)
+  // ...and with no place named, one walk-in service's places soonest first
+  // (usability round 44, D)
+  if (Search.porCentroNombrado) svs = Search.porCentroNombrado(svs, q, CENTLIST, null, Listing.aperturaWalkin);
+  // «urgencia dental de noche»: the walk-in open round the clock above the
+  // walk-in that opens another day (usability round 37, J1) — by the row's
+  // own reading, so a Guardia shut today stays where it is (code review of
+  // round 37, finding 9)
+  if (Search.abiertaAntes) svs = Search.abiertaAntes(svs, q, campoServicio, null, Listing.abiertaSiempre);
+  // «médico sin turno»: the walk-ins before the booked rows, by the words the
+  // catalog's walk-ins are asked for with (usability round 40, J5)
+  if (Search.sinTurnoAntes) svs = Search.sinTurnoAntes(svs, q, SERV);
+  // «… no tengo orden médica»: the rows asked for without an order first
+  // (usability round 44, H)
+  if (Search.sinOrdenAntes) svs = Search.sinOrdenAntes(svs, q);
+  ULTIMOS_RES = perdida ? 0 : svs.length + mds.length + otras.length + lnks.length;
   res.innerHTML = "";
-  if (!svs.length && !mds.length && !otras.length && !lnks.length) {
+  // A need nobody can name («duermo mal y no tengo ganas de nada») still has a
+  // door: the general practitioner, with the next appointment, under the line
+  // that says nothing matched (usability round 2, 2026-11-28). The search log
+  // keeps the miss. Only for a phrase: one word that matched nothing is a
+  // typo or a half-typed name, and keeps the plain empty line. The service is
+  // found by its id, never by its translated name; the examples and «Más
+  // buscadas» stay under it, as under any search that found nothing.
+  var orienta = [];
+  if (!svs.length && !mds.length && !otras.length && !lnks.length && q.indexOf(" ") > 0) {
+    orienta = SERV.filter(function (s) {
+      return /^(medicina-general|clinica-medica)(-|$)/.test(String(s.id || "")) &&
+        (EDAD == null || !ageMod || verTodas || ageMod.aptoPorEdad(s, EDAD).ok);
+    });
+  }
+  var guiado = orienta.length > 0;
+  if (guiado) {
+    var guia = document.createElement("p");
+    guia.className = "agenote";
+    guia.textContent = T("home.results.empty_guide", { q: q },
+      "No encontramos nada para “{q}”. Si no sabés qué especialidad necesitás, empezá por medicina general: te orientan y te derivan.");
+    res.appendChild(guia);
+    svs = orienta;
+    sugerido = "";
+  }
+  // Nothing found is not a dead end: the examples and «Más buscadas» stay
+  // under the line that says so (usability study 2026-11-26).
+  var vacio = !svs.length && !mds.length && !otras.length && !lnks.length;
+  if (vacio) {
     res.innerHTML = '<p class="empty">'
       + esc(T("home.results.empty", { q: q },
               "No encontramos nada para “{q}”. Probá con otra palabra.")) + "</p>";
+    res.style.display = "";
+    $("#ejemplos").style.display = "";
+    dir.style.display = "";
+    cen.style.display = "none";
+    return;
   } else {
-    if (sugerido) {
+    // A sentence that found something by its words shows the results alone:
+    // "nothing for …" above them contradicts them.
+    if (sugerido && !reducido) {
       var nota = document.createElement("p");
       nota.className = "agenote";
       nota.textContent = T("home.results.suggested", { q: q, s: sugerido },
@@ -542,13 +840,28 @@ function renderResultados(q, verTodas) {
     // Sin títulos "Servicios"/"Médicos": son resultados de lo que buscaste y el
     // encabezado de cada tabla ya dice SERVICIO / MÉDICO — repetir el rótulo
     // arriba es duplicar el dato (responsable del producto, 2026-07-12 y 2026-07-16).
+    var walkinPide = Search.notaPedida ? Search.notaPedida(q) : null;
     if (svs.length || lnks.length) {
       var m1 = document.createElement("div");
       res.appendChild(m1);
       // el orden ya lo decidió Search.buscar (relevancia + popularidad):
       // defaultSort:false le dice a listing.js que lo respete tal cual.
-      Listing.render(m1, { cols: SERV_COLS, rows: lnks.concat(svs.map(servRow)),
-        options: { search: false, sort: false, profile: false, defaultSort: false } });
+      // A child's emergency opens on its guards, above the links too: «… atmet
+      // sehr schwer» opened on «Telemedizin» (usability round 29, J4).
+      var nGuardias = Search.guardiasPrimero ? Search.guardiasPrimero(svs, q) : 0;
+      if (nGuardias) {
+        lnks = svs.slice(0, nGuardias).map(servRow).concat(lnks);
+        svs = svs.slice(nGuardias);
+      }
+      // a sentence about a person: the services and links for animals last
+      // (usability round 37, J5)
+      var filas = lnks.concat(svs);
+      if (Search.humanosAntes) filas = Search.humanosAntes(filas, q, CENTLIST, null, SERV);
+      // a walk-in whose hours are partly for a group (children) reads the
+      // group the sentence asks for (usability round 36, J4)
+      Listing.render(m1, { cols: Search.servCols({ label: T("home.results.context", null, "Atención") }), rows: filas.map(function (x) { return svs.indexOf(x) !== -1 ? servRow(x) : x; }),
+        options: { search: false, sort: false, profile: false, defaultSort: false, searchResults: true,
+                   walkinPide: walkinPide } });
     }
     if (mds.length) {
       var m2 = document.createElement("div");
@@ -557,7 +870,8 @@ function renderResultados(q, verTodas) {
       if (svs.length || lnks.length) m2.style.marginTop = "44px";
       res.appendChild(m2);
       Listing.render(m2, { cols: MED_COLS, rows: mds,
-        options: { title: "", search: false, sort: false, profile: false, defaultSort: false } });
+        options: { title: "", search: false, sort: false, profile: false, defaultSort: false, keepContext: true,
+                   searchResults: true, walkinPide: walkinPide } });
     }
     // si servicios y médicos colapsaron a la MISMA nota, dejarla una sola
     // vez y al final (ui-rules: cada dato aparece una vez en pantalla)
@@ -580,14 +894,18 @@ function renderResultados(q, verTodas) {
     }
   }
   res.style.display = "";
-  dir.style.display = "none";
-  // los tiles de centros abajo parecen resultados de la búsqueda — se esconden
+  dir.style.display = guiado ? "" : "none";
+  if (guiado) $("#ejemplos").style.display = "";
+  // los tiles de centros abajo parecen resultados de la búsqueda — se esconden,
+  // y lo mismo las tarjetas de ciudadano y las guías (ronda 10, J5)
   cen.style.display = "none";
+  if (!guiado) document.documentElement.classList.add("home-res");
 }
 
 function renderBusquedaNoDisponible() {
   var res = $("#resultados"), dir = $("#directorio-host"), cen = $("#centros-sec");
   if (!res) return;
+  document.documentElement.classList.remove("home-q", "home-res");
   // Clearing a failed search remains usable without Search/Listing: return to
   // the server-rendered directory and centers instead of leaving stale error
   // results on screen.
@@ -635,72 +953,103 @@ directoryMod.then(function (mod) {
    copia no se leía nunca (res[2] no se usaba). Era un round trip entero de
    más, en paralelo con el bueno y sin caché que lo deduplique (la respuesta
    es `no-store`), sobre un origen que está a ~0,8 s del paciente. */
-Promise.all([
-  fetch("/api/services").then(function (r) { return r.json(); }),
-  fetch("/api/centers").then(function (r) { return r.json(); }),
-]).then(function (res) {
-  SERV = (res[0] && res[0].servicios) || [];
-  CENTLIST = (res[1] && res[1].centros) || [];
-  MAPA = (res[1] && res[1].mapa) || null;
+/* The four lists the search reads, kept for this tab (sessionStorage): a
+   patient back from a result to «/?q=…» saw the query with an empty page for
+   ~5 s while they came again (agent usability round 8, J109). A list this
+   tab already has answers at once; the fresh copy still comes and redraws
+   what changed. Keyed by language: the lists are translated. */
+function homeJson(url) {
+  var key = "home-list:" + (document.documentElement.lang || "") + ":" + url;
+  var keptText = null, kept = null;
+  try { keptText = sessionStorage.getItem(key); kept = JSON.parse(keptText || "null"); } catch (e) { kept = null; }
+  var fresh = fetch(url).then(function (r) {
+    if (!r.ok) throw new Error(String(r.status));
+    return r.text();
+  }).then(function (text) {
+    var d = JSON.parse(text);
+    try { sessionStorage.setItem(key, text); } catch (e) {}
+    return { d: d, same: text === keptText };
+  });
+  if (!kept) return { now: fresh.then(function (x) { return x.d; }), later: null };
+  // The same list again changes nothing on the page: no redraw.
+  var later = fresh.then(function (x) { if (x.same) throw new Error("same"); return x.d; });
+  later.catch(function () {});
+  return { now: Promise.resolve(kept), later: later };
+}
+function redrawWith(later, apply) {
+  if (!later) return;
+  later.then(function (d) {
+    apply(d);
+    if (q.value && drawQuery) drawQuery(false);
+  }).catch(function () {});
+}
+function applyServices(d) { SERV = (d && d.servicios) || []; }
+function applyCenters(d) {
+  CENTLIST = (d && d.centros) || [];
+  MAPA = (d && d.mapa) || null;
+  CENT = {};
   CENTLIST.forEach(function (c) { CENT[c.slug] = c; });
   renderCentros();
-  // qué busca la gente: misma analítica que el buscador de las tablas
-  // (listing.js) — query asentada con debounce, flush en blur/Enter
-  q.addEventListener("input", function () {
-    if (Search && Listing) renderResultados(q.value);
-    else if (searchFailed || listingFailed) renderBusquedaNoDisponible();
-    if (Search && Listing) Listing.logSearch(q.value, ULTIMOS_RES);
-  });
+}
+var servicesJson = homeJson("/api/services"), centersJson = homeJson("/api/centers");
+var catalogs = Promise.all([servicesJson.now, centersJson.now]).then(function (res) {
+  applyServices(res[0]);
+  applyCenters(res[1]);
+  redrawWith(servicesJson.later, applyServices);
+  redrawWith(centersJson.later, applyCenters);
+  return true;
+}).catch(function () { return false; });
+
+// médicos buscables — filas enriquecidas (próximo turno propio) para listing.js
+function applyDoctors(d) { if (d && d.medicos) MEDS = d.medicos; }
+var doctorsJson = homeJson("/api/doctors");
+var doctors = doctorsJson.now.then(function (d) {
+  applyDoctors(d);
+  redrawWith(doctorsJson.later, applyDoctors);
+}).catch(function () {});
+
+// enlaces informativos buscables (telemedicina/zoonosis/donar sangre)
+function applyLinks(d) { if (d && d.enlaces) ENLACES = d.enlaces; }
+var linksJson = homeJson("/api/links");
+var links = linksJson.now.then(function (d) {
+  applyLinks(d);
+  redrawWith(linksJson.later, applyLinks);
+}).catch(function () {});
+
+// One moment for the search: every list it reads and both modules. A
+// doctor or info-link list that failed is searched as empty, as it always
+// degraded; a failed catalog or module says the search is down. A doctor or
+// info-link list that does not answer holds the search LISTS_WAIT_MS at
+// most: then it draws without it, and again when it arrives.
+var LISTS_WAIT_MS = 10000;
+var listsIn = false;
+var lists = Promise.all([doctors, links]).then(function () { listsIn = true; });
+Promise.all([catalogs, searchReady, listingReady]).then(function (ready) {
+  return Promise.race([lists, new Promise(function (ok) { setTimeout(ok, LISTS_WAIT_MS); })])
+    .then(function () { return ready[0]; });
+}).then(function (catalogOk) {
+  if (!listsIn) lists.then(function () { if (q.value) drawQuery(false); });
+  drawQuery = function (log) {
+    if (!catalogOk || !Search || !Listing) { renderBusquedaNoDisponible(); return; }
+    renderResultados(q.value);
+    subirAResultados(q.value);
+    // qué busca la gente: misma analítica que el buscador de las tablas
+    // (listing.js) — query asentada con debounce, flush en blur/Enter
+    if (log) Listing.logSearch(q.value, ULTIMOS_RES);
+  };
   q.addEventListener("blur", function () {
     if (Search && Listing) Listing.flushSearchLog(q.value, ULTIMOS_RES);
   });
   q.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && Search && Listing) Listing.flushSearchLog(q.value, ULTIMOS_RES);
   });
-  // los ejemplos llenan el buscador sin recargar (el href /?q= queda como
-  // fallback real para middle-click / sin JS)
-  var ej = $("#ejemplos");
-  if (ej) ej.addEventListener("click", function (ev) {
-    var a = ev.target.closest("a"); if (!a) return;
-    ev.preventDefault();
-    q.value = a.textContent;
-    renderResultados(q.value);
+  // A query typed, clicked or carried by the address before this moment is
+  // drawn now, once.
+  if (q.value) {
+    drawQuery(true);
     syncUrl(q.value);
-  });
-  // A fast typist can enter text before the catalog requests finish and
-  // before the input listener above exists. Never discard that visible
-  // value: replay it once the data is ready. A value the person already
-  // typed wins over the URL's initial fallback.
-  if (!homeQueryEdited && !q.value && initialQ) q.value = initialQ;
-  function replayQuery() {
-    if (!q.value || !SERV.length) return;
-    if (!Search || !Listing) {
-      if (searchFailed || listingFailed) renderBusquedaNoDisponible();
-      return;
-    }
-    renderResultados(q.value);
-    syncUrl(q.value);
-    Listing.logSearch(q.value, ULTIMOS_RES);
   }
-  searchReady.then(replayQuery);
-  listingReady.then(replayQuery);
-  replayQuery();
-}).catch(function () {});
-
-// médicos buscables — filas enriquecidas (próximo turno propio) para listing.js
-fetch("/api/doctors").then(function (r) { return r.ok ? r.json() : null; })
-  .then(function (d) { if (d && d.medicos) MEDS = d.medicos; })
-  .catch(function () {});
-
-// enlaces informativos buscables (telemedicina/zoonosis/donar sangre)
-fetch("/api/links").then(function (r) { return r.ok ? r.json() : null; })
-  .then(function (d) {
-    if (d && d.enlaces) {
-      ENLACES = d.enlaces;
-      if (q.value.trim() && Search && Listing) renderResultados(q.value);
-    }
-  })
-  .catch(function () {});
+});
 
 // No filtramos por la edad del titular: puede estar buscando para un hijo. La
 // persona se elige y se valida dentro del wizard antes de enviar la solicitud.

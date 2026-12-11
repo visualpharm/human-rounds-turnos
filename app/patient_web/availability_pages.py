@@ -13,12 +13,15 @@ import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime
 
+from app.core import format as fmt
 from app.core import i18n
 from app.core import site_identity
 from app.core import static_fingerprint
 from app.core import theme
 from app.patient_web import availability_directory
 from app.patient_web import seo
+from app.patient_web import site_availability
+from app.patient_web import site_listing
 
 # Legacy directory data now lives in patient_web.availability_directory.
 # ---- gendered specialty titles ----
@@ -134,13 +137,13 @@ def _esc(s):
 # Page-level CSS and the photo-lightbox script: fixed text, no interpolation.
 _DOCTOR_PAGE_CSS = """  /* tokens compartidos → /human-rounds.css */
   *{box-sizing:border-box;}
-  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 var(--font);}
+  body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-body)/1.5 var(--font);}
   .stz-mark{width:45px;height:45px;background:url(/logo.png) center/contain no-repeat;flex-shrink:0;}
-  .stz-rate{display:inline-flex;align-items:center;gap:2px;font:600 13px/1 var(--font-mono);color:var(--warn);}
+  .stz-rate{display:inline-flex;align-items:center;gap:2px;font:600 var(--fs-body)/1 var(--font-mono);color:var(--warn);}
   .stz-link{color:var(--accent);text-decoration:none;}
   .stz-link:hover{color:var(--accent-hover);}
   .wrap{max-width:1000px;margin:0 auto;padding:26px 24px 80px;}
-  .crumb{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:13px;margin-bottom:22px;}
+  .crumb{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:var(--fs-body);margin-bottom:22px;}
   .crumb a{color:var(--accent);text-decoration:none;font-weight:500;}
   .crumb a:hover{color:var(--accent-hover);}
   .crumb .sep{color:var(--text-4);}
@@ -151,12 +154,12 @@ _DOCTOR_PAGE_CSS = """  /* tokens compartidos → /human-rounds.css */
   .pf-photo-btn:focus-visible{outline:3px solid var(--focus-ring,rgba(201,99,66,.18));outline-offset:5px;}
   .pf-av{flex-shrink:0;width:76px;height:76px;border-radius:50%;background:var(--bg-2) center/cover no-repeat;object-fit:cover;
     border:1px solid var(--border);box-shadow:0 0 0 3px var(--panel),0 8px 22px -14px rgba(40,30,20,.3);}
-  .pf-av-i{display:flex;align-items:center;justify-content:center;background:var(--accent-soft);color:var(--accent);
-    font:650 27px/1 Inter,sans-serif;letter-spacing:-.02em;border:1px solid color-mix(in oklch,var(--accent) 16%,transparent);box-shadow:none;}
+  .pf-av-i{display:flex;align-items:center;justify-content:center;
+    font:650 var(--fs-title)/1 Inter,sans-serif;letter-spacing:-.02em;}
   /* estudio: icono neutro de diagnóstico por imágenes (cuadrado redondeado) */
   .pf-av-estudio{border-radius:18px;display:flex;align-items:center;justify-content:center;background:var(--accent-soft);color:var(--accent);
     border:1px solid color-mix(in oklch,var(--accent) 16%,transparent);box-shadow:none;}
-  .pf-badge{display:inline-flex;align-items:center;gap:7px;font:600 13px/1 var(--font-mono);
+  .pf-badge{display:inline-flex;align-items:center;gap:7px;font:600 var(--fs-body)/1 var(--font-mono);
     padding:6px 9px;border-radius:6px;margin-top:11px;}
   .pf-badge-on{color:var(--done);background:var(--state-done-bg);border:1px solid var(--state-done-bd);}
   .pf-badge-off{color:var(--text-3);background:var(--bg-2);border:1px solid var(--border);}
@@ -168,33 +171,31 @@ _DOCTOR_PAGE_CSS = """  /* tokens compartidos → /human-rounds.css */
   .pf-band-ico{flex-shrink:0;width:42px;height:42px;border-radius:11px;background:var(--panel);color:var(--accent);display:flex;
     align-items:center;justify-content:center;border:1px solid color-mix(in oklch,var(--accent) 22%,transparent);}
   .pf-band-off .pf-band-ico{color:var(--text-3);border-color:var(--border-strong);}
-  .pf-band-k{font:600 13px/1 var(--font-mono);color:var(--accent-hover);}
+  .pf-band-k{font:600 var(--fs-body)/1 var(--font-mono);color:var(--accent-hover);}
   .pf-band-off .pf-band-k{color:var(--text-3);}
-  .pf-band-v{margin-top:5px;font-size:18px;font-weight:680;letter-spacing:-.01em;color:var(--text);}
-  .pf-band-cta{margin-left:auto;display:inline-flex;align-items:center;gap:8px;background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);text-decoration:none;
-    font:600 14.5px var(--font);letter-spacing:-.01em;padding:12px 20px;border-radius:var(--btn-radius,11px);transition:filter .12s,background .12s;}
-  .pf-band-cta:hover{background-image:var(--hover-fill);color:var(--btn-fg,#fff);}
-  .pf-band-note{margin:0 0 26px;font-size:13px;color:var(--text-3);line-height:1.5;}
+  .pf-band-v{margin-top:5px;font-size:var(--fs-block);font-weight:680;letter-spacing:-.01em;color:var(--text);}
+  .pf-band-cta{margin-left:auto;display:inline-flex;align-items:center;gap:8px;font-size:var(--fs-body);padding:12px 20px;}
+  .pf-band-note{margin:0 0 26px;font-size:var(--fs-body);color:var(--text-3);line-height:1.5;}
   .pf-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px 18px;margin-bottom:18px;box-shadow:0 1px 0 rgba(0,0,0,.02);}
-  .pf-h{font-size:14px;font-weight:600;color:var(--text-3);margin-bottom:13px;}
+  .pf-h{font-size:var(--fs-body);font-weight:600;color:var(--text-3);margin-bottom:13px;}
   .pf-row{display:grid;grid-template-columns:120px 1fr;gap:12px;align-items:center;padding:14px 0;border-bottom:1px solid var(--border-soft);}
   .pf-row:last-child{border-bottom:0;}
-  .pf-k{font-size:14px;font-weight:600;color:var(--text-3);}
+  .pf-k{font-size:var(--fs-body);font-weight:600;color:var(--text-3);}
   .pf-cob-wrap{display:flex;flex-wrap:wrap;gap:8px;}
   .pf-cob{display:inline-flex;align-items:center;gap:8px;background:var(--chip-bg);border:1px solid var(--border);border-radius:8px;
     padding:5px 11px 5px 6px;text-decoration:none;color:var(--text-2);transition:border-color .12s,color .12s;}
   .pf-cob:hover{border-color:var(--hover-bd-strong);color:var(--hover-ink);}
   .pf-cob img{width:22px;height:22px;border-radius:5px;object-fit:contain;background:var(--panel);}
   .pf-cob-i{width:22px;height:22px;border-radius:5px;background:var(--panel);border:1px solid var(--border-strong);display:flex;
-    align-items:center;justify-content:center;font:600 13px/1 var(--font-mono);color:var(--text-3);}
-  .pf-cob span{font-size:13px;font-weight:500;white-space:nowrap;}
-  .pf-todas{display:inline-flex;align-items:center;font-size:13px;font-weight:600;color:var(--done);
+    align-items:center;justify-content:center;font:600 var(--fs-body)/1 var(--font-mono);color:var(--text-3);}
+  .pf-cob span{font-size:var(--fs-body);font-weight:500;white-space:nowrap;}
+  .pf-todas{display:inline-flex;align-items:center;font-size:var(--fs-body);font-weight:600;color:var(--done);
     background:color-mix(in oklch,var(--done) 13%,transparent);border:1px solid color-mix(in oklch,var(--done) 30%,transparent);
     border-radius:999px;padding:4px 12px;white-space:nowrap;}
-  .pf-copay{display:inline-flex;align-items:center;font-size:13px;font-weight:600;color:var(--warn);margin-top:9px;
+  .pf-copay{display:inline-flex;align-items:center;font-size:var(--fs-body);font-weight:600;color:var(--warn);margin-top:9px;
     background:color-mix(in oklch,var(--warn) 13%,transparent);border:1px solid color-mix(in oklch,var(--warn) 30%,transparent);
     border-radius:7px;padding:4px 10px;white-space:nowrap;}
-  .pf-rel{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;font-weight:500;color:var(--accent);text-decoration:none;}
+  .pf-rel{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-body);font-weight:500;color:var(--accent);text-decoration:none;}
   .pf-rel:hover{color:var(--accent-hover);}
   .pf-lightbox{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;background:rgba(20,18,14,.58);
     backdrop-filter:blur(8px);padding:32px;}
@@ -207,7 +208,7 @@ _DOCTOR_PAGE_CSS = """  /* tokens compartidos → /human-rounds.css */
   @media(max-width:560px){
     .pf-band{gap:12px;}
     .pf-band-cta{margin-left:0;width:100%;justify-content:center;}
-    .pf-hero h1{font-size:27px !important;}
+    .pf-hero h1{font-size:var(--fs-display) !important;}
   }
 """
 
@@ -282,7 +283,7 @@ def _doctor_coverage_html(m):
             ic = _insurer_logo_tag(o, 22) or f'<span class="pf-cob-i">{_esc(o[:1].upper())}</span>'
             _chips.append(f'<a class="pf-cob" href="/cobertura/{_esc(availability_directory._slugify(o))}">{ic}<span>{_esc(o)}</span></a>')
         return f'<div class="pf-cob-wrap">{"".join(_chips)}</div>{_copago_html}'
-    return (f'<div style="font-size:13.5px;color:var(--text-3);">Atiende de forma particular.</div>'
+    return (f'<div style="font-size:var(--fs-body);color:var(--text-3);">Atiende de forma particular.</div>'
             f'{_copago_html}')
 
 
@@ -345,7 +346,7 @@ def render_doctor_page(m):
     esp_display = m['grupos'][0] if m['grupos'] else m['especialidad']
 
     name_full = f"{title_prefix} {display}"
-    initials = "".join(w[:1] for w in display.split()[:2]).upper() or display[:1].upper()
+    initials = fmt.initials(display) or "?"
 
     avatar = _doctor_avatar_html(m, display, initials)
 
@@ -364,8 +365,9 @@ def render_doctor_page(m):
 
     ld = _doctor_jsonld(m, name_full, canonical, loc, prov)
 
+    tid = theme.current()
     page = f"""<!DOCTYPE html>
-<html lang="es" data-theme="{theme.current()}">
+<html lang="es" data-theme="{tid}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -379,7 +381,7 @@ def render_doctor_page(m):
 </head>
 <body>
 <div class="wrap">
-  <header id="stznav" data-section="medicos"></header>
+  <header id="stznav" data-section="medicos">{theme.nav_brand_html(tid)}</header>
   <script type="module" src="{static_fingerprint.url('platform/nav.mjs')}"></script>
 
   <nav class="crumb" aria-label="Ruta de navegación">
@@ -393,13 +395,13 @@ def render_doctor_page(m):
   <div class="pf-hero">
     {avatar}
     <div style="min-width:0;">
-      <h1 style="margin:0;font-size:34px;font-weight:700;letter-spacing:-.03em;line-height:1.05;text-wrap:balance;">{_esc(name_full)}</h1>
-      <div style="margin-top:7px;font-size:15px;color:var(--text-2);font-weight:500;">{_esc(gendered_cap)} en {_esc(loc)}</div>
+      <h1 style="margin:0;font-size:var(--fs-display);font-weight:700;letter-spacing:-.03em;line-height:1.05;text-wrap:balance;">{_esc(name_full)}</h1>
+      <div style="margin-top:7px;font-size:var(--fs-body);color:var(--text-2);font-weight:500;">{_esc(gendered_cap)} en {_esc(loc)}</div>
       {online_badge}
     </div>
   </div>
 
-  <p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:var(--text-2);text-wrap:pretty;">{_esc(desc)}</p>
+  <p style="margin:0 0 20px;font-size:var(--fs-body);line-height:1.6;color:var(--text-2);text-wrap:pretty;">{_esc(desc)}</p>
 
   {band_html}
 
@@ -408,8 +410,8 @@ def render_doctor_page(m):
       <div><a class="stz-link" href="/{_esc(esp_slug)}/">{_esc(esp_display)}</a></div></div>
     <div class="pf-row"><div class="pf-k">Clínica</div>
       <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;">
-        <a href="/clinica/{_esc(clinica_slug)}" style="font-size:14px;font-weight:600;color:var(--text);text-decoration:none;border-bottom:1px solid transparent;">{_esc(m['clinica'])}</a>
-        <span style="display:inline-flex;align-items:center;gap:4px;font-size:13px;color:var(--text-3);"><span class="stz-rate">★ {m['rating']:.1f}</span> Google</span>
+        <a href="/clinica/{_esc(clinica_slug)}" style="font-size:var(--fs-body);font-weight:600;color:var(--text);text-decoration:none;border-bottom:1px solid transparent;">{_esc(m['clinica'])}</a>
+        <span style="display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-body);color:var(--text-3);"><span class="stz-rate">★ {m['rating']:.1f}</span> Google</span>
       </div></div>
   </section>
 
@@ -428,7 +430,7 @@ def render_doctor_page(m):
     </div>
   </section>
 
-  <p style="margin:22px 2px 0;font-size:13px;color:var(--text-4);line-height:1.5;">
+  <p style="margin:22px 2px 0;font-size:var(--fs-body);color:var(--text-4);line-height:1.5;">
     {theme.brand_name()} es un proyecto independiente, gratuito y sin fines de lucro. No está afiliado a WebTurno ni a las clínicas. Confirmá siempre tu turno con la clínica.
   </p>
 </div>
@@ -441,6 +443,38 @@ def render_doctor_page(m):
 </body>
 </html>"""
     return page.encode("utf-8")
+
+
+def _specialty_row(m):
+    """A professional of the legacy directory as a row of the one patient-site
+    table (static/platform/listing.mjs + its server twin): name with portrait
+    linking to the profile, clinic, next appointment."""
+    display = m.get("display_name") or m["nombre"]
+    title = "Dra." if m.get("gender", "m") == "f" else "Dr."
+    ps = m.get("avatar36") or m.get("avatar") or m.get("profile_sprite") or {}
+    row = {"id": m.get("slug") or "", "nombre": f"{title} {display}", "href": m["doc_url"],
+           "centro": m.get("clinica") or "", "centro_href": ""}
+    if ps:
+        row["avatar"] = (f"background-image:url('{ps['image']}');background-size:{ps['bg_size']};"
+                         f"background-position:{ps['bg_pos']};background-repeat:no-repeat")
+    elif m.get("foto"):
+        row["avatar"] = f"background-image:url('{m['foto']}');background-size:cover;background-position:center"
+    else:
+        row["avatar_ini"] = display[:1].upper()
+    try:
+        when = datetime.strptime(str(m.get("proximo_turno") or ""), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        when = None
+    if when:
+        # the time opens the profile, where the booking link of the clinic is
+        row["turno_href"] = row["info_href"] = m["doc_url"]
+        row["proximo"] = site_availability._next_from(None, (when.strftime("%Y-%m-%d"), when.strftime("%H:%M")))
+    else:
+        # «No hay turnos», the cell every other list draws for a row with
+        # nothing to book (listing habilita_cell / habilitaCell); no date, no
+        # remedy link on this page, so it is the bare words.
+        row["proximo"] = {"kind": "solicitud", "habilita": {"estado": "sin_fechas"}, "sort": "2"}
+    return row
 
 
 def render_specialty_page(esp_slug):
@@ -471,38 +505,11 @@ def render_specialty_page(esp_slug):
     g_title_cap = g_title[:1].upper() + g_title[1:] if g_title else g_title
     g_plural = g_title_cap + 's' if not g_title.endswith('a') and not g_title.endswith('e') else g_title_cap + 's'
 
-    rows_html = ''
-    for m in sorted(meds, key=lambda x: (not x['online'], x['nombre'].lower())):
-        display = m.get('display_name') or m['nombre']
-        gender = m.get('gender', 'm')
-        tp = 'Dra.' if gender == 'f' else 'Dr.'
-        pt_str = m.get('proximo_turno_fmt') or ''
-        pt_html = f'<span style="font-size:13px;color:#4a7fb5;">{_esc(pt_str)}</span>' if pt_str else '<span style="font-size:13px;color:var(--text-4);">Sin turno próximo</span>'
-        online_dot = '<span style="color:var(--done);font-size:13px;font-weight:700;">● </span>' if m['online'] else ''
-        ps = m.get('avatar36') or m.get('avatar') or m.get('profile_sprite') or {}
-        if ps:
-            av = (f'<div style="width:36px;height:36px;border-radius:50%;flex-shrink:0;overflow:hidden;'
-                  f'background-image:url({_esc(ps["image"])});background-size:{_esc(ps["bg_size"])};'
-                  f'background-position:{_esc(ps["bg_pos"])};background-repeat:no-repeat;"></div>')
-        elif m.get('foto'):
-            av = f'<img style="width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0;" src="{_esc(m["foto"])}" alt="" loading="lazy">'
-        else:
-            av = (f'<div style="width:36px;height:36px;border-radius:50%;flex-shrink:0;background:var(--accent-soft);'
-                  f'color:var(--accent);display:flex;align-items:center;justify-content:center;'
-                  f'font:600 14px Inter,sans-serif;">{_esc(display[:1].upper())}</div>')
-        rows_html += (
-            f'<a href="{_esc(m["doc_url"])}" style="display:flex;align-items:center;gap:12px;padding:12px 16px;'
-            f'text-decoration:none;color:var(--text);border-bottom:1px solid var(--border);'
-            f'transition:background .1s;" onmouseover="this.style.background=\'var(--bg-2)\'" '
-            f'onmouseout="this.style.background=\'\'">'
-            f'{av}'
-            f'<div style="flex:1;min-width:0;">'
-            f'<div style="font-weight:600;font-size:14px;">{online_dot}{_esc(tp + " " + display)}</div>'
-            f'<div style="font-size:13px;color:var(--text-2);">{_esc(m["clinica"])}</div>'
-            f'</div>'
-            f'<div style="text-align:right;flex-shrink:0;">{pt_html}</div>'
-            f'</a>'
-        )
+    rows = site_listing._soonest_first(
+        [_specialty_row(m) for m in sorted(meds, key=lambda x: x['nombre'].lower())])
+    cols = site_listing._cols("medico", "centro", "proximo")
+    listado = site_listing._listing_block(
+        "especialidad-medicos", cols, rows, {"rowHref": "href", "profile": False}, in_column=True)
 
     ld = {
         "@context": "https://schema.org", "@type": "MedicalWebPage",
@@ -515,8 +522,9 @@ def render_specialty_page(esp_slug):
     page_title = f"{g_plural} en {loc} | Turnos online | {theme.brand_name()}"
     page_desc = (f"Encontrá {g_title}s en {loc}: {total} profesionales, "
                  "turnos online, centros y datos para atenderte.")
+    tid = theme.current()
     page = f"""<!DOCTYPE html>
-<html lang="es" data-theme="{theme.current()}">
+<html lang="es" data-theme="{tid}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -528,13 +536,10 @@ def render_specialty_page(esp_slug):
 <style>
   /* tokens compartidos → /human-rounds.css */
   *{{box-sizing:border-box;}}
-  body{{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 var(--font);}}
+  body{{margin:0;background:var(--bg);color:var(--text);font:var(--fs-body)/1.5 var(--font);}}
   .stz-mark{{width:45px;height:45px;background:url(/logo.png) center/contain no-repeat;flex-shrink:0;}}
-  .stz-navlink{{font-size:13.5px;font-weight:500;color:var(--text-2);text-decoration:none;padding:7px 11px;border-radius:8px;}}
+  .stz-navlink{{font-size:var(--fs-body);font-weight:500;color:var(--text-2);text-decoration:none;padding:7px 11px;border-radius:8px;}}
   .stz-navlink:hover{{background:var(--hover-bg);color:var(--hover-ink);}}
-  .stz-enter{{display:inline-flex;align-items:center;gap:7px;background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);text-decoration:none;
-    font:600 13.5px Inter,sans-serif;padding:8px 14px;border-radius:var(--btn-radius,9px);}}
-  .stz-enter:hover{{background-image:var(--hover-fill);color:var(--btn-fg,#fff);}}
   .stz-link{{color:var(--accent);text-decoration:none;}}
   .stz-link:hover{{color:var(--accent-hover);}}
   .wrap{{max-width:1000px;margin:0 auto;padding:26px 24px 80px;}}
@@ -542,25 +547,24 @@ def render_specialty_page(esp_slug):
 </head>
 <body>
 <div class="wrap">
-  <header id="stznav"></header>
+  <header id="stznav">{theme.nav_brand_html(tid)}</header>
   <script type="module" src="{static_fingerprint.url('platform/nav.mjs')}"></script>
 
-  <div style="font-size:13px;color:var(--text-3);margin-bottom:14px;">
+  <div style="font-size:var(--fs-body);color:var(--text-3);margin-bottom:14px;">
     <a href="/medicos" class="stz-link" style="border:0;">Directorio de médicos</a>
     <span style="color:var(--text-4);"> / </span>{_esc(esp_display)}
   </div>
 
-  <h1 style="margin:0 0 6px;font-size:28px;font-weight:700;letter-spacing:-.03em;">{_esc(g_plural)} en {_esc(loc)}</h1>
-  <p style="margin:0 0 20px;font-size:14px;color:var(--text-2);">{profesionales} · {online_count} con turnos online{" · próximo turno: " + _esc(next_pt_fmt) if next_pt_fmt else ""}</p>
+  <h1 style="margin:0 0 6px;font-size:var(--fs-title);font-weight:700;letter-spacing:-.03em;">{_esc(g_plural)} en {_esc(loc)}</h1>
+  <p style="margin:0 0 20px;font-size:var(--fs-body);color:var(--text-2);">{profesionales}, {online_count} con turnos online{", próximo turno: " + _esc(next_pt_fmt) if next_pt_fmt else ""}</p>
 
-  <div style="background:var(--panel);border:1px solid var(--border);border-radius:13px;overflow:hidden;margin-bottom:24px;">
-    {rows_html}
-    <div style="padding:12px 16px;">
-      <a href="/medicos" class="stz-link" style="font-size:13px;">Ver todos los médicos de {_esc(loc)} →</a>
-    </div>
-  </div>
+  {listado}
+  <p style="margin:14px 2px 0;">
+    <a href="/medicos" class="stz-link" style="font-size:var(--fs-body);">Ver todos los médicos de {_esc(loc)} →</a>
+  </p>
+  {site_listing._LISTING_SCRIPT}
 
-  <p style="margin:22px 2px 0;font-size:13px;color:var(--text-4);line-height:1.5;">
+  <p style="margin:22px 2px 0;font-size:var(--fs-body);color:var(--text-4);line-height:1.5;">
     {theme.brand_name()} es un proyecto independiente, gratuito y sin fines de lucro. No está afiliado a WebTurno ni a las clínicas. Confirmá siempre tu turno con la clínica.
   </p>
 </div>

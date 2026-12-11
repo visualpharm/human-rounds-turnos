@@ -36,8 +36,9 @@ def _esc(value):
 
 
 def _public_shell(title, desc, canonical_path, section, body, extra_css=""):
+    tid = theme.current()
     return ("""<!DOCTYPE html>
-<html lang="es" data-theme=\"""" + theme.current() + """\">
+<html lang="es" data-theme=\"""" + tid + """\">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -48,16 +49,16 @@ def _public_shell(title, desc, canonical_path, section, body, extra_css=""):
 <style>
   /* tokens compartidos → /human-rounds.css */
   *{box-sizing:border-box;}
-  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 var(--font);}
+  body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-body)/1.5 var(--font);}
   .wrap{max-width:1000px;margin:0 auto;padding:26px 24px 80px;}
   .pin-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;}
   .pin-card{display:flex;flex-direction:column;gap:5px;background:var(--panel);border:1px solid var(--border);border-radius:13px;
     padding:17px 18px;text-decoration:none;color:inherit;transition:border-color .14s,box-shadow .14s,transform .1s;}
   .pin-card:hover{border-color:var(--hover-bd);box-shadow:0 10px 26px -16px rgba(40,30,20,.26);}
   .pin-card:active{transform:translateY(1px);}
-  .pin-rate{font:600 13px/1 var(--font-mono);color:var(--warn);white-space:nowrap;}
-  .pin-meta{font-size:13px;color:var(--text-3);}
-  .footlink{color:var(--text);text-decoration:none;font-size:16px;}
+  .pin-rate{font:600 var(--fs-body)/1 var(--font-mono);color:var(--warn);white-space:nowrap;}
+  .pin-meta{font-size:var(--fs-body);color:var(--text-3);}
+  .footlink{color:var(--text);text-decoration:none;font-size:var(--fs-body);}
   .footlink:hover{color:var(--hover-ink);}
   @media(max-width:560px){.wrap{padding:22px 16px 60px;}}
 """ + extra_css + """
@@ -65,16 +66,16 @@ def _public_shell(title, desc, canonical_path, section, body, extra_css=""):
 </head>
 <body>
 <div class="wrap">
-  <header id="stznav" data-section=\"""" + _esc(section) + """\"></header>
+  <header id="stznav" data-section=\"""" + _esc(section) + """\">""" + theme.nav_brand_html(tid) + """</header>
   <script type='module' src='""" + static_fingerprint.url("platform/nav.mjs") + """'></script>
 """ + body + """
-  <footer style="border-top:1px solid var(--border);padding-top:22px;margin-top:42px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;">
+  <footer style="padding-top:22px;margin-top:42px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;">
     <div style="display:flex;align-items:center;gap:16px;">
       <a class="footlink" href="/privacidad.html">Privacidad</a>
       <a class="footlink" href="/terminos.html">Términos y condiciones</a>
       <a class="footlink" href="/datos">Datos de salud</a>
     </div>
-    <span style="font-size:16px;color:var(--foot-ink-2,var(--text));">Proyecto independiente, gratuito y sin fines de lucro · """ + _esc(site_identity.get("city")) + """</span>
+    <span style="font-size:var(--fs-body);color:var(--foot-ink-2,var(--text));">Proyecto independiente, gratuito y sin fines de lucro, """ + _esc(site_identity.get("city")) + """</span>
   </footer>
 </div>
 </body>
@@ -105,11 +106,11 @@ def _bar_chart(rows, max_val, accent="var(--accent)"):
             f'<div style="position:relative;height:26px;background:var(--bg-2);border-radius:6px;overflow:hidden;">'
             f'<div style="position:absolute;inset:0 auto 0 0;width:{pct}%;background:{accent};border-radius:6px;'
             f'transition:width .3s;"></div>'
-            f'<span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);font-size:13px;'
+            f'<span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);font-size:var(--fs-body);'
             f'font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'
             f'max-width:calc(100% - 14px);line-height:1;">{_esc(label)}</span>'
             f'</div>'
-            f'<span style="font:600 13px/26px \'Ubuntu Mono\',monospace;color:var(--text-2);'
+            f'<span style="font:600 var(--fs-body)/26px \'Ubuntu Mono\',monospace;color:var(--text-2);'
             f'white-space:nowrap;min-width:28px;text-align:right;">{count}</span>'
             f'</div>'
         )
@@ -146,11 +147,11 @@ def render_data_page():
 
     datos_css = """
   .datos-section{margin-bottom:44px;}
-  .datos-section h2{font-size:18px;font-weight:700;letter-spacing:-.02em;margin:0 0 5px;}
-  .datos-section p.sub{font-size:13.5px;color:var(--text-2);margin:0 0 18px;line-height:1.4;}
+  .datos-section h2{font-size:var(--fs-block);font-weight:700;letter-spacing:-.02em;margin:0 0 5px;}
+  .datos-section p.sub{font-size:var(--fs-body);color:var(--text-2);margin:0 0 18px;line-height:1.4;}
   .datos-card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:20px 22px;}
   .stat-pill{display:inline-block;background:var(--bg-2);border-radius:8px;padding:4px 11px;
-    font:600 13px/1.5 var(--font-mono);color:var(--text-2);margin-right:8px;margin-bottom:6px;}
+    font:600 var(--fs-body)/1.5 var(--font-mono);color:var(--text-2);margin-right:8px;margin-bottom:6px;}
   @media(max-width:767px){
     .wrap{padding-left:0!important;padding-right:0!important;}
     .datos-card{border-left:none;border-right:none;border-radius:0;padding:18px 16px;}
@@ -159,25 +160,25 @@ def render_data_page():
 """
 
     body = f"""
-<h1 style="margin:0 0 7px;font-size:27px;font-weight:700;letter-spacing:-.03em;">Datos de la salud en {_esc(loc)}</h1>
-<p style="margin:0 0 30px;font-size:15px;color:var(--text-2);line-height:1.5;max-width:620px;text-wrap:pretty;">
+<h1 style="margin:0 0 7px;font-size:var(--fs-title);font-weight:700;letter-spacing:-.03em;">Datos de la salud en {_esc(loc)}</h1>
+<p style="margin:0 0 30px;font-size:var(--fs-body);color:var(--text-2);line-height:1.5;max-width:620px;text-wrap:pretty;">
 Estadísticas del sistema de salud de {_esc(loc)} y la zona, para pacientes y médicos.</p>
 
 <div class="datos-section">
   <h2>Médicos por especialidad</h2>
-  <p class="sub">442 profesionales registrados en la cartilla de obras sociales de {_esc(loc)} · Top 15 especialidades.</p>
+  <p class="sub">442 profesionales registrados en la cartilla de obras sociales de {_esc(loc)}. Top 15 especialidades.</p>
   <div class="datos-card">{chart1}</div>
 </div>
 
 <div class="datos-section">
   <h2>Cobertura por obra social</h2>
-  <p class="sub">Cuántos médicos de la cartilla aceptan cada cobertura · Top 12 obras sociales y prepagas.</p>
+  <p class="sub">Cuántos médicos de la cartilla aceptan cada cobertura. Top 12 obras sociales y prepagas.</p>
   <div class="datos-card">{chart2}</div>
 </div>
 
 <div class="datos-section">
   <h2>Médicos con turno online por especialidad</h2>
-  <p class="sub">{con_online} médicos de {_esc(loc)} con turnos online disponibles en {theme.brand_name()} · Top 15 grupos.</p>
+  <p class="sub">{con_online} médicos de {_esc(loc)} con turnos online disponibles en {theme.brand_name()}. Top 15 grupos.</p>
   <div class="datos-card">{chart3}</div>
 </div>
 

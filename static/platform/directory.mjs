@@ -25,25 +25,18 @@
     function T(key, vars, fallback) {
     return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
   }
-  // Number agreement through i18n.mjs tn() — «1 libre», never «1 libres».
-  function Tn(key, n, vars, one, other) {
-    if (I18n && I18n.tn) return I18n.tn(key, n, vars, one, other);
-    var single = Number(n) === 1 && typeof one === "string", all = Object.assign({ n: n }, vars), text = T(single ? key + "_one" : key, null, single ? one : other);
-    return Object.keys(all).reduce(function (s, k) { return s.split("{" + k + "}").join(String(all[k])); }, text);
-  }
-
   var CSS =
     ".dir-sec{margin:30px 0 0;}" +
     // Título de sección compartido (tokens.css --section-h-*): el mismo que
     // «Centros de salud» y «Guías y trámites» en la portada.
-    ".dir-h{margin:0 0 12px;font-size:var(--section-h-size,18px);line-height:1.3;font-weight:var(--section-h-weight,650);letter-spacing:-.01em;color:var(--text);}" +
+    ".dir-h{margin:0 0 12px;font-size:var(--fs-block);line-height:1.3;font-weight:var(--section-h-weight,650);letter-spacing:-.01em;color:var(--text);}" +
     ".dir-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;}" +
     ".dir-card{position:relative;display:block;background:var(--panel);border:1px solid var(--border);border-radius:13px;" +
       "padding:16px 18px 15px;text-decoration:none;color:var(--text);transition:box-shadow .14s,border-color .14s;}" +
     ".dir-card:hover{box-shadow:0 10px 26px -16px rgba(40,30,20,.26);border-color:var(--hover-bd);}" +
     /* Los nombres largos ("Endocrinología, diabetes y nutrición") envuelven a
        2 líneas — nunca elipsis: el contenido tiene que verse entero. */
-    ".dir-card h3{margin:0 3px 3px 0;font-size:16px;font-weight:700;letter-spacing:-.015em;}" +
+    ".dir-card h3{margin:0 3px 3px 0;font-size:var(--fs-body);font-weight:700;letter-spacing:-.015em;}" +
     ".dir-card:hover h3{color:var(--link,var(--accent));}" +
     /* Flecha de "esto lleva a algo" en la esquina — mismo criterio de opacidad
        que los otros íconos sueltos del directorio (.dr-chip img, .dc-av--ico
@@ -52,12 +45,12 @@
     ".dc-arrow{position:absolute;top:16px;right:16px;width:16px;height:16px;flex-shrink:0;}" +
     ".dc-arrow img{width:100%;height:100%;aspect-ratio:1/1;opacity:.4;display:block;}" +
     /* `min-height` reserva el renglón aunque el subtítulo venga vacío (un rubro
-       sin médicos no dice "N médicos"): sin eso la banda de caras/ícono arranca
+       sin turnos libres no dice su espera): sin eso la banda de caras/ícono arranca
        ~17px más arriba que en las cards de al lado, y el ícono queda fuera de
        la línea en la que están los retratos vecinos. */
-    /* Demo review 2026-11-15: the line under the title is a fact («7 médicos»,
+    /* Demo review 2026-11-15: the line under the title is a fact («Turno en ~3 días»,
        «Sin turno, por llegada») — dark and readable, not grey print. */
-    ".dir-card .dc-sub{font-size:15px;line-height:1.35;min-height:1.35em;color:var(--text);}" +
+    ".dir-card .dc-sub{font-size:var(--fs-body);line-height:1.35;min-height:1.35em;color:var(--text);}" +
     ".dc-avs{display:flex;align-items:center;margin-top:13px;height:44px;}" +
     ".dc-av{width:44px;height:44px;border-radius:50%;border:2px solid var(--panel);margin-left:-10px;" +
       "display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}" +
@@ -83,8 +76,11 @@
        última columna es apenas más corta, en vez de una fila final con
        celdas vacías (demo review 2026-11-15). */
     ".dir-all{columns:280px;column-gap:28px;}" +
-    ".dir-row{display:flex;align-items:center;gap:14px;padding:11px 4px;text-decoration:none;border-radius:6px;break-inside:avoid;}" +
-    ".dir-row .dr-label{min-width:0;font-size:16px;line-height:1.4;color:var(--text);}" +
+    /* The icon sits on the FIRST line of a name that wraps, close to it
+       (owner, 2026-11-29: centred on two lines it read as crooked). */
+    ".dir-row{display:flex;align-items:flex-start;gap:8px;padding:11px 4px;text-decoration:none;border-radius:6px;break-inside:avoid;}" +
+    ".dir-row .dr-chip{width:28px;}" +
+    ".dir-row .dr-label{min-width:0;font-size:var(--fs-body);line-height:1.4;color:var(--text);padding-top:6px;}" +
     ".dir-row .dr-name{color:inherit;}" +
     ".dir-row:hover .dr-name{color:var(--link,var(--accent));}" +
     /* Esqueleto mientras viaja /api/directory. Son las MISMAS clases de card y
@@ -99,11 +95,11 @@
     ".dir-card--sk .sk-t{height:16px;width:62%;margin:3px 0 9px;}" +
     ".dir-card--sk .sk-s{height:11px;width:34%;}" +
     ".dir-card--sk .dc-av{background:var(--bg-2);border-radius:50%;}" +
-    ".dir-row--sk{pointer-events:none;}" +
+    ".dir-row--sk{pointer-events:none;align-items:center;}" +
     ".dir-row--sk .dr-chip{background:var(--bg-2);}" +
     /* `.dr-label` es un flex item sin contenido acá, así que sin este `flex:1`
        colapsa a 0 y la barra de adentro (un %) se vuelve invisible. */
-    ".dir-row--sk .dr-label{flex:1;}" +
+    ".dir-row--sk .dr-label{flex:1;padding-top:0;}" +
     ".dir-row--sk .sk-t{height:13px;width:56%;}" +
     "@media(prefers-reduced-motion:no-preference){" +
       ".dir-sk,.dir-card--sk .dc-av,.dir-row--sk .dr-chip{animation:dir-sk-pulse 1.4s ease-in-out infinite;}" +
@@ -117,9 +113,12 @@
     document.head.appendChild(st);
   }
 
+  // The card's line is the specialty's typical wait («Turno en ~3 días»),
+  // worded by the server (site_listing.wait_phrase) from its doctors' first
+  // free appointments (the product owner, 2026-11-29: the wait, not the
+  // number of doctors). A specialty with none says nothing.
   function subOf(cl) {
-    if (!cl.n_medicos) return "";
-    return cl.n_medicos + " " + Tn("directory.doctor", cl.n_medicos, null, "médico", "médicos");
+    return cl.espera || "";
   }
 
   // Cuántas cards destacadas entran arriba. Son POCAS a propósito: la grilla
@@ -133,9 +132,8 @@
 
   // Every card has the same three parts: the title, ONE dark line, and a band
   // of 44px circles (demo review 2026-11-15). The band holds the real
-  // portraits the server sends (up to 6, sprite `webdata/medico-photo-sprite`);
-  // the doctors without one are counted in «N médicos», never in a «+N»
-  // badge — the badge read as a number with no meaning next to that line.
+  // portraits the server sends (up to 6, sprite `webdata/medico-photo-sprite`),
+  // never a «+N» badge — it read as a number with no meaning next to the line.
   // A rubro with no portrait at all never becomes a card (`render` lists it
   // below), except the walk-in one, whose band carries the rubro's icon.
   function card(cl) {

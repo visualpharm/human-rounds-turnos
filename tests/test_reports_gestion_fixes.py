@@ -35,6 +35,20 @@ class TestHoursAdviceNeedsVolume(unittest.TestCase):
         mucho = {"clusters": [dict(poco["clusters"][0], solicitudes=24)], "equilibrio": 1.0}
         self.assertEqual(reports._hero_investment(mucho)["tono"], "critico")
 
+    def test_hero_names_the_specialty_it_advises_on(self):
+        # Admin review 2026-11-08, E6: the list under the chart skips the
+        # specialty the headline names, so every sentence carries it.
+        base = {"nombre": "Cardiología", "solicitudes": 30, "sin_oferta": False}
+        casos = {
+            "critico": dict(base, sin_oferta=True, solicitudes_por_hora=None, sugerencia_horas=None),
+            "lejos": dict(base, solicitudes_por_hora=9.0, sugerencia_horas=60.0),
+            "inversion": dict(base, solicitudes_por_hora=3.0, sugerencia_horas=4.0),
+        }
+        for caso, fila in casos.items():
+            with self.subTest(caso=caso):
+                frase = reports._hero_investment({"clusters": [fila], "equilibrio": 1.0})
+                self.assertEqual(frase["cluster"], "Cardiología")
+
 
 class TestWaitMovementTone(unittest.TestCase):
     def _hero(self, actual, previa):

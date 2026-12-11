@@ -55,6 +55,8 @@ class BookingRequestIn(BodyModel):
     caso_chat: str | None = None
     idem_key: str | None = None
     slot_medico_id: str | None = None
+    # The time came from the any-doctor grid («Cualquiera»): a later change keeps every doctor open.
+    cualquiera: bool | None = None
     slot_dia: str | None = None
     slot_hora: str | None = None
     hold_token: str | None = None
@@ -71,9 +73,14 @@ class CoverageChoiceIn(BodyModel):
 
 
 class RescheduleIn(BodyModel):
+    """`hold_token`: the wizard's hold on the minute picked, so the move keeps it instead of
+    colliding with it. `slot_medico_id`: the block the patient picked the minute in, when two
+    doctors of the service offer the same minute (only a tie-break, as in a new request)."""
     dia: str | None = None
     hora: str | None = None
     preferencia: str | None = None
+    hold_token: str | None = None
+    slot_medico_id: str | None = None
 
 
 class WaitlistIn(BodyModel):
@@ -92,6 +99,25 @@ class SlotHoldIn(BodyModel):
     dia: str | None = None
     hora: str | None = None
     token: str | None = None
+    medico_id: str | None = None
+    renovar: bool | None = None
+
+
+class OrderPairingIn(BodyModel):
+    """`POST /api/order-pairing`: the computer on «Subí tu orden» asks for a code for the phone."""
+    servicio_id: str | None = None
+
+
+class OrderPairingAttachIn(BodyModel):
+    """`POST /api/order-pairing/{code}/order`: the phone attaches the order `token` it just had analysed;
+    `confirmed` when the patient said a doubtful document is the right order."""
+    token: str | None = None
+    confirmed: bool | None = None
+
+
+class OrderPairingStatusIn(BodyModel):
+    """`POST /api/order-pairing/{code}/status`: the computer's own secret (`desk`), never in the URL."""
+    desk: str | None = None
 
 
 class SearchLogIn(BodyModel):
@@ -166,6 +192,14 @@ class BookingRequestOut(ResponseModel):
     id: int
     estado: str
     ai: AnalysisOut | None = None
+    # Where the confirmation reaches the person ("email", "whatsapp"), for the success page.
+    avisos: list[str] | None = None
+    # The doctor an automatically confirmed turno went to, as «Mis turnos» names it.
+    medico_asignado: str | None = None
+    # What to bring to the turno, as «Mis turnos» lists it (usability round 56, J7).
+    llevar: list[str] | None = None
+    # The pre-consult interview offer, when there is one.
+    entrevista: dict | None = None
 
 
 class CoverageChoiceOut(ResponseModel):
@@ -188,15 +222,42 @@ class RescheduleOut(ResponseModel):
 
 
 class AnalyzeOrderOut(ResponseModel):
+    """`estado`: «leyendo» while the reading is a background job (poll GET /api/analyze-order/{token}),
+    «listo» once read; absent where the reading ran in the request."""
     ok: bool
     token: str | None = None
     ai: AnalysisOut | None = None
+    estado: str | None = None
 
 
 class SlotHoldOut(ResponseModel):
+    """`medico`: {id, nombre} of the doctor the turno will carry when it
+    confirms itself on sending, named in «Confirmá tu solicitud»; absent otherwise."""
     ok: bool
     token: str
     ttl_min: int
+    medico: dict | None = None
+
+
+class OrderPairingOut(ResponseModel):
+    """A fresh pairing: `code` for the phone (QR `qr_svg` of `link`, `link_text` the same without the
+    scheme), `desk` the computer's secret to read the result, `expires_in` seconds."""
+    ok: bool
+    code: str
+    desk: str
+    link: str
+    link_text: str
+    qr_svg: str | None = None
+    expires_in: int
+
+
+class OrderPairingStatusOut(ResponseModel):
+    """`waiting`, `expired` (wrong code or secret too) or `ready` with the order the phone attached."""
+    state: str
+    token: str | None = None
+    ai: AnalysisOut | None = None
+    filename: str | None = None
+    confirmed: bool | None = None
 
 
 # ---- «Mis turnos»: the patient's own requests --------------------------------
@@ -206,10 +267,13 @@ class PatientRequest(ResponseModel):
     the referral's reading, the contact or the EMR's ids. `turno_dt` the
     appointment (local time, ISO), `turno_pedido` the one the request asked
     for, `hold` the slot a pending request holds, `entrevista` the pre-visit
-    interview it offers, `cancelada_por` who cancelled it. An appointment the
+    interview it offers, `cancelada_por` who cancelled it, `paciente_vinculo`
+    the relationship of a person in the account's care (None on the account
+    holder's own requests). An appointment the
     EMR holds for the patient comes as `hsi_imported`, with an "hsi-<id>" id
-    and the specialty as `servicio_nombre`. The detail adds whether the
-    patient asked to hear of an earlier slot (`lista_espera_activo`)."""
+    and the specialty as `servicio_nombre`. Every own row (list and detail)
+    says whether the patient asked to hear of an earlier slot
+    (`lista_espera_activo`)."""
     id: int | str
     servicio_id: str
     estado: str
@@ -222,15 +286,30 @@ class PatientRequest(ResponseModel):
     motivo_rechazo: str | None = None
     turno_pedido: str | None = None
     medico_asignado_id: str | None = None
+    medico_foto_url: str | None = None
+    medico_pedido: str | None = None
+    medico_pedido_id: str | None = None
     paciente_dni: str | None = None
     paciente_nombre: str | None = None
+    paciente_vinculo: str | None = None
+    animal_nombre: str | None = None
     preparacion: list = []
+    llevar: list[str] | None = None
+    tiene_orden: bool | None = None
+    prep_de_servicio: bool | None = None
     hold: dict | None = None
     cancelada_por: str | None = None
+    # When a cancelled row was cancelled (local time, ISO): «Cancelados» goes newest first.
+    cancelada_en: str | None = None
     entrevista: dict | None = None
     lista_espera_activo: bool | None = None
     servicio_nombre: str | None = None
     hsi_imported: bool | None = None
+    consultorio: str | None = None
+    # An approved turno already in the EMR: the patient moves it only among its own doctor's times.
+    mismo_profesional: bool | None = None
+    # Booked with «Cualquiera»: a change opens on every doctor of the service, not the assigned one.
+    cualquiera: bool | None = None
 
 
 class PatientRequestsOut(ResponseModel):
@@ -244,6 +323,9 @@ class PatientRequestOut(ResponseModel):
 class CancelOut(ResponseModel):
     ok: bool
     solicitud: PatientRequest
+    # True only when the server read the request's earlier-slot notice as off
+    # after the cancel (code review of usability round 53, R6)
+    aviso_apagado: bool | None = None
 
 
 class CoverageStateOut(ResponseModel):
@@ -289,6 +371,7 @@ class PreparationStudy(ResponseModel):
     traer: list[str] | None = None
     preparacion: list[str] | None = None
     no_preparation_needed: bool | None = None
+    animales: bool | None = None
     sources: list[dict] | None = None
 
 
@@ -348,6 +431,18 @@ class PatientDataIn(BodyModel):
     apellido: str | None = None
     nacimiento: str | None = None
     sexo: str | None = None
+
+
+class DeskRescheduleIn(BodyModel):
+    """The new minute of an approved appointment (`dia` YYYY-MM-DD, `hora` HH:MM)."""
+    dia: str | None = None
+    hora: str | None = None
+
+
+class GroupRescheduleIn(BodyModel):
+    """What the desk confirmed after checking the proposal: `[{id, accion, servicio_id, medico, dia, hora}]`
+    (`accion`: `mover` by default, `cancelar`, `dejar`)."""
+    movimientos: list[dict] | None = None
 
 
 class AttendanceIn(BodyModel):
@@ -413,6 +508,7 @@ class StaffRequest(ResponseModel):
     reminder_skipped: bool
     cancelada_por: str | None = None
     orden_url: str
+    orden_masked_url: str | None = None
     tiene_orden: bool
     sin_medico: bool
     medico_nombre: str
@@ -420,14 +516,51 @@ class StaffRequest(ResponseModel):
 
 
 class StaffRequestOut(ResponseModel):
-    """`solicitud`: the request as the review queue shows it."""
+    """`solicitud`: the request as the review queue shows it. `revision`: the
+    revision of the appointment's day once the change is saved (`DayQueueOut`),
+    only on the answers «Pacientes de hoy» writes through; `revision_dia`: that day.
+    """
     ok: bool
     solicitud: StaffRequest
+    revision: int | None = None
+    revision_dia: str | None = None
 
 
 class PatientDataOut(ResponseModel):
     ok: bool
     paciente: dict
+
+
+class PatientChange(ResponseModel):
+    """One edit of the patient's data: `target` cuenta or turno, `field` nombre, apellido, nacimiento,
+    sexo, contacto or email, `old`/`new` the values as text, `restores_id` the row a restore undid."""
+    id: int
+    target: str
+    request_id: int | None = None
+    field: str
+    old: str
+    new: str
+    operator: str
+    at: str
+    restores_id: int | None = None
+
+
+class PatientChangesOut(ResponseModel):
+    ok: bool
+    items: list[PatientChange]
+
+
+class AssignOption(ResponseModel):
+    """A doctor the desk can name on a confirmed turno that has none: `cubre` is true when the doctor's
+    hours hold that minute (those come first)."""
+    id: str
+    nombre: str
+    cubre: bool
+
+
+class AssignOptionsOut(ResponseModel):
+    ok: bool
+    medicos: list[AssignOption]
 
 
 # ---- the review queue and the rest of the staff's work on a request ---------
@@ -514,6 +647,94 @@ class QueueRequest(StaffRequest):
     resuelta_por_nombre: str | None = None
 
 
+class RequestDetail(StaffRequest):
+    """One request read by id (the doctor calendar's card): the staff row and the case chat's summary."""
+    caso_resumen: CaseSummary | None = None
+    caso_chat: bool | None = None
+
+
+class RequestDetailOut(ResponseModel):
+    solicitud: RequestDetail
+
+
+class GroupMove(ResponseModel):
+    """The proposed new minute and place of one turno in a closed agenda."""
+    servicio_id: str
+    servicio: str | None = None
+    centro_slug: str | None = None
+    centro: str | None = None
+    medico: str | None = None
+    dia: str
+    hora: str
+    nivel: str
+    lejos: bool | None = None
+
+
+class GroupTurno(ResponseModel):
+    """One approved turno inside a closed agenda; `nuevo` is its proposal (null: no room, or not asked for),
+    `opciones` the proposal and its nearest alternatives, `conflicto` what the desk has to settle;
+    `telefono` only where `avisos` is empty: the number the desk calls; `causa` is "cierre" (closed days)
+    or "horario" (the doctor's or the service's new hours left the turno outside)."""
+    id: int
+    causa: str | None = None
+    paciente: str | None = None
+    servicio: str | None = None
+    medico: str | None = None
+    medico_id: str | None = None
+    centro: str | None = None
+    dia: str
+    hora: str
+    en_hsi: bool | None = None
+    nuevo: GroupMove | None = None
+    opciones: list[GroupMove] | None = None
+    conflicto: str | None = None
+    avisos: list[str] | None = None
+    telefono: str | None = None
+    dni: str | None = None
+
+
+class GroupMessageSample(ResponseModel):
+    """The message one choice of the desk sends to one patient (the code that sends it builds it):
+    `accion` «mover» with the option it moves to, or «cancelar»; the old time and, for a move, the new."""
+    id: int
+    accion: str | None = None
+    servicio_id: str | None = None
+    medico: str | None = None
+    dia: str | None = None
+    hora: str | None = None
+    paciente: str | None = None
+    antes: str | None = None
+    despues: str | None = None
+    subject: str
+    text: str
+    whatsapp: str | None = None
+
+
+class GroupRescheduleOut(ResponseModel):
+    """The turnos waiting for a move; `?solo=total` answers only `total` and how many of them the new
+    hours left outside (`fuera_de_horario`); `muestras` with a proposal."""
+    total: int
+    fuera_de_horario: int | None = None
+    turnos: list[GroupTurno] | None = None
+    sin_lugar: int | None = None
+    conflictos: int | None = None
+    muestras: list[GroupMessageSample] | None = None
+
+
+class GroupMoveResult(ResponseModel):
+    id: int | None = None
+    estado: str
+    error: str | None = None
+
+
+class GroupRescheduleDoneOut(ResponseModel):
+    ok: bool
+    movidos: int
+    cancelados: int | None = None
+    dejados: int | None = None
+    resultados: list[GroupMoveResult]
+
+
 class HsiInstall(ResponseModel):
     """Where the desk installs the HSI extension: the store, the zip, the guide."""
     tienda: str | None = None
@@ -553,10 +774,14 @@ class AttendedRequest(StaffRequest):
 
 
 class AttendanceOut(ResponseModel):
-    """`hsi_sync`: the mark's push to HSI (its state, or sin_turno_hsi_vinculado)."""
+    """`hsi_sync`: the mark's push to HSI (its state, or sin_turno_hsi_vinculado).
+    `revision`: the day's revision once the mark is saved (`DayQueueOut`), `revision_dia`
+    that day (the turno's, not necessarily the one on the screen)."""
     ok: bool
     solicitud: AttendedRequest
     hsi_sync: str
+    revision: int | None = None
+    revision_dia: str | None = None
 
 
 class ReadField(ResponseModel):
@@ -714,9 +939,15 @@ class AppointmentInterview(ResponseModel):
     id: int
     triage: str | None = None
     resumen: str | None = None
+    # Up to two phrases copied verbatim from `resumen` that the day list marks
+    # (the key symptom or suspicion); empty = nothing marked.
+    resumen_claves: list[str] | None = None
     estado: str
     actualizada: bool
     consulta_confirmada: bool
+    # «HH:MM» the patient scanned the door QR that day (installation time);
+    # absent when the interview was not started at the door.
+    llegada: str | None = None
 
 
 class StaffAppointment(ResponseModel):
@@ -736,23 +967,37 @@ class StaffAppointment(ResponseModel):
     contacto_responsable: str | None = None
     contacto_cuenta: str | None = None
     contacto_cuenta_de: str | None = None
+    email: str | None = None
     solicitado_en: str | None = None
     cobertura: str | None = None
     sobreturno: bool
     servicio: str
+    servicio_id: str | None = None
+    # `servicio` in the panel's language when the translation cache has it;
+    # `servicio` itself stays the pack's word (filters, the HSI extension).
+    servicio_vista: str | None = None
+    # The service is attended by arrival order (walk-in): no booked hour to show.
+    demanda: bool = False
     consultorio: str | None = None
     centro: str
     centro_id: str | None = None
     hsi_institucion: Any = None
+    # Only present on a center with «no enviar a HSI» / «mascotas» (Zoonosis).
+    hsi_off: bool = False
+    animal: dict | None = None
+    animal_texto: str | None = None
     preparacion: list
     hsi_patient_url: str | None = None
     hsi_url: str | None = None
+    hsi_estado: str | None = None
+    hsi_vinculado: bool = False
     asistencia: str | None = None
     asistencia_en: str | None = None
     asistencia_por: str | None = None
     confirmacion: str | None = None
     tiene_orden: bool
     orden_url: str | None = None
+    orden_masked_url: str | None = None
     orden_mime: str | None = None
     ai_campos: dict | None = None
     elegible_asistencia: bool
@@ -776,8 +1021,19 @@ class DoctorAppointmentsOut(ResponseModel):
     hsi_url: str | None = None
 
 
+class DoctorCenterStats(ResponseModel):
+    """The next 14 days of a doctor at ONE of its centers."""
+    proximo_dia: str | None = None
+    proximo_dia_iso: str | None = None
+    turnos_14d: int
+    slots_14d: int
+    ocupacion_14d: int | None = None
+
+
 class DoctorStats(ResponseModel):
-    """A doctor's week and next 14 days, for the doctors list."""
+    """A doctor's week and next 14 days, for the doctors list. `por_centro`
+    (by center slug) is filled only for a doctor who attends at several."""
+    por_centro: dict[str, DoctorCenterStats] = {}
     horas_semana: float
     proximo_dia: str | None = None
     proximo_dia_iso: str | None = None
@@ -838,6 +1094,7 @@ class DayQueueGroup(ResponseModel):
     medico_id: str | None = None
     medico: str | None = None
     especialidad: str | None = None
+    especialidad_vista: str | None = None  # `especialidad` in the panel's language, as `servicio_vista`
     centro: str | None = None
     centros: list[str] | None = None
     turnos: list[StaffAppointment]
@@ -847,20 +1104,33 @@ class DayQueueGroup(ResponseModel):
 class DayQueueOut(ResponseModel):
     """«Pacientes de hoy» (or the day asked for): by doctor. A doctor's own
     queue adds the interviews without an appointment and the interview's
-    setting; the desk's, the centres and where the HSI extension is."""
+    setting; the desk's, the centres and where the HSI extension is.
+    `revision` only grows with every write of the day's appointments: the
+    screen never applies an answer below one it already shows."""
     dia: str
     hoy: bool
     grupos: list[DayQueueGroup]
     total: int
+    revision: int | None = None
     centros: list[str] | None = None
     hsi_instalar: HsiInstall | None = None
     entrevistas_sin_turno: list[QueueInterview] | None = None
     entrevista_config: InterviewConfig | None = None
 
 
+class OtherDayAppointment(ResponseModel):
+    """An appointment, on another day, of the person the day's search named."""
+    dia: str
+    hora: str
+    paciente: str
+    animal_texto: str | None = None
+
+
 class QueueCalendarOut(ResponseModel):
     """The days around the one asked for: how many appointments each has, which
-    need attention, the previous and next day with appointments."""
+    need attention, the previous and next day with appointments. With `q`,
+    `otros_dias`: that person's next appointments on other days."""
+    otros_dias: list[OtherDayAppointment] | None = None
     desde: str
     hasta: str
     dia: str

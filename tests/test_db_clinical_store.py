@@ -452,7 +452,7 @@ class TestInterviewCreate(DbCase):
                          ("7", "qr", None, "30111222", "Ana", "Paz", True, "active"))
         self.assertEqual(set(row), {"id", "doctor_id", "request_id", "entry_mode", "entered_name",
                                     "entered_surname", "matched", "dni", "session_key", "patient_token",
-                                    "status", "triage", "summary", "brief", "differential",
+                                    "status", "triage", "summary", "summary_keys", "brief", "differential",
                                     "suggested_exams", "red_flags", "ai_model", "analyzed_at", "created",
                                     "updated", "detached_request_id", "alert_seen_at", "alert_seen_by",
                                     "reopened_at"})

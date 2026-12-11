@@ -176,7 +176,9 @@ def _prompt(med):
     que regenerar el pack no baraja las caras de nuevo."""
     rnd = random.Random(med["id"])
     pila = (med.get("nombre_pila") or "").strip().lower()
-    fem = pila in FEMENINOS
+    # The catalog's own `genero` first: the name set here only covers the
+    # first fifty doctors.
+    fem = med.get("genero") == "f" if med.get("genero") in ("f", "m") else pila in FEMENINOS
     rasgos = rnd.choice(RASGOS_F if fem else RASGOS_M)
     genero = "woman" if fem else "man"
     origen, tono = _origen_y_tono(med.get("apellido"), rnd)

@@ -1,0 +1,5 @@
+{
+  "_comment": "The panel's «Novedades» screen (templates/admin/novedades.html).",
+  "admin.news.title": "Что нового",
+  "admin.news.see": "Посмотреть"
+}

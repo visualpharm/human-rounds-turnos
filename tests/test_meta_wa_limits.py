@@ -3,10 +3,13 @@ verification code as the approved Authentication template (otp_send.py, 2026-11-
 
 1. A rate limit (codes 4, 80007, 130429, 131048, 131056, HTTP 429, any Retry-After) pauses EVERY Meta send for
    Retry-After seconds — 60 s without the header, never more than 15 min — and nothing reaches the network
-   while it lasts. The pause lives on the data volume, so another process (the queue worker) sees it too.
+   while it lasts. The pause lives in Postgres (core/shared_state, 2026-11-30: the queue worker is a service of
+   its own with no shared disk), so another process sees it too.
 2. An error code becomes its cause in words in the log (never Meta's own message) and in «Sistema».
 3. OTP_PROVIDER=meta sends the code as the template named by META_WA_OTP_TEMPLATE, with the copy-code button;
    without the variable it stays a logged no-op; a refused template is a False, never a raise.
+4. What became of the last code (Meta's webhook `statuses` for its message id: sent, delivered, read, failed
+   with the error code) is kept, only forward, without the phone, and shown in «Sistema» as «Último código».
 """
 
 import io
@@ -27,13 +30,40 @@ if ROOT not in sys.path:
 
 import _clock  # noqa: E402
 import _env  # noqa: E402
-_env.process_defaults(DATABASE_URL="", TURNOS_FAKE_AI="1", TURNOS_SKIP_HSI="1")
+_env.process_defaults(TURNOS_FAKE_AI="1", TURNOS_SKIP_HSI="1")
 
 from app.core import config  # noqa: E402
 config.ENV_PATH = ""  # never read the checkout's .env
 
+from app.core import db, shared_state  # noqa: E402
 from app.notifications import otp_send  # noqa: E402
 from app.ops import demo_installation  # noqa: E402
+
+import _dbtest  # noqa: E402
+
+_db = _dbtest.PerModuleDb("sana_turnos_test_meta_wa_limits")
+
+
+def setUpModule():
+    global HAVE_DB, DB_SKIP_REASON
+    _db.set_up()
+    HAVE_DB, DB_SKIP_REASON = _db.have_db, _db.skip_reason
+
+
+def tearDownModule():
+    _db.tear_down()
+
+
+def _guardado():
+    """The state as another process reads it: the row, not this process's memory."""
+    return shared_state.read("meta_wa")
+
+
+def _guardar_crudo(estado):
+    """Writes the row as is (a damaged or foreign value), past every check of ours."""
+    with db._connect() as conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO shared_state (key, value) VALUES ('meta_wa', %s::jsonb) "
+                    "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", (json.dumps(estado),))
 
 _DESTINO = "5492255111222"
 _TEL_LOCAL = "2255111222"
@@ -66,8 +96,22 @@ class _Ok:
         return b'{"messages": [{"id": "wamid.1"}]}'
 
 
+class _Ok2(_Ok):
+    def read(self):
+        return b'{"messages": [{"id": "wamid.2"}]}'
+
+
+class _SinId(_Ok):
+    def read(self):
+        return b'{"messages": []}'
+
+
 class _Base(unittest.TestCase):
     def setUp(self):
+        if not HAVE_DB:
+            self.skipTest(DB_SKIP_REASON or "sin base de datos")
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM shared_state")
         self.datos = tempfile.mkdtemp(prefix="meta_wa_")
         self.addCleanup(shutil.rmtree, self.datos, ignore_errors=True)
         _env.set_env(self, TURNOS_DATA_DIR=self.datos, META_WA_TOKEN="tok", META_WA_PHONE_NUMBER_ID="123",
@@ -168,17 +212,15 @@ class TestRateLimitPause(_Base):
         self.assertEqual(otp_send.meta_pausa_restante(), 600)
 
     def test_another_process_sees_the_pause(self):
-        # The queue worker is another process: what it reads is the file, not this process's memory.
+        # The queue worker is another process: what it reads is the row, not this process's memory.
         self._send_failing(_http_error(429, 130429, retry_after=200))
         otp_send._estado_memoria.clear()
-        with open(otp_send._estado_path(), encoding="utf-8") as f:
-            self.assertGreater(json.load(f)["pausa_hasta"], 0)
+        self.assertGreater(_guardado()["pausa_hasta"], 0)
         self.assertEqual(otp_send.meta_pausa_restante(), 200)
 
-    def test_the_state_file_holds_no_phone_and_no_meta_text(self):
+    def test_the_state_holds_no_phone_and_no_meta_text(self):
         self._send_failing(_http_error(400, 131026))
-        with open(otp_send._estado_path(), encoding="utf-8") as f:
-            crudo = f.read()
+        crudo = json.dumps(_guardado())
         self.assertNotIn(_TEL_LOCAL, crudo)
         self.assertNotIn("Juan", crudo)
 
@@ -186,10 +228,33 @@ class TestRateLimitPause(_Base):
         self._send_failing(_http_error(400, 131047))
         self.assertEqual(otp_send.meta_pausa_restante(), 0)
 
-    def test_an_unwritable_volume_never_breaks_the_send(self):
-        _env.set_env(self, TURNOS_DATA_DIR=os.path.join(self.datos, "file"))
-        with open(os.path.join(self.datos, "file"), "w", encoding="utf-8") as f:
-            f.write("not a directory")
+    def test_an_error_code_in_non_ascii_digits_never_breaks_the_send(self):
+        # str.isdigit() is true for these and int() refuses the first two: only 0-9 is a code.
+        for code in ("²", "①", "١٣١"):
+            with self.subTest(code=code.encode("unicode_escape")):
+                otp_send.meta_pausa_reset()
+                ok, _log = self._send_failing(_http_error(400, code))
+                self.assertFalse(ok)
+                self.assertIsNone(otp_send.meta_estado()["error_codigo"])
+                self.assertEqual(otp_send.meta_pausa_restante(), 0)
+
+    def test_a_wild_pause_in_the_state_never_breaks_nor_holds_the_send(self):
+        # Our own pause is at most 15 minutes ahead: anything else in the row is not a pause (jsonb holds no
+        # Infinity nor NaN, which the file could).
+        for crudo in (1e30, "soon", [1]):
+            with self.subTest(pausa_hasta=crudo):
+                _guardar_crudo({"pausa_hasta": crudo, "pausa_codigo": 130429})
+                self.assertEqual(otp_send.meta_pausa_restante(), 0)
+                with mock.patch("urllib.request.urlopen", return_value=_Ok()), redirect_stderr(io.StringIO()):
+                    self.assertTrue(otp_send._enviar_meta(_DESTINO, "hola"))
+                # and a real limit still opens its pause over the wild value
+                self._send_failing(_http_error(429, 130429, retry_after=120))
+                self.assertEqual(otp_send.meta_pausa_restante(), 120)
+
+    def test_a_database_that_does_not_answer_never_breaks_the_send(self):
+        caida = OSError("the database is down")
+        self.enterContext(mock.patch.object(shared_state, "update", side_effect=caida))
+        self.enterContext(mock.patch.object(shared_state, "read", side_effect=caida))
         ok, _log = self._send_failing(_http_error(429, 130429))
         self.assertFalse(ok)
         # The pause still holds in this process's memory.
@@ -333,6 +398,19 @@ class TestSistema(_Base):
     def test_no_pause_no_row(self):
         self.assertNotIn("Envíos por Meta", self._items())
 
+    def test_a_wild_state_never_breaks_sistema(self):
+        for crudo in ({"pausa_hasta": 1e30, "pausa_codigo": 130429}, {"pausa_hasta": -1e30},
+                      {"error_en": 1e30, "error_codigo": 131047}, {"error_en": [1]},
+                      {"error_en": 1794801000, "error_codigo": [1]},
+                      {"error_en": 1794801000, "error_codigo": {"a": 1}},
+                      {"otp_estado": "failed", "otp_estado_en": 1e30},
+                      {"otp_estado": "failed", "otp_estado_en": {"a": 1}}):
+            with self.subTest(crudo):
+                _guardar_crudo(crudo)
+                items = self._items()
+                for item in items.values():
+                    self.assertNotIn("1e+30", str(item.get("valor")))
+
     def test_the_last_error_shows_its_cause(self):
         self._send_failing(_http_error(400, 131047))
         item = self._items()["Último error de Meta"]
@@ -375,6 +453,203 @@ class TestSistema(_Base):
         with mock.patch("urllib.request.urlopen", return_value=_Ok()) as red, redirect_stderr(io.StringIO()):
             self.assertTrue(otp_send.enviar_otp(_DESTINO, "123456"))
         red.assert_called_once()
+
+
+
+def _statuses(*items):
+    """A Meta webhook envelope carrying only `statuses` (what became of messages we sent)."""
+    return {"object": "whatsapp_business_account", "entry": [{"id": "waba", "changes": [{
+        "field": "messages", "value": {"messaging_product": "whatsapp", "statuses": list(items)}}]}]}
+
+
+def _status(status, msg_id="wamid.1", timestamp="1794801900", code=None):
+    item = {"id": msg_id, "status": status, "timestamp": timestamp, "recipient_id": _DESTINO}
+    if code is not None:
+        item["errors"] = [{"code": code, "title": "Message failed: " + _ECO}]
+    return item
+
+
+class TestLastCode(_Base):
+    """Meta answers the POST with a message id and later tells, through the webhook, what became of it."""
+
+    def setUp(self):
+        super().setUp()
+        _env.set_env(self, OTP_PROVIDER="meta", META_WA_OTP_TEMPLATE="turnos_codigo")
+
+    def _send_code(self):
+        with mock.patch("urllib.request.urlopen", return_value=_Ok()), redirect_stderr(io.StringIO()):
+            self.assertTrue(otp_send.enviar_otp(_DESTINO, "123456"))
+
+    def _webhook(self, *items):
+        from app.modules.chat import whatsapp_chat
+        salida = io.StringIO()
+        with mock.patch.object(whatsapp_chat, "_procesar_mensaje",
+                               side_effect=AssertionError("a status is not a message")), redirect_stderr(salida):
+            whatsapp_chat.process_webhook_payload(_statuses(*items))
+        return salida.getvalue()
+
+    def _row(self):
+        from app.admin_panel import system_status
+        with mock.patch.object(system_status, "_wa_display_number", return_value=None):
+            cluster = system_status._cluster_whatsapp()
+        return {i["label"]: i for i in cluster["items"]}.get("Último código")
+
+    def test_no_code_yet_no_row(self):
+        self.assertIsNone(self._row())
+
+    def test_an_accepted_code_waits_for_its_status(self):
+        self._send_code()
+        estado = otp_send.meta_estado()
+        self.assertEqual((estado["otp_msg_id"], estado["otp_estado"]), ("wamid.1", "accepted"))
+        row = self._row()
+        self.assertEqual((row["valor"], row["estado"]), ("Aceptado por Meta: 2026-11-16 01:00", "na"))
+
+    def test_delivered_reaches_sistema_at_metas_time(self):
+        self._send_code()
+        self._webhook(_status("sent"), _status("delivered", timestamp="1794801960"))
+        row = self._row()
+        self.assertEqual((row["valor"], row["estado"]), ("Entregado: 2026-11-16 01:06", "ok"))
+
+    def test_read(self):
+        self._send_code()
+        self._webhook(_status("read"))
+        self.assertEqual(self._row()["valor"], "Leído: 2026-11-16 01:05")
+
+    def test_failed_carries_its_cause_in_words(self):
+        self._send_code()
+        log = self._webhook(_status("sent"), _status("failed", code=131026))
+        row = self._row()
+        self.assertEqual((row["valor"], row["estado"]), ("No llegó: 2026-11-16 01:05", "error"))
+        self.assertTrue(row["detalle"].startswith("131026: "), row["detalle"])
+        self.assertEqual(row["detalle"], "131026: " + otp_send.meta_error_reason(131026))
+        self.assertIn("131026", log)
+        self.assertNotIn("Juan", log)
+        self.assertNotIn(_TEL_LOCAL, log)
+
+    def test_a_failure_leaves_red_after_a_day(self):
+        self._send_code()
+        self._webhook(_status("failed", code=131026, timestamp=""))
+        self.clock.advance(hours=25)
+        self.assertEqual(self._row()["estado"], "na")
+
+    def test_statuses_of_other_messages_are_ignored(self):
+        self._send_code()
+        self._webhook(_status("failed", msg_id="wamid.reminder", code=131026))
+        self.assertEqual(otp_send.meta_estado()["otp_estado"], "accepted")
+
+    def test_before_any_code_no_status_is_kept(self):
+        self._webhook(_status("delivered"))
+        self.assertNotIn("otp_estado", otp_send.meta_estado())
+
+    def test_a_late_status_never_moves_it_back(self):
+        self._send_code()
+        self._webhook(_status("read"), _status("delivered"), _status("sent"))
+        self.assertEqual(otp_send.meta_estado()["otp_estado"], "read")
+        self._webhook(_status("failed", code=131026))
+        self.assertEqual(otp_send.meta_estado()["otp_estado"], "read")
+
+    def test_a_new_code_starts_over(self):
+        self._send_code()
+        self._webhook(_status("delivered"))
+        with mock.patch("urllib.request.urlopen", return_value=_Ok2()), redirect_stderr(io.StringIO()):
+            self.assertTrue(otp_send.enviar_otp(_DESTINO, "654321"))
+        self._webhook(_status("read", msg_id="wamid.1"))
+        estado = otp_send.meta_estado()
+        self.assertEqual((estado["otp_msg_id"], estado["otp_estado"]), ("wamid.2", "accepted"))
+
+    def test_a_code_meta_refused_is_not_delivered(self):
+        ok, _log = self._send_failing(_http_error(404, 132001),
+                                      sender=lambda: otp_send.enviar_otp(_DESTINO, "123456"))
+        self.assertFalse(ok)
+        row = self._row()
+        self.assertEqual(row["estado"], "error")
+        self.assertTrue(row["detalle"].startswith("132001: "))
+        self.assertNotIn("Último error de Meta", self._labels(), "one refusal, one row")
+
+    def _labels(self):
+        from app.admin_panel import system_status
+        with mock.patch.object(system_status, "_wa_display_number", return_value=None):
+            return [i["label"] for i in system_status._cluster_whatsapp()["items"]]
+
+    def test_a_code_that_never_reached_meta_replaces_the_delivered_one(self):
+        self._send_code()
+        self._webhook(_status("delivered"))
+        for respuesta, kwargs in ((None, {"side_effect": TimeoutError("timed out")}),
+                                  ("sin id", {"return_value": _SinId()})):
+            with self.subTest(respuesta or "timeout"):
+                with mock.patch("urllib.request.urlopen", **kwargs), redirect_stderr(io.StringIO()):
+                    self.assertFalse(otp_send.enviar_otp(_DESTINO, "123456"))
+                row = self._row()
+                self.assertEqual((row["valor"], row["estado"]), ("No llegó: 2026-11-16 01:00", "error"))
+                self.assertIn("no confirmó", row["detalle"])
+                self.assertIsNone(otp_send.meta_estado()["otp_msg_id"])
+
+    def test_a_code_held_by_the_pause_is_not_delivered(self):
+        self._send_code()
+        self._webhook(_status("delivered"))
+        otp_send._abrir_pausa(60, 130429)
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("urlopen during a pause")), \
+                redirect_stderr(io.StringIO()):
+            self.assertFalse(otp_send.enviar_otp(_DESTINO, "123456"))
+        row = self._row()
+        self.assertEqual(row["estado"], "error")
+        self.assertIn("pausa", row["detalle"])
+
+    def test_one_write_when_meta_accepts_the_code(self):
+        llamadas = []
+        real = otp_send._actualizar_estado
+
+        def contar(cambiar):
+            llamadas.append(cambiar)
+            return real(cambiar)
+        with mock.patch.object(otp_send, "_actualizar_estado", side_effect=contar):
+            self._send_code()
+        self.assertEqual(len(llamadas), 1)
+        self.assertEqual(otp_send.meta_estado()["otp_estado"], "accepted")
+
+    def test_a_status_about_another_message_takes_no_lock(self):
+        self._send_code()
+        with mock.patch.object(otp_send, "_actualizar_estado",
+                               side_effect=AssertionError("locked for another message")):
+            self.assertEqual(otp_send.meta_registrar_estados([_status("read", msg_id="wamid.reminder")]), 0)
+
+    def test_a_wild_timestamp_is_read_as_now(self):
+        for valor in ("nan", "inf", "1e20", "-5", "1700000000"):
+            with self.subTest(valor):
+                self._send_code()
+                self._webhook(_status("delivered", timestamp=valor))
+                estado = otp_send.meta_estado()
+                self.assertEqual(estado["otp_estado_en"], self.clock().timestamp())
+                self.assertEqual(self._row()["valor"], "Entregado: 2026-11-16 01:00")
+
+    def test_other_messages_never_touch_the_last_code(self):
+        self._send_code()
+        with mock.patch("urllib.request.urlopen", return_value=_Ok2()), redirect_stderr(io.StringIO()):
+            self.assertTrue(otp_send._enviar_meta(_DESTINO, "hola"))
+        self.assertEqual(otp_send.meta_estado()["otp_msg_id"], "wamid.1")
+
+    def test_the_state_keeps_no_phone(self):
+        self._send_code()
+        self._webhook(_status("failed", code=131026))
+        crudo = json.dumps(_guardado())
+        self.assertNotIn(_TEL_LOCAL, crudo)
+        self.assertNotIn("Juan", crudo)
+
+    def test_a_malformed_status_never_breaks_the_webhook(self):
+        self._send_code()
+        self._webhook("x", {"status": "delivered"}, {"id": "wamid.1", "status": "deleted"},
+                      {"id": "wamid.1", "status": "failed", "errors": "x"})
+        estado = otp_send.meta_estado()
+        self.assertEqual(estado["otp_estado"], "failed")
+        self.assertIsNone(estado["otp_error_codigo"])
+        self.assertEqual(self._row()["detalle"], otp_send.meta_error_reason(None))
+
+    def test_a_failure_code_in_non_ascii_digits_never_breaks_the_webhook(self):
+        self._send_code()
+        self.assertEqual(otp_send.meta_registrar_estados([_status("failed", code="²")]), 1)
+        estado = otp_send.meta_estado()
+        self.assertEqual(estado["otp_estado"], "failed")
+        self.assertIsNone(estado["otp_error_codigo"])
 
 
 if __name__ == "__main__":

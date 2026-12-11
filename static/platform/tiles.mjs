@@ -61,11 +61,11 @@
     var notas = (c.notas || []).map(function (n) {
       return '<span class="tile-nota">' + esc(n) + "</span>";
     }).join("");
-    // nombre_sub: dato clave que viaja EN el título ("· Para mayores de 60") —
+    // nombre_sub: dato clave que viaja EN el título (", Para mayores de 60") —
     // misma línea y tamaño, peso apenas menor (responsable del producto, 2026-07-16: la edad va en
     // el título, no perdida abajo en gris).
     var name = esc(c.nombre) + (c.nombre_sub
-      ? ' <span class="tile-name-sub">&middot; ' + esc(c.nombre_sub) + "</span>"
+      ? ', <span class="tile-name-sub">' + esc(c.nombre_sub) + "</span>"
       : "");
     var body =
       '<span class="tile-body">' +
@@ -92,14 +92,14 @@
     host.innerHTML = (centros || []).map(function (c, i) { return tileHtml(c, i); }).join("");
   }
 
-  /* LISTA COMPACTA de centros (la portada; responsable del producto, 2026-10-25: «solo el nombre,
-     a la derecha un botón con solo el ícono, sin relleno»). Una fila por LUGAR:
-     los centros con la misma dirección (`place`: Hospital, Hemoterapia y
-     Oncología en Av. Shaw 255) comparten fila y UN botón de ruta; adentro,
-     los nombres linkean a sus páginas, el principal (`place_main`, o el
-     primero) arriba y en negrita. Sin dirección fija (`directions_url` vacío:
-     CAPS Móvil) la fila no lleva botón. La dirección no se escribe: la
-     resuelve el mapa. `label(key, vars, fallback)` es el T() de la página. */
+  /* LISTA COMPACTA de centros (la portada; responsable del producto, 2026-10-25: «solo el
+     nombre»). Una fila por LUGAR: los centros con la misma dirección (`place`:
+     Hospital, Hemoterapia y Oncología en Av. Shaw 255) comparten fila; los
+     nombres linkean a sus páginas, el principal (`place_main`, o el primero)
+     arriba y en negrita. Sin botón de ruta a Google Maps (responsable del
+     producto, 2026-11-19: los enlaces llevan a nuestras páginas; la ruta
+     está en la página del centro). La dirección fija no se escribe: la
+     resuelve el mapa; la de un lugar que cambia (CAPS Móvil), sí. */
   export function listRows(centros) {
     var rows = [], byPlace = {};
     (centros || []).forEach(function (c) {
@@ -132,12 +132,11 @@
     });
   }
 
-  export function listHtml(centros, label) {
-    var T = label || function (k, v, f) { return f; };
+  export function listHtml(centros) {
     return listSections(centros).map(function (sec) {
       return '<ul class="cl">' +
         (sec.title ? '<li class="cl-h">' + esc(sec.title) + "</li>" : "") +
-        sec.rows.map(function (row) { return rowHtml(row, T); }).join("") + "</ul>";
+        sec.rows.map(function (row) { return rowHtml(row); }).join("") + "</ul>";
     }).join("");
   }
 
@@ -155,63 +154,49 @@
     }).join("");
   }
 
-  function rowHtml(row, T) {
+  function rowHtml(row) {
     var first = row.items[0];
     var names = row.items.map(function (c, i) {
       var href = c.href === undefined ? "/center/" + c.slug : c.href;
       return '<a class="cl-name' + (i === 0 ? " cl-name--main" : " cl-name--sub") + '" href="' + esc(href) + '">' +
         esc(i === 0 ? c.name : subName(c.name)) + "</a>";
     }).join("");
-    var url = first.directions_url || "";
-    var go = "";
-    // Sin ruta pero con dirección (CAPS Móvil: «Víctor Hugo y Anspach, hasta
-    // el 30 de noviembre», responsable del producto 2026-11-05): ni mapa ni botón la dicen, así
-    // que se escribe bajo el nombre.
+    // Sin lugar fijo pero con dirección (CAPS Móvil fuera del mapa: «Víctor
+    // Hugo y Anspach, hasta el 30 de noviembre», responsable del producto
+    // 2026-11-05), o un lugar sin punto en el mapa (`unmapped`): el mapa no
+    // la dice, así que se escribe bajo el nombre.
     var addr = String(first.address || "").trim();
-    if (!url && addr) names += '<span class="cl-addr">' + esc(addr) + "</span>";
-    if (url) {
-      var txt = T("home.centers.directions", { name: first.name }, "Cómo llegar a " + first.name);
-      go = '<a class="cl-go" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" aria-label="' + esc(txt) + '" title="' + esc(txt) + '">' +
-        '<img src="/static/icons/directions-sf-regular.png?v=1" srcset="/static/icons/directions-sf-regular-2x.png?v=1 2x" alt="" width="24" height="24"></a>';
-    }
-    return '<li class="cl-row"><span class="cl-names">' + names + "</span>" + go + "</li>";
+    if ((!first.place || first.unmapped) && addr) names += '<span class="cl-addr">' + esc(addr) + "</span>";
+    return '<li class="cl-row"><span class="cl-names">' + names + "</span></li>";
   }
 
-  export function renderList(host, centros, label) {
+  export function renderList(host, centros) {
     injectStyle();
     host.classList.add("cl-grid");
-    host.innerHTML = listHtml(centros, label);
+    host.innerHTML = listHtml(centros);
   }
 
   export function injectStyle() {
     if (document.getElementById("tiles-style")) return;
     var css =
-      // Lista compacta de la portada. Tinta plena y contorno OSCURO en el
-      // botón (público mayor, nada de gris clarito); el botón es de contorno,
-      // no relleno — acción secundaria al lado del nombre —; 44px de toque.
+      // Lista compacta de la portada, en tinta plena (público mayor, nada de
+      // gris clarito).
       ".cl{list-style:none;margin:14px 0 0;padding:0;max-width:640px;background:var(--panel);border:1px solid var(--border-strong);border-radius:14px;overflow:hidden;}" +
-      // El botón de ruta va ARRIBA, a la altura del nombre principal (no al
-      // centro de la fila): el 11px de arriba de .cl-names centra la primera
-      // línea (22px) con el botón (44px).
       ".cl-row{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:8px 14px 8px 18px;border-top:1px solid var(--border);}" +
       ".cl-row:first-child{border-top:0;}" +
       ".cl+.cl{margin-top:12px;}" +
       // Título de zona: una banda en tinta plena sobre la primera fila.
-      ".cl-h{padding:10px 18px;background:var(--bg-2);color:var(--text);font-size:17px;line-height:1.3;font-weight:700;letter-spacing:-.01em;}" +
+      ".cl-h{padding:10px 18px;background:var(--bg-2);color:var(--text);font-size:var(--fs-body);line-height:1.3;font-weight:700;letter-spacing:-.01em;}" +
       ".cl-h+.cl-row{border-top:0;}" +
       ".cl-names{display:flex;flex-direction:column;gap:2px;min-width:0;padding:11px 0;}" +
-      ".cl-name{font-size:17px;line-height:1.3;font-weight:500;letter-spacing:-.01em;color:var(--text);text-decoration:none;text-wrap:balance;}" +
+      ".cl-name{font-size:var(--fs-body);line-height:1.3;font-weight:500;letter-spacing:-.01em;color:var(--text);text-decoration:none;text-wrap:balance;}" +
       ".cl-name--main{font-weight:700;}" +
       // Servicios del grupo: bajo el principal, con sangría, peso normal, tinta plena.
       ".cl-name--sub{font-weight:400;padding:2px 0 2px 18px;text-wrap:pretty;}" +
-      ".cl-addr{font-size:16px;line-height:1.35;color:var(--text);text-wrap:pretty;}" +
+      ".cl-addr{font-size:var(--fs-body);line-height:1.35;color:var(--text);text-wrap:pretty;}" +
       ":root[data-theme=humanrounds] .cl-name--main{font-weight:600;color:var(--title-ink,#1a1714);}" +
       ".cl-name:hover{color:var(--link-hover,var(--accent-hover));}" +
-      ".cl-go{flex:0 0 auto;display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:44px;height:44px;" +
-        "border:1.5px solid var(--text-2);border-radius:var(--btn-radius,10px);background:transparent;transition:background .12s;}" +
-      ".cl-go:hover{background:var(--bg-2);}" +
-      ".cl-go:focus-visible,.cl-name:focus-visible{outline:3px solid var(--accent);outline-offset:2px;}" +
-      ".cl-go img{display:block;width:24px;height:24px;}" +
+      ".cl-name:focus-visible{outline:3px solid var(--accent);outline-offset:2px;}" +
       "@media(max-width:600px){.cl-row{gap:12px;padding:8px 10px 8px 14px;}.cl-h{padding:10px 14px;}.cl-name--sub{padding-left:14px;}}" +
       // Escritorio ancho: las zonas en 2 columnas (en el orden de lectura),
       // cada tarjeta a su altura. El teléfono y la tablet siguen en una.
@@ -239,7 +224,7 @@
       // Legibilidad (público mayor): horario en tinta, notas en --text-2;
       // --text-3 no se usa para información clave.
       ".tile-body{display:flex;flex-direction:column;gap:6px;padding:15px 17px 17px;}" +
-      ".tile-name{font-size:18px;font-weight:700;letter-spacing:-.01em;color:var(--text);line-height:1.25;}" +
+      ".tile-name{font-size:var(--fs-block);font-weight:700;letter-spacing:-.01em;color:var(--text);line-height:1.25;}" +
       ".tile-name-sub{font-weight:500;}" +
       ".tile:hover .tile-name{color:var(--link,var(--accent));}" +
       /* Título en TINTA en humanrounds también (responsable del producto, 2026-09-15: "el título
@@ -251,9 +236,9 @@
          Tinta aclarada a --title-ink el 2026-09-16 (the product owner: "a little bit
          lighter"): paso intermedio entre --text y el #2a2521 original. */
       ":root[data-theme=humanrounds] .tile-name{font-weight:600;color:var(--title-ink,#1a1714);}" +
-      ".tile-addr{font-size:15px;color:var(--text);line-height:1.45;}" +
-      ".tile-lede{font-size:15px;color:var(--text);line-height:1.45;}" +
-      ".tile-nota{font-size:15px;color:var(--text);line-height:1.45;}" +
+      ".tile-addr{font-size:var(--fs-body);color:var(--text);line-height:1.45;}" +
+      ".tile-lede{font-size:var(--fs-body);color:var(--text);line-height:1.45;}" +
+      ".tile-nota{font-size:var(--fs-body);color:var(--text);line-height:1.45;}" +
       ".tile-lede-a{color:var(--accent);text-decoration:none;}" +
       ".tile-lede-a:hover{color:var(--accent-hover);}" +
       ".tile--static{cursor:default;}" +
@@ -273,10 +258,11 @@
     injectStyle();
     document.querySelectorAll("[data-tiles]").forEach(function (m) {
       if (m.__tiles) return; m.__tiles = 1;
+      // A mosaic that cannot be drawn gives the server's link list back: with
+      // scripts on, site_shell hides it until the tiles replace it.
       var raw = m.querySelector(".tiles-data");
-      if (!raw) return;
-      var p; try { p = JSON.parse(raw.textContent); } catch (e) { return; }
-      render(m, p.centros || []);
+      try { render(m, JSON.parse(raw.textContent).centros || []); }
+      catch (e) { document.documentElement.classList.add("tiles-off"); }
     });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);

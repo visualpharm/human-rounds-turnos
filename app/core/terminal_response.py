@@ -44,3 +44,13 @@ class TerminalNotFound(HTTPException):
 
 def render_terminal_not_found(_request, _exc):
     return json_not_found_response()
+
+
+class AbsentPath(TerminalNotFound):
+    """Raise where a route must answer exactly what a path no route serves
+    answers, for every method — the closed /mcp of an installation whose
+    assistant connection is off. A module may not import the catch-all
+    (`routers/native_terminal.py` is composition), so the composition root
+    registers the handler that hands the request to it (`app/main.py`); a
+    composition without that handler falls back to TerminalNotFound's
+    byte-exact JSON 404 (Starlette picks the most specific handler)."""

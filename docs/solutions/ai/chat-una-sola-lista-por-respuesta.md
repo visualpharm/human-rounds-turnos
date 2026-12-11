@@ -45,7 +45,11 @@ El servidor es el único dueño de la deduplicación, para los dos canales:
   pintar: un ítem de lista cuyos relojes son todos horarios nuestros, un
   renglón que repite la etiqueta de un turno, y un ítem que es SÓLO el nombre
   de un centro que ya encabeza una fila de horarios. Un renglón con
-  información propia ("sin turno, martes y jueves de 8 a 12") se queda.
+  información propia ("sin turno, martes y jueves de 8 a 12") se queda —
+  salvo el horario de atención del servicio y los turnos del propio paciente:
+  desde la ronda 30 de usabilidad los imprime el código debajo de la
+  respuesta (`chat_facts.hours_block`, `chat_facts.own_turnos_block`) y la
+  copia del modelo se va.
 - Cada canal la muestra una vez: la web con enlaces reales (agrupados por día
   y, si hay más de un centro, por centro), WhatsApp con la lista numerada —
   `chat()` la arma desde `parsed["turnos"]` cuando el modelo no dejó opciones.

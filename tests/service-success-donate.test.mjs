@@ -29,9 +29,11 @@ test("donateHtml es UN renglón discreto (wz-donate-note) con el CTA hacia /bloo
 
 test("el renglón de donación va DESPUÉS de la acción principal, dentro de wz-success", () => {
   // orden literal del return: resumen → acciones → donateHtml → cierre
-  assert.match(src, /successSummaryHtml\(\) \+\s*acciones \+\s*donateHtml \+\s*"<\/div>";/);
+  // (a booking for an animal never reads the blood-donor line: it is the hospital's, not Zoonosis')
+  assert.match(src, /successSummaryHtml\(\) \+\s*acciones \+\s*\(centroAnimales\(\) \? "" : donateHtml\) \+\s*"<\/div>";/);
   // y no forma parte de la pila de acciones (que compite con el trámite)
   const def = src.indexOf("var donateHtml");
-  const uso = src.indexOf("donateHtml +", def);
+  const uso = src.indexOf("donateHtml)", def);
   assert.ok(def > -1 && uso > def, "donateHtml se define y se usa una vez, al final");
+  assert.equal(src.split("donateHtml").length - 1, 2, "one definition, one use");
 });

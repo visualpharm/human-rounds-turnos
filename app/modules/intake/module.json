@@ -17,7 +17,7 @@
   "admin_sections": [
     {"id": "consulta", "screen": {"path": "/admin/consult", "router_attr": "screen_router",
      "module": "app.modules.intake.admin_consult_screen", "template": "modules/intake/admin_consult.html"}},
-    {"id": "entrevistas", "label_key": "intake.nav.entrevistas", "label": "Captura de síntomas",
+    {"id": "entrevistas", "label_key": "intake.nav.entrevistas", "label": "Entrevista previa",
      "js": "modules/intake/admin-entrevistas.mjs",
      "screen": {"path": "/admin/entrevistas", "router_attr": "screen_router",
                 "module": "app.modules.intake.admin_entrevistas_screen",

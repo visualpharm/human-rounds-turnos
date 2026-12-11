@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { mount } from "../static/platform/admin-preparations.mjs";
+import { installEmptyState } from "./helpers/shell-empty-state.mjs";
 import { t as i18nT, setCatalog as i18nSetCatalog } from "../static/platform/i18n.mjs";
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -9,6 +10,12 @@ async function drain(n = 10) { while (n--) await tick(); }
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const response = (status, body) => ({ status, ok: status >= 200 && status < 300, json: () => Promise.resolve(body) });
 const data = (src) => "data:text/javascript," + encodeURIComponent(src);
+// The screen header's owner is the real module in every fixture manifest.
+// The page title and the table head are the real shared modules in every case.
+const TITLE = {
+  "platform/admin-title.mjs": new URL("../static/platform/admin-title.mjs", import.meta.url).href,
+  "platform/admin-filter-controls.mjs": new URL("../static/platform/admin-filter-controls.mjs", import.meta.url).href,
+};
 const PREP = "export const SECCIONES=[['antes','Antes de venir'],['traer','Qué llevar'],['avisar','Avisá'],['no_hace_falta','No hace falta'],['despues','Después']]";
 const I18N = "export const t=(k,v,f)=>globalThis.__prepT&&globalThis.__prepT[k]||f||k";
 const SESSION = "export const confirmar=(r,b,current)=>{globalThis.__prepConfirm.push([r.status,b,current()]);return Promise.resolve(false)}";
@@ -50,7 +57,7 @@ function fixture(t, routes, search = "", manifest = null) {
   const old = ["window","document","location","history","fetch","__prepConfirm","__prepFits","__prepDisposes","__prepT"].map((k) => [k,Object.getOwnPropertyDescriptor(globalThis,k)]);
   globalThis.__prepConfirm=[]; globalThis.__prepFits=0; globalThis.__prepDisposes=0; globalThis.document=doc;
   globalThis.location={search, pathname:"/admin/preparations"}; globalThis.history={pushState(...x){pushed.push(x)}};
-  const winListeners=new Map(); globalThis.window={document:doc,location:globalThis.location,history:globalThis.history,addEventListener(k,fn){winListeners.set(k,fn)},removeEventListener(k){winListeners.delete(k)},SANA_STATIC:manifest || {"platform/prep.mjs":data(PREP),"platform/i18n.mjs":data(I18N),"platform/admin-session.mjs":data(SESSION),"platform/admin-table.mjs":data(TABLE)}};
+  const winListeners=new Map(); globalThis.window=installEmptyState({document:doc,location:globalThis.location,history:globalThis.history,addEventListener(k,fn){winListeners.set(k,fn)},removeEventListener(k){winListeners.delete(k)},SANA_STATIC:Object.assign({}, TITLE, manifest || {"platform/prep.mjs":data(PREP),"platform/i18n.mjs":data(I18N),"platform/admin-session.mjs":data(SESSION),"platform/admin-table.mjs":data(TABLE)})});
   globalThis.fetch=(url, options={}) => { calls.push({url,options,method:options.method||"GET"}); return routes(url, options.method||"GET", calls); };
   t.after(()=>old.forEach(([k,d])=>d?Object.defineProperty(globalThis,k,d):delete globalThis[k]));
   return {host,head,calls,pushed,winListeners, run:(options)=>mount(host,options), fire(el,type="click"){ (el.listeners.get(type) || host.listeners.get(type))({target:el,button:0,preventDefault(){}}); }};
@@ -276,6 +283,21 @@ test("mount imports real dependency contracts, renders the list, and disposes it
   const f=fixture(t,()=>Promise.resolve(response(200,{items:[item]}))); const dispose=f.run(); await dispose.ready;
   assert.match(f.host.innerHTML,/Ecografía/); assert.match(f.host.innerHTML,/8 h/); assert.equal(globalThis.__prepFits,1); dispose(); assert.equal(globalThis.__prepDisposes,1);
 });
+test("«Se reconoce por» lists every synonym and wraps; none is cut behind «…» (A9)", async (t) => {
+  const many=["laboratorio","analisis de sangre","analisis clinicos","extraccion de sangre","extracciones","hemograma","rutina"];
+  const f=fixture(t,()=>Promise.resolve(response(200,{items:[{...item,match:many}]}))); const dispose=f.run(); await dispose.ready;
+  for(const k of many) assert.ok(f.host.innerHTML.includes(k), k);
+  assert.doesNotMatch(f.host.innerHTML,/class="pa-syn"[^>]*>[^]*?…<\/div>/);
+  const src=(await import("node:fs")).readFileSync(new URL("../static/platform/admin-preparations.mjs", import.meta.url),"utf8");
+  assert.match(src,/\.pa-syn\{white-space:normal;line-height:1\.5\}/);
+  dispose();
+});
+test("«Se reconoce por»: the comma rides with its word, so no line starts with a sign", async (t) => {
+  const f=fixture(t,()=>Promise.resolve(response(200,{items:[{...item,match:["eco","ecografia","abdominal"]}]}))); const dispose=f.run(); await dispose.ready;
+  assert.match(f.host.innerHTML,/<span class="pa-syn-k">eco,<\/span> <span class="pa-syn-k">ecografia,<\/span> <span class="pa-syn-k">abdominal<\/span>/);
+  assert.doesNotMatch(f.host.innerHTML,/<\/span> · <span/);
+  dispose();
+});
 test("editor save preserves unknown fields, converts blank hours to null, and removes preparacion", async (t) => {
   const f=fixture(t,(url,m)=> { if(m==="GET") return Promise.resolve(response(200,{items:[{...item,preparacion:"old"}]})); return Promise.resolve(response(200,{ok:true,item:{...item}})); },"?item=eco");
   const dispose=f.run(); await dispose.ready; f.host.querySelector("#pa-ay-horas").value=""; f.fire(f.host.querySelector("#pa-guardar")); await drain();
@@ -469,10 +491,10 @@ test("list headings, badges, fasting cells and table-engine column labels follow
   const html = f.host.innerHTML;
   assert.match(html, /<h1 class="cnt-h1">How to prepare<\/h1>/);
   assert.match(html, /id="pa-nueva">New preparation</);
-  assert.match(html, /<th class="cnt-th">Preparation<\/th>/);
-  assert.match(html, /<th class="cnt-th">In one line<\/th>/);
-  assert.match(html, /<th class="cnt-th">Matched by<\/th>/);
-  assert.match(html, /<th class="cnt-th cnt-numeric">Fasting<\/th>/);
+  assert.match(html, /<th scope="col" data-col="nombre" class="cnt-th">Preparation<\/th>/);
+  assert.match(html, /<th scope="col" data-col="resumen" class="cnt-th">In one line<\/th>/);
+  assert.match(html, /<th scope="col" data-col="match" class="cnt-th">Matched by<\/th>/);
+  assert.match(html, /<th scope="col" data-col="ayuno" class="cnt-th cnt-numeric">Fasting<\/th>/);
   assert.doesNotMatch(html, /Se reconoce por|>Preparación</);
   assert.match(html, /pa-badge--editado">New</);
   assert.match(html, /pa-badge--editado">Edited</);
@@ -550,9 +572,9 @@ test("the canonical ES catalog renders list and editor in Spanish through the sa
   const d = f.run(); await d.ready;
   let html = f.host.innerHTML;
   assert.match(html, /<h1 class="cnt-h1">Cómo prepararse<\/h1>/);
-  assert.match(html, /<th class="cnt-th">Preparación<\/th>/);
-  assert.match(html, /<th class="cnt-th">Se reconoce por<\/th>/);
-  assert.match(html, /<th class="cnt-th cnt-numeric">Ayuno<\/th>/);
+  assert.match(html, /<th scope="col" data-col="nombre" class="cnt-th">Preparación<\/th>/);
+  assert.match(html, /<th scope="col" data-col="match" class="cnt-th">Se reconoce por<\/th>/);
+  assert.match(html, /<th scope="col" data-col="ayuno" class="cnt-th cnt-numeric">Ayuno<\/th>/);
   f.fire(f.host.querySelector("#pa-nueva"));
   html = f.host.innerHTML;
   assert.match(html, /Nueva preparación<\/h1>/);
@@ -596,4 +618,47 @@ test("editor keeps exactly the two necessary guidance notes and a parent-only br
   await drain();
   assert.ok(f.host.querySelector("#pa-nueva"), "editor-to-list navigation survives the parent-only crumb");
   d();
+});
+
+// Staff round 5 H14: the editor names the services that show the guide, as
+// links, before the fields; a save on a shared guide names how many it reached.
+const SHIPPED_ES = JSON.parse(readFileSync(new URL("../locales/es/admin.content.json", import.meta.url), "utf8"));
+const reach = (n) => Array.from({ length: n }, (_, i) => ({ id: "eco-" + i, nombre: "Ecografía " + i, centro: "Centro " + i }));
+test("the editor names the services that show the guide as links before the fields", async (t) => {
+  i18nSetCatalog(SHIPPED_ES);
+  t.after(() => i18nSetCatalog({}));
+  const shared = { ...item, _servicios: reach(2) };
+  const f = fixture(t, (u, m) => Promise.resolve(response(200, m === "GET" ? { items: [shared] } : { ok: true, item: shared })), "?item=eco", l10n());
+  const d = f.run(); await d.ready;
+  const html = f.host.innerHTML;
+  assert.ok(html.indexOf('id="pa-reach"') > -1 && html.indexOf('id="pa-reach"') < html.indexOf('class="pa-edit"'), "reach line sits before the fields");
+  assert.ok(html.includes('<span class="pa-reach-lab">Se muestra en:</span> <a href="/admin/services?item=eco-0">Ecografía 0 (Centro 0)</a>, <a href="/admin/services?item=eco-1">Ecografía 1 (Centro 1)</a></p>'));
+  assert.equal(f.host.querySelector("#pa-reach-more"), null, "two services need no «más»");
+  // Saving a guide two services show names the count, and it survives the redraw.
+  f.fire(f.host.querySelector("#pa-guardar")); await drain();
+  assert.equal(f.host.querySelector("#pa-msg").textContent, "Preparación guardada en los 2 servicios que la muestran.");
+  assert.equal(f.calls.filter((c) => c.method === "PUT").length, 1);
+  assert.ok(!("_servicios" in JSON.parse(f.calls.find((c) => c.method === "PUT").options.body)), "the reach is never written back");
+  d();
+});
+test("one service keeps the plain save note; none says so; a long reach folds behind «y N más»", async (t) => {
+  i18nSetCatalog(SHIPPED_ES);
+  t.after(() => i18nSetCatalog({}));
+  for (const [n, check] of [
+    [1, (f) => { assert.equal(f.host.querySelector("#pa-msg").textContent, "Preparación guardada."); }],
+    [0, (f) => { assert.ok(f.host.innerHTML.includes('<span class="pa-reach-lab">Se muestra en:</span> Ningún servicio la muestra.</p>')); }],
+    [11, (f) => {
+      const more = f.host.querySelector("#pa-reach-more");
+      assert.ok(more && f.host.innerHTML.includes(">y 3 más</button>"));
+      assert.equal(f.host.innerHTML.split('href="/admin/services?item=').length - 1, 11, "all eleven are in the page, three folded");
+      assert.ok(f.host.querySelector("#pa-reach-rest").attrs.hidden !== undefined);
+    }],
+  ]) {
+    const it = { ...item, _servicios: reach(n) };
+    const f = fixture(t, (u, m) => Promise.resolve(response(200, m === "GET" ? { items: [it] } : { ok: true, item: it })), "?item=eco", l10n());
+    const d = f.run(); await d.ready;
+    f.fire(f.host.querySelector("#pa-guardar")); await drain();
+    check(f);
+    d();
+  }
 });

@@ -1,4 +1,6 @@
 {
+  "admin.settings.doctors_may_book": "Врачи могут записывать на приём",
+  "admin.settings.doctors_edit_schedule": "Врачи редактируют своё расписание",
   "admin.settings.horizon_days": "Глубина записи (в днях)",
   "admin.settings.opening_time": "Время открытия записи",
   "admin.settings.horizon_range": "Срок записи должен быть от 1 до 365 дней.",
@@ -19,5 +21,7 @@
   "admin.settings.holidays.bad_date": "Для каждого праздника нужна корректная дата.",
   "admin.settings.holidays.no_name": "У каждого праздника должно быть название.",
   "admin.settings.holidays.long_name": "Название праздника может содержать до {max} символов.",
-  "admin.settings.holidays.too_many": "Можно загрузить не более {max} праздничных дней."
+  "admin.settings.holidays.too_many": "Можно загрузить не более {max} праздничных дней.",
+  "admin.settings.doctors_book_invalid": "Неверная настройка записи врачами.",
+  "admin.settings.doctors_schedule_invalid": "Недопустимая настройка расписаний врачей."
 }

@@ -92,7 +92,7 @@ class TestForeignKeyMap(_DbCase):
                 for n, c, col, p, pcol, dele, upd, _ in _live_keys()}
         self.assertEqual(live, set(db_accounts.FOREIGN_KEYS),
                          "a foreign key needs a revision AND an entry in core.db_accounts.FOREIGN_KEYS")
-        self.assertEqual(len(db_accounts.FOREIGN_KEYS), 18)
+        self.assertEqual(len(db_accounts.FOREIGN_KEYS), 19)
 
     def test_every_key_restricts_deletes_and_is_validated_on_a_fresh_install(self):
         for n, c, col, p, pcol, dele, upd, validated in _live_keys():

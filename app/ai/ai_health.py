@@ -50,6 +50,15 @@ _LOCK = threading.Lock()
 _STATE = {"disponible": True, "desde": None, "motivo": None}
 _HOUR = 3600
 
+# A provider rate limit (429), a 5xx or a timeout is usually one busy minute on one provider, not an outage:
+# the state goes down only after this many such failures IN A ROW with no success between (2026-12-02: one 429
+# on the pinned provider hid the chat and the referral upload until the next probe). Payment, quota and auth
+# codes (401/402/403) are the installation's own and take it down at once.
+_DOWN_AFTER = 3
+_IMMEDIATE_DOWN = frozenset({401, 402, 403})
+_STREAK_WINDOW = 600  # failures further apart than this do not add up
+_STREAK = {"n": 0, "at": 0.0}
+
 # OpenRouter HTTP codes that mean "the service isn't available to us right
 # now": provider payment/quota/auth/rate limits and server errors.
 # 400/404/413 are NOT included: those are our own request errors, not an
@@ -96,6 +105,29 @@ def available():
         return _STATE["disponible"]
 
 
+def referral_reading_configured():
+    """True where a referral upload can reach the AI at all: a key (or the
+    fake) and TURNOS_AI_REFERRAL_READING on. What the patient is TOLD — the
+    «la inteligencia artificial lee tu orden» notice — follows this, not the
+    circuit breaker: during an outage the file waits and is read later."""
+    return ai_referral.reading_enabled() and configured()
+
+
+def referral_reading_available():
+    """True when a referral uploaded NOW goes to the AI: the reading switch
+    on and the AI up. Off, the upload is only saved for the desk's review —
+    no cache, no fair-use count, no budget reserved."""
+    return ai_referral.reading_enabled() and available()
+
+
+def public_status():
+    """The body of /api/ai-status: `disponible` for the chat and the DNI reading, `lectura_ordenes`
+    for «Subí tu orden» — off with TURNOS_AI_REFERRAL_READING=0 even while the AI itself is up."""
+    disponible = available()
+    return {"disponible": disponible,
+            "lectura_ordenes": disponible and ai_referral.reading_enabled()}
+
+
 def status():
     f = _forced()
     with _LOCK:
@@ -119,6 +151,7 @@ def mark_ok():
     if _forced() is not None:
         return
     with _LOCK:
+        _STREAK["n"] = 0
         if not _STATE["disponible"]:
             _STATE["disponible"] = True
             _STATE["desde"] = time.time()
@@ -166,7 +199,15 @@ def report(exc):
         mark_ok()
         return False
     if is_service_error(exc):
-        mark_down(f"{type(exc).__name__}: {getattr(exc, 'code', '')}")
+        with _LOCK:
+            now = time.time()
+            if now - _STREAK["at"] > _STREAK_WINDOW:
+                _STREAK["n"] = 0
+            _STREAK["n"] += 1
+            _STREAK["at"] = now
+            streak = _STREAK["n"]
+        if getattr(exc, "code", None) in _IMMEDIATE_DOWN or streak >= _DOWN_AFTER:
+            mark_down(f"{type(exc).__name__}: {getattr(exc, 'code', '')}")
         return True
     return False
 
@@ -190,31 +231,74 @@ def probe():
 
 # ---- backlog reprocessing ---------------------------------------------
 
-def reprocess_pending(limit=25):
+def _cache_key(r):
+    from app.ai import orden_analysis_cache
+    from app.core import referral_storage
+    data = referral_storage.read(r)
+    if data is None or not ai_referral.reading_enabled():
+        return None
+    return orden_analysis_cache.key_for(data, r.get("orden_mime"), r.get("servicio_id") or "",
+                                        ai_referral.analysis_cache_contract())
+
+
+def _cached_reading(r, ctx):
+    """The upload's earlier reading of the same file (its own job, or a retry), reconciled with this
+    request; None when there is none. A paid reading is never made twice for one file."""
+    try:
+        from app.ai import orden_analysis_cache
+        key = _cache_key(r)
+        cached = orden_analysis_cache.get(key) if key else None
+    except Exception:  # noqa: BLE001 — the cache never blocks a reading
+        return None
+    return ai_referral.reconcile_with_request(cached, ctx) if cached is not None else None
+
+
+def _cache_reading(r, ai_json):
+    if not isinstance(ai_json, dict) or ai_json.get("verdict") == "pendiente_ia":
+        return
+    try:
+        from app.ai import orden_analysis_cache
+        key = _cache_key(r)
+        if key:
+            orden_analysis_cache.put(key, ai_json)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def reprocess_pending(limit=25, stop=None):
     """Analyzes the requests that came in without AI (ai_json.verdict =
     'pendiente_ia'): runs the 3 passes over the saved referral and updates
     ai_json. Best-effort: the DB or a missing referral never blocks it.
-    Returns how many it processed."""
+    Returns how many it processed.
+
+    `stop` (`core.worker_stop.check()`, only from the queue worker) is asked
+    before each request: once a stop is requested the pass returns what it
+    finished and the rest stays `pendiente_ia` for the next pass."""
     if not available():
         return 0
-    import os
-    from app.core import db_booking
+    from app.core import db_booking, worker_stop
     try:
         rows = db_booking.booking_requests_pending_ai(limit)
     except Exception:  # noqa: BLE001
         return 0
     done = 0
     for r in rows:
-        if not available():
-            break  # went down again mid-reprocess: stop
-        path = r.get("orden_path")
-        if not path or not os.path.exists(path):
+        if not available() or worker_stop.halted(stop):
+            break  # went down again mid-reprocess, or the worker was asked to stop
+        from app.core import referral_storage
+        if not referral_storage.present(r):
             continue
         ctx = {"dni": r.get("dni"), "nombre": r.get("nombre"),
                "apellido": r.get("apellido"), "servicio_id": r.get("servicio_id"),
                "especialidad": r.get("servicio_id")}
         try:
-            ai_json = ai_referral.analyze_referral_3pass(path, r.get("orden_mime"), ctx)
+            ai_json = _cached_reading(r, ctx)
+            if ai_json is None:
+                with referral_storage.local_copy(r) as path:
+                    if not path:
+                        continue
+                    ai_json = ai_referral.analyze_referral_3pass(path, r.get("orden_mime"), ctx)
+                _cache_reading(r, ai_json)
         except Exception:  # noqa: BLE001
             continue
         # If it just went down again, analyze_referral_3pass returns
@@ -241,16 +325,50 @@ def _interval_sec():
         return 180
 
 
-def _loop():
+def _off():
+    """THE one resolution of TURNOS_AI_HEALTH_OFF — the daemon thread and the
+    queue registration (worker.py) both read it here."""
+    return _env2("TURNOS_AI_HEALTH_OFF", "TURNOS_IA_SALUD_OFF") == "1"
+
+
+def _interval_min():
+    """The backlog pass cadence in whole minutes, for the queue's cron: the probe
+    interval rounded up, and the default (3) for a value the cron cannot express
+    exactly — a worker never refuses to start over a probe-interval typo."""
+    from app.core import queue_infra
+    minutes = -(-_interval_sec() // 60)
+    try:
+        queue_infra.cron_for_interval(minutes)
+    except ValueError:
+        return 3
+    return minutes
+
+
+def recover():
+    """If the AI is down, retry with a real probe; if it is back, mark it OK."""
+    if not available() and _forced() is None:
+        if probe():
+            mark_ok()
+
+
+def tick(stop=None):
+    """One full pass: recover, then — with the AI available — drain the backlog.
+    The thread runs it where there is no queue worker; the worker's periodic
+    task (ai_health_queue.py) runs it otherwise. Returns how many it
+    reprocessed."""
+    recover()
+    if available():
+        return reprocess_pending(stop=stop)
+    return 0
+
+
+def _loop(backlog=True):
     while True:
         try:
-            # If down, retry with a real probe; if it's back, mark OK.
-            if not available() and _forced() is None:
-                if probe():
-                    mark_ok()
-            # With AI available, drain any accumulated backlog.
-            if available():
-                reprocess_pending()
+            if backlog:
+                tick()
+            else:
+                recover()
         except Exception:  # noqa: BLE001 — the daemon never dies on a tick
             pass
         time.sleep(_interval_sec())
@@ -258,7 +376,15 @@ def _loop():
 
 def start():
     """Starts the daemon (same pattern as reminders.py/waitlist.py).
-    TURNOS_AI_HEALTH_OFF=1 turns it off."""
-    if _env2("TURNOS_AI_HEALTH_OFF", "TURNOS_IA_SALUD_OFF") == "1":
+    TURNOS_AI_HEALTH_OFF=1 turns it off.
+
+    With TURNOS_QUEUE_WORKER=1 the backlog pass is the worker's periodic task
+    (ai_health_queue.py: a pass analyses up to 25 referrals, minutes of AI calls
+    that do not belong on the web process). The thread stays for what the web
+    process needs of its own: the probe, which brings this process's
+    in-memory state back up."""
+    if _off():
         return
-    threading.Thread(target=_loop, name="ai-health", daemon=True).start()
+    from app.core import queue_infra
+    backlog = not queue_infra.worker_mode()
+    threading.Thread(target=_loop, args=(backlog,), name="ai-health", daemon=True).start()

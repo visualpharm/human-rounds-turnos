@@ -52,6 +52,18 @@ class TestDoctorOwnProfile(unittest.TestCase):
         self.assertEqual(body['especialidades'], ['Pediatría', 'Cardiología'])
         self.assertNotIn('Otro', response.text)
 
+    def test_a_record_with_one_stored_part_gets_the_other_from_the_rest_of_the_name(self):
+        from app.admin_panel.doctor_workspace import name_parts
+        # Usability round 2 (J30): the blind last-word split beside a stored
+        # two-word surname saved «María Ana Soto Soto Ledesma».
+        self.assertEqual(name_parts('María Ana Soto Ledesma', '', 'Soto Ledesma'), ('María Ana', 'Soto Ledesma'))
+        self.assertEqual(name_parts('Mario Diaz Ferrer', '', 'Díaz Ferrer'), ('Mario', 'Díaz Ferrer'))
+        self.assertEqual(name_parts('Mario Díaz Ferrer', 'Mario', ''), ('Mario', 'Díaz Ferrer'))
+        self.assertEqual(name_parts('Ana Ruiz', '', 'Gómez'), ('', 'Gómez'))
+        self.assertEqual(name_parts('Alicia Méndez', 'Alicia', 'Méndez'), ('Alicia', 'Méndez'))
+        self.assertEqual(name_parts('Juan Pérez'), ('Juan', 'Pérez'))
+        self.assertEqual(name_parts('Cher'), ('Cher', ''))
+
     def test_other_roles_never_reach_a_doctor_profile(self):
         with patch('app.admin_panel.admin_content.edit_item') as edit:
             for role in ('admin', 'admisionista', 'reportes'):
@@ -84,6 +96,15 @@ class TestDoctorOwnProfile(unittest.TestCase):
         self.assertEqual(unknown.status_code, 400)
         self.assertIn('especialidad', unknown.json()['error'])
         self.assertEqual(long_phone.status_code, 400)
+
+    def test_a_job_title_as_the_name_is_refused_with_its_remedy(self):
+        # Ivan, 2026-11-19: the catalog's person-name rule, said to the doctor as the fix.
+        from app.admin_panel import admin_content
+        refused = admin_content.ContentError(400, 'nombre_no_es_persona')
+        with patch('app.admin_panel.admin_content.edit_item', side_effect=refused):
+            response = self.post('medico', {'nombre_pila': 'Técnica', 'apellido': 'administrativa', 'especialidad': 'Pediatría'})
+        self.assertEqual((response.status_code, response.json()['error']),
+                         (400, 'Escribí tu nombre y tu apellido, no el cargo.'))
 
     def test_an_account_without_a_linked_doctor_has_no_profile_to_save(self):
         response = self.get('medico-sin-ficha')

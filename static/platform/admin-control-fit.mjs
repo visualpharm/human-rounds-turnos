@@ -10,8 +10,8 @@
    icono (.adm-filter-toggle) con el conteo de filtros activos, y
    admin-direct.css oculta los selects hasta que la fila tiene .filters-open
    (≤640px). En escritorio el botón no se muestra y los filtros siguen
-   inline. Solicitudes ya trae su botón propio: sólo se le cambia el rótulo
-   de texto por el icono (el cableado sigue en admin-app.js).
+   inline. Solicitudes usa este mismo botón desde 2026-11-30 (su fila es el
+   Toolbar compartido); ya no trae uno propio.
 */
   var canvas = document.createElement("canvas");
   var ctx = canvas.getContext("2d");
@@ -92,44 +92,47 @@
     return n;
   }
   function actualizarBadge(row, btn) {
+    var n = contarActivos(row);
+    // A folded row with a filter set says so on the funnel itself, on every list.
+    if (btn.classList) btn.classList.toggle("on", n > 0);
     var badge = btn.querySelector(".adm-filter-count");
     if (!badge) return;
-    var n = contarActivos(row);
     badge.textContent = String(n);
     badge.hidden = !n;
   }
 
   export function enhanceFilterBars(root) {
     if (!root || !root.querySelectorAll) return;
-    // Solicitudes: el botón ya existe ("Filtros" + badge, admin-app.js lo
-    // cablea y cuenta); en teléfono el rótulo de texto se va y queda el
-    // icono solo. El aria-label del botón conserva el término i18n.
-    Array.prototype.forEach.call(root.querySelectorAll(".adm-filter-toggle .adm-filter-label"), function (label) {
-      if (label.parentNode) label.parentNode.replaceChild(iconoFiltro(), label);
-    });
     Array.prototype.forEach.call(root.querySelectorAll(FILTER_ROW), function (row, index) {
       if (!row.querySelectorAll) return;
       // «Mostrar horarios libres» waits behind the funnel too: on a doctor's
       // one-service day it is the only thing there, and without the funnel
       // it could not be reached at all.
       if (!row.querySelector(FOLDED_CHECKBOX) && !plegables(row).length) return;
-      if (row.querySelector("[data-filter-toggle]")) return; // idempotente
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "adm-filter-toggle";
-      btn.setAttribute("data-filter-toggle", "");
-      btn.setAttribute("aria-expanded", "false");
-      btn.setAttribute("aria-label", labelFiltros());
-      btn.appendChild(iconoFiltro());
-      var badge = document.createElement("span");
-      badge.className = "adm-filter-count";
-      badge.hidden = true;
-      btn.appendChild(badge);
-      // El botón va pegado al buscador: en teléfono esa pareja ES el renglón
-      // visible de la fila colapsada.
-      var search = row.querySelector('input[type="search"], .cnt-search, .adm-search');
-      if (search && search.parentNode) search.parentNode.insertBefore(btn, search.nextSibling);
-      else row.insertBefore(btn, row.firstChild);
+      // A server-drawn row may bring its funnel already in place (Pacientes de
+      // hoy, 2026-11-16: planted later it opened a line of its own at 360 px and
+      // moved the list): that button is wired here, once, like a planted one.
+      var btn = row.querySelector("[data-filter-toggle]");
+      if (btn && btn.__admFilterWired) return; // idempotente
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "adm-filter-toggle";
+        btn.setAttribute("data-filter-toggle", "");
+        btn.setAttribute("aria-expanded", "false");
+        btn.setAttribute("aria-label", labelFiltros());
+        btn.appendChild(iconoFiltro());
+        var badge = document.createElement("span");
+        badge.className = "adm-filter-count";
+        badge.hidden = true;
+        btn.appendChild(badge);
+        // El botón va pegado al buscador: en teléfono esa pareja ES el renglón
+        // visible de la fila colapsada.
+        var search = row.querySelector('input[type="search"], .cnt-search, .adm-search');
+        if (search && search.parentNode) search.parentNode.insertBefore(btn, search.nextSibling);
+        else row.insertBefore(btn, row.firstChild);
+      }
+      btn.__admFilterWired = true;
       var key = filaKey(row, index);
       if (OPEN_ROWS.get(key)) {
         row.classList.add("filters-open");
@@ -140,6 +143,14 @@
         row.classList.toggle("filters-open", open);
         btn.setAttribute("aria-expanded", open ? "true" : "false");
         OPEN_ROWS.set(key, open);
+      });
+      // Escape folds the open filters back and returns to the funnel.
+      row.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape" || !row.classList.contains("filters-open")) return;
+        row.classList.remove("filters-open");
+        btn.setAttribute("aria-expanded", "false");
+        OPEN_ROWS.set(key, false);
+        if (btn.focus) btn.focus();
       });
       actualizarBadge(row, btn);
     });

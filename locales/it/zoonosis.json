@@ -10,5 +10,7 @@
   "zoonosis.rodent_h": "Previeni le malattie trasmesse dai roditori",
   "zoonosis.whatsapp_lead": "WhatsApp",
   "zoonosis.nota_default": "È un servizio sanitario comunale — gli appuntamenti per gli animali domestici non si prenotano tramite questo portale.",
-  "zoonosis.landline": "Telefono fisso"
+  "zoonosis.landline": "Telefono fisso",
+  "zoonosis.nota_mesa": "Puoi prenotare l'appuntamento per la castrazione proprio qui, a nome del proprietario: scegli il tuo cane o gatto e il giorno. Per qualsiasi altra richiesta, scrivi su WhatsApp o chiama per telefono.",
+  "zoonosis.book_cta": "Prenota appuntamento per castrazione"
 }

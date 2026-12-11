@@ -29,8 +29,11 @@ test('the direct sidebar mark is transparent and follows the effective theme log
   const css = read('static/root/admin-direct.css');
   const mark = css.match(/\.adm5-brand::before\{[^}]+\}/)?.[0] || '';
 
-  assert.match(mark, /width:30px;height:30px;flex:0 0 30px/,
-    'the repaired mark keeps the established sidebar footprint');
+  // 24px in both themes since the one-size side column (the product owner, 2026-11-29).
+  assert.match(mark, /width:24px;height:24px;flex:0 0 24px/,
+    'the mark keeps the side column footprint');
+  assert.equal((css.match(/^\s*\.adm5-brand::before\{/gm) || []).length, 1,
+    'one mark size at every width: no second footprint rule');
   assert.match(mark, /background:transparent url\('\/logo\.png'\) center\/contain no-repeat/,
     'the existing default mark stays in place without a panel-colored tile');
   assert.doesNotMatch(mark, /var\(--panel\)/,

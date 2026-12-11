@@ -52,16 +52,27 @@ test("the direct template reuses the shared shell and exact dependencies", () =>
 
 test("the shared direct shell owns Users toolbar fit and mobile stacking", () => {
   const CSS = readFileSync(join(ROOT, "static", "root", "admin-direct.css"), "utf8");
-  assert.match(CSS, /\.cnt-toolbar-filters\{display:flex;flex-wrap:nowrap/);
+  // ONE search row for every list at every width (2026-11-30): the filters grow
+  // from 0 and wrap as a group; with three filters in a box under 720px the
+  // search takes its own line. No grid per breakpoint.
+  assert.match(CSS, /\.cnt-toolbar-filters\{display:flex;flex-wrap:wrap;flex:1 1 0;[^}]*container:cnt-filtros \/ inline-size;\}/);
   assert.match(CSS, /\.cnt-toolbar-right\{display:flex;flex-wrap:wrap/);
   assert.match(CSS, /\.cnt-toolbar-filters \.adm-sel\{width:var\(--control-fit-width,auto\)/);
   assert.match(CSS, /\.cnt-toolbar-filters \.cnt-search\{[^}]*font-size:16px/);
-  assert.match(CSS, /@media\(max-width:760px\)\{[\s\S]*\.cnt-toolbar-filters\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
-  assert.match(CSS, /@media\(max-width:520px\)\{[\s\S]*\.cnt-toolbar-filters\{grid-template-columns:minmax\(0,1fr\)/);
+  assert.match(CSS, /@container cnt-filtros \(max-width:719px\)\{\s*\.cnt-toolbar-filters:has\(\.adm-sel:not\(\[hidden\]\) ~ \.adm-sel:not\(\[hidden\]\) ~ \.adm-sel:not\(\[hidden\]\)\) \.cnt-search\{flex-basis:100%;max-width:none;\}/);
+  assert.doesNotMatch(CSS, /\.cnt-toolbar-filters\{display:grid/);
   assert.match(CSS, /\.cnt-row \.cnt-in,\.cnt-row \.adm-sel\{max-width:100%;box-sizing:border-box/);
   assert.match(CSS, /\.cnt-modo-op\{[^}]*min-width:0;max-width:100%;box-sizing:border-box/);
   assert.match(CSS, /\.adm-content-wrap>:is\(#sec-servicios,#sec-centros,#sec-medicos,#sec-usuarios,[^)]*\),[^{]*\{padding-left:var\(--adm-gutter\);padding-right:var\(--adm-gutter\);box-sizing:border-box/);
-  assert.match(CSS, /\.usr-centros\{grid-template-columns:minmax\(0,1fr\)/);
+  // one column at the width of the role cards above it, at every width
+  assert.match(CSS, /\.usr-centros\{display:grid;grid-template-columns:minmax\(0,1fr\);[^}]*max-width:560px/);
+  assert.match(CSS, /\.cnt-modo-list\{[^}]*max-width:560px/);
+});
+
+test("the password field is as wide as its hint, so «dejalo vacío para no cambiarla» is not cut", () => {
+  const CSS = readFileSync(join(ROOT, "static", "root", "admin-direct.css"), "utf8");
+  assert.match(CSS, /\.cnt-in--password\{width:min\(36ch,100%\);max-width:100%;\}/);
+  assert.doesNotMatch(CSS, /\.cnt-in--password\{width:280px/);
 });
 
 test("doctor names reuse the shared normal-capitalization formatter", () => {

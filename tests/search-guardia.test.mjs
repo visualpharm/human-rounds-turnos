@@ -43,6 +43,8 @@ test("a center is found by its name and address, and links to its own page", () 
   const hit = S.buscar(rows, "hospital", S.centroCampos, "es");
   assert.deepEqual(hit.map((r) => r.href), ["/center/hospital-pinamar"]);
   assert.equal(hit[0].centro, "Av. Shaw 255");
+  // the address is plain text, never a Google Maps link (the product owner, 2026-11-19)
+  assert.equal(S.centroRow({ ...centros[0], maps_url: "https://maps.google.com/?q=x" }).centro_href, "");
   assert.deepEqual(S.buscar(rows, "shaw", S.centroCampos, "es").map((r) => r.nombre), ["Hospital de Pinamar"]);
   // the description is never searched: «guardia» does not list every center
   assert.equal(S.buscar(rows, "guardia", S.centroCampos, "es").length, 0);
@@ -58,4 +60,16 @@ test("the demo catalog has the hospital's Guardia as a walk-in service", () => {
   assert.equal(guardia.agenda, undefined);
   const out = S.buscar(pack.servicios, "guardia", campos, "es");
   assert.equal(out[0].id, "guardia-sampleton-hospital");
+});
+
+// Usability round 6 (2026-11-27), #45: a parent types the symptom, not the service.
+test("a fever reaches the guardias; a child's fever the pediatric one first", () => {
+  const pack = JSON.parse(readFileSync(new URL("../packs/example-town/servicios.json", import.meta.url), "utf8"));
+  const ids = (q) => S.buscar(pack.servicios, q, campos, "es").map((r) => r.id);
+  for (const id of ["guardia-sampleton-hospital", "guardia-pediatrica-hospital"]) {
+    assert.ok(ids("fiebre").includes(id), id);
+  }
+  for (const q of ["niño con fiebre", "fiebre en niños", "bebé con fiebre"]) {
+    assert.equal(ids(q)[0], "guardia-pediatrica-hospital", q);
+  }
 });

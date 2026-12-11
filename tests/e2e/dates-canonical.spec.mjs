@@ -65,7 +65,10 @@ test("patient booking day heading is rendered by dates.mjs", async ({ page }) =>
   await expect(heading).toBeVisible({ timeout: 10_000 });
   const expected = await page.evaluate(async (iso) => {
     const mod = await import(window.SANA_STATIC["platform/dates.mjs"]);
-    return mod.diaFechado(iso);
+    // The heading is dates.mjs' own rule: a day two to six days away is the weekday and number
+    // («Lunes 23»), any other the full date («Lunes 23 de noviembre»). diaSemana is that rule,
+    // so the expectation does not depend on the weekday the run happens on.
+    return mod.diaSemana(iso);
   }, diaIso);
   await expect(heading).toHaveText(expected);
   expect(await heading.innerText()).not.toMatch(/\b\d{4}-\d{2}-\d{2}\b/);
@@ -76,6 +79,7 @@ test("admin day queue label is rendered by dates.mjs", async ({ page, app }) => 
   const seen = observe(page);
   await loginAdmin(page, app.baseUrl);
   await page.goto("/admin/cola", { waitUntil: "load", timeout: 15_000 });
+  await expect(page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout: 10_000 });
   const label = page.locator(".queue-date-label");
   await expect(label).toBeVisible({ timeout: 10_000 });
   const expected = await page.evaluate(async () => {

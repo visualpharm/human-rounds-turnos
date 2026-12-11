@@ -17,7 +17,8 @@ is a Starlette-route count, not a method count) — same pattern as
 `admin_panel/settings_admin_router.py`.
 
   GET  /api/chat/voice          public capability status
-  POST /api/chat/transcribe     {audio} -> {texto}
+  POST /api/chat/transcribe     {audio} -> {texto} (or «transcribiendo» + token: the background job)
+  GET  /api/chat/transcribe/{lectura}   the background job's answer, by its token
   GET  /api/admin/chat-voice    model/configuration status (admin)
   POST /api/admin/chat-voice    {model} -> saved (admin)"""
 
@@ -27,8 +28,10 @@ import logging
 from fastapi import APIRouter, Depends, Request
 from starlette.concurrency import run_in_threadpool
 
+from app.ai import abuse_guard
 from app.auth import turnstile
 from app.core import ai_register, api_body, deps, i18n, log_pii
+from app.cuentas import session_user
 from app.modules.chat import api_models, voice
 from app.modules.chat._native_support import json_response
 
@@ -58,7 +61,8 @@ async def voice_status(request: Request):
 async def transcribe(request: Request):
     client = request.client
     ip = turnstile.client_ip_from(request.headers, client.host if client else "")
-    if not await run_in_threadpool(voice._allowed, ip):
+    patient = await run_in_threadpool(session_user.limit_dni, request)
+    if not await run_in_threadpool(voice._allowed, ip, patient):
         return json_response(
             request,
             {"error": "limite",
@@ -107,8 +111,19 @@ async def admin_chat_voice(
 
 router.add_api_route("/api/chat/voice", voice_status, methods=["GET"],
                      openapi_extra=api_body.docs(get=(None, api_models.ChatVoiceStatusOut)))
+async def transcription_state(lectura: str, request: Request):
+    """The dictation as a background job (`voice.transcribe`), by the token its upload answered."""
+    status, payload = await run_in_threadpool(voice.transcription_state, lectura)
+    response = json_response(request, payload, status)
+    if payload.get("estado") == "transcribiendo":
+        response.headers["Retry-After"] = "1"
+    return response
+
+
 router.add_api_route("/api/chat/transcribe", transcribe, methods=["POST"],
                      openapi_extra=api_body.docs(post=(api_models.VoiceIn, api_models.ChatTranscriptionOut)))
+router.add_api_route("/api/chat/transcribe/{lectura}", transcription_state, methods=["GET"],
+                     openapi_extra=api_body.docs(get=(None, api_models.ChatTranscriptionOut)))
 router.add_api_route("/api/admin/chat-voice", admin_chat_voice, methods=["GET", "POST"],
                      openapi_extra=api_body.docs(get=(None, api_models.ChatVoiceAdminOut),
                                                  post=(ChatVoiceIn, ChatVoiceOut)))

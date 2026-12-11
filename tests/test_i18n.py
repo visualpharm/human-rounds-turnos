@@ -423,9 +423,9 @@ class TestModuleCatalogMerge(I18nTestBase):
         # literal <a>; it moved into modules/intake/locales/ alongside the
         # sidebar entry becoming manifest-derived.
         self.assertEqual(i18n.t_or("intake.nav.entrevistas", "MISSING", "es"),
-                          "Captura de síntomas")
+                          "Entrevista previa")
         self.assertEqual(i18n.t_or("intake.nav.entrevistas", "MISSING", "en"),
-                          "Symptom intake")
+                          "Pre-visit interview")
 
     def test_pre_existing_intake_keys_still_resolve_after_the_physical_move(self):
         # locales/{en,es}/intake.json moved to modules/intake/locales/ —

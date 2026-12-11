@@ -21,6 +21,7 @@ if ROOT not in sys.path:
 
 import _env  # noqa: E402
 _env.process_set(TURNOS_FAKE_AI="1", TURNOS_SKIP_HSI="1")
+import _wa_seen  # noqa: E402
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -32,9 +33,13 @@ from app.modules.chat import whatsapp_chat, whatsapp_chat_router  # noqa: E402
 from app.notifications import otp_send         # noqa: E402
 
 
+_IDS = iter(range(1, 1_000_000))
+
+
 def _msg_event(**over):
+    # Each call is a message of its own: a repeated id is a repeated delivery, processed once.
     payload = {
-        "id": "abc", "from": "5492255111222@c.us", "fromMe": False,
+        "id": f"msg-{next(_IDS)}", "from": "5492255111222@c.us", "fromMe": False,
         "body": "hola", "hasMedia": False,
     }
     payload.update(over)
@@ -48,6 +53,7 @@ class NativeWebhookTestCase(unittest.TestCase):
         self.addCleanup(config._reset_cache_para_tests)
         _env.set_env(self, ENABLED_MODULES="turnos,chat")
         config._reset_cache_para_tests()
+        _wa_seen.isolate(self)
         app = FastAPI()
         app.include_router(whatsapp_chat_router.router)
         self.client = TestClient(app)
@@ -726,7 +732,7 @@ class TestSeleccionDeProveedor(unittest.TestCase):
         self.assertEqual(otp_send.wa_provider(), "")
 
     def test_waha_explicito_remoto_queda_apagado(self):
-        _env.set_env(self, TURNOS_WA_PROVIDER="waha", OTP_WAHA_URL="http://192.168.1.156:3005")
+        _env.set_env(self, TURNOS_WA_PROVIDER="waha", OTP_WAHA_URL="http://192.168.0.120:3005")
         self.assertEqual(otp_send.wa_provider(), "")
 
     def test_sin_nada_configurado(self):

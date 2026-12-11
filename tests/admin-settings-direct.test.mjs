@@ -62,6 +62,24 @@ test("the Probar AI notice starts hidden and no card opens with a gray explanati
   assert.doesNotMatch(JS, /modo_legacy|TURNOS_WEBDATA_DIR/);
 });
 
+// Critical review 2026-11-08, D6: the title read «Datos e idiomas» right above
+// the selected tab «Datos e idiomas». The screen is «Ajustes» on every tab; the
+// tab row names the section.
+test("the screen title is Ajustes on every tab, never the selected tab's name", () => {
+  const blocks = TEMPLATE.match(/\{% block (?:title|screen_title) %\}[^{]*\{\{ t\('([^']+)'/g) || [];
+  assert.equal(blocks.length, 2, "both title blocks are found");
+  for (const b of blocks) assert.match(b, /'admin\.system\.settings\.title'/);
+  assert.match(JS, /h1\.textContent = T\("admin\.system\.settings\.title", null, "Ajustes"\);/);
+  assert.doesNotMatch(JS, /h1\.textContent = VISTA/);
+  const es = JSON.parse(readFileSync(join(ROOT, "locales/es/admin.system.json"), "utf8"));
+  const en = JSON.parse(readFileSync(join(ROOT, "locales/en/admin.system.json"), "utf8"));
+  assert.equal(es["admin.system.settings.title"], "Ajustes");
+  assert.equal(en["admin.system.settings.title"], "Settings");
+  for (const tab of ["general", "connectors", "integrations"]) {
+    assert.notEqual(es["admin.system.settings.nav." + tab], es["admin.system.settings.title"]);
+  }
+});
+
 test("System links use an encoded direct settings URL", () => {
   assert.match(SYSTEM, /"\/admin\/settings\?field=" \+ encodeURIComponent\(it\.campo \|\| ""\)/);
   assert.doesNotMatch(SYSTEM, /location\.hash|SanaAdminRouter|hashchange|#app/);

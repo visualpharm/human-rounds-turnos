@@ -168,7 +168,8 @@ class FakeFileReader {
   }
 }
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const nativeSetTimeout = globalThis.setTimeout;
+const tick = () => new Promise((resolve) => nativeSetTimeout(resolve, 0));
 async function settle(turns = 24) { for (let i = 0; i < turns; i += 1) await tick(); }
 
 function dataModule(source) { return "data:text/javascript," + encodeURIComponent(source); }
@@ -185,6 +186,7 @@ function baseMap() {
     "platform/i18n.mjs": i18n,
     "platform/dates.mjs": dates,
     "platform/prep.mjs": prep,
+    "platform/appointment-card.mjs": new URL("../static/platform/appointment-card.mjs", import.meta.url).href,
     "platform/dependents.mjs": dependents,
     "platform/dni-barcode.mjs": barcode,
   };
@@ -410,6 +412,30 @@ test("the file input keeps working and replaces (second upload posts again)", as
     const posts = photoPosts(fetchLog);
     assert.equal(posts.length, 2, "choosing again replaces the photo, same single endpoint");
   } finally { dispose(); env.restore(); }
+});
+
+test("an upload the worker processes is polled until it is done, then the avatar refreshes", async () => {
+  // Where the heavy-queue worker decodes the photo (core/jobs.py) the POST answers «procesando».
+  const fetchLog = [];
+  const { env, dispose } = await mountDashboard(fetchLog, (url, init) => {
+    fetchLog.push([url, init]);
+    if (url === "/api/account/photo?probe=1") return okJson({ ok: true, source: "none" });
+    if (init && init.method === "POST") return okJson({ ok: true, estado: "procesando", lectura: "tok-1234567890abcdef" });
+    if (url === "/api/account/photo?lectura=tok-1234567890abcdef") return okJson({ ok: true, estado: "listo" });
+    return okJson({ ok: true });
+  });
+  try {
+    const file = env.document.getElementById("rail-av-file");
+    // The screen asks once a second: the one-second wait runs at once here, the turns below let the answers land.
+    globalThis.setTimeout = (fn, ms, ...args) => nativeSetTimeout(fn, 0, ...args);
+    file.files = [fakeFile(JPEG_BYTES, "image/jpeg")];
+    const probesBefore = fetchLog.filter(([url]) => url === "/api/account/photo?probe=1").length;
+    file.dispatch("change", {});
+    await settle(60);
+    assert.ok(fetchLog.some(([url]) => url === "/api/account/photo?lectura=tok-1234567890abcdef"), "the upload is polled");
+    assert.ok(fetchLog.filter(([url]) => url === "/api/account/photo?probe=1").length > probesBefore,
+      "once done, the avatar asks again where it comes from");
+  } finally { globalThis.setTimeout = nativeSetTimeout; dispose(); env.restore(); }
 });
 
 test("HEIC the browser can't decode goes up raw for the server to judge", async () => {

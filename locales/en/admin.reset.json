@@ -15,5 +15,12 @@
   "admin.reset.db_unavailable": "Database unavailable.",
   "admin.reset.expired": "This link expired or was already used. Request a new one.",
   "admin.reset.invalid_json": "Invalid JSON.",
-  "admin.reset.username": "Your username"
+  "admin.reset.username": "Your username",
+  "admin.reset.register_title": "Create your access",
+  "admin.reset.register_save": "Enter",
+  "admin.reset.email": "Your email",
+  "admin.reset.password_choose": "Choose a password (at least 8 characters)",
+  "admin.reset.email_taken": "That email already has an account. Use another.",
+  "admin.reset.show": "Show",
+  "admin.reset.hide": "Hide"
 }

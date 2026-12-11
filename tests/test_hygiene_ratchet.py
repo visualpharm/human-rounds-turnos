@@ -140,6 +140,25 @@ class TestJavascriptCounts(unittest.TestCase):
                "const a = 1; // setTimeout(r, 5)\n")
         self.assertEqual({}, self.count(src))
 
+    def test_calls_inside_strings_and_regular_expressions_do_not_count(self):
+        # a test that asserts on source text names the call without making it
+        src = ("assert.ok(wait.includes(\"timer = setTimeout(done, CSS_WAIT_MS);\"));\n"
+               "assert.ok(src.includes('await page.waitForTimeout(100);'));\n"
+               "const t = `setTimeout(r, 50) // not a comment`;\n"
+               "assert.match(wait, /timer = setTimeout\\(done, 50\\);/);\n"
+               "const url = 'http://x'; const half = 10 / 2; const r = /[/\"']/g;\n")
+        self.assertEqual({}, self.count(src))
+
+    def test_code_around_strings_and_inside_a_template_still_counts(self):
+        src = ("const a = 'x // y'; await page.waitForTimeout(100);\n"
+               "const b = `wait ${await new Promise((r) => setTimeout(r, 50))} done`;\n"
+               "const c = \"/*\"; await new Promise((r) => setTimeout(r, 5)); const d = \"*/\";\n"
+               "const e = 10 / 2; await new Promise((r) => setTimeout(r, 7)); const f = e / 5;\n"
+               "const g = n++ / k; await page.waitForTimeout(100);\n"
+               "const h = i-- / 2; await page.waitForTimeout(200);\n"
+               "const q = {} / 2; await page.waitForTimeout(300);\n")
+        self.assertEqual({"pause": 7}, self.count(src))
+
 
 class TestTheRatchet(unittest.TestCase):
     def test_a_new_file_with_any_site_is_red(self):

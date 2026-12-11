@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bootScreen, SLOW_AFTER_MS } from '../static/platform/screen-boot.mjs';
+import { bootScreen, isImportFailure, RETRY_AFTER_MS, SLOW_AFTER_MS } from '../static/platform/screen-boot.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function settle(turns = 8) { for (let i = 0; i < turns; i += 1) await tick(); }
@@ -425,6 +425,97 @@ test('onError called inside mount() keeps no live controller beside the failure 
   } finally { p.restore(); }
 });
 
+// A controller module that did not arrive (salud 2026-11-18: «error loading
+// dynamically imported module» on /admin/cola) is asked for once more a
+// second later; only a missing module is retried, and only once.
+function fireRetry(p) {
+  const entry = [...p.timers.entries()].find(([, timer]) => timer.delay === RETRY_AFTER_MS);
+  assert.ok(entry, 'a retry is scheduled');
+  p.timers.delete(entry[0]);
+  entry[1].callback();
+}
+const NOT_ARRIVED = () => new TypeError('error loading dynamically imported module: https://salud.pinamar.gob.ar/static/platform/admin-queue.0123abcd.mjs');
+
+test('a controller module that did not arrive is loaded once more and the screen mounts', async () => {
+  const p = page();
+  try {
+    const { calls, module } = controllerModule(p);
+    let loads = 0;
+    bootScreen({
+      host: p.host, recovery: 'recovery',
+      load: () => (++loads === 1 ? Promise.reject(NOT_ARRIVED()) : Promise.resolve(module)),
+      mount: (mod, onError, context) => mod.mount(p.host, onError, context),
+    });
+    await settle();
+    assert.equal(calls.mounts.length, 0);
+    assert.equal(p.host.children.length, 0, 'no failure copy while the retry waits');
+    fireRetry(p);
+    await settle();
+    assert.equal(loads, 2);
+    assert.equal(calls.mounts.length, 1);
+    assert.equal(p.host.children[0], p.skeleton);
+  } finally { p.restore(); }
+});
+
+test('a retry that fails too shows the failure copy; a refusal of another kind is not retried', async () => {
+  const p = page();
+  try {
+    let loads = 0;
+    bootScreen({
+      host: p.host, recovery: 'recovery',
+      load: () => { loads += 1; return Promise.reject(NOT_ARRIVED()); },
+      mount: () => assert.fail('nothing to mount'),
+    });
+    await settle();
+    fireRetry(p);
+    await settle();
+    assert.equal(loads, 2, 'exactly one retry');
+    assert.equal(p.host.children[0].className, 'alert');
+    assert.equal([...p.timers.values()].some(timer => timer.delay === RETRY_AFTER_MS), false);
+  } finally { p.restore(); }
+  const q = page();
+  try {
+    let loads = 0;
+    bootScreen({
+      host: q.host, recovery: 'recovery',
+      load: () => { loads += 1; return Promise.reject(new Error('404')); },
+      mount: () => assert.fail('nothing to mount'),
+    });
+    await settle();
+    assert.equal(loads, 1);
+    assert.equal(q.host.children[0].className, 'alert', 'shown at once');
+  } finally { q.restore(); }
+});
+
+test('a pagehide while the retry waits loads nothing more', async () => {
+  const p = page();
+  try {
+    let loads = 0;
+    bootScreen({
+      host: p.host, recovery: 'recovery',
+      load: () => { loads += 1; return Promise.reject(NOT_ARRIVED()); },
+      mount: () => assert.fail('nothing to mount'),
+    });
+    await settle();
+    p.events.get('pagehide')();
+    fireRetry(p);
+    await settle();
+    assert.equal(loads, 1);
+    assert.equal(p.host.children.length, 0, 'no copy for a page that is leaving');
+  } finally { p.restore(); }
+});
+
+test('isImportFailure reads the three browsers\' words for a module that did not arrive', () => {
+  for (const message of [
+    'Failed to fetch dynamically imported module: https://x/a.mjs',
+    'error loading dynamically imported module: https://x/a.mjs',
+    'Importing a module script failed.',
+  ]) assert.equal(isImportFailure(new TypeError(message)), true, message);
+  for (const message of ['404', 'x is not defined', 'NetworkError when attempting to fetch resource.']) {
+    assert.equal(isImportFailure(new Error(message)), false, message);
+  }
+});
+
 // Every screen that loads its controller after the page goes through the one
 // loader; no screen keeps its own eight-second timer that abandons a late load.
 const SCREENS = [
@@ -487,4 +578,30 @@ test('a controller object with destroy() is disposed too', async () => {
     p.events.get('pagehide')();
     assert.equal(destroyed, 1);
   } finally { p.restore(); }
+});
+
+// A title-band press made while the screen loads is held by the page
+// (templates/admin/base.html, #hold-clicks) under the host's id: the loader
+// arms it at the start, replays it once the screen is ready and drops it when
+// the load fails (2026-11-16: «Crear turno» pressed before the queue's module
+// arrived did nothing).
+test('the loader arms the held presses of its screen and releases them on ready, dropping them on failure', async () => {
+  for (const fails of [false, true]) {
+    const p = page();
+    try {
+      const calls = [];
+      globalThis.window.sanaHoldClicks = {
+        arm: (key) => calls.push(`arm:${key}`),
+        release: (key, replay) => calls.push(`release:${key}:${replay}`),
+      };
+      const gate = deferred();
+      const { module } = controllerModule(p, { ready: gate.promise });
+      boot(p, module);
+      await settle();
+      assert.deepEqual(calls, ['arm:host'], 'held while the screen is not ready');
+      if (fails) gate.reject(new Error('read')); else gate.resolve();
+      await settle();
+      assert.deepEqual(calls, ['arm:host', `release:host:${!fails}`]);
+    } finally { p.restore(); }
+  }
 });

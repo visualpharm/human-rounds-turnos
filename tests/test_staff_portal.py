@@ -86,6 +86,9 @@ class _Base(unittest.TestCase):
             cur.execute("DELETE FROM operator_access")
             cur.execute("DELETE FROM admin_account_security")
             cur.execute("DELETE FROM operators")
+            # portal_binding_events only grows: each test reads the rows after this mark.
+            cur.execute("SELECT coalesce(max(id), 0) AS n FROM portal_binding_events")
+            self._trail_from = cur.fetchone()["n"]
         db_operators.operator_create("ana", "x" * 20, "admin", None, email="Ana@Pinamar.example")
         db_operators.operator_create("beto", "x" * 20, "admisionista", None, email="beto@pinamar.example")
         from app import main as app_module
@@ -123,11 +126,70 @@ class TestMapping(_Base):
         # Fail closed: even a bound account needs the validated CUIT header.
         self.assertEqual(self.whoami(_portal(cuit="")).status_code, 401)
 
-    def test_a_cuit_already_bound_cannot_bind_a_second_account(self):
-        self.assertEqual(self.whoami(_portal()).status_code, 200)
-        beto = _portal(email="beto@pinamar.example")  # Ana's CUIT, another portal account
-        self.assertEqual(self.whoami(beto).status_code, 401)
-        self.assertEqual(self.bound_of("beto"), (None, None))
+    def trail(self, usuario):
+        from app.core import portal_binding
+        return [(e["event"], bool(e["previous_hash"])) for e in portal_binding.events(username=usuario)
+                if e["id"] > self._trail_from]
+
+    def test_a_cuit_corrected_on_the_portal_follows_and_frees_the_real_owner(self):
+        # Salud, 2026-11-18: Beto validated his portal account with Ana's Mi Argentina, then the
+        # portal corrected it to his own. Before, Ana could not bind until the database was edited.
+        beto_as_ana = _portal(email="beto@pinamar.example")    # Ana's CUIT on Beto's portal account
+        self.assertEqual(self.whoami(beto_as_ana).json()["usuario"], "beto")
+        self.assertEqual(self.bound_of("beto"), ("portal-beto", _CUIT))
+        corrected = self.whoami(_portal(email="beto@pinamar.example", cuit="20111111112"))
+        self.assertEqual((corrected.json()["usuario"], corrected.json()["rol"]), ("beto", "admisionista"))
+        self.assertEqual(self.bound_of("beto"), ("portal-beto", "20111111112"))
+        ana = self.whoami(_portal())
+        self.assertEqual((ana.json()["usuario"], ana.json()["rol"]), ("ana", "admin"))
+        self.assertEqual(self.bound_of("ana"), ("portal-ana", _CUIT))
+        self.assertEqual(self.trail("beto"), [("bound", False), ("cuit_changed", True)])
+        self.assertEqual(self.trail("ana"), [("bound", False)])
+
+    def test_the_real_owner_gets_in_before_the_stale_holder_comes_back(self):
+        self.assertEqual(self.whoami(_portal(email="beto@pinamar.example")).status_code, 200)
+        ana = self.whoami(_portal())        # the portal moved the CUIT to Ana's portal account
+        self.assertEqual(ana.json()["usuario"], "ana")
+        self.assertEqual(self.bound_of("ana"), ("portal-ana", _CUIT))
+        self.assertEqual(self.bound_of("beto"), ("portal-beto", None))   # only the stale copy went
+        beto = self.whoami(_portal(email="beto@pinamar.example", cuit="20111111112"))
+        self.assertEqual((beto.json()["usuario"], beto.json()["rol"]), ("beto", "admisionista"))
+        self.assertEqual(self.bound_of("beto"), ("portal-beto", "20111111112"))
+        self.assertEqual(self.trail("beto"), [("bound", False), ("cuit_released", False),
+                                              ("cuit_changed", False)])
+
+    def test_a_refused_login_records_no_cuit_and_drops_no_ones(self):
+        self.assertEqual(self.whoami(_portal(email="beto@pinamar.example", cuit="20111111112")).status_code, 200)
+        self.assertEqual(self.whoami(_portal()).status_code, 200)                # Ana holds _CUIT
+        db_operators.operator_update("beto", activo=False)
+        self.assertEqual(self.whoami(_portal(email="beto@pinamar.example")).status_code, 401)
+        self.assertEqual((self.bound_of("beto"), self.bound_of("ana")),
+                         (("portal-beto", "20111111112"), ("portal-ana", _CUIT)))
+        self.assertEqual(self.trail("beto"), [("bound", False)])
+
+    def test_someone_elses_cuit_never_brings_someone_elses_account_or_role(self):
+        # Capture attempts: whatever CUIT a portal account presents, it opens only the operator its own
+        # portal account id or its own email names — never the one that CUIT was recorded on.
+        self.assertEqual(self.whoami(_portal()).json()["rol"], "admin")          # Ana, admin, _CUIT
+        for headers in (_portal(email="intruso@otro.example", subject="portal-intruso"),
+                        _portal(email="intruso@otro.example", subject="portal-intruso", cuit="20111111112"),
+                        _portal(email="", subject="portal-intruso")):
+            self.assertEqual(self.whoami(headers).status_code, 401)
+        self.assertEqual(self.bound_of("ana"), ("portal-ana", _CUIT))
+        # An operator presenting the admin's CUIT is still only itself, with its own role.
+        beto = self.whoami(_portal(email="beto@pinamar.example"))
+        self.assertEqual((beto.json()["usuario"], beto.json()["rol"]), ("beto", "admisionista"))
+        self.assertEqual(self.client.get("/api/admin/users", headers=_portal(email="beto@pinamar.example"))
+                         .status_code, 403)
+        # The admin keeps her account and role through her portal account id; the CUIT she holds now
+        # is recorded again on her next login.
+        ana = self.whoami(_portal(cuit="27999999990"))
+        self.assertEqual((ana.json()["usuario"], ana.json()["rol"]), ("ana", "admin"))
+        self.assertEqual(self.bound_of("ana"), ("portal-ana", "27999999990"))
+        from app.core import portal_binding
+        stored = " ".join(str(v) for e in portal_binding.events() for v in e.values())
+        for raw in (_CUIT, "20111111112", "27999999990", "portal-ana", "portal-beto"):
+            self.assertNotIn(raw, stored)
 
     def test_unknown_unvalidated_ambiguous_and_disabled_are_refused(self):
         self.assertEqual(self.whoami(_portal(email="nadie@pinamar.example")).status_code, 401)
@@ -250,7 +312,9 @@ class TestSignOut(_Base):
         response = self.screen(url)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn('id="adm-logout"', response.text)
-        self.assertIn('data-portal-logout="%s"' % url, response.text)
+        # The shared helper adds the way back to this site (portal answer, 23.11).
+        self.assertIn('data-portal-logout="%s?return=%s"' % (url, quote(_ORIGIN + "/", safe="")),
+                      response.text)
 
     def test_a_portal_logout_address_that_is_not_https_is_ignored(self):
         response = self.screen("http://portal.example.invalid/logout")

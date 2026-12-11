@@ -19,6 +19,7 @@
   "home.meta.description": "Trouve des services, médecins, examens, vaccinations et groupes du {{sitio.network}}. Consulte les horaires et prends rendez-vous en ligne.",
   "home.meta.title": "Rendez-vous et services publics à {{sitio.city}} | {{sitio.brand}}",
   "home.results.empty": "Nous n'avons rien trouvé pour « {q} ». Essaie avec un autre mot.",
+  "home.results.empty_guide": "Nous n'avons rien trouvé pour « {q} ». Si tu ne sais pas de quelle spécialité tu as besoin, commence par la médecine générale : on t'orientera et on t'adressera au bon service.",
   "home.results.unavailable": "Nous n'avons pas pu rechercher les rendez-vous pour le moment. Recharge la page pour réessayer.",
   "home.results.description": "Description",
   "home.results.info": "Information",

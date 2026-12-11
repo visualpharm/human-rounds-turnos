@@ -49,6 +49,7 @@ from app.core import paths
 from app.core import config
 from app.core import format
 from app.core import i18n
+from app.core import referral_storage
 from app.core import tz as _tz
 from app.core import ids as _ids
 
@@ -109,8 +110,11 @@ def _env(key, default=""):
     return config.get(key, default)
 
 
-def _emr_sync_enabled():
+def _emr_sync_enabled(centro_slug=None):
     """Whether this request transition may create EMR state at all.
+
+    `centro_slug`: a center with the «no enviar a HSI» switch (Zoonosis, whose
+    patients are animals) is off here whatever the installation does.
 
     emr_sync is explicit-only: no stored connector, the off sentinel, and an
     invalid connector id all mean the local booking is authoritative. Keep
@@ -119,6 +123,10 @@ def _emr_sync_enabled():
     """
     if _env("TURNOS_SKIP_HSI") == "1":
         return False
+    if centro_slug:
+        from app.patient_web import catalog
+        if catalog.center_hsi_off(centro_slug):
+            return False
     return bool(connectors.resolve(connectors.EMR_SYNC)[0])
 
 
@@ -235,7 +243,7 @@ def _service_full(servicio_id):
     return {}
 
 
-def _resolve_slot_doctor(servicio_id, slot_dia, slot_hora):
+def _resolve_slot_doctor(servicio_id, slot_dia, slot_hora, now=None, prefer=None, live=True, servicio=None):
     """Catalog id of the doctor who actually owns a concrete (dia, hora)
     slot, or None when no doctor's agenda for this service generates it.
 
@@ -246,13 +254,29 @@ def _resolve_slot_doctor(servicio_id, slot_dia, slot_hora):
     there has no doctor-level override by construction → None), then each
     doctor of the same cluster/center whose service-filtered agenda
     (`doctor_windows.for_service`) generates that slot via `_agenda_slots`.
+    Several doctors holding the same minute: the one whose patient window
+    reaches the day (`booking_horizon.owner`) — the grid offered it from that
+    doctor's window, so the limit and the window check ask that doctor too.
+    `now` is the moment the windows are read at: a label of a request already
+    sent passes when it was sent, so it keeps naming the same doctor.
+    A minute the slot-source connector offers counts its block's doctor as a
+    holder too: the grid offered it through that doctor's window
+    (`site_availability.connector_doctors_at`) — a live read, so only when
+    `live`: the queue labels requests already sent with `live=False` (the
+    connector's list now says nothing about the moment they were sent, and
+    a live call per row would make the queue wait on it). `prefer` is the doctor the
+    patient picked (`slot_medico_id`, a doctor's own page): when that doctor
+    holds the minute, the minute is his and so is the window — a client-sent
+    id only chooses among real holders, never adds one. `servicio`: the
+    service record when the caller already loaded it.
     """
     try:
         from app.patient_web import catalog
         medicos = catalog.doctors() or []
     except Exception:  # noqa: BLE001 — no catalog → nothing to resolve
         medicos = []
-    servicio = _service_full(servicio_id) or {}
+    if servicio is None:
+        servicio = _service_full(servicio_id) or {}
     from app.modules.turnos import doctor_windows, schedule_policy
     if schedule_policy.has_schedule(servicio):
         return None
@@ -261,14 +285,34 @@ def _resolve_slot_doctor(servicio_id, slot_dia, slot_hora):
         date.fromisoformat(str(slot_dia))
     except (ValueError, TypeError):
         return None
+    from app.modules.turnos import booking_horizon, doctor_appointments
+    owners = []
     for m in schedule_policy.pool(servicio, medicos, keep=schedule_policy.offering):
         # The 12-chip display cap must not change server ownership.
         for agenda in doctor_windows.for_service(m, servicio):
             franjas = agenda.get("franjas") or ([agenda] if agenda.get("dias") else [])
-            from app.modules.turnos import doctor_appointments
             if slot_hora in doctor_appointments._minutes_of_day(franjas, agenda.get("excepciones") or [], str(slot_dia)):
-                return m.get("id")
-    return None
+                owners.append(m)
+                break
+    connector = []
+    if live:
+        try:
+            from app.patient_web import site_availability
+            connector = site_availability.connector_doctors_at(servicio, str(slot_dia), slot_hora)
+        except Exception:  # noqa: BLE001 — no connector reading → the agendas alone
+            connector = []
+    owners += [m for m in connector if m.get("id") not in {o.get("id") for o in owners}]
+    if live and owners:
+        # A doctor already busy at the minute does not take a new turno there: the minute belongs to
+        # one who is free (salud 30.11 — two ecographists, one minute). Nobody free: the old answer.
+        try:
+            from app.modules.turnos import slot_holds
+            busy = slot_holds.doctors_busy_at(servicio_id, str(slot_dia), slot_hora)
+        except Exception:  # noqa: BLE001
+            busy = set()
+        owners = [m for m in owners if str(m.get("id")) not in busy] or owners
+    found = booking_horizon.owner(slot_dia, servicio, owners, now=now, prefer=prefer)
+    return found.get("id") if found else None
 
 
 # ---- session user (accounts.py authors it in parallel) ---------------------
@@ -380,6 +424,9 @@ def _appointment_has_elapsed(row, now=None):
 # is the desk's username.
 _PATIENT_ACTORS = ("paciente", "solicitante")
 
+# `appointment_events.actor` of a turno the reconciliation cancelled because HSI removed it (hsi_journal).
+HSI_CANCEL_ACTOR = "HSI"
+
 # The patient-facing text of a cancellation, by who cancelled (the product owner, 2026-10-26): one key per case, the
 # same keys the account page (account-requests.mjs) reads — the assistant's status text and the desk
 # email use them too. «Cancelada» alone when the data does not say who: never guessed.
@@ -393,14 +440,122 @@ CANCELLED_LABELS = {
 def cancelled_by(actor):
     """Who cancelled, from the `actor` of the cancellation event: "paciente" (the patient, or the adult
     acting for them — "No voy" in a reminder is the same path), "centro" (a named desk user), or None
-    when it is not recorded (cancelled before `appointment_events`, or no actor)."""
+    when it is not recorded (cancelled before `appointment_events`, or no actor). "hsi" is a turno the
+    hospital removed in HSI itself (`HSI_CANCEL_ACTOR`): the desk's views say so, the patient's read it as «centro»."""
     actor = str(actor or "").strip()
     if not actor:
         return None
+    if actor == HSI_CANCEL_ACTOR:
+        return "hsi"
     return "paciente" if actor in _PATIENT_ACTORS else "centro"
 
 
-def _public_row(row):
+def _service_preparation(service_id, animal=False):
+    """The service's own guide, as the one-entry list a booking's card reads, or [].
+    A guide for animals goes only with an animal's booking, a person's guide only with a person's."""
+    try:
+        from app.modules.turnos import prep_model
+        from app.patient_web import catalog, site_preparation
+        svc = catalog.service_by_id(service_id)
+        guide = site_preparation.prep_for_service(svc) if svc else None
+        if not guide or bool(guide.get("animales")) != bool(animal):
+            return []
+        return [prep_model.para_modo(guide, svc.get("modo"), svc, i18n.active())]
+    except Exception:  # noqa: BLE001 — a card never breaks over its preparation box
+        return []
+
+
+def _for_service_mode(prep, service_id):
+    """Guides read off an order, as the booked service shows them: «Qué
+    llevar» carries the order line required and first on an order-only
+    service, optional and last elsewhere — what Confirmá and the emails say
+    (prep_model.para_modo; usability round 11 J19)."""
+    if not prep:
+        return prep
+    try:
+        from app.modules.turnos import prep_model
+        from app.patient_web import catalog
+        svc = catalog.service_by_id(service_id) or {}
+        # one «Tu DNI» for the whole list (code review of round 47, R6)
+        return prep_model.para_lista(prep, svc.get("modo"), svc, i18n.active())
+    except Exception:  # noqa: BLE001 — a card never breaks over its preparation box
+        return prep
+
+
+def _assigned_doctor(r):
+    """Who attends, as stored or as the catalog names the id today — not yet
+    in normal capitalization (the caller's `format.person_name`); None when
+    nobody is assigned."""
+    try:
+        from app.modules.turnos import doctor_appointments
+        return doctor_appointments.display_name(r) or None
+    except Exception:  # noqa: BLE001 — never break the card over a name
+        return r.get("medico_asignado")
+
+
+def _requested_doctor(r, asignado):
+    """`(name, id)` of the doctor the patient picked with the time, while the
+    request is pending and the desk has named nobody; None otherwise."""
+    if r.get("estado") != "pendiente" or asignado or not r.get("slot_medico_id"):
+        return None
+    try:
+        from app.patient_web import catalog
+        # Only a doctor a patient may see: an incomplete or disabled one
+        # never reaches a public surface (its page would 404).
+        pedido = next((m for m in catalog.doctors() if m.get("id") == r["slot_medico_id"]), None) or {}
+    except Exception:  # noqa: BLE001 — never break the card over a name
+        pedido = {}
+    if not pedido.get("nombre"):
+        return None
+    return format.person_name(pedido["nombre"]), r["slot_medico_id"]
+
+
+def _room(servicio_id):
+    """The service's room in the visitor's language, '' when it has none."""
+    if not servicio_id:
+        return ""
+    try:
+        from app.patient_web import catalog, site_centers
+        sala = (catalog.service_by_id(servicio_id) or {}).get("consultorio")
+        return site_centers._room_text(sala) if sala else ""
+    except Exception:  # noqa: BLE001 — never break the card over a room
+        return ""
+
+
+def receipt_fields(row):
+    """What a receipt written outside the account says of ONE request — its
+    centre, who attends or was asked for, the room — in the very wording of
+    the card (`_public_row` reads the same three helpers), without the rest
+    of the card: no portrait, no preparation, no hold, no pre-visit interview."""
+    r = _jsonable(row) or {}
+    out = {"centro_slug": r.get("centro_slug"),
+           "medico_asignado": format.person_name(_assigned_doctor(r)) or None}
+    pedido = _requested_doctor(r, out["medico_asignado"])
+    if pedido:
+        out["medico_pedido"] = pedido[0]
+    sala = _room(r.get("servicio_id"))
+    if sala:
+        out["consultorio"] = sala
+    return out
+
+
+def receipt_bring(sid):
+    """«Qué llevar» of the request just sent, the list its Mis turnos card
+    shows (`_public_row`'s `llevar`, one source): the wizard's receipt says it
+    when the service has no guide (usability round 56, J7). [] when the row
+    cannot be read — the receipt then says nothing, as before."""
+    try:
+        row = store.get_booking_request(sid)
+        return list((_public_row(row) or {}).get("llevar") or []) if row else []
+    except Exception:  # noqa: BLE001 — never break a booking that was already made
+        return []
+
+
+def _public_row(row, viewer_dni=None):
+    """The patient-side projection of a request. `viewer_dni`: the account
+    reading it, so «Qué llevar» says whose DNI from the reader's side (the
+    patient reading a turno someone else booked for them reads «Tu DNI»,
+    code review of round 48, R3); without it, the row's own rule."""
     r = _jsonable(row)
     out = {k: r.get(k) for k in
            ("id", "servicio_id", "centro_slug", "estado", "turno_dt",
@@ -418,17 +573,30 @@ def _public_row(row):
     # 2026-08-01). format.person_name only touches all-caps/all-lowercase.
     # The catalog's current name behind the id wins (2026-10-23): a renamed
     # doctor reads the same here as everywhere else.
-    try:
-        from app.modules.turnos import doctor_appointments
-        out["medico_asignado"] = format.person_name(doctor_appointments.display_name(r)) or None
-    except Exception:  # noqa: BLE001 — never break the card over a name
-        out["medico_asignado"] = format.person_name(r.get("medico_asignado"))
+    out["medico_asignado"] = format.person_name(_assigned_doctor(r)) or None
     # catalog id to resolve the doctor's photo (2026-07-19, "Your next
     # appointment" card). Can be missing (old rows, or name matching found
     # nothing on approval) — the client falls back to an initials avatar in
     # that case, never breaks the card.
     out["medico_asignado_id"] = r.get("medico_asignado_id")
+    # A turno already loaded in the EMR keeps its agenda there: the patient's «Cambiar día» moves
+    # it only among its own doctor's times (`booking_patient._reschedule_core` answers 409
+    # `mismo_profesional` to any other), so the picker offers nobody else. A flag, never the EMR's id.
+    if out.get("estado") == "aprobada" and r.get("hsi_appointment_id"):
+        out["mismo_profesional"] = True
+    # The portrait the card may ask for: only an uploaded one has an address (`/doctor-photo/<id>` answers
+    # 404 for everyone else), so a doctor without it gets the initials and no request at all.
+    try:
+        from app.patient_web import doctor_photos
+        foto = doctor_photos.photo_url(str(r.get("medico_asignado_id") or ""))
+    except Exception:  # noqa: BLE001 — never break the card over a portrait
+        foto = None
+    if foto:
+        out["medico_foto_url"] = foto
     out["paciente_dni"] = r.get("dni")
+    # The pet of a Zoonosis booking, named on the card (the owner is not the patient there).
+    if isinstance(r.get("animal"), dict) and r["animal"].get("nombre"):
+        out["animal_nombre"] = r["animal"]["nombre"]
     out["paciente_nombre"] = " ".join(
         x for x in (r.get("nombre"), r.get("apellido")) if x).strip()
     # How to prepare (R4, patient-flow-design rule 8): only the list of
@@ -436,7 +604,27 @@ def _public_row(row):
     # rest of ai_json (fields read from ANOTHER patient's referral are of no
     # use to anyone here, and there's no need to expose them).
     ai = r.get("ai_json") or {}
-    out["preparacion"] = ai.get("preparacion") or []
+    out["preparacion"] = _for_service_mode(ai.get("preparacion") or [], out.get("servicio_id"))
+    # Every guide is the catalog's, even one matched off the order's study: the
+    # order's own fasting hours still win whenever an order was sent (round 6
+    # J83, round 8 J104 — an order saying 6 h under a guide of 8 h).
+    if out["preparacion"] and (r.get("orden_path") or r.get("orden_key")):
+        out["prep_de_servicio"] = True
+    # Nothing read off an order (an animal's booking reads none, an order may
+    # yield nothing): the card shows the service's own guide, the same the
+    # wizard's receipt showed (usability round 5 J71), or nothing when none
+    # is written.
+    if not out["preparacion"]:
+        out["preparacion"] = _service_preparation(out.get("servicio_id"), animal=r.get("animal"))
+        # The service's guide standing in for an order that was sent: the
+        # card adds that the order's own fasting wins (round 5 J70).
+        if out["preparacion"] and (r.get("orden_path") or r.get("orden_key")):
+            out["prep_de_servicio"] = True
+    # «Qué llevar» on every card, also when the service has no guide: the
+    # DNI, the order when there is one, the guide's own — the list the
+    # WhatsApp reminder joins (usability round 46 J5, one source).
+    out["llevar"] = _notifications_send.bring_items(r, out["preparacion"], i18n.active(),
+                                                    viewer_dni=viewer_dni)
     # Hold of the chosen appointment (2026-07-18): "My appointments" needs to
     # know whether a PENDING request already has a concrete date/time
     # (soft-lock, see slot_holds.py) to decide the button (Change time vs
@@ -451,13 +639,39 @@ def _public_row(row):
         except Exception:  # noqa: BLE001
             out["hold"] = None
     out["turno_pasado"] = _appointment_has_elapsed(out)
+    # The order the patient uploaded, opened from the card («Tu orden», usability
+    # round 5 J71) through GET /api/requests/<id>/order. The truth is the disk,
+    # as for the panel's tiene_orden: a path to a gone file draws no link.
+    out["tiene_orden"] = referral_storage.present(r)
+    # The doctor the patient picked with the time, while the desk has not
+    # named one: the card names that doctor instead of "the center assigns"
+    # (usability round 5 J66: the receipt said Carlos Wu, the card did not).
+    pedido = _requested_doctor(r, out.get("medico_asignado"))
+    if pedido:
+        out["medico_pedido"], out["medico_pedido_id"] = pedido
+    # Booked with «Cualquiera» (revision 0086): «Cambiar día» opens on every
+    # doctor of the service, not on the one the system assigned (round 44, A).
+    if r.get("cualquiera"):
+        out["cualquiera"] = True
+    # The service's room («Consultorio 5»), next to the center's address on
+    # the card, as on the receipt (usability round 20, J6). Sent for every
+    # row: today's turno keeps its room after its hour (someone running
+    # late still has to find the door); the card leaves it out of the history.
+    sala = _room(out.get("servicio_id"))
+    if sala:
+        out["consultorio"] = sala
     if out.get("estado") == "cancelada":
         # The list rows carry the actor of the cancellation event; a row read on its own does not.
         try:
             actor = row["cancelled_actor"] if "cancelled_actor" in row else store.cancel_actor(out.get("id"))
         except Exception:  # noqa: BLE001 — never break the card over who cancelled
             actor = None
-        out["cancelada_por"] = cancelled_by(actor)
+        por = cancelled_by(actor)
+        out["cancelada_por"] = "centro" if por == "hsi" else por
+        # When it was cancelled, in the installation's wall clock like turno_dt: «Cancelados»
+        # puts the most recent cancellation first (usability round 53, J3).
+        if isinstance(row.get("cancelada_en"), datetime):
+            out["cancelada_en"] = _iso_art(row.get("cancelada_en"))
     # Entrevista previa también a nivel de LISTA (my-requests.js ya sabe
     # pintar el botón cuando la fila trae `entrevista`): sólo en aprobadas —
     # las pendientes ofrecen la CTA en "Solicitud enviada" y en el detalle.
@@ -475,6 +689,7 @@ def _admin_row(row):
     if r is None:
         return None
     r.pop("orden_path", None)  # don't expose the on-disk path
+    r.pop("orden_key", None)  # nor the file's key in the store
     # The key of the patient's confirm/calendar links (their authentication,
     # a secret in personal_data.REGISTRY): no staff screen reads it.
     r.pop("confirm_token", None)
@@ -490,10 +705,28 @@ def _admin_row(row):
         except Exception:  # noqa: BLE001 — the queue never breaks over who cancelled
             actor = None
         r["cancelada_por"] = cancelled_by(actor)
+        # «Cancelado en HSI · <when>»: the instant in the installation's wall clock, like turno_dt.
+        if isinstance(row.get("cancelada_en"), datetime):
+            r["cancelada_en"] = _iso_art(row.get("cancelada_en"))
     # The slot the patient asked for is the patient's «Mis solicitudes» datum
     # (Alembic 0037); the desk keeps reading turno_dt and the hold, so the
     # panel's answer stays the one its route contracts pin.
     r.pop("requested_at", None)
+    # The pet of a Zoonosis booking (Alembic 0054) is only there when it was
+    # filled; an empty one keeps the answer the contracts pin.
+    if not r.get("animal"):
+        r.pop("animal", None)
+    else:
+        from app.core import animal_text
+        r["animal_texto"] = animal_text.line(r["animal"])
+    # A center with «no enviar a HSI»: its rows draw no «Cargar en HSI» (panel
+    # and desk extension) whatever their stored state; absent elsewhere.
+    try:
+        from app.patient_web import catalog
+        if catalog.center_hsi_off(r.get("centro_slug")):
+            r["hsi_off"] = True
+    except Exception:  # noqa: BLE001 — the row never breaks over a flag
+        pass
     # Same invariant as _public_row: the panel reads the installation's wall
     # clock, never the offset of the Postgres session that fetched the row.
     # Callers that already serialized the row (the approve path hands a dict
@@ -507,8 +740,11 @@ def _admin_row(row):
         # recreated, row seeded with no attachment). If we still said
         # tiene_orden=True, the panel would request the image and paint the
         # 404's JSON inside the card.
-        _p = row.get("orden_path")
-        r["tiene_orden"] = bool(_p) and os.path.exists(_p)
+        r["tiene_orden"] = referral_storage.present(row)
+        # The "What the AI sees" switch exists only where a masked copy does.
+        from app.core import scan_mask
+        if r["tiene_orden"] and scan_mask.view_offered(row.get("orden_mime")):
+            r["orden_masked_url"] = f"/api/admin/order/{r['id']}/masked"
     # sin_medico (2026-07-19): lab work has no doctor, so the panel can hide
     # the selector without duplicating the detection (_is_lab) on the
     # client. catalog.services() is cached (3 s), cheap per row.

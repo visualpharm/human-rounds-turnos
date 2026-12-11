@@ -93,7 +93,9 @@ EXPECTED = {
     ('user_claim_portal', 'valid'): "{activo=True,apellido=None,avisos=None,cobertura=None,contacto=None,dni='50000099',domicilio=None,email='x@x.org',identity_kind='dni',lang=None,nacimiento=None,nombre=None,renaper=None,sexo=None}",
     ('user_claim_portal', 'None@0'): 'None',
     ('user_claim_portal', 'None@1'): 'None',
-    ('user_claim_portal', 'None@2'): 'None',
+    # Same portal account and DNI as 'valid', no email: since 2026-11-18 a request of the bound portal account
+    # gets its account back (it was None while the hand-written SQL refused any bound account).
+    ('user_claim_portal', 'None@2'): "{activo=True,apellido=None,avisos=None,cobertura=None,contacto=None,dni='50000099',domicilio=None,email='x@x.org',identity_kind='dni',lang=None,nacimiento=None,nombre=None,renaper=None,sexo=None}",
     ('consume_reset_token', 'valid'): 'None',
     ('consume_reset_token', 'None@0'): 'None',
     ('set_password', 'valid'): 'None',
@@ -215,7 +217,7 @@ EXPECTED = {
     ('get_role', 'None@0'): 'None',
     ('role_is_assignable', 'valid'): 'False',
     ('role_is_assignable', 'None@0'): 'False',
-    ('list_roles', 'valid'): "[{builtin=True,description=<str73>,enabled=True,locked=True,name='Administrador',permissions=['solicitudes','cola','crear_turnos','pacientes','historia_clinica','atencion_medica','todos_los_pacientes','medicos','servicios','reportes','asistente','apariencia','configuracion','hsi','sistema','legal','usuarios'],slug='admin',users=0},{builtin=True,description=<str66>,enabled=True,locked=False,name='Mesa de admisión',permissions=['solicitudes','cola','crear_turnos','pacientes'],slug='admisionista',users=3},{builtin=True,description=<str107>,enabled=True,locked=False,name='Gestor de agendas',permissions=['solicitudes','cola','crear_turnos','pacientes','medicos'],slug='gestor_agendas',users=0},{builtin=True,description=<str78>,enabled=True,locked=False,name='Profesional',permissions=['solicitudes','cola','crear_turnos','atencion_medica'],slug='medico',users=0},{builtin=True,description=<str76>,enabled=True,locked=False,name=<str26>,permissions=['reportes'],slug='reportes',users=0}]",
+    ('list_roles', 'valid'): "[{builtin=True,description=<str73>,enabled=True,locked=True,name='Administrador',permissions=['solicitudes','cola','crear_turnos','pacientes','historia_clinica','atencion_medica','todos_los_pacientes','medicos','servicios','reportes','animales','asistente','apariencia','configuracion','hsi','sistema','legal','usuarios'],slug='admin',users=0},{builtin=True,description=<str66>,enabled=True,locked=False,name='Mesa de admisión',permissions=['solicitudes','cola','crear_turnos','pacientes'],slug='admisionista',users=3},{builtin=True,description=<str107>,enabled=True,locked=False,name='Gestor de agendas',permissions=['solicitudes','cola','crear_turnos','pacientes','medicos'],slug='gestor_agendas',users=0},{builtin=True,description=<str78>,enabled=True,locked=False,name='Profesional',permissions=['solicitudes','cola','crear_turnos','atencion_medica'],slug='medico',users=0},{builtin=True,description=<str76>,enabled=True,locked=False,name=<str26>,permissions=['reportes'],slug='reportes',users=0},{builtin=True,description=<str100>,enabled=True,locked=False,name=<str25>,permissions=['solicitudes','cola','crear_turnos','medicos','servicios','reportes','animales','usuarios'],slug='zoonosis_admin',users=0},{builtin=True,description=<str66>,enabled=True,locked=False,name='Mesa de Zoonosis',permissions=['solicitudes','cola','crear_turnos','animales'],slug='zoonosis_mesa',users=0}]",
 }
 
 

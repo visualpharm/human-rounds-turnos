@@ -92,6 +92,168 @@
       }
     },
     {
+      "path": "handwritten-medicina-general-1.jpg",
+      "sha256": "2daa3f0e65175b4c009d34d4e9e6b09d0c2e8c60212e2f090a5604b357ff97f1",
+      "bytes": 241080,
+      "media_type": "image/jpeg",
+      "provenance": {
+        "classification": "synthetic",
+        "source": "from_scratch",
+        "from_scratch": true,
+        "no_real": true,
+        "no_derived": true
+      },
+      "review": {
+        "attested": true,
+        "reviewer_id": "hr-a9d37c5e10b84f62",
+        "date": "2026-11-29"
+      }
+    },
+    {
+      "path": "handwritten-medicina-general-2.jpg",
+      "sha256": "629ab4b2016e4c5bc57903061a6bc5beef1cd093cb4e2278382fdf5e826b58b4",
+      "bytes": 230790,
+      "media_type": "image/jpeg",
+      "provenance": {
+        "classification": "synthetic",
+        "source": "from_scratch",
+        "from_scratch": true,
+        "no_real": true,
+        "no_derived": true
+      },
+      "review": {
+        "attested": true,
+        "reviewer_id": "hr-a9d37c5e10b84f62",
+        "date": "2026-11-29"
+      }
+    },
+    {
+      "path": "handwritten-medicina-general-3.jpg",
+      "sha256": "4b838be0c055b5682d2dd435663d2cdcf558b1ab40312891a4a3b629e9748f0a",
+      "bytes": 232626,
+      "media_type": "image/jpeg",
+      "provenance": {
+        "classification": "synthetic",
+        "source": "from_scratch",
+        "from_scratch": true,
+        "no_real": true,
+        "no_derived": true
+      },
+      "review": {
+        "attested": true,
+        "reviewer_id": "hr-a9d37c5e10b84f62",
+        "date": "2026-11-29"
+      }
+    },
+    {
+      "path": "handwritten-medicina-general-4.jpg",
+      "sha256": "9d20472766180b4a3f5119846a6db174ea0c9bf40972797c533ad254afbf624a",
+      "bytes": 236129,
+      "media_type": "image/jpeg",
+      "provenance": {
+        "classification": "synthetic",
+        "source": "from_scratch",
+        "from_scratch": true,
+        "no_real": true,
+        "no_derived": true
+      },
+      "review": {
+        "attested": true,
+        "reviewer_id": "hr-a9d37c5e10b84f62",
+        "date": "2026-11-29"
+      }
+    },
+    {
+      "path": "handwritten-medicina-general-5.jpg",
+      "sha256": "e04aff69dd9bace0c989b22f821a25b504fb6b4f2339d3e5207d60a54ca090b6",
+      "bytes": 305467,
+      "media_type": "image/jpeg",
+      "provenance": {
+        "classification": "synthetic",
+        "source": "from_scratch",
+        "from_scratch": true,
+        "no_real": true,
+        "no_derived": true
+      },
+      "review": {
+        "attested": true,
+        "reviewer_id": "hr-a9d37c5e10b84f62",
+        "date": "2026-11-29"
+      }
+    },
+    {
+      "path": "handwritten-nutricion-1.jpg",
+      "sha256": "6fad88128e14e45eeefd95b8b583ef1e618373bef7fee6d5d900edaa517ca960",
+      "bytes": 261170,
+      "media_type": "image/jpeg",
+      "provenance": {
+        "classification": "synthetic",
+        "source": "from_scratch",
+        "from_scratch": true,
+        "no_real": true,
+        "no_derived": true
+      },
+      "review": {
+        "attested": true,
+        "reviewer_id": "hr-a9d37c5e10b84f62",
+        "date": "2026-11-29"
+      }
+    },
+    {
+      "path": "handwritten-psicologia-1.jpg",
+      "sha256": "1ef812300e726c25922f13120d3b6ef8acc231bc41948963e22dd3253be14591",
+      "bytes": 244652,
+      "media_type": "image/jpeg",
+      "provenance": {
+        "classification": "synthetic",
+        "source": "from_scratch",
+        "from_scratch": true,
+        "no_real": true,
+        "no_derived": true
+      },
+      "review": {
+        "attested": true,
+        "reviewer_id": "hr-a9d37c5e10b84f62",
+        "date": "2026-11-29"
+      }
+    },
+    {
+      "path": "negative-lab-result-1.jpg",
+      "sha256": "65340dc8988eb2ffc939591c2e3222eaa0405157a771d61ae156e8337d2975be",
+      "bytes": 218932,
+      "media_type": "image/jpeg",
+      "provenance": {
+        "classification": "synthetic",
+        "source": "from_scratch",
+        "from_scratch": true,
+        "no_real": true,
+        "no_derived": true
+      },
+      "review": {
+        "attested": true,
+        "reviewer_id": "hr-a9d37c5e10b84f62",
+        "date": "2026-11-29"
+      }
+    },
+    {
+      "path": "negative-pharmacy-receipt-1.jpg",
+      "sha256": "cd91e457fdfeeab2fbe8ca88d996595c7125cd80c4f920fe9571ed417b559fbf",
+      "bytes": 243644,
+      "media_type": "image/jpeg",
+      "provenance": {
+        "classification": "synthetic",
+        "source": "from_scratch",
+        "from_scratch": true,
+        "no_real": true,
+        "no_derived": true
+      },
+      "review": {
+        "attested": true,
+        "reviewer_id": "hr-a9d37c5e10b84f62",
+        "date": "2026-11-29"
+      }
+    },
+    {
       "path": "photographed-folded-imagenes-2.jpg",
       "sha256": "8894876c6b70d4ec141fc5aae802a46a0b666cb7b9236e529e7eb6d9e58cad83",
       "bytes": 97250,

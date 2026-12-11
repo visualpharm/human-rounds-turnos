@@ -1,8 +1,10 @@
 """intake_catalog.py — estudios/diagnósticos/medicamentos de la entrevista
 previa (modules/intake/).
 
-Tres catálogos chicos, base pack (packs/global/intake-estudios.json,
-intake-diagnosticos.json, intake-medicamentos.json), resueltos SIEMPRE vía
+Cuatro catálogos chicos, base pack (packs/global/intake-estudios.json,
+intake-diagnosticos.json, intake-medicamentos.json, intake-derivaciones.json;
+intake-en.json trae sus nombres en inglés por id, para la instalación que
+guarda el texto clínico en inglés), resueltos SIEMPRE vía
 sitedata.path() (nunca un os.path.join a mano — ver docs/architecture/
 data-packs.md, es un archivo entero por ahora, no compuesto: el día que una
 localidad quiera ampliarlo, gana con su propio archivo vía path()/override,
@@ -28,6 +30,7 @@ from app.core import text_fold
 _ESTUDIOS_FILE = "intake-estudios.json"
 _DIAGNOSTICOS_FILE = "intake-diagnosticos.json"
 _MEDICAMENTOS_FILE = "intake-medicamentos.json"
+_DERIVACIONES_FILE = "intake-derivaciones.json"
 
 # path -> (mtime, data) — cache keyed by the RESOLVED path, not the bare
 # filename (see data-packs.md's "Cache-key contract": a filename-only key
@@ -70,12 +73,43 @@ def _matches(especialidades, especialidad):
     return any(text_fold.plain(t).strip() == target for t in tags)
 
 
-def _filtered(fname, list_key, especialidad):
+def _wording():
+    """The catalogs' wording in the language this installation stores its
+    clinical text in (`output_lang`): the `intake-en.json` map on the demo,
+    nothing on a Spanish installation. Applied here, in the one reader, so the
+    form the doctor sees and the confirmation that checks it name every item
+    the same way."""
+    from app.ai import output_lang
+    lang = output_lang.code()
+    if lang == "es":
+        return {}
+    return _load("intake-" + lang + ".json")
+
+
+def _worded(item, list_key, name_key, wording):
+    """`item` with its name and its closed-vocabulary values (category, class,
+    frequency, duration) in the installation's wording; untouched when the
+    map has nothing for it."""
+    if not wording:
+        return item
+    names = wording.get(list_key) if isinstance(wording.get(list_key), dict) else {}
+    frases = wording.get("frases") if isinstance(wording.get("frases"), dict) else {}
+    out = dict(item)
+    if names.get(item.get("id")):
+        out[name_key] = names[item.get("id")]
+    for key in ("categoria", "clase", "frecuencia", "duracion"):
+        if frases.get(out.get(key)):
+            out[key] = frases[out[key]]
+    return out
+
+
+def _filtered(fname, list_key, especialidad, name_key="label"):
     data = _load(fname)
     items = data.get(list_key)
     if not isinstance(items, list):
         return []
-    return [it for it in items if isinstance(it, dict)
+    wording = _wording()
+    return [_worded(it, list_key, name_key, wording) for it in items if isinstance(it, dict)
             and _matches(it.get("especialidades"), especialidad)]
 
 
@@ -92,7 +126,13 @@ def diagnoses(especialidad=None):
 
 def medications(especialidad=None):
     """Medicamentos visibles para `especialidad`, mismo filtro que exams()."""
-    return _filtered(_MEDICAMENTOS_FILE, "medicamentos", especialidad)
+    return _filtered(_MEDICAMENTOS_FILE, "medicamentos", especialidad, name_key="nombre")
+
+
+def referrals(especialidad=None):
+    """Derivaciones (a la guardia, a otro servicio) visibles para
+    `especialidad`, mismo filtro que exams()."""
+    return _filtered(_DERIVACIONES_FILE, "derivaciones", especialidad)
 
 
 def frequencies():
@@ -100,4 +140,8 @@ def frequencies():
     `frecuencias`) para el desplegable de la receta."""
     data = _load(_MEDICAMENTOS_FILE)
     freqs = data.get("frecuencias")
-    return [str(f) for f in freqs] if isinstance(freqs, list) else []
+    if not isinstance(freqs, list):
+        return []
+    frases = _wording().get("frases")
+    frases = frases if isinstance(frases, dict) else {}
+    return [str(frases.get(f) or f) for f in freqs]

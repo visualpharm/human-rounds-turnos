@@ -1,0 +1,40 @@
+{#
+  templates/admin/partials/empty.html — the Jinja mirror of THE empty state.
+
+  The line that stands where content would be (nothing here yet, the
+  filters hid every row, loading, could not load) is written once, in the
+  Empty state block of static/platform/admin-filter-controls.mjs
+  (`emptyStateHtml`, options documented there). A line the server renders —
+  a screen's recovery copy, the empty list of a server-rendered table —
+  takes the SAME markup from this macro; a template never writes its own.
+
+  This file is not a second design: `empty_state` mirrors
+  `Filters.emptyStateHtml` byte for byte; tests/admin-empty-one-source.test.mjs
+  renders both with the same specs and compares them.
+#}
+{%- macro empty_attrs(attrs, skip) -%}
+{%- for key, value in (attrs or {}).items() if key != 'class' and key not in skip -%}
+{%- if value is sameas true %} {{ key }}{% elif value is not none and value is not sameas false %} {{ key }}="{{ value }}"{% endif -%}
+{%- endfor -%}
+{%- endmacro -%}
+
+{%- macro empty_state(title, kind='empty', text=none, link=none, action=none, inline=false, attrs=none) -%}
+{%- set attrs = attrs or {} -%}
+{%- set kind_role = {'loading': 'status', 'error': 'alert'}.get(kind) -%}
+{%- set role = attrs.get('role', kind_role) if kind_role else none -%}
+<div class="adm-empty-state{% if inline %} adm-empty-inline{% endif %}{% if attrs.get('class') %} {{ attrs.get('class') }}{% endif %}" data-empty-state="{{ kind }}"
+{%- if role is not none and role is not sameas false %}{% if role is sameas true %} role{% else %} role="{{ role }}"{% endif %}{% endif -%}
+{{ empty_attrs(attrs, ['role'] if kind_role else []) }}><p class="adm-empty-title">{{ '' if title is none else title }}
+{%- if link %} <a href="{{ link.get('href') }}"{{ empty_attrs(link.get('attrs'), []) }}>{{ link.get('label') }}</a>{% endif %}</p>
+{%- if text %}<p class="adm-empty-text">{{ text }}</p>{% endif -%}
+{%- if action -%}
+{%- set aattrs = action.get('attrs') or {} -%}
+{%- set acls %}class="btn{% if action.get('accent') %} btn-accent{% endif %}{% if action.get('quiet') %} btn-quiet{% endif %}{% if aattrs.get('class') %} {{ aattrs.get('class') }}{% endif %}"{% endset -%}
+{%- if action.get('href') -%}
+<a {{ acls }} href="{{ action.get('href') }}"{{ empty_attrs(aattrs, []) }}>{{ action.get('label') }}</a>
+{%- else -%}
+<button type="button" {{ acls }}{{ empty_attrs(aattrs, []) }}>{{ action.get('label') }}</button>
+{%- endif -%}
+{%- endif -%}
+</div>
+{%- endmacro -%}

@@ -142,8 +142,55 @@ print(json.dumps([prep_model.cuerpo_html(e) for e in entradas], ensure_ascii=Fal
   assert.match(P.cuerpoHtml({ traer: ["DNI"] }), /<p class="prep-single prep-single--normal">DNI<\/p>/);
 });
 
+// Round 5 J3 (2026-11-27): on a service that only attends with an order, «Qué
+// llevar» said «La orden o derivación, si te la dieron». The order line is its
+// own pack field with both wordings (translated like every other pack field);
+// the service's mode picks one. Without a service (the guide's own page) it is
+// the optional one, at the end.
+test("la línea de la orden dice que es obligatoria cuando el servicio la pide", () => {
+  const consulta = porId["consulta-medica"];
+  assert.ok(consulta && consulta.orden, "consulta-medica lleva el campo orden");
+  const sinServicio = P.secciones(consulta).find((s) => s.clave === "traer").items;
+  assert.equal(sinServicio[sinServicio.length - 1], consulta.orden.opcional);
+  for (const modo of ["solicitud_con_orden", "walkin_con_orden"]) {
+    const traer = P.secciones(P.paraModo(consulta, modo)).find((s) => s.clave === "traer").items;
+    assert.equal(traer[0], consulta.orden.requerida, modo);
+    assert.ok(!traer.some((x) => /si te la dieron/.test(x)), modo);
+  }
+  for (const modo of ["solicitud", "walkin", "", undefined]) {
+    const traer = P.secciones(P.paraModo(consulta, modo)).find((s) => s.clave === "traer").items;
+    assert.equal(traer[traer.length - 1], consulta.orden.opcional, String(modo));
+    assert.ok(!traer.includes(consulta.orden.requerida), String(modo));
+  }
+  // an entry without the field is left exactly as it was
+  const e = { traer: ["DNI"] };
+  assert.deepEqual(plano(P.paraModo(e, "solicitud_con_orden")), { traer: ["DNI"] });
+  assert.equal(P.paraModo(null, "solicitud"), null);
+  // no guide keeps the optional line inside `traer` itself any more
+  for (const g of CATALOGO) {
+    assert.ok(!(g.traer || []).some((x) => /si te la dieron/.test(x) && /orden/i.test(x)), g.id);
+  }
+});
+
+test("prep.mjs y prep_model.py resuelven la orden igual en cada modo", () => {
+  const py = spawnSync("python3", ["-c", `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(new URL(".", raiz).pathname)})
+from app.modules.turnos import prep_model
+entradas = json.load(open(${JSON.stringify(new URL("packs/global/estudios-preparacion.json", raiz).pathname)}, encoding="utf-8"))["estudios"]
+modos = ["solicitud_con_orden", "walkin_con_orden", "solicitud", "walkin", None]
+print(json.dumps([[prep_model.para_modo(e, m) for m in modos] for e in entradas], ensure_ascii=False))
+`], { encoding: "utf8" });
+  assert.equal(py.status, 0, py.stderr);
+  const modos = ["solicitud_con_orden", "walkin_con_orden", "solicitud", "walkin", null];
+  assert.deepEqual(plano(CATALOGO.map((e) => modos.map((m) => P.paraModo(e, m)))), JSON.parse(py.stdout));
+});
+
 test("el asistente dibuja la preparación con el cuerpo compartido", () => {
   const src = readFileSync(new URL("app/modules/turnos/service.mjs", raiz), "utf8");
-  assert.match(src, /P\.cuerpoHtml\(entry\)/);
+  assert.match(src, /P\.cuerpoHtml\(entry, gana\)/);
+  // ...and with the order line the service's mode asks for
+  // (round 48 J5 and its review, N3: plus whose turno it is, paraQuien(), required)
+  assert.match(src, /Prep\.paraLista\(prepEntries, servicio && servicio\.modo, servicio, paraQuien\(\)\)/);
   assert.doesNotMatch(src, /wz-prep-sub|wz-prep-bullets/);
 });

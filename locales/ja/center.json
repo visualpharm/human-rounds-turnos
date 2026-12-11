@@ -1,6 +1,7 @@
 {
   "_comment": "A center's own page (/center/<slug>): services/doctors block chrome, no-booking note, photo/review folds and meta description.",
   "center.services_title": "診療科・サービス",
+  "center.services_jump": "{n}件のサービス",
   "center.no_online_booking": "この施設はアプリでの予約に対応していません。こちらへ直接ご連絡ください：",
   "center.contact_or": "または",
   "center.photos": "写真",

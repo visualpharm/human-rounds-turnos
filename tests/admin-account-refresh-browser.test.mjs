@@ -26,6 +26,7 @@ test("real Account email save finishes while optional Users import stays pending
     "/static/platform/admin-session.mjs": "static/platform/admin-session.mjs",
     "/static/platform/passkeys.mjs": "static/platform/passkeys.mjs",
     "/static/platform/i18n.mjs": "static/platform/i18n.mjs",
+    "/static/platform/admin-title.mjs": "static/platform/admin-title.mjs",
   };
   const manifest = Object.fromEntries(Object.keys(files).filter(p => p.endsWith("mjs"))
     .map(p => [p.replace(/^\/(static\/)?/, ""), p]));

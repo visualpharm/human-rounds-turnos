@@ -36,6 +36,8 @@ function importDep(name, nodeUrl) {
 
 var I18n = await importDep("platform/i18n.mjs", new URL("./i18n.mjs", import.meta.url)).catch(function () { return null; });
 var Format = await importDep("platform/format.mjs", new URL("./format.mjs", import.meta.url)).catch(function () { return null; });
+// The panel's one table head (admin-filter-controls.mjs), like every list.
+var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./admin-filter-controls.mjs", import.meta.url));
 // The DNI the desk reads has its thousands dots; the clipboard gets the digits.
 function dniVisible(dni) { return Format && Format.dni ? Format.dni(dni) : String(dni || ""); }
 
@@ -83,7 +85,7 @@ var css =
   todos(["error"]) + "{border-color:var(--danger,#a4161a)!important;color:var(--danger,#a4161a)!important;background:var(--panel,#fff)!important;}" +
   // The server-side «En HSI» / «No está en HSI» are plain text.
   "span.hsi-sync-btn{font-weight:600;font-size:14px;color:var(--text,#1c1f23);}" +
-  "span.hsi-sync-btn[data-estado=\"no\"]{color:var(--text-2,#4a5059);font-weight:500;}" +
+  "span.hsi-sync-btn[data-estado=\"no\"]{color:var(--text,#1c1f23);font-weight:500;}" +
   // Next to the panel's own control the extension's hint reads as a line,
   // not the popover of a table row.
   ".hsi-sync-linea .hr-hsi-aviso,.hsi-sync-linea .hsi-sync-aviso{position:static;width:auto;max-width:none;box-shadow:none;border:0;padding:0;background:none;font-weight:600;}" +
@@ -188,6 +190,10 @@ function pintarServidor(boton, estado, detalle) {
   if (aviso) aviso.textContent = estado === "error" ? (detalle || "") : "";
 }
 
+function sitioActual() {
+  return typeof location !== "undefined" && location.hostname ? location.hostname : "este sitio";
+}
+
 /* The click reached the panel: the extension is not on this computer. The
    DNI goes to the clipboard and the hint offers the extension. */
 function sinExtension(boton, o) {
@@ -206,7 +212,11 @@ function sinExtension(boton, o) {
         : applyVars(T("admin.hsi.sync_dni", { dni: dniVisible(dni) }, "DNI {dni}: cargalo en HSI."), { dni: dniVisible(dni) });
     aviso.innerHTML = (texto ? esc(texto) + " " : "")
       + (o.tienda ? '<a href="' + esc(o.tienda) + '" target="_blank" rel="noopener">'
-        + esc(T("admin.hsi.sync_instalar", null, "Instalá HSI Humanizador para que se cargue con un toque")) + "</a>" : "");
+        + esc(T("admin.hsi.sync_instalar", null, "Instalá HSI Humanizador para que se cargue con un toque")) + "</a> "
+        // Installed but not allowed on this site yet (salud asks for it once):
+        // the page cannot tell the two apart, so it says both.
+        + esc(applyVars(T("admin.hsi.sync_activar", { sitio: sitioActual() },
+          "¿Ya la tenés instalada? Tocá su ícono en Chrome y elegí «Activar en {sitio}» (una sola vez)."), { sitio: sitioActual() })) : "");
     aviso.hidden = false;
   });
 }
@@ -252,6 +262,38 @@ function instalarHtml(inst, o) {
     + "</ol>" + guia + "</div></div>";
 }
 
+/* Each center's institution number in HSI, one center per row: the number,
+   or the link that opens the center on the field where it is typed. The ONE
+   list of /admin/hsi, Ajustes › Conectores and Estado (centers come from
+   hsi_status.snapshot()). `marcar`: a missing number blocks something here
+   (the extension reads it) — the warning dot. `editar`: whoever looks can
+   edit centers (`servicios`); without it the cell just says «Sin número». */
+function centrosHtml(centros, o) {
+  o = o || {};
+  var held = typeof window !== "undefined" ? window.CURRENT_PERMISSIONS : null;
+  var editar = o.editar != null ? !!o.editar : !Array.isArray(held) || held.indexOf("servicios") !== -1;
+  var punto = o.marcar ? '<span class="hsi-falta-dot" aria-hidden="true"></span>' : "";
+  var colCentro = T("admin.hsi.col_center", null, "Centro");
+  var colNumero = T("admin.hsi.col_institution", null, "Institución en HSI");
+  var filas = (centros || []).map(function (c) {
+    var name = esc(c.nombre || c.slug || "");
+    var link = editar && c.slug ? "/admin/centers?item=" + encodeURIComponent(c.slug) : "";
+    var centro = link ? '<a href="' + link + '">' + name + "</a>" : name;
+    var numero = c.institucion
+      ? esc(c.institucion)
+      : link
+        ? '<a class="hsi-agregar" data-hsi-missing href="' + link + '&amp;field=hsi_institution">' + punto +
+          esc(T("admin.hsi.add_number", null, "Agregar número")) + "</a>"
+        : '<span class="hsi-falta" data-hsi-missing>' + punto + esc(T("admin.hsi.no_number", null, "Sin número")) + "</span>";
+    return '<tr><td data-label="' + esc(colCentro) + '">' + centro + "</td>" +
+      '<td data-label="' + esc(colNumero) + '">' + numero + "</td></tr>";
+  }).join("");
+  if (!filas) return "";
+  return '<div class="cnt-table-wrap"><table class="cnt-table hsi-centros"><thead><tr>' +
+    Filters.headHtml([{ label: colCentro }, { label: colNumero }], null, { sortable: false }) +
+    "</tr></thead><tbody>" + filas + "</tbody></table></div>";
+}
+
 /* The extension marks the page it runs on: then the click never reaches the
    panel and a list may offer the control on rows the server cannot send. */
 function extensionPresente(doc) {
@@ -259,4 +301,4 @@ function extensionPresente(doc) {
   return !!(d && d.documentElement && d.documentElement.dataset && d.documentElement.dataset.hrHumanizador === "1");
 }
 
-export { css, ensureCss, extensionHtml, serverHtml, pintarServidor, sinExtension, instalarHtml, extensionPresente };
+export { css, ensureCss, extensionHtml, serverHtml, pintarServidor, sinExtension, instalarHtml, extensionPresente, centrosHtml };

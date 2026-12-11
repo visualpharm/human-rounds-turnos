@@ -68,15 +68,18 @@ function registrarReciente(datos, estadoNombre, detalle) {
   });
 }
 
-// The whole DNI, in memory only, for the popup's «Abrir en HSI».
-function recordarDni(id, dni) {
+// The whole DNI and name, in memory only, for the popup's «Abrir en HSI» and
+// for a failed row to say whose turno it is.
+function recordarDni(id, dni, nombre) {
   if (id == null || !dni) return Promise.resolve();
-  return chrome.storage.session.get({ dnis: {} }).then(function (r) {
+  return chrome.storage.session.get({ dnis: {}, nombres: {} }).then(function (r) {
     var m = r.dnis || {};
+    var n = r.nombres || {};
     m[String(id)] = String(dni);
+    if (nombre) n[String(id)] = String(nombre);
     var claves = Object.keys(m);
-    if (claves.length > 40) delete m[claves[0]];
-    return chrome.storage.session.set({ dnis: m });
+    if (claves.length > 40) { delete m[claves[0]]; delete n[claves[0]]; }
+    return chrome.storage.session.set({ dnis: m, nombres: n });
   });
 }
 
@@ -249,7 +252,7 @@ function cargar(turno, origenTabId) {
             todos[t.id] = trabajo;
             return guardarTrabajos(todos);
           }).then(function () {
-            return Promise.all([insignia("↻"), recordarDni(turno.id, turno.dni)]);
+            return Promise.all([insignia("↻"), recordarDni(turno.id, turno.dni, turno.paciente)]);
           }).then(function () {
             if (tab) return entregar(t.id, trabajo, a);
             return chrome.tabs.update(t.id, { url: a.hsiUrl + "/" });
@@ -287,7 +290,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, responder) {
           return { ok: false, motivo: "Falta permitir la dirección de HSI en los ajustes." };
         }
         return enfocarHsi(a).then(function () {
-          return recordarDni(msg.turno.id, msg.turno.dni);
+          return recordarDni(msg.turno.id, msg.turno.dni, msg.turno.paciente);
         }).then(function () {
           return registrarReciente(msg.turno, "manual", "");
         }).then(function () { return { ok: true }; });
@@ -319,7 +322,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, responder) {
       if (todos[tabId] && !todos[tabId].auto) return responder({ ok: false });
       todos[tabId] = { turno: msg.turno, origenTabId: null, hsiTabId: tabId, creado: Date.now(), auto: true };
       return guardarTrabajos(todos).then(function () {
-        return Promise.all([insignia("↻"), recordarDni(msg.turno.id, msg.turno.dni)]);
+        return Promise.all([insignia("↻"), recordarDni(msg.turno.id, msg.turno.dni, msg.turno.paciente)]);
       }).then(function () { responder({ ok: true }); });
     }).catch(function () { responder({ ok: false }); });
     return true;

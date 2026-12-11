@@ -147,8 +147,8 @@ REGISTRY = (
     Entry("slot_holds", ("request_id",), (inn("request_id", "booking_requests", "id"),), DELETE,
           "short-lived hold on a slot", secret=("token",)),
     Entry("interviews",
-          ("dni", "entered_name", "entered_surname", "session_key", "summary", "brief",
-           "differential", "suggested_exams", "red_flags"),
+          ("dni", "entered_name", "entered_surname", "session_key", "summary", "summary_keys",
+           "brief", "differential", "suggested_exams", "red_flags"),
           (dni("dni"), inn("request_id", "booking_requests", "id"),
            inn("detached_request_id", "booking_requests", "id")), ANONYMISE,
           "pre-consult clinical data: possibly part of the care record (Q1), so it stays "
@@ -185,12 +185,25 @@ REGISTRY = (
           "mirror of HSI's patient; `change_dni` leaves it under the DNI by design (HSI says "
           "who holds it), so it has to go for the person to be unreachable (Q5)", disputed=True),
     # ---- clinical documents of the patient ---------------------------------
-    Entry("patient_lab_uploads", ("dni", "uploaded_by_dni", "filename", "archivo", "texto"),
+    Entry("patient_lab_uploads", ("dni", "uploaded_by_dni", "filename", "archivo", "archivo_key", "texto"),
           (dni("dni"),), ANONYMISE,
           "the file and its extracted text go (the soft delete used to keep the bytes); "
           "the stub row stays. Found by `dni` only: a file a guardian uploaded for a "
           "dependent is the dependent's, and `uploaded_by_dni` just follows the DNI move",
-          blank=("archivo", "texto", "filename", ("deleted", "coalesce(deleted, now())"))),
+          blank=("archivo", "archivo_key", "texto", "filename", ("deleted", "coalesce(deleted, now())"))),
+    Entry("job_results", ("result_json",),
+          (inn("request_id", "booking_requests", "id"), access_hash("subject")), DELETE,
+          "the state of a background job (the reading of an order or a lab file): its result may hold what "
+          "was read off the document, and a queued analysis of a person's lab reports holds their DNI in its "
+          "arguments, as a queued case summary holds the signed-in patient's (`case.finish`, for the "
+          "scrubber), a queued verification code the phone (`otp.send`) and a queued recovery the DNI "
+          "(`account.recover`) — gone from the row when the job ends, seconds later; it expires in two days "
+          "anyway (15 minutes for those two). Found through the request it served, or by the HMAC "
+          "of the DNI a person's analysis is named by (`lab.analyze`); a job of a pending upload (no "
+          "request yet) is only its token's and expires with it"),
+    Entry("notice_outbox", ("payload",), (inn("request_id", "booking_requests", "id"),), DELETE,
+          "a notice to the patient waiting to leave (the address or phone and the text): blanked once it is sent, "
+          "skipped or failed, removed after 30 days; found through the request it is about"),
     Entry("lab_report_analysis", ("dni", "resumen", "valores"), (dni("dni"),), DELETE,
           "AI reading of a lab report, regenerable"),
     Entry("clinical_history_records", ("dni", "record"), (dni("dni"),), ANONYMISE,
@@ -205,10 +218,21 @@ REGISTRY = (
     Entry("attendance_events", ("dni", "request_id", "operator"),
           (dni("dni"), inn("request_id", "booking_requests", "id")), ANONYMISE,
           "who marked present / absent: audit of the appointment, kept under the random key"),
+    Entry("patient_data_changes", ("dni", "old_value", "new_value", "operator"), (dni("dni"),), DELETE,
+          "the log of staff edits of the person's name, birth date, sex, phone and email: the old and "
+          "new values are the person's own data and go with them"),
+    Entry("feedback_messages", ("dni", "contact", "message", "note", "author"),
+          (dni("dni"), email("contact", unowned_by="dni")), DELETE,
+          "what the person wrote in «Tu opinión» (today staff, with their login in `author`; before "
+          "2026-11-26 patients): their own words, no reason to keep them; found by the DNI of a signed-in "
+          "patient sender, or by the email a visitor left as contact. A staff row may name a picture "
+          "of the screen they wrote from (`screenshot`, a file in core/file_store under feedback/): it can "
+          "show the patients on that screen, so it is never mailed, is kept 90 days at most (the "
+          "housekeeping), goes with its row in an erasure, and off-box only inside the encrypted full backup"),
     Entry("booking_requests",
           ("dni", "requester_dni", "first_name", "last_name", "birth_date", "sex", "contact",
-           "referral_path", "ai_json", "patient_note", "case_chat", "hsi_patient_id",
-           "rejection_reason"),
+           "referral_path", "referral_key", "ai_json", "patient_note", "case_chat", "hsi_patient_id",
+           "rejection_reason", "animal"),
           (dni("dni"),), ANONYMISE,
           "administrative record of the care: the copy of name, birth date, sex, contact, the "
           "free-text note, the «Contanos tu caso» conversation and the AI reading of the "
@@ -216,10 +240,15 @@ REGISTRY = (
           "and the HSI ids stay so the hospital can reconcile with HSI (Q1/Q2)",
           secret=("confirm_token", "idem_key"),
           blank=("first_name", "last_name", "birth_date", "sex", "contact", "patient_note",
-                 "case_chat", "rejection_reason", "ai_json", "confirm_token", "idem_key", "referral_path",
-                 "referral_mime"),
+                 "case_chat", "animal", "rejection_reason", "ai_json", "confirm_token", "idem_key", "referral_path",
+                 "referral_mime", "referral_key"),
           disputed=True),
     # ---- account and identity ----------------------------------------------
+    Entry("patient_animals",
+          ("owner_dni", "name", "birth_year", "birth_month", "sex"),
+          (dni("owner_dni"),), DELETE,
+          "the animals the person registered to book the Zoonosis service: pets are not patients, "
+          "the rows describe the owner's animals only and carry no clinical history"),
     Entry("dependents",
           ("adult_dni", "dni", "first_name", "last_name", "birth_date", "sex", "relationship"),
           (dni("adult_dni"), dni("dni")), DELETE,
@@ -246,9 +275,10 @@ REGISTRY = (
           blank=_BLANK_USER,
           disputed=True),
     # ---- logs and telemetry -------------------------------------------------
-    Entry("ai_costs", ("ip", "user_dni"), (dni("user_dni"),), ANONYMISE,
-          "analytics: the IP goes, the DNI key moves; the IP also expires on its own after 180 days "
-          "(housekeeping, TURNOS_HOUSEKEEPING_AI_COSTS_IP_DAYS)", blank=("ip",)),
+    Entry("ai_costs", ("ip", "window_key", "user_dni"), (dni("user_dni"),), ANONYMISE,
+          "analytics: the IP and the fair-use key (`ip|browser`) go, the DNI key moves; both also expire on "
+          "their own after 180 days (housekeeping, TURNOS_HOUSEKEEPING_AI_COSTS_IP_DAYS)",
+          blank=("ip", "window_key")),
     Entry("searches", ("q",), (text("q"),), DELETE,
           "raw search-box text; only the rows where the person typed their own DNI"),
     Entry("clinical_access_log", ("dni_hash", "actor"), (access_hash("dni_hash"),), KEEP,
@@ -257,6 +287,13 @@ REGISTRY = (
           export=False,
           withheld="evidence of staff access, not the person's data; whether its lines are "
                    "disclosed is a question for counsel (Q4)"),
+    Entry("portal_binding_events", ("subject_hash", "portal_hash", "cuit_hash", "previous_hash"),
+          (access_hash("subject_hash"),), KEEP,
+          "append-only trail of which portal account opened which account (database trigger); "
+          "only HMACs, never a DNI, CUIT or portal account id",
+          export=False,
+          withheld="security evidence of account bindings, like the access log; whether its "
+                   "lines are disclosed is a question for counsel (Q4)"),
     Entry("data_subject_request_events", ("request_id",),
           (inn("request_id", "data_subject_requests", "id"),), KEEP,
           "trail of the person's own requests (append-only, database trigger): the proof "
@@ -301,18 +338,26 @@ NO_PERSONAL_DATA = {
     "analytics_schedule": "public availability counts by doctor/center/day (no patient)",
     "backup_purge_state": "what the last remote purge pass of the B2 sweep did (counts and times)",
     "backup_runs": "backup runs of the whole archive",
+    "order_pairings": "a phone-to-computer pairing of the order step for 15 minutes: a random code, the "
+                      "SHA-256 of the computer's secret and the pending order's token (no name, no DNI)",
+    "shared_state": "state the web and the queue worker share: the Meta WhatsApp pause and last error "
+                    "(numbers, codes and instants; no phone, no text)",
+    "whatsapp_seen": "the ids of the WhatsApp messages already received, for seven days (the provider's opaque "
+                     "id and an instant; no phone, no text)",
     "catalog": "content overlay (services, centres, doctors; test identities on stands)",
     "date_time_conversion_leftovers": "slot coordinates and report dates one migration (0030) set aside — "
                                       "no name, DNI or contact; a hold's request id is a bare number",
     "day_queue_events": "no identifier by design",
+    "day_queue_revisions": "a date and a counter per day of appointments",
     "demo_refresh_completion": "demo bookkeeping",
     "hsi_doctor_schedules": "doctors' HSI schedules",
     "launch_signal_counters": "hourly counts of operational events by closed code (no identifier)",
     "legal_docs": "the two legal texts",
     "login_panel_events": "anonymous login-panel telemetry",
     "mcp_ai_budget": "daily AI budget counter",
-    "purged_files": "paths of referral files the retention or an erasure deleted (ordenes/<request id>.<ext>); "
-                    "never a cuenta-fotos/<dni> path, which would carry the DNI",
+    "purged_files": "keys of files the retention, an erasure or a replacement deleted (ordenes/<request id>.<ext>, "
+                    "lab/<upload id>.<ext>, cuenta-fotos/<account id>/<upload>.jpg); never a cuenta-fotos/<dni> "
+                    "path from before the store, which would carry the DNI",
     "refeps_cache": "public registry of professionals",
     "roles": "role definitions",
     "study_events": "anonymous opt-in research",

@@ -1,0 +1,16 @@
+{
+  "_comment": "The panel's «Tu opinión» screen (static/platform/admin-opinion.mjs).",
+  "admin.opinion.title": "ご意見・ご要望",
+  "admin.opinion.button": "ご意見",
+  "admin.opinion.screenshot": "この画面のスクリーンショットを添付する",
+  "admin.opinion.label": "不足している機能や、システムに改善してほしいことはありますか？",
+  "admin.opinion.placeholder": "患者さんの個人情報は入力しないでください。",
+  "admin.opinion.send": "送信する",
+  "admin.opinion.sending": "送信中…",
+  "admin.opinion.thanks": "ありがとうございます。内容を確認させていただきます。",
+  "admin.opinion.another": "別の意見を書く",
+  "admin.opinion.retry": "再試行",
+  "admin.opinion.err_message": "送信するには、メッセージを入力してください。",
+  "admin.opinion.err_limit": "短時間に何度も送信されています。しばらくしてからもう一度お試しください。",
+  "admin.opinion.err_generic": "送信できませんでした。もう一度お試しください。"
+}

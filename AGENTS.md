@@ -14,6 +14,7 @@ agent cannot infer and points at the scoped files:
 - `app/asgi_main.py` (`python3 -m app`) is the only entrypoint and `app/main.py` the FastAPI composition; all application code is in `app/`, the tests in `tests/` (docs/LAYOUT.md). The legacy topology (`server.py`, `core/routing.py`, `legacy_shim.py`, every module's old `handle()` transport) is deleted — never wire anything back through it.
 - `app/modules/<id>/` own their surface (`turnos`, `intake`, `chat`); `app/admin_panel/` is the staff console; `app/patient_web/` the public site; `static/platform/` the browser ESM; `packs/` the layered data, read only via `sitedata.path(fname)`.
 - Decision log: a new entry goes at the end of `docs/decisions/<YYYY-MM>.md` for today's month, then `python3 scripts/decisions_index.py --write`; `docs/decisions.md` is the rules and the index, never an entry.
+- [ROADMAP.md](ROADMAP.md) is the high-level roadmap (Done / Now / Next / Later: product, grants, sales, technical); change it when a horizon item moves.
 - `docs/architecture/*.md` per area, `docs/solutions/INDEX.md` for solved problems, `docs/pinamar/` and the private `humanrounds-pinamar` repo for the reference deployment.
 
 ## Run and test

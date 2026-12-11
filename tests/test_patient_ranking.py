@@ -30,7 +30,7 @@ AHORA = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc)
 
 def turno(dias_atras, asistencia=None, estado="aprobada", servicio="cardiologia",
           confirmacion=None, cancelada_en=None, sid=None):
-    """Una fila de `solicitudes` como la devuelve db_booking.booking_requests_for_ranking."""
+    """Una fila de `solicitudes` como la devuelve db_attendance.booking_requests_for_ranking."""
     cuando = AHORA - timedelta(days=dias_atras)
     return {
         "id": sid if sid is not None else int(dias_atras * 1000),
@@ -210,6 +210,28 @@ class LoQueSeMuestra(unittest.TestCase):
         self.assertTrue(r["motivos"])
         self.assertTrue(any("ausencia" in m for m in r["motivos"]))
         self.assertLessEqual(len(r["motivos"]), 3)
+
+    def test_los_motivos_siguen_el_idioma_activo(self):
+        """El hint de asistencia en inglés no mezcla castellano; el singular
+        y el plural salen de las claves `_one` / sin sufijo."""
+        from app.core import i18n
+        rows = ([turno(d, "presente", sid=d) for d in range(1, 3)]
+                + [turno(10, "ausente", sid=10), turno(20, "ausente", sid=20),
+                   turno(30, "ausente", sid=30)])
+        outs = {}
+        for lang in ("en", "es"):
+            _, tok = i18n.bind_lang(lang)
+            try:
+                outs[lang] = rp.from_requests(rows, AHORA)["motivos"]
+                una = rp._reasons({k: 0 for k in rp.WEIGHTS} | {"falto": 1, "vino": 1})
+            finally:
+                i18n.unbind(tok)
+            if lang == "en":
+                self.assertEqual(una, ["1 no-show", "1 appointment attended"])
+        self.assertIn("3 no-shows", outs["en"])
+        self.assertIn("2 appointments attended", outs["en"])
+        self.assertIn("3 ausencias", outs["es"])
+        self.assertIn("2 turnos a los que vino", outs["es"])
 
     def test_los_crudos_son_para_humanos(self):
         """`n` es la evidencia con decaimiento (matemática); vino/falto son

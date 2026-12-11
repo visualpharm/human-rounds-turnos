@@ -215,6 +215,13 @@ async function warmUp(baseUrl, timeoutMs = 20000) {
  * @param {boolean} [opts.launchBrowser] - launch the harness' own Chromium
  *   (default). The @playwright/test fixtures (tests/e2e-pw/fixtures.mjs) pass
  *   false: the runner owns the browser, so its trace/retry settings apply.
+ * @param {string} [opts.clockAt] - ISO instant with an offset (`2026-11-17T06:00:00-03:00`): the
+ *   server starts through lib/run_app_at.py, whose `app/core/clock.py` begins at that instant and
+ *   ticks at the wall clock's pace, so what the public site offers (today's remaining hours, the
+ *   first days of a schedule) is the same at any hour the suite runs. Only what goes through
+ *   `core.clock` moves; Postgres' `now()` keeps the machine's.
+ * @param {boolean} [opts.clockFrozen] - with `clockAt`: the clock does not tick (the visual specs: the
+ *   first free hour of "today" must not depend on how long the app has been up).
  * @param {string} [opts.host] - address the server binds and the browser
  *   uses (default loopback). The portal-gateway spec binds a private LAN
  *   address, because the gateway trust boundary rejects a loopback peer.
@@ -225,7 +232,7 @@ export async function setupHarness({
   dbName, intake = false, doorMedico, totp = false, waitlist = false,
   queue = false, queueLater = false, hsiChanges = false, account = false, requests = false, doctorPatients = false,
   bookingFirstPaint = false, hsi = false, fresh = false, env = {}, host = "127.0.0.1",
-  launchBrowser = true,
+  launchBrowser = true, clockAt = "", clockFrozen = false,
 } = {}) {
   const logicalDbName = dbName;
   dbName = allocateDbName(logicalDbName);
@@ -267,6 +274,7 @@ export async function setupHarness({
   if (doctorPatients) fixtureArgs.push("--doctor-patients");
   if (bookingFirstPaint) fixtureArgs.push("--booking-first-paint");
   if (fresh) fixtureArgs.push("--fresh");
+  if (clockAt) fixtureArgs.push("--clock-at", clockAt);
   const setupRun = await runPython(fixtureArgs);
   let fixture;
   try {
@@ -328,7 +336,7 @@ export async function setupHarness({
   const baseUrl = `http://${host}:${port}`;
   const serverProc = spawn(
     "python3",
-    ["asgi_main.py"],
+    clockAt ? ["tests/e2e/lib/run_app_at.py", clockAt, ...(clockFrozen ? ["frozen"] : [])] : ["asgi_main.py"],
     {
       cwd: ROOT,
       env: {

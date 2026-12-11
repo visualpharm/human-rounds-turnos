@@ -10,12 +10,14 @@ export function mount(host, options) {
   var timers = new Set();
   var requestsDispose = null;
   var labsDispose = null;
+  var animalsDispose = null;
   function alive() { return !disposed && host.isConnected !== false; }
   function current(view) { return alive() && generation === view; }
   function resetView() {
     generation++;
     if (requestsDispose) { requestsDispose(); requestsDispose = null; }
     if (labsDispose) { labsDispose(); labsDispose = null; }
+    if (animalsDispose) { animalsDispose(); animalsDispose = null; }
     if (hashHandler) { window.removeEventListener("hashchange", hashHandler); hashHandler = null; }
     timers.forEach(clearTimeout); timers.clear();
     return generation;
@@ -101,11 +103,18 @@ export function mount(host, options) {
     cobertura:'<svg width="18" height="18" viewBox="0 0 30 30" preserveAspectRatio="xMidYMid meet" fill="currentColor" aria-hidden="true"><path d="M 15 3 C 10.398 3 5.6113281 4.0371094 5.6113281 4.0371094 L 5.6074219 4.0410156 A 2 2 0 0 0 4 6 L 4 12 C 4 22.398 14.021484 26.744141 14.021484 26.744141 A 2 2 0 0 0 15 27 A 2 2 0 0 0 15.974609 26.744141 L 15.978516 26.744141 C 15.979516 26.744141 26 22.398 26 12 L 26 6 A 2 2 0 0 0 24.388672 4.0371094 C 24.388672 4.0371094 19.602 3 15 3 z M 21 9 C 21.25575 9 21.511531 9.0974688 21.707031 9.2929688 C 22.098031 9.6839688 22.098031 10.316031 21.707031 10.707031 L 14.146484 18.267578 C 13.958484 18.455578 13.704453 18.560547 13.439453 18.560547 C 13.174453 18.560547 12.919422 18.455578 12.732422 18.267578 L 9.2792969 14.814453 C 8.8882969 14.423453 8.8882969 13.791391 9.2792969 13.400391 C 9.6702969 13.009391 10.302359 13.009391 10.693359 13.400391 L 13.439453 16.146484 L 20.292969 9.2929688 C 20.488469 9.0974688 20.74425 9 21 9 z"/></svg>',
     contacto:'<svg width="18" height="18" viewBox="0 0 30 30" preserveAspectRatio="xMidYMid meet" fill="currentColor" aria-hidden="true"><path d="M 15 3 C 13.895 3 13 3.895 13 5 L 13 5.2617188 C 9.5517488 6.1512979 7 9.2740449 7 13 L 7 15.394531 C 7 16.984531 6.6734531 18.547 6.0644531 20 L 23.935547 20 C 23.326547 18.548 23 16.984531 23 15.394531 L 23 13 C 23 9.2740449 20.448251 6.1512979 17 5.2617188 L 17 5 C 17 3.895 16.105 3 15 3 z M 5 22 A 1.0001 1.0001 0 1 0 5 24 L 12.175781 24 A 3 3 0 0 0 12 25 A 3 3 0 0 0 15 28 A 3 3 0 0 0 18 25 A 3 3 0 0 0 17.826172 24 L 25 24 A 1.0001 1.0001 0 1 0 25 22 L 15 22 L 5 22 z"/></svg>',
     labs:'<svg width="18" height="18" viewBox="0 0 30 30" preserveAspectRatio="xMidYMid meet" fill="currentColor" aria-hidden="true"><path d="M 15 1 A 1 1 0 0 0 14.195312 1.4082031 A 1 1 0 0 0 14.166016 1.4472656 C 11.804895 4.4855713 6 14.023464 6 19 C 6 23.971 10.029 28 15 28 C 19.971 28 24 23.971 24 19 C 24 14.029064 18.208002 4.5104371 15.841797 1.4609375 C 15.841528 1.4605907 15.842066 1.459331 15.841797 1.4589844 A 1 1 0 0 0 15.804688 1.4082031 A 1 1 0 0 0 15 1 z M 18.5 21 C 19.328 21 20 21.672 20 22.5 C 20 23.328 19.328 24 18.5 24 C 17.672 24 17 23.328 17 22.5 C 17 21.672 17.672 21 18.5 21 z"/></svg>',
+    animales:'<svg width="18" height="18" viewBox="0 0 30 30" preserveAspectRatio="xMidYMid meet" fill="currentColor" aria-hidden="true"><path d="M 9.5449219 4 C 5.9299219 4 3 6.9299219 3 10.544922 C 3 16.837321 10.298975 22.849799 13.708984 25.527344 A 2 2 0 0 0 13.71875 25.535156 C 13.742115 25.5535 13.773881 25.579629 13.796875 25.597656 L 13.800781 25.597656 A 2 2 0 0 0 15 26 A 2 2 0 0 0 16.201172 25.597656 L 16.203125 25.597656 C 16.209855 25.59238 16.219801 25.585381 16.226562 25.580078 C 16.231704 25.576045 16.23898 25.570455 16.244141 25.566406 A 2 2 0 0 0 16.263672 25.548828 C 19.663109 22.880904 27 16.852336 27 10.544922 C 27 6.9299219 24.070078 4 20.455078 4 C 17.000078 4 15 7 15 7 C 15 7 12.999922 4 9.5449219 4 z M 13.080078 9 C 13.595078 9 14 9.7129062 14 11.003906 C 14 12.430906 13.230516 13 12.478516 13 C 11.800516 13 11 12.659 11 11.5 C 11 10.117 11.936078 9 13.080078 9 z M 16.919922 9 C 18.063922 9 19 10.117 19 11.5 C 19 12.659 18.199484 13 17.521484 13 C 16.769484 13 16 12.430906 16 11.003906 C 16 9.7129062 16.404922 9 16.919922 9 z M 9.3203125 13 C 9.6543125 13 10.006797 13.348453 10.341797 13.814453 C 10.585797 14.153453 11 14.678156 11 15.285156 C 11 15.709156 10.532 17 9.5 17 C 8.828 17 8.0659531 16.499203 8.0019531 15.158203 C 7.9569531 14.233203 8.7113125 13 9.3203125 13 z M 20.679688 13 C 21.288687 13 22.043047 14.233203 21.998047 15.158203 C 21.934047 16.499203 21.171 17 20.5 17 C 19.468 17 19 15.709156 19 15.285156 C 19 14.678156 19.414203 14.153453 19.658203 13.814453 C 19.993203 13.348453 20.345687 13 20.679688 13 z M 14.998047 15 C 15.943047 15 16.311953 15.643 16.501953 16.5 C 16.872953 18.188 19 18.198641 19 19.806641 C 19 20.227641 18.646703 21 17.595703 21 C 16.736703 21 16.313 20.5 15 20.5 C 13.687 20.5 13.263297 21 12.404297 21 C 11.353297 21 11 20.227641 11 19.806641 C 11 18.198641 13.127047 18.189 13.498047 16.5 C 13.687047 15.643 14.054047 15 14.998047 15 z"/></svg>',
     mcp:'<svg width="18" height="18" viewBox="0 0 30 30" preserveAspectRatio="xMidYMid meet" fill="currentColor" aria-hidden="true"><path d="M 9 1 A 1 1 0 0 0 8 2 A 1 1 0 0 0 9 3 A 1 1 0 0 0 10 2 A 1 1 0 0 0 9 1 z M 13 1 A 1 1 0 0 0 12 2 A 1 1 0 0 0 13 3 A 1 1 0 0 0 14 2 A 1 1 0 0 0 13 1 z M 17 1 A 1 1 0 0 0 16 2 A 1 1 0 0 0 17 3 A 1 1 0 0 0 18 2 A 1 1 0 0 0 17 1 z M 21 1 A 1 1 0 0 0 20 2 A 1 1 0 0 0 21 3 A 1 1 0 0 0 22 2 A 1 1 0 0 0 21 1 z M 7 5 C 5.895 5 5 5.895 5 7 L 5 23 C 5 24.105 5.895 25 7 25 L 23 25 C 24.105 25 25 24.105 25 23 L 25 7 C 25 5.895 24.105 5 23 5 L 7 5 z M 2 8 A 1 1 0 0 0 1 9 A 1 1 0 0 0 2 10 A 1 1 0 0 0 3 9 A 1 1 0 0 0 2 8 z M 9.5 8 C 10.328 8 11 8.672 11 9.5 C 11 10.328 10.328 11 9.5 11 C 8.672 11 8 10.328 8 9.5 C 8 8.672 8.672 8 9.5 8 z M 28 8 A 1 1 0 0 0 27 9 A 1 1 0 0 0 28 10 A 1 1 0 0 0 29 9 A 1 1 0 0 0 28 8 z M 2 12 A 1 1 0 0 0 1 13 A 1 1 0 0 0 2 14 A 1 1 0 0 0 3 13 A 1 1 0 0 0 2 12 z M 28 12 A 1 1 0 0 0 27 13 A 1 1 0 0 0 28 14 A 1 1 0 0 0 29 13 A 1 1 0 0 0 28 12 z M 2 16 A 1 1 0 0 0 1 17 A 1 1 0 0 0 2 18 A 1 1 0 0 0 3 17 A 1 1 0 0 0 2 16 z M 28 16 A 1 1 0 0 0 27 17 A 1 1 0 0 0 28 18 A 1 1 0 0 0 29 17 A 1 1 0 0 0 28 16 z M 20.5 19 C 21.328 19 22 19.672 22 20.5 C 22 21.328 21.328 22 20.5 22 C 19.672 22 19 21.328 19 20.5 C 19 19.672 19.672 19 20.5 19 z M 2 20 A 1 1 0 0 0 1 21 A 1 1 0 0 0 2 22 A 1 1 0 0 0 3 21 A 1 1 0 0 0 2 20 z M 28 20 A 1 1 0 0 0 27 21 A 1 1 0 0 0 28 22 A 1 1 0 0 0 29 21 A 1 1 0 0 0 28 20 z M 9 27 A 1 1 0 0 0 8 28 A 1 1 0 0 0 9 29 A 1 1 0 0 0 10 28 A 1 1 0 0 0 9 27 z M 13 27 A 1 1 0 0 0 12 28 A 1 1 0 0 0 13 29 A 1 1 0 0 0 14 28 A 1 1 0 0 0 13 27 z M 17 27 A 1 1 0 0 0 16 28 A 1 1 0 0 0 17 29 A 1 1 0 0 0 18 28 A 1 1 0 0 0 17 27 z M 21 27 A 1 1 0 0 0 20 28 A 1 1 0 0 0 21 29 A 1 1 0 0 0 22 28 A 1 1 0 0 0 21 27 z"/></svg>'
   };
   function portalSession(){
     var b=window.__ACCOUNT_BOOTSTRAP__;
     return !!(b&&b.acceso_portal);
+  }
+  // The portal's own sign-out address (https, set by the server); '' = none, so no button.
+  function portalLogoutUrl(){
+    var b=window.__ACCOUNT_BOOTSTRAP__;
+    var u=b&&b.portal_logout;
+    return typeof u==="string"&&u.indexOf("https://")===0?u:"";
   }
   // The municipal gateway closes /mcp: the server sets `mcp_cerrado` and issues no token there.
   function mcpClosed(){
@@ -113,7 +122,7 @@ export function mount(host, options) {
     return !!(b&&b.mcp_cerrado);
   }
   function navBtn(tab,label,extra){
-    return '<button type="button" class="rail-btn" data-tab="'+tab+'">'+IC[tab]+"<span>"+label+"</span>"+(extra||"")+"</button>";
+    return '<button type="button" class="rail-btn" data-tab="'+tab+'"'+(tab==="animales"?' hidden':"")+'>'+(IC[tab]||'<svg width="18" height="18" aria-hidden="true"></svg>')+"<span>"+label+"</span>"+(extra||"")+"</button>";
   }
   function renderCard(u, turnos){
     if(!alive()) return;
@@ -128,7 +137,7 @@ export function mount(host, options) {
     // lento porque esperaba /api/requests sin necesitarlo).
     if(Array.isArray(turnos)){ buildDash(u, turnos, view); return; }
     var hashTab=(location.hash||"").replace("#","").split("&")[0];
-    if(["labs","datos","cobertura","contacto","deps","mcp"].indexOf(hashTab)>=0){
+    if(["labs","datos","cobertura","contacto","deps","mcp","animales"].indexOf(hashTab)>=0){
       buildDash(u, null, view);
       return;
     }
@@ -155,17 +164,6 @@ export function mount(host, options) {
       Dep.renderCuenta(el);
     });
   }
-  // The «Mis turnos» badge counts what is still ahead: today's and future
-  // appointments and open requests. Cancelled, rejected and past ones stay in
-  // «Anteriores» but never inflate the number (review 2026-11-15, item 10).
-  function liveCount(list){
-    if(!Array.isArray(list)) return 0;
-    return list.filter(function(it){
-      var e=String((it&&it.estado)||"").toLowerCase();
-      if(e==="cancelada"||e==="cancelado"||e==="rechazada"||e==="rechazado") return false;
-      return !(it&&it.turno_pasado===true);
-    }).length;
-  }
   function buildDash(u, turnos, view){
     if(!current(view)) return;
     // turnos===null → conteo todavía en vuelo (deep-link); el riel se completa
@@ -173,19 +171,19 @@ export function mount(host, options) {
     var turnosAsync = (turnos === null);
     var requestsUnavailable = (turnos === undefined);
     var turnosLive = Array.isArray(turnos) ? turnos : undefined;
-    var hasTurnos = liveCount(turnosLive) > 0;
     // Deep link por hash (#turnos/#datos/#cobertura/#contacto/#labs/#deps/#mcp):
     // cada pestaña es su propia URL compartible; /my-requests redirige acá
     // con #turnos (design-loop 2026-07-19).
     var sinCobertura = sinDniVisitante() || (u && u.identity_kind === "synthetic");
-    var tabs=["turnos","datos","cobertura","contacto","labs","deps","mcp"].filter(function(t){return !(sinCobertura && t==="cobertura") && !(mcpClosed() && t==="mcp");});
+    var tabs=["turnos","datos","cobertura","contacto","labs","deps","animales","mcp"].filter(function(t){return !(sinCobertura && t==="cobertura") && !(mcpClosed() && t==="mcp");});
     var hashTab = (location.hash || "").replace("#", "").split("&")[0];
     // «Mis turnos» es siempre la primera pestaña y la de entrada: una persona
     // sin solicitudes ve ahí cómo sacar su primer turno, no «Datos personales»
     // (repaso de escenarios, 2026-10-28).
     var defTab = tabs.indexOf(hashTab) >= 0 ? hashTab : "turnos";
     var nom=((u.nombre||"")+" "+(u.apellido||"")).trim()||T("account.dash.nombre_generico",null,"Mi cuenta");
-    var turnosBtn = navBtn("turnos",T("account.dash.nav_turnos",null,"Mis turnos"),hasTurnos ? '<span class="rail-badge">'+liveCount(turnosLive)+'</span>' : '');
+    // No counter next to «Mis turnos»: a number with no action is noise (2026-11-30).
+    var turnosBtn = navBtn("turnos",T("account.dash.nav_turnos",null,"Mis turnos"));
     // El dashboard NO lleva el encabezado "Mi cuenta" de la página (responsable del producto,
     // 2026-07-21: "the whole section doesn't have its own bulky title — only
     // the section names, to the right from the menu"): cada panel se titula
@@ -195,7 +193,7 @@ export function mount(host, options) {
     if(head) head.style.display="none";
     host.innerHTML =
       '<div class="dash">'+
-        '<aside class="rail">'+
+        '<aside class="rail side-menu">'+
           '<div class="rail-id">'+
             '<div class="rail-av" id="rail-av" tabindex="0">'+
               '<span class="rail-av-init" id="rail-av-init">'+esc(initials(u))+'</span>'+
@@ -208,17 +206,21 @@ export function mount(host, options) {
             '</div>'+
             '<div class="rail-name">'+esc(nom)+'</div>'+
           '</div>'+
-          '<nav class="rail-nav" aria-label="'+esc(T("account.dash.nav_aria",null,"Secciones de la cuenta"))+'">'+
+          // On a phone the sections collapse behind ONE switcher that names the open one,
+          // so the section's content starts on the first screen (2026-11-30).
+          '<button type="button" class="rail-switch" id="rail-switch" aria-expanded="false" aria-controls="rail-nav"><span id="rail-switch-label"></span><span class="rail-chev" aria-hidden="true"></span></button>'+
+          '<nav class="rail-nav" id="rail-nav" aria-label="'+esc(T("account.dash.nav_aria",null,"Secciones de la cuenta"))+'">'+
             turnosBtn+
             navBtn("datos",T("account.dash.nav_datos",null,"Datos personales"))+
             (sinCobertura?"":navBtn("cobertura",T("account.dash.nav_cobertura",null,"Cobertura")))+
             navBtn("contacto",T("account.dash.nav_contacto",null,"Contacto y avisos"))+
             navBtn("labs",T("account.dash.nav_labs",null,"Resultados de laboratorio"))+
             navBtn("deps",T("account.dash.nav_deps",null,"Personas a cargo"))+
+            navBtn("animales",T("account.dash.nav_animales",null,"Mis animales"))+
             (mcpClosed()?"":navBtn("mcp",T("account.dash.nav_mcp",null,"Tu asistente de IA")))+
           '</nav>'+
           // A portal session is the portal's: no «Cerrar sesión» that cannot end it.
-          (portalSession()?"":'<div class="rail-foot"><button class="rail-out" id="acc-out" type="button">'+T("account.dash.cerrar_sesion",null,"Cerrar sesión")+'</button></div>')+
+          (portalSession()&&!portalLogoutUrl()?"":'<div class="rail-foot"><button class="rail-out" id="acc-out" type="button">'+T("account.dash.cerrar_sesion",null,"Cerrar sesión")+'</button></div>')+
         '</aside>'+
         '<div class="dash-col">'+
           // Mis turnos SIN tarjeta envolvente (design-loop mockup 2026-07-19):
@@ -230,6 +232,7 @@ export function mount(host, options) {
             '<h2 class="dcard-h">'+T("account.dash.nav_labs",null,"Resultados de laboratorio")+'</h2>'+
             '<div id="lr-host"></div><div id="lr-note"></div></section></div>'+
           '<div class="dpanel" id="panel-deps"><section class="dcard" id="acc-dependientes"></section></div>'+
+          '<div class="dpanel" id="panel-animales"><div id="an-host"></div></div>'+
           (mcpClosed()?'':'<div class="dpanel" id="panel-mcp"><section class="dcard">'+
             '<h2 class="dcard-h">'+T("account.dash.nav_mcp",null,"Tu asistente de IA")+'</h2>'+
             '<p class="dcard-p acc-mcp-lede">'+T("account.dash.mcp_lede",null,"Si usás un asistente de IA compatible con MCP (Claude, ChatGPT u otro), podés conectarlo para que busque servicios y pida turnos por vos.")+'</p>'+
@@ -255,7 +258,7 @@ export function mount(host, options) {
     // el MISMO <form> que Datos personales (autosave compartido) — muestran
     // el panel "datos" y adentro alternan cuál de las 3 sc-card está "on"
     // (data-panel, ver account-form.mjs).
-    var loadedTurnos=false, loadedLabs=false;
+    var loadedTurnos=false, loadedLabs=false, loadedAnimals=false;
     // replaceState no dispara hashchange: el menú del teléfono (nav.mjs) se
     // entera por este evento de qué pestaña quedó activa y si hay «Mis turnos»
     // (responsable del producto, 2026-10-17: en /account el menú marcaba «Datos personales» y no
@@ -271,11 +274,15 @@ export function mount(host, options) {
       for(var i=0;i<btns.length;i++){
         var isOn=btns[i].getAttribute("data-tab")===tab;
         btns[i].classList.toggle("on",isOn);
+        if(isOn){
+          var swLabel=host.querySelector("#rail-switch-label"), lbl=btns[i].querySelector("span");
+          if(swLabel && lbl) swLabel.textContent=lbl.textContent;
+        }
         // On a phone the rail is a horizontal strip: keep the open section in view.
         if(isOn && typeof btns[i].scrollIntoView==="function") try{ btns[i].scrollIntoView({block:"nearest",inline:"nearest"}); }catch(e){}
       }
       var grupo=(tab==="cobertura"||tab==="contacto")?"datos":tab;
-      ["datos","turnos","labs","deps","mcp"].forEach(function(t){var p=document.getElementById("panel-"+t);if(p)p.classList.toggle("on",t===grupo);});
+      ["datos","turnos","labs","deps","animales","mcp"].forEach(function(t){var p=document.getElementById("panel-"+t);if(p)p.classList.toggle("on",t===grupo);});
       var cards=host.querySelectorAll("#acc-editar .sc-card[data-panel]");
       for(var i=0;i<cards.length;i++) cards[i].classList.toggle("on",cards[i].getAttribute("data-panel")===tab);
       try{ if(!preserveDetailHash || !(tab==="labs" && /^#labs&r=\d+$/.test(location.hash||""))) history.replaceState(null,"","#"+tab); }catch(e){}
@@ -287,9 +294,22 @@ export function mount(host, options) {
           if(!current(view) || requestsHost.isConnected === false) return;
           requestsDispose=Requests.mount(requestsHost,{
             requests:turnosLive,
+            // The page's own names for these requests — only for the list that came with it.
+            catalogo:(window.__ACCOUNT_BOOTSTRAP__&&window.__ACCOUNT_BOOTSTRAP__.solicitudes===turnosLive)?window.__ACCOUNT_BOOTSTRAP__.catalogo:null,
+            onItems:function(list){ if(current(view)){ turnosLive=list; } },
             onUnauthorized:function(){ if(current(view)) mountAuth("login"); }
           });
         }).catch(function(){ if(current(view)){ loadedTurnos=false; if(requestsHost) requestsHost.innerHTML='<p class="account-load-error" role="alert">'+T("account.mine.requests.load_error",null,"No pudimos cargar tus solicitudes. Recargá la página.")+"</p>"; } });
+      }
+      if(tab==="animales"&&!loadedAnimals){
+        loadedAnimals=true;
+        var animalsHost = document.getElementById("an-host");
+        importStatic("platform/account-animals.mjs").then(function(Animals){
+          if(!current(view) || animalsHost.isConnected === false) return;
+          animalsDispose=Animals.mount(animalsHost,{
+            onUnauthorized:function(){ if(current(view)) mountAuth("login"); }
+          });
+        }).catch(function(){ if(current(view)){ loadedAnimals=false; if(animalsHost) animalsHost.innerHTML='<p class="account-load-error" role="alert">'+T("account.animals.load_error",null,"No pudimos mostrar tus animales ahora. Volvé a intentar en un rato.")+"</p>"; } });
       }
       if(tab==="labs"&&!loadedLabs){
         loadedLabs=true;
@@ -302,24 +322,35 @@ export function mount(host, options) {
         }).catch(function(){ if(current(view)){ loadedLabs=false; if(labsHost) labsHost.innerHTML='<p class="account-load-error" role="alert">'+T("account.mine.lab.load_error",null,"No pudimos mostrar tus resultados ahora. Volvé a intentar en un rato.")+"</p>"; } });
       }
     }
+    // «Mis animales» shows once the account has one (or a link asks for it): the tab is the Zoonosis
+    // booking's own, and an account that never booked there does not need it.
+    var animalsBtn=host.querySelector('.rail-nav [data-tab="animales"]');
+    if(animalsBtn){
+      if(hashTab==="animales") animalsBtn.hidden=false;
+      fetch("/api/account/animals",{credentials:"same-origin"})
+        .then(function(r){ return r.ok?r.json():{}; })
+        .then(function(j){ if(current(view) && j && j.animales && j.animales.length) animalsBtn.hidden=false; })
+        .catch(function(){});
+    }
     var btnsInit=host.querySelectorAll(".rail-btn");
-    for(var i=0;i<btnsInit.length;i++)(function(b){b.addEventListener("click",function(){show(b.getAttribute("data-tab"));});})(btnsInit[i]);
+    var railEl=host.querySelector(".rail"), switchBtn=host.querySelector("#rail-switch");
+    function setRailOpen(open){
+      if(!railEl||!switchBtn) return;
+      railEl.classList.toggle("open",open);
+      switchBtn.setAttribute("aria-expanded",open?"true":"false");
+    }
+    if(switchBtn) switchBtn.addEventListener("click",function(){ setRailOpen(!railEl.classList.contains("open")); });
+    for(var i=0;i<btnsInit.length;i++)(function(b){b.addEventListener("click",function(){show(b.getAttribute("data-tab")); if(railEl&&railEl.classList.contains("open")){ setRailOpen(false); if(switchBtn&&switchBtn.offsetParent) switchBtn.focus(); }});})(btnsInit[i]);
+    if(railEl&&switchBtn) railEl.addEventListener("keydown",function(e){ if(e.key==="Escape"&&railEl.classList.contains("open")){ setRailOpen(false); switchBtn.focus(); } });
     if(turnosAsync){
       function publishRequestsNav(list){
           if(!current(view)) return;
           turnosLive=list;
-          // El botón ya está; sólo le falta el contador cuando llegan solicitudes.
-          var btn=host.querySelector('.rail-nav [data-tab="turnos"]');
-          if(!btn || !liveCount(list) || btn.querySelector(".rail-badge")) return;
-          var badge=document.createElement("span");
-          badge.className="rail-badge";
-          badge.textContent=String(liveCount(list));
-          btn.appendChild(badge);
       }
       fetch("/api/requests",{credentials:"same-origin"})
         .then(function(r){ if(!r.ok) throw new Error("Requests lookup failed"); return r.json(); })
         .then(function(j){ publishRequestsNav(Array.isArray(j)?j:(j.solicitudes||j.items||[])); })
-        .catch(function(){ publishRequestsNav(undefined); });
+        .catch(function(){ /* a failed count leaves what the list already painted */ });
     }
     show(defTab, true);   // panel por defecto: preserve a direct report hash until Labs mounts
     hashHandler=function(){
@@ -337,11 +368,20 @@ export function mount(host, options) {
     if(out) out.addEventListener("click",function(){
       if(!current(view)) return;
       out.disabled=true;
+      var portalOut=portalSession()?portalLogoutUrl():"";
+      if(portalOut){
+        // Only the portal's own sign-out ends a portal session.
+        // A portal patient has no session of ours to lose, so the local answer (and a
+        // re-mount meanwhile) never blocks the way out.
+        var leave=function(){ window.location.assign(portalOut); };
+        fetch("/api/account/logout",{method:"POST",credentials:"same-origin"}).then(leave,leave);
+        return;
+      }
       // el logout cierra la sesión, no borra lo que ya sabíamos del paciente:
       // el DNI (y el resto) se quedan en localStorage para no hacerlo tipear
       // de nuevo en este navegador (responsable del producto 2026-07-11).
       fetch("/api/account/logout",{method:"POST",credentials:"same-origin"})
-        .then(function(r){ if(current(view)){ if(r.ok) mountAuth("login"); else out.disabled=false; } })
+        .then(function(r){ if(current(view)){ if(r.ok) mountAuth("login",false); else out.disabled=false; } })
         .catch(function(){ if(current(view)) out.disabled=false; });
     });
   }
@@ -428,12 +468,34 @@ export function mount(host, options) {
         });
       }).then(function(r){
         if(!current(view) || !r) return;
-        if(r.ok){ sync(true); refrescarNav(); return; }
         var porDefecto=T("account.dash.foto_error_subir",null,"No se pudo subir");
         return Promise.resolve(r.json()).catch(function(){ return null; }).then(function(j){
-          fallo((j&&typeof j.error==="string"&&j.error)||porDefecto);
+          // Donde el worker de la cola heavy procesa la foto (core/jobs.py), la subida contesta
+          // «procesando»: se pregunta hasta que termina, con el mismo «Subiendo…» a la vista.
+          return r.ok&&j&&j.estado==="procesando" ? esperarFoto(j.lectura) : {ok:r.ok,j:j};
+        }).then(function(res){
+          if(!current(view) || !res) return;
+          if(res.ok){ sync(true); refrescarNav(); return; }
+          fallo((res.j&&typeof res.j.error==="string"&&res.j.error)||porDefecto);
         });
       }).catch(function(){ fallo(T("account.dash.foto_error_formato",null,"Formato no soportado")); });
+    }
+    // Una vez por segundo, hasta un minuto: {ok, j} con la respuesta final de la subida.
+    function esperarFoto(lectura){
+      var hasta=Date.now()+60000;
+      function vuelta(){
+        if(Date.now()>=hasta) return {ok:false,j:null};
+        return new Promise(function(ok){ setTimeout(ok,1000); }).then(function(){
+          if(!current(view)) return null;
+          return fetch("/api/account/photo?lectura="+encodeURIComponent(lectura),{credentials:"same-origin"})
+            .then(function(r){
+              return Promise.resolve(r.json()).catch(function(){ return null; }).then(function(j){
+                return r.ok&&j&&j.estado==="procesando" ? vuelta() : {ok:r.ok,j:j};
+              });
+            });
+        });
+      }
+      return vuelta();
     }
     cambiar.addEventListener("click",function(){ if(current(view)) file.click(); });
     file.addEventListener("change",function(){
@@ -496,9 +558,10 @@ export function mount(host, options) {
       ? T("account.dash.mcp_reconectar",null,"Conectar un asistente de nuevo")
       : T("account.dash.mcp_ver",null,"Datos de conexión");
     el.innerHTML=
-      (desconectado?'<p id="acc-mcp-desconectado" role="status" style="font-size:16px;color:var(--text);">'+T("account.dash.mcp_desconectado",null,"El asistente quedó desconectado.")+'</p>':'')+
-      '<p style="font-size:16px;color:var(--text);">'+T("ai.notice.mcp",null,"El asistente conectado usa inteligencia artificial y recibe tu identidad y los datos de las herramientas que autorizás. Revisá sus propuestas antes de actuar.")+'</p>'+
-      '<a class="stz-link" id="acc-mcp-ver" style="font-size:14px;cursor:pointer;">'+etiqueta+'</a>'+
+      (desconectado?'<p id="acc-mcp-desconectado" role="status" style="font-size:var(--fs-body);color:var(--text);">'+T("account.dash.mcp_desconectado",null,"El asistente quedó desconectado.")+'</p>':'')+
+      '<p style="font-size:var(--fs-body);color:var(--text);">'+T("ai.notice.mcp",null,"El asistente conectado usa inteligencia artificial y recibe tu identidad y los datos de las herramientas que autorizás. Revisá sus propuestas antes de actuar.")+'</p>'+
+      // The one action of this tab is a button, never a small link (2026-11-29).
+      '<div class="sc-actions"><button type="button" class="sc-cta" id="acc-mcp-ver">'+etiqueta+'</button></div>'+
       '<div id="acc-mcp-datos" hidden style="margin-top:10px;"></div>';
     var ver=el.querySelector("#acc-mcp-ver");
     ver.addEventListener("click",function(){ cargarMcp(el,false); });
@@ -525,13 +588,14 @@ export function mount(host, options) {
           ? T("account.dash.mcp_aviso_una_vez",null,"Copialo ahora y no lo compartas: no se vuelve a mostrar.")
           : T("account.dash.mcp_aviso_oculto",null,"Por seguridad no se vuelve a mostrar.");
         d.innerHTML=
-          '<div class="acc-mcp-row">'+T("account.dash.mcp_servidor",null,"Servidor:")+' <code id="acc-mcp-url"></code> <a class="stz-link" style="cursor:pointer;" data-copy="acc-mcp-url">'+copiarLbl+'</a></div>'+
+          '<div class="acc-mcp-row">'+T("account.dash.mcp_servidor",null,"Servidor:")+' <code id="acc-mcp-url"></code> <button type="button" class="acc-btn2" data-copy="acc-mcp-url">'+copiarLbl+'</button></div>'+
           '<p class="acc-sec-s acc-mcp-note" id="acc-mcp-oauth" style="margin:8px 0 12px;">'+T("account.dash.mcp_oauth",null,"En ChatGPT pegá el servidor y elegí «OAuth».")+'</p>'+
-          '<div class="acc-mcp-row">'+T("account.dash.mcp_token",null,"Token:")+' <code id="acc-mcp-token"></code>'+(visible?' <a class="stz-link" style="cursor:pointer;" data-copy="acc-mcp-token">'+copiarLbl+'</a>':'')+'</div>'+
+          '<div class="acc-mcp-row">'+T("account.dash.mcp_token",null,"Token:")+' <code id="acc-mcp-token"></code>'+(visible?' <button type="button" class="acc-btn2" data-copy="acc-mcp-token">'+copiarLbl+'</button>':'')+'</div>'+
           '<div class="acc-mcp-row" id="acc-mcp-uso"></div>'+
           '<div class="acc-mcp-row" id="acc-mcp-vence"></div>'+
-          '<p class="acc-sec-s acc-mcp-note" style="margin:6px 0 0;">'+aviso+' <a class="stz-link" id="acc-mcp-regen" style="cursor:pointer;">'+T("account.dash.mcp_regenerar",null,"Generar uno nuevo")+'</a> '+T("account.dash.mcp_aviso_post",null,"(el anterior deja de servir).")+'</p>'+
-          '<p class="acc-sec-s acc-mcp-note" style="margin:6px 0 0;"><a class="stz-link" id="acc-mcp-revocar" style="cursor:pointer;">'+T("account.dash.mcp_revocar",null,"Desconectar el asistente")+'</a> <span id="acc-mcp-revocar-error" role="alert"></span></p>';
+          '<p class="acc-sec-s acc-mcp-note" style="margin:6px 0 0;">'+aviso+'</p>'+
+          '<div class="sc-actions acc-mcp-actions"><button type="button" class="acc-btn2" id="acc-mcp-regen">'+T("account.dash.mcp_regenerar",null,"Generar uno nuevo")+'</button> <span class="acc-mcp-note">'+T("account.dash.mcp_aviso_post",null,"(el anterior deja de servir).")+'</span></div>'+
+          '<div class="sc-actions acc-mcp-actions"><button type="button" class="acc-btn2" id="acc-mcp-revocar">'+T("account.dash.mcp_revocar",null,"Desconectar el asistente")+'</button> <span id="acc-mcp-revocar-error" role="alert"></span></div>';
         // Last use (2026-11-13): the token expires by itself after 30 days
         // without use, so the screen says when it was last used.
         // The instant is written in the installation's timezone by the server;
@@ -578,7 +642,7 @@ export function mount(host, options) {
         d.querySelector("#acc-mcp-regen").addEventListener("click",function(){ cargarMcp(el,true); });
       }).catch(function(){});
   }
-  function mountAuth(mode){
+  function mountAuth(mode,demoEntry){
     if(!alive()) return;
     var view = resetView();
     var head=document.getElementById("cuenta-head");
@@ -594,7 +658,7 @@ export function mount(host, options) {
     function authHead(m){
       if(portal||!current(view)) return;
       var head=m==="login"
-        ?[T("account.login.title",null,"Ingresar"),T("account.login.lede",null,"Entrá con tu DNI y contraseña para ver y sacar turnos.")]
+        ?[T("account.login.title",null,"Ingresar"),T("account.login.lede",null,"Entrá con tu DNI o email y contraseña para ver y sacar turnos.")]
         :m==="recuperar"
         ?[T("account.form.recover.heading",null,"Olvidé mi contraseña"),T("account.form.recover.lede",null,"Te mandamos un link a tu email para elegir una contraseña nueva.")]
         :m==="registro"
@@ -606,7 +670,8 @@ export function mount(host, options) {
     }
     authHead(mode==="login"?"login":"registro");
     if(!Account){ showAccountLoadError(); return; }
-    Account.renderAuth(host,{defaultMode:mode||"registro",heading:false,prefill:loadIdent(),onMode:authHead,
+    // demoEntry===false: an explicit sign-out on the demo stays signed out.
+    Account.renderAuth(host,{defaultMode:mode||"registro",heading:false,prefill:loadIdent(),onMode:authHead,demoEntry:demoEntry,
       onDone:function(u){ if(!current(view)) return; if(siguiente){ window.location.href=siguiente; return; } renderCard(u);window.scrollTo({top:0,behavior:"smooth"}); }});
   }
   var qsParams=new URLSearchParams(location.search);

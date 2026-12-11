@@ -26,6 +26,7 @@ if ROOT not in sys.path:
 
 import _env  # noqa: E402
 _env.process_set(TURNOS_FAKE_AI="1", TURNOS_SKIP_HSI="1")
+import _wa_seen  # noqa: E402
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -55,6 +56,7 @@ class RoutingCase(unittest.TestCase):
         _env.set_env(self, ENABLED_MODULES="turnos,chat", TURNOS_WA_WEBHOOK_SECRET="s",
                      META_WA_APP_SECRET=_APP_SECRET)
         config._reset_cache_para_tests()
+        _wa_seen.isolate(self)
         self.local = []
         self.forwarded = []
         p1 = patch.object(whatsapp_chat, "_procesar_mensaje", side_effect=self.local.append)

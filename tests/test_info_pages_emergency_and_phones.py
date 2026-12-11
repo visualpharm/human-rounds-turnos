@@ -207,8 +207,8 @@ class TestOneLookOnPhones(unittest.TestCase):
         css = site_shell._PAGE_CSS
         self.assertNotIn(".campaign-action .stz-cta,.campaign-action .wa-action{width:100%", css)
         self.assertIn(".campaign-action .stz-cta{min-height:46px", css)
-        self.assertIn(".campaign-page .lede{font-size:17px", css)
-        self.assertIn(".campaign-section p{margin:0 0 10px;font-size:17px", css)
+        self.assertIn(".campaign-page .lede{font-size:var(--fs-body)", css)
+        self.assertIn(".campaign-section p{margin:0 0 10px;font-size:var(--fs-body)", css)
 
     def test_zoonosis_notice_is_not_brown_on_yellow(self):
         html = site_news._page_zoonosis().decode()

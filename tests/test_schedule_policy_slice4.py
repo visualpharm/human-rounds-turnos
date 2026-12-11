@@ -213,7 +213,8 @@ class ScheduleServerRules(unittest.TestCase):
         reset, saved = write.call_args_list
         self.assertNotIn("agenda", reset.args[2])
         self.assertEqual(reset.args[2]["centros"][0]["franjas"], [])
-        self.assertEqual(reset.args[2]["centros"][0]["excepciones"], [])
+        # The doctor's own days off stay on top of the service's hours (2026-11-26).
+        self.assertEqual(reset.args[2]["centros"][0]["excepciones"], [{"tipo": "cerrado", "fecha": "2026-11-01"}])
         self.assertNotIn("confirmar_reinicio_agendas", saved.args[2])
         self.assertEqual(reset.kwargs["connection"], saved.kwargs["connection"])
         self.assertTrue(doctor["centros"][0]["franjas"], "input catalog is never mutated")
@@ -287,6 +288,42 @@ class ScheduleServerRules(unittest.TestCase):
             self.assertTrue(39 <= st["slots_14d"] <= 42, st["slots_14d"])
 
 
+    def test_a_service_with_an_empty_agenda_reads_as_one_with_none(self):
+        """Staff rounds 2 and 5 (G10): saving a service's notice stored its
+        `{franjas: [], excepciones: []}` as null. Every reader takes both the same."""
+        from app.modules.turnos import schedule_policy, doctor_windows
+        doctor = {"id": "d", "centro": "hospital", "servicios": ["s"],
+                  "agenda": {"franjas": [{"dias": [1], "desde": "08:00", "hasta": "10:00", "cada_min": 20}]}}
+        empty = {"id": "s", "centro": "hospital", "agenda": {"franjas": [], "excepciones": []}}
+        none = {"id": "s", "centro": "hospital", "agenda": None}
+        self.assertEqual(schedule_policy.has_schedule(empty), schedule_policy.has_schedule(none))
+        self.assertFalse(schedule_policy.has_schedule(empty))
+        self.assertEqual(schedule_policy.doctor_agendas(doctor, empty), schedule_policy.doctor_agendas(doctor, none))
+        self.assertEqual(doctor_windows.for_service(doctor, empty), doctor_windows.for_service(doctor, none))
+        self.assertEqual(list(site_availability._agenda_slots(empty["agenda"], service=empty)), [])
+
+    def test_the_doctors_stats_say_the_next_day_at_each_center(self):
+        # Staff round 3 H11: under the center filter the list showed the doctor's next day
+        # anywhere. NOW is a Tuesday; the doctor is at the hospital on Mondays, at the CAPS on
+        # Thursdays, so the two centers differ in day and in occupancy.
+        from app.modules.turnos import doctor_appointments as da
+        band = {"desde": "09:00", "hasta": "10:00", "cada_min": 20}
+        doctor = {"id": "two-centers", "nombre": "Two Centers", "cluster": "x", "centros": [
+            {"centro": "hospital", "franjas": [dict(band, dias=[1])], "excepciones": []},
+            {"centro": "caps", "franjas": [dict(band, dias=[4])], "excepciones": []}]}
+        services = [{"id": "at-hospital", "centro": "hospital"}, {"id": "at-caps", "centro": "caps"}]
+        rows = [{"servicio_id": "at-caps"}] * 3
+        stats = da._doctor_stats(doctor, services, rows, NOW)
+        self.assertEqual(stats["proximo_dia_iso"], "2026-10-15")
+        self.assertEqual(stats["por_centro"]["hospital"]["proximo_dia_iso"], "2026-10-19")
+        self.assertEqual(stats["por_centro"]["caps"]["proximo_dia_iso"], "2026-10-15")
+        self.assertEqual((stats["por_centro"]["caps"]["slots_14d"], stats["por_centro"]["caps"]["ocupacion_14d"]), (6, 50))
+        self.assertEqual((stats["por_centro"]["hospital"]["turnos_14d"], stats["por_centro"]["hospital"]["ocupacion_14d"]), (0, 0))
+        # One center: nothing to tell apart.
+        single = dict(doctor, centros=doctor["centros"][:1])
+        self.assertEqual(da._doctor_stats(single, services, [], NOW)["por_centro"], {})
+
+
 class ServiceLinkFollowsPermission(unittest.TestCase):
     """Hallazgo K8: en la ficha de un médico cuyo horario lo define el
     servicio, «Abrir el servicio» se ofrecía a todo rol que no fuera médico;
@@ -315,6 +352,27 @@ class ServiceLinkFollowsPermission(unittest.TestCase):
         from app.core import permissions
         item = self._list_as({"rol": "admin", "usuario": "admin"}, permissions.ALL)
         self.assertTrue(item["_agendas_servicio"][0]["_puede_editar"])
+
+    def _conflict_as(self, permissions):
+        from app.auth import admin_auth
+        token = admin_auth._ACTIVE_PERMISSIONS.set(tuple(sorted(permissions)))
+        try:
+            with patch.object(admin_content.catalog, "admin_list", return_value=[SERVICE]):
+                with self.assertRaises(admin_content.ContentError) as raised:
+                    admin_content._check_schedule("medicos", DOCTOR, DOCTOR, None)
+        finally:
+            admin_auth._ACTIVE_PERMISSIONS.reset(token)
+        return raised.exception
+
+    def test_the_schedule_conflict_does_not_send_the_admin_to_the_admin(self):
+        # Admin review 2026-11-22: the 409 of a doctor save told the
+        # administrator himself «Lo cambia el administrador».
+        from app.core import permissions
+        admin = self._conflict_as(permissions.ALL)
+        gestor = self._conflict_as(permissions.BUILTIN_ROLES["gestor_agendas"]["permissions"])
+        self.assertEqual(admin.status, 409)
+        self.assertEqual(admin.payload["detalle"], "El horario lo define el servicio para todos sus médicos.")
+        self.assertEqual(gestor.payload["detalle"], "El horario lo define el servicio. Lo cambia el administrador.")
 
 
 class QueueCalendarScope(unittest.TestCase):

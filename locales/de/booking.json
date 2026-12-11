@@ -1,0 +1,12 @@
+{
+  "booking.error.animal_required": "Wähle dein Tier aus oder füge es deinem Konto hinzu, um diesen Termin zu buchen.",
+  "booking.error.animal_required_action": "Mein Tier hinzufügen",
+  "booking.error.animal_neutered": "{nombre} ist bereits kastriert.",
+  "booking.error.animal_has_booking": "{nombre} hat bereits einen Termin für diese Leistung. Um ihn zu ändern, storniere ihn unter „Meine Termine“ und buche einen neuen.",
+  "booking.error.question_unanswered": "Bitte beantworten: {pregunta}",
+  "booking.error.question_unanswered_action": "Zurück zu den Fragen",
+  "booking.error.animal_neutered_f": "{nombre} ist bereits kastriert.",
+  "booking.error.animal_wrong_species": "{servicio} ist nicht für {nombre} geeignet.",
+  "booking.error.animal_wrong_species_action": "{servicio} anfragen",
+  "booking.error.animal_choose_other_action": "Anderes Tier auswählen"
+}

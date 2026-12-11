@@ -80,10 +80,10 @@ async def prompts_traduccion(clave: str, identity: dict = _ADMIN):
     if clave not in prompts._BY_KEY:
         return _unknown_prompt()
     try:
-        item = await run_in_threadpool(prompts.detail, clave, True)
+        status, item = await run_in_threadpool(prompts.translation_request, clave, identity)
     except db.DbUnavailable:
         return deps.answer_db_unavailable()
-    return _json_response(item)
+    return _json_response(item, status=status)
 
 
 @router.get("/api/admin/prompts/{clave}/historial",
@@ -124,13 +124,13 @@ async def prompts_guardar(identity: dict = _ADMIN, clave: str = Depends(_known_p
                           body: api_body.Body = Depends(api_body.body(_BODY, PromptSaveIn))):
 
     def _save():
-        return prompts.save_prompt(clave, identity, texto_es=body.value.get("texto_es"),
-                                   texto_en=body.value.get("texto_en"))
+        return prompts.save_request(clave, identity, texto_es=body.value.get("texto_es"),
+                                    texto_en=body.value.get("texto_en"))
 
     try:
-        result = await api_body.run(body, _save, expected=(prompts.PromptSaveError,))
+        status, result = await api_body.run(body, _save, expected=(prompts.PromptSaveError,))
     except prompts.PromptSaveError as exc:
         return _json_response(exc.body, status=exc.status)
     except db.DbUnavailable:
         return deps.answer_db_unavailable()
-    return _json_response(result)
+    return _json_response(result, status=status)

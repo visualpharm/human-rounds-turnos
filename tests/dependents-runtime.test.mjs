@@ -288,6 +288,112 @@ test("renderAgregar becomes submittable after the native Account control, and ca
   }
 });
 
+function fillForm(host) {
+  const dniEl = host.querySelector("#dep-dni");
+  if (dniEl) dniEl.value = "50123456";
+  host.querySelector("#dep-nombre").value = "Lola";
+  host.querySelector("#dep-apellido").value = "López";
+  host.querySelector("#dep-nac").value = "01/01/2015";
+  host.querySelectorAll('input[name="dep-sexo"]')[0].checked = true;
+  const rel = host.querySelectorAll('input[name="dep-vinculo"]');
+  if (rel.length) rel[0].checked = true;
+  host.querySelector("#dep-ddjj").checked = true;
+}
+
+// Usability study 2026-11-26, round 2: a parent left «Sexo» unpicked and got
+// the server's «sexo inválido (M, F o X)». Each missing field is named in
+// plain words before anything is sent.
+test("a missing field is named in plain words and nothing is sent", async () => {
+  const world = installDom();
+  try {
+    renderAgregar(world.host, { onAdded: () => {}, onCancel: () => {} });
+    await waitForDobReady(world.host);
+    const submit = () => world.host.querySelector("#dep-form").dispatchEvent({ type: "submit" });
+    const msg = () => world.host.querySelector("#dep-msg").textContent;
+    // Each reason is said at its own field (usability round 6 J85), so the
+    // line under the button stays empty.
+    const at = (id) => {
+      const el = world.host.querySelector(id);
+      assert.ok(el, id + " must exist under its field");
+      assert.equal(msg(), "");
+      return el.textContent;
+    };
+    fillForm(world.host);
+    if (world.host.querySelector("#dep-dni")) {
+      world.host.querySelector("#dep-dni").value = "123";
+      submit();
+      assert.match(at("#dep-dni-err"), /Escribí el DNI con 7 u 8 números/);
+      fillForm(world.host);
+    }
+    // The reason is announced, not only shown (the stub DOM keeps no markup
+    // attributes, so the source is read).
+    const src = (await import("node:fs")).readFileSync(new URL("../static/platform/dependents.mjs", import.meta.url), "utf8");
+    assert.ok(src.includes('id="dep-msg" aria-live="polite"'));
+    world.host.querySelector("#dep-nombre").value = "";
+    submit();
+    assert.match(at("#dep-name-err"), /Completá el nombre y el apellido/);
+    assert.equal(world.host.querySelector("#dep-dni-err") ? world.host.querySelector("#dep-dni-err").textContent : "", "");
+    assert.ok(!src.includes('placeholder="50123456"'), "no sample DNI that reads as already filled");
+    fillForm(world.host);
+    world.host.querySelectorAll('input[name="dep-sexo"]')[0].checked = false;
+    submit();
+    // Said at the field, not under the button (usability round 1, J5); the
+    // general line is empty, and the next attempt clears the field's own.
+    const sexErr = world.host.querySelector("#dep-sexo-err");
+    if (sexErr) {
+      assert.match(sexErr.textContent, /Elegí el sexo/);
+      assert.equal(msg(), "");
+    } else {
+      assert.ok(src.includes('id="dep-sexo-err" aria-live="polite"'));
+    }
+    // The group is the shared tiles (a radiogroup named by its visible question).
+    assert.ok(src.includes('id: "dep-sexo-seg", labelledBy: "dep-sexo-lab"'));
+    assert.ok(src.includes('wireSexoDelNombre(host, "#dep-nombre", "#dep-sexo-seg")'));
+    fillForm(world.host);
+    world.host.querySelector("#dep-ddjj").checked = false;
+    submit();
+    assert.match(at("#dep-ddjj-err"), /Marcá la casilla/);
+    await flush();
+    assert.equal(world.posts.length, 0);
+    fillForm(world.host);
+    submit();
+    await flush();
+    assert.equal(world.posts.length, 1);
+    assert.equal(world.posts[0].sexo, "F");
+  } finally {
+    world.restore();
+  }
+});
+
+// Round 6 J85: the server's refusal is said at the field it names, and typing
+// in that field clears it.
+test("the server's DNI refusal shows at the DNI field and goes away on typing", async () => {
+  const world = installDom();
+  try {
+    const normalFetch = global.fetch;
+    global.fetch = (url, opts = {}) => {
+      if (String(url).includes("/api/account/dependents") && (opts.method || "GET").toUpperCase() === "POST") {
+        return Promise.resolve({ ok: false, status: 400, json: async () => ({ error: "Ese DNI ya es el titular de la cuenta" }) });
+      }
+      return normalFetch(url, opts);
+    };
+    renderAgregar(world.host, { onAdded: () => {}, onCancel: () => {} });
+    await waitForDobReady(world.host);
+    const dniEl = world.host.querySelector("#dep-dni");
+    assert.ok(dniEl, "the Spanish form has a DNI field");
+    fillForm(world.host);
+    world.host.querySelector("#dep-form").dispatchEvent({ type: "submit" });
+    await flush();
+    await flush();
+    assert.match(world.host.querySelector("#dep-dni-err").textContent, /titular de la cuenta/);
+    assert.equal(world.host.querySelector("#dep-msg").textContent, "");
+    world.host.querySelector("#dep-form").dispatchEvent({ type: "input", target: dniEl });
+    assert.equal(world.host.querySelector("#dep-dni-err").textContent, "");
+  } finally {
+    world.restore();
+  }
+});
+
 test("cancel after save begins never delivers a late dependent into the abandoned form", async () => {
   const world = installDom();
   try {
@@ -307,7 +413,7 @@ test("cancel after save begins never delivers a late dependent into the abandone
       onCancel: () => { cancelled += 1; world.host.innerHTML = ""; },
     });
     await waitForDobReady(world.host);
-    world.host.querySelector("#dep-nac").value = "01/01/2015";
+    fillForm(world.host);
     world.host.querySelector("#dep-form").dispatchEvent({ type: "submit" });
     await flush();
     world.host.querySelector(".dep-cancel").click();
@@ -356,6 +462,104 @@ test("renderSelector shows the holder by name and selecting a dependent returns 
     assert.equal(choices.length, 2);
     choices[1].click();
     assert.equal(selected.dni, hijoA.dni);
+  } finally {
+    world.restore();
+  }
+});
+
+/* Usability round 5, #32: after choosing «Madre» the saved card showed only
+   name, DNI and age — «no aparece que sea mi madre». The vínculo travels in
+   the card's one meta line, and in every picker that lists a dependent;
+   «otro» adds nothing and is never shown. */
+const madre = {
+  dni: "12345678", nombre: "Rosa", apellido: "Prueba", nacimiento: "1940-01-10", vinculo: "madre",
+};
+const otraPersona = {
+  dni: "12345679", nombre: "Elsa", apellido: "Prueba", nacimiento: "1950-01-10", vinculo: "otro",
+};
+
+// Text of every <span class="dep-meta">…</span>, nested spans included
+// (the copiable DNI is its own span), with the tags stripped.
+function metaTexts(html) {
+  const out = [];
+  const open = '<span class="dep-meta">';
+  let at = html.indexOf(open);
+  while (at > -1) {
+    let i = at + open.length, depth = 1;
+    const start = i;
+    while (depth > 0 && i < html.length) {
+      if (html.startsWith("<span", i)) depth++;
+      else if (html.startsWith("</span>", i)) { depth--; if (depth === 0) break; }
+      i++;
+    }
+    out.push(html.slice(start, i).replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim());
+    at = html.indexOf(open, i);
+  }
+  return out;
+}
+
+test("renderCuenta shows the relationship in the card's meta line, never for «otro»", async () => {
+  const world = installDom();
+  world.people.push(madre, otraPersona);
+  try {
+    renderCuenta(world.host);
+    await flush();
+    const metas = metaTexts(world.host.innerHTML);
+    assert.equal(metas.length, 2);
+    assert.match(metas[0], /^Madre, DNI 12\.345\.678, \d+ años$/);
+    assert.doesNotMatch(metas[1], /Otr|Persona a cargo/);
+    assert.match(metas[1], /^DNI 12\.345\.679, \d+ años$/);
+  } finally {
+    world.restore();
+  }
+});
+
+test("renderElegir and renderSelector name the relationship of each dependent", async () => {
+  const world = installDom();
+  world.people.push(madre, otraPersona);
+  try {
+    renderElegir(world.host, { aptos: [madre, otraPersona], onSelect: () => {} });
+    let metas = metaTexts(world.host.innerHTML);
+    assert.deepEqual(metas, ["Madre, DNI 12.345.678", "DNI 12.345.679"]);
+    renderSelector(world.host, { usuario: titular, onSelect: () => {} });
+    await flush();
+    metas = metaTexts(world.host.innerHTML);
+    assert.deepEqual(metas, ["DNI 27.888.999", "Madre, DNI 12.345.678", "DNI 12.345.679"]);
+  } finally {
+    world.restore();
+  }
+});
+
+test("vinculoMeta is the one relationship label for every surface, empty for «otro»", async () => {
+  const mod = await import("../static/platform/dependents.mjs");
+  assert.equal(typeof mod.vinculoMeta, "function");
+  assert.equal(mod.vinculoMeta("madre"), "Madre");
+  assert.equal(mod.vinculoMeta("pareja"), "Pareja");
+  assert.equal(mod.vinculoMeta("hijo"), "Hijo/a");
+  assert.equal(mod.vinculoMeta("otro"), "");
+  assert.equal(mod.vinculoMeta(""), "");
+  assert.equal(mod.vinculoMeta(null), "");
+});
+
+/* Review of round 5: a value the list does not know (a legacy row, a value
+   another client stored) printed the filler «Persona a cargo» next to the
+   name. It says nothing: nothing is printed. */
+test("vinculoMeta prints nothing for an unmapped or legacy value", async () => {
+  const mod = await import("../static/platform/dependents.mjs");
+  for (const v of ["amigo", "tutor legal", "primo", "OTRA", "persona a cargo"]) {
+    assert.equal(mod.vinculoMeta(v), "", v);
+  }
+  assert.equal(mod.vinculoMeta("hija"), "Hijo/a");
+  assert.equal(mod.vinculoMeta(" Madre "), "Madre");
+  assert.equal(mod.vinculoMeta("tutelada"), "Tutelado/a");
+  const world = installDom();
+  world.people.push({ ...madre, vinculo: "vecina" });
+  try {
+    renderCuenta(world.host);
+    await flush();
+    const metas = metaTexts(world.host.innerHTML);
+    assert.match(metas[0], /^DNI 12\.345\.678, \d+ años$/);
+    assert.doesNotMatch(world.host.innerHTML, /Persona a cargo<|vecina/);
   } finally {
     world.restore();
   }

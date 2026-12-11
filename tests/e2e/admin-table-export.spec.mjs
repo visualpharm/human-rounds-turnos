@@ -39,7 +39,7 @@ async function openQueue(role, who) {
   const r = await role({ viewport: DESKTOP });
   await signInStaff(r.page, who.usuario, who.password);
   await r.page.goto("/admin/cola", { waitUntil: "load" });
-  await expect(r.page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12_000 });
+  await expect(r.page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout: 12_000 });
   await expect(r.page.locator("#sec-cola")).not.toHaveAttribute("aria-busy", "true");
   await expect(r.page.locator("#cola-live")).toHaveText(/\S/, { timeout: 12_000 });
   return r;
@@ -95,8 +95,8 @@ test("E1+E2: a searched day downloads its one visible row, and the download is i
   expect(rows[0], "the visible headings, in the screen's order").toEqual(headings);
   expect(rows.length, "one heading line and the one visible patient").toBe(2);
   expect(rows[1].join(" ")).toContain(SHOWN.apellido);
-  // The name and the age read as on the screen: «Name, N años» (2026-11-09).
-  expect(rows[1].join(";")).toMatch(new RegExp(`${SHOWN.apellido}, \\d+ años`));
+  // The name and the age read as on the screen: «Name, N» (the list shows the bare age).
+  expect(rows[1].join(";")).toMatch(new RegExp(`${SHOWN.apellido}, \\d+`));
   expect(bytes.toString("utf8")).not.toContain(HIDDEN.apellido);
 
   // The admin's «Quién vio a este paciente»: the download is there, by the doctor.

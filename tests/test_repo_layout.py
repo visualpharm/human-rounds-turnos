@@ -19,7 +19,7 @@ DIRECTORIES = {
 FILES = {
     ".dockerignore", ".env.example", ".gitattributes", ".gitignore", ".gitlab-ci.yml", ".gitleaks.toml",
     ".gitleaksignore", ".local-ci.json", ".ui-text-density-allow", "AGENTS.md", "CHANGELOG.md", "CLAUDE.md",
-    "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "Dockerfile", "LICENSE", "README.md", "SECURITY.md",
+    "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "Dockerfile", "LICENSE", "README.md", "ROADMAP.md", "SECURITY.md",
     "alembic.ini", "docker-compose.yml", "docker-compose.release.yml", "install.sh", "package.json",
     "package-lock.json", "playwright.config.mjs", "requirements.txt",
 }

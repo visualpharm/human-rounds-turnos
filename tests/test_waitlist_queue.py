@@ -158,11 +158,9 @@ class TestMutualExclusion(unittest.TestCase):
     must never both run the same sweep in the same deployment mode.
     `waitlist.start()` is the ONE function that decides — this proves each
     TURNOS_WAITLIST_QUEUE value reaches exactly one of the two starters,
-    never both. This doubles as the zero-DDL-when-off proof: `_start_queue`
-    is the only call site that can reach `waitlist_queue.ensure_schema()`,
-    so "never called when the flag is off" means procrastinate's schema is
-    never touched either — see TestSchemaLifecycle for the DB-level version
-    of the same claim."""
+    never both. (procrastinate's schema itself no longer depends on the
+    flag: Alembic applies it on every boot since 2026-11-30 —
+    TestSchemaLifecycle.)"""
 
     def setUp(self):
         _env.set_env(self, TURNOS_WAITLIST_OFF=None, TURNOS_LISTA_ESPERA_OFF=None)
@@ -196,51 +194,42 @@ class TestMutualExclusion(unittest.TestCase):
 
 
 class TestSchemaLifecycle(unittest.TestCase):
-    """procrastinate's bundled schema.sql has no IF-NOT-EXISTS guard on its
-    CREATE TABLE/CREATE TYPE statements (confirmed by reading it) — a
-    second apply against an already-migrated database raises. Both
-    properties proven against genuinely fresh, disposable databases (never
-    the shared per-module one, so "first apply" really means first)."""
+    """procrastinate's schema is part of the Alembic chain (revisions
+    0063/0064, 2026-11-30): the normal boot creates it, flag on or off, and
+    `ensure_schema()` only triggers that boot and says whether it was the one
+    that created it. Proven against genuinely fresh, disposable databases."""
 
     def setUp(self):
         if not HAVE_DB:
             self.skipTest(DB_SKIP_REASON or "sin base de datos")
 
-    def test_schema_absent_by_default_normal_boot_never_touches_it(self):
-        """The design's own STOP condition: if procrastinate required
-        schema on boot regardless of the flag, that would conflict with
-        Alembic's stamp-only deploy guarantee. Proven false here — the
-        NORMAL boot path (db._connect(), what every request/daemon uses,
-        flag on or off) never creates procrastinate's tables."""
+    def test_the_normal_boot_creates_the_schema_through_alembic(self):
         # run_scoped: two concurrent runs must own disjoint databases —
         # a fixed name here is the same cross-run DROP collision _dbtest's
         # per-run tokens exist to prevent.
-        name = _dbtest.run_scoped("sana_turnos_test_wq_schema_absent")
+        name = _dbtest.run_scoped("sana_turnos_test_wq_schema_boot")
         url = _fresh_db_url(name)
         try:
             with _database_url_at(url):
+                self.assertFalse(_procrastinate_schema_present(url))
                 conn = db._connect()  # runs the normal (Alembic-driven) boot sequence
                 conn.close()
-                self.assertFalse(
+                self.assertTrue(
                     _procrastinate_schema_present(url),
-                    "db._connect() must NEVER create procrastinate's schema on its own")
+                    "db._connect() brings procrastinate's schema with the rest of the chain")
         finally:
             _drop_db(name)
 
-    def test_ensure_schema_applies_once_then_is_a_noop(self):
+    def test_ensure_schema_says_whether_it_created_it(self):
         name = _dbtest.run_scoped("sana_turnos_test_wq_schema_apply")
         url = _fresh_db_url(name)
         try:
             with _database_url_at(url):
                 self.assertFalse(_procrastinate_schema_present(url))
-                applied_first = waitlist_queue.ensure_schema()
-                self.assertTrue(applied_first, "first call against a fresh db must apply it")
+                self.assertTrue(waitlist_queue.ensure_schema(),
+                                "the first call against a fresh db is the one that created it")
                 self.assertTrue(_procrastinate_schema_present(url))
-                applied_second = waitlist_queue.ensure_schema()
-                self.assertFalse(
-                    applied_second,
-                    "second call must be a no-op — the schema's own DDL is NOT "
-                    "idempotent (no IF NOT EXISTS), a real re-apply would raise")
+                self.assertFalse(waitlist_queue.ensure_schema(), "a second call finds it there")
         finally:
             _drop_db(name)
 
@@ -266,11 +255,14 @@ class TestQueueSweepParity(unittest.TestCase):
         """Same shape as test_waitlist.py's `test_ventana_vencida_pasa_al_siguiente`,
         against real Postgres: candidate A already has a live-but-EXPIRED
         offer for the slot; candidate B is next in line, not yet offered."""
+        # only an approved request is offered a slot (round 21 J5)
         sid_a = _crear_solicitud("20111111")
+        db_booking.approve(sid_a, self.slot_dt + timedelta(days=2), {"estado": "skip"})
         wa_a = waitlist.opt_in(sid_a, "20111111", "a@example.com",
                                 self.servicio_id, self.centro_slug,
                                 self.slot_dt + timedelta(days=2))
         sid_b = _crear_solicitud("20111112")
+        db_booking.approve(sid_b, self.slot_dt + timedelta(days=3), {"estado": "skip"})
         wa_b = waitlist.opt_in(sid_b, "20111112", "b@example.com",
                                 self.servicio_id, self.centro_slug,
                                 self.slot_dt + timedelta(days=3))

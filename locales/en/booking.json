@@ -1,0 +1,12 @@
+{
+  "booking.error.animal_required": "Choose your animal, or add it to your account, to ask for this appointment.",
+  "booking.error.animal_required_action": "Add my animal",
+  "booking.error.animal_neutered": "{nombre} is already neutered.",
+  "booking.error.animal_has_booking": "{nombre} already has an appointment requested for this service. To change it, cancel it in My appointments and ask for a new one.",
+  "booking.error.question_unanswered": "Please answer: {pregunta}",
+  "booking.error.question_unanswered_action": "Back to the questions",
+  "booking.error.animal_neutered_f": "{nombre} is already spayed.",
+  "booking.error.animal_wrong_species": "{servicio} is not for {nombre}.",
+  "booking.error.animal_wrong_species_action": "Ask for {servicio}",
+  "booking.error.animal_choose_other_action": "Choose another animal"
+}

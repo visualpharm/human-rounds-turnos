@@ -2325,7 +2325,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"error\": \"contacto_o_email_requerido\"}"
+   "body": "{\"error\": \"contacto_o_email_requerido\", \"campo\": \"contacto\"}"
   },
   "malformed": {
    "status": 400,

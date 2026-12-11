@@ -527,6 +527,7 @@ class TestWaitlistOfferRace(unittest.TestCase):
         slot_dt = datetime.now(timezone.utc) + timedelta(days=1)
         turno_actual = slot_dt + timedelta(days=1)  # más lejos: candidato válido
         sid = _crear_solicitud("20111008")
+        db_booking.approve(sid, turno_actual, {"estado": "skip"})  # only an approved request is offered
         waitlist.opt_in(sid, "20111008", "paciente@example.com",
                          servicio_id, centro_slug, turno_actual)
 

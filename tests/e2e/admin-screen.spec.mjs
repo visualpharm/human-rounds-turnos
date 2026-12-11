@@ -123,9 +123,17 @@ async function assertScreenRedirectsToLogin(request, path) {
 }
 
 /** Horizontal overflow of the page in px (scrollWidth minus clientWidth). */
-const horizontalOverflow = (page) => page.evaluate(
+const readOverflow = (page) => page.evaluate(
   () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
 );
+/** The overflow once the layout has followed the last resize: the table engine re-measures its block
+ *  after setViewportSize (ResizeObserver), so the first read can still be the previous width's.
+ *  A real overflow stays and the last value is returned for the caller's assertion. */
+const horizontalOverflow = async (page) => {
+  let last = await readOverflow(page);
+  await expect.poll(async () => (last = await readOverflow(page)) <= 1, { timeout: 5_000 }).toBe(true).catch(() => {});
+  return last;
+};
 
 /** The section holds real content: not empty and no longer the "Cargando…" placeholder. */
 async function expectLoaded(section, timeout = 10_000) {
@@ -208,7 +216,15 @@ test("/admin/entrevistas renders the real content from its direct screen", async
   await expect(page.locator("#ent-tbody [data-medico-row]").first()).toBeAttached();
   await expect(page.locator('#ent-tbody input[type="checkbox"][data-effective-medico]').first()).toBeVisible();
   expect(await page.locator("#ent-sistema, #ent-default-title").count()).toBe(0);
-  await expect(section).toContainText(/Captura/i, { useInnerText: true });
+  // The screen opens on the list; «Qué es la entrevista previa» sits behind the
+  // info icon on the title line and opens the explainer in place.
+  const explainerOpen = page.locator("#ent-explainer-open");
+  await expect(explainerOpen).toHaveAttribute("aria-label", /entrevista previa/i);
+  await expect(page.locator("#ent-explainer")).toBeHidden();
+  await explainerOpen.click();
+  await expect(explainerOpen).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("#ent-explainer")).toBeVisible();
+  await expect(page.locator("#ent-explainer")).not.toBeEmpty();
 });
 
 test("/admin/entrevistas renders server-side for an admin session (ASGI only)", async ({ adminPage: page }) => {
@@ -218,12 +234,12 @@ test("/admin/entrevistas renders server-side for an admin session (ASGI only)", 
   // title and exercise the real renderer's effective per-doctor controls.
   await expect(page.locator('#ent-tbody input[type="checkbox"][data-effective-medico]').first())
     .toBeVisible({ timeout: 10_000 });
-  await expect(page.locator("#adm-h1")).toHaveText(/Captura de s[ií]ntomas/i);
+  await expect(page.locator("#adm-h1")).toHaveText(/Entrevista previa/i);
   expect(await page.locator("#sec-entrevistas h1").count()).toBe(0);
   expect(await page.locator("#ent-sistema, #ent-default-title").count()).toBe(0);
   // Like the other lists: no heading or counter over the table.
   expect(await page.locator("#sec-entrevistas h2, #ent-count").count()).toBe(0);
-  await expect(page.locator('#sec-entrevistas th[data-ent-sort="nombre"]')).toHaveText(/M[eé]dico/i);
+  await expect(page.locator('#sec-entrevistas th[data-sort="nombre"]')).toHaveText(/M[eé]dico/i);
 
   // The server-rendered sidebar shows the entry, active.
   const navLink = page.locator('#adm-nav a[data-nav="entrevistas"]');
@@ -323,8 +339,10 @@ for (const [path, section] of [
       const first = root.querySelector(".cnt-table tbody tr > td:first-child");
       const head = root.querySelector(".cnt-table thead th[data-col]");
       const selection = root.querySelector(".cnt-table tbody .cnt-td-check");
-      const gear = root.querySelector(".cnt-gear-btn[data-tblcol-gear]");
-      const popover = root.querySelector(".cnt-gear-pop");
+      // A short list with no search and no filters (Centros) carries its column
+      // button on the title's line (#cnt-title-tools), not inside the section.
+      const gear = root.querySelector(".cnt-gear-btn[data-tblcol-gear]") || document.querySelector("#cnt-title-tools .cnt-gear-btn[data-tblcol-gear]");
+      const popover = root.querySelector(".cnt-gear-pop") || document.querySelector("#cnt-title-tools .cnt-gear-pop");
       return {
         padding: cell ? getComputedStyle(cell).padding : "",
         firstInset: first ? getComputedStyle(first).paddingLeft : "",
@@ -373,13 +391,14 @@ for (const [path, section] of [
       const tableOverflow = await wrapOverflow(page, "#sec-medicos .cnt-table-wrap");
       expect(tableOverflow, `/admin/doctors: ${tableOverflow}px internal table overflow at 1280px`).toBeLessThanOrEqual(1);
     }
-    await root.locator(".cnt-gear-btn[data-tblcol-gear]").click();
-    await expect(root.locator(".cnt-gear-pop")).toBeVisible({ timeout: 5_000 });
+    const listTools = (sel) => page.locator(`#sec-${section} ${sel}, #cnt-title-tools ${sel}`).first();
+    await listTools(".cnt-gear-btn[data-tblcol-gear]").click();
+    await expect(listTools(".cnt-gear-pop")).toBeVisible({ timeout: 5_000 });
     // A column change replaces the header/body. The existing SanaTable
     // instance must refit the replacement, restoring its resize handles.
     const firstHeader = root.locator(".cnt-table thead th[data-col]").first();
     await firstHeader.evaluate((th) => { th.dataset.beforeColumnChange = "1"; });
-    await root.locator('.cnt-gear-pop input[type="checkbox"]').first().click();
+    await listTools('.cnt-gear-pop input[type="checkbox"]').click();
     await expect(firstHeader).not.toHaveAttribute("data-before-column-change", "1", { timeout: 5_000 });
     await expect(firstHeader.locator(".tbl-res").first()).toBeAttached({ timeout: 5_000 });
     for (const width of [934, 1024]) {
@@ -390,7 +409,7 @@ for (const [path, section] of [
         const wrap = root.querySelector(".cnt-table-wrap");
         const cell = root.querySelector(".cnt-table tbody td[data-label]");
         const filters = root.querySelector(".cnt-toolbar-filters");
-        const popover = root.querySelector(".cnt-gear-pop");
+        const popover = root.querySelector(".cnt-gear-pop") || document.querySelector("#cnt-title-tools .cnt-gear-pop");
         const controls = filters ? Array.from(filters.querySelectorAll("input,select")).filter((el) => getComputedStyle(el).display !== "none") : [];
         const filterBox = filters && controls.length ? filters.getBoundingClientRect() : null;
         // A list's search opens its hover frame --adm-search-out OUTSIDE the
@@ -427,12 +446,15 @@ for (const [path, section] of [
       expect(layout.popoverOverflow, `${path}: ${layout.popoverOverflow}px open column chooser overflow at ${width}px`).toBeLessThanOrEqual(1);
       expect(layout.popoverOpen, `${path}: column chooser stays open through the ${width}px resize`).toBe(true);
       expect(layout.popoverChoices, `${path}: column chooser keeps its toggles at ${width}px`).toBeGreaterThan(0);
-      if (layout.filterColumns !== "none") expect(layout.filterColumns, `${path}: filters use two bounded columns at ${width}px`).toMatch(/px .*px/);
+      // Centros has no filter row at all (admin review 2026-11-22): only a
+      // list that draws one is held to its two bounded columns.
+      if (layout.filterColumns && layout.filterColumns !== "none") expect(layout.filterColumns, `${path}: filters use two bounded columns at ${width}px`).toMatch(/px .*px/);
       // Business-card stacking (d4588180, 2026-09-15; one flex rule for the
       // three catalog cards 2026-11-07): the row is a wrapping flex line, the
       // name is its own line and every other datum is a block flowing after
       // it -- never a table cell. The selection checkbox sits on the name's
-      // line (UI review 2026-11-03) instead of alone above it.
+      // line (UI review 2026-11-03) instead of alone above it, in a column of
+      // its own left of the card (admin review 2026-11-08, B7).
       expect(layout.rowFlow, `${path}: catalog rows stack through the SanaTable 1024px cutoff`).toBe("flex");
       expect(layout.rowDisplay, `${path}: stacked cells are blocks inside the card (${layout.rowCell})`).toBe("block");
       expect(layout.checkOffName, `${path}: the checkbox sits on the name's line at ${width}px`).toBeLessThanOrEqual(12);
@@ -440,6 +462,7 @@ for (const [path, section] of [
     await page.setViewportSize({ width: 1280, height: 844 });
     for (const width of [360, 390, 430, 768, 834]) {
       await page.setViewportSize({ width, height: 844 });
+      await horizontalOverflow(page);
       const layout = await page.evaluate((sid) => {
         const wrap = document.querySelector(`#sec-${sid} .cnt-table-wrap`);
         const firstCell = document.querySelector(`#sec-${sid} .cnt-table tbody td[data-label]`);
@@ -620,7 +643,9 @@ test("narrow viewport (390px): /admin/entrevistas, /admin/cola, /admin/reportes,
     expect(await menu.getAttribute("open"), `${path}: compact menu must start closed`).toBeNull();
     await menu.locator("summary").click();
     await expect(page.locator("#adm-nav")).toBeVisible({ timeout: 5_000 });
-    await menu.locator("summary").click();
+    // The open menu is a drawer over the bar: Escape closes it (2026-11-29).
+    await page.keyboard.press("Escape");
+    await expect(menu.locator("summary")).toHaveAttribute("aria-expanded", "false");
   }
 });
 
@@ -704,12 +729,13 @@ test("rejecting one pending solicitude on /admin/solicitudes persists through th
   const target = (app.fixture.requests || []).find((r) => String(r.id) === String(targetId));
   expect(target, `the open row (${targetId}) must be one of the seeded ones -- check fixture.requests`).toBeTruthy();
 
-  // Click the REAL reject control. executePending() reads the pre-selected
-  // .motivo-sel (defaultMotivo() always yields a non-empty standard motivo
-  // for a request without an order) and POSTs
-  // /api/admin/requests/<id>/reject { motivo } -- the same path the legacy
-  // page takes. No confirm() dialog on the single-row reject (only bulk/HSI
-  // use one), so no dialog handler is needed.
+  // Click the REAL reject control. With free time on offer no reason is
+  // pre-selected (admin review 2026-11-22: «Sin turnos por ahora» under a free
+  // slot), so the operator picks one; executePending() reads .motivo-sel and
+  // POSTs /api/admin/requests/<id>/reject { motivo } -- the same path the
+  // legacy page takes. No confirm() dialog on the single-row reject (only
+  // bulk/HSI use one), so no dialog handler is needed.
+  await page.locator(`${DET_OPEN} .motivo-sel`).selectOption("El servicio solicitado no se realiza en este centro.");
   await page.locator(`${DET_OPEN} [data-act="rechazar"]`).click();
 
   // Durable success signal: the rejected row leaves "Pendientes" (estado ->
@@ -938,7 +964,7 @@ test("direct editorial screens expose reload recovery when their fingerprinted c
       expect(failed, `${key} request was intercepted`).toBe(true);
       await expect(page.locator("html")).toHaveAttribute("lang", language);
       await expect(retry).toHaveText(language === "en" ? "Reload" : "Recargar");
-      await expect(page.locator(`#${section} [data-error-message]`))
+      await expect(page.locator(`#${section} [data-empty-state="error"] .adm-empty-title`))
         .toHaveText(language === "en" ? "Could not load." : "No se pudo cargar.");
       await page.unroute("**/*");
       await Promise.all([
@@ -1297,6 +1323,7 @@ test("/admin/users owns create state, history, reload, and responsive fit (ASGI 
 
   for (const width of [360, 390, 430, 768, 834]) {
     await page.setViewportSize({ width, height: 900 });
+    await horizontalOverflow(page);
     const layout = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       minControl: Math.min(...Array.from(
@@ -1326,6 +1353,7 @@ test("/admin/users owns create state, history, reload, and responsive fit (ASGI 
 
   for (const width of [360, 390, 430, 768, 834]) {
     await page.setViewportSize({ width, height: 900 });
+    await horizontalOverflow(page);
     const layout = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       minControl: Math.min(...Array.from(
@@ -1407,11 +1435,12 @@ test("/admin/account renders the one account UI and keeps ?setup=2fa state acros
   expect(new URL(page.url()).hash).toBe("");
   await expect(page.locator('#adm-nav a[data-nav="cuenta"]')).toHaveAttribute("href", "/admin/account");
   await expect(page.locator('#adm-nav a[data-nav="cuenta"]')).toHaveClass("on");
-  // one h1, the two blocks an admin has (Datos de ingreso, Seguridad), sign-out in the footer
+  // one h1, the two blocks an admin has (Datos de ingreso, Seguridad), sign-out in the page header
   await expect(page.locator("h1#adm-h1")).toHaveCount(1);
   await expect(page.locator("#sec-cuenta section.acct-card")).toHaveCount(2);
   expect(await page.locator("#sec-cuenta .card, #sec-cuenta [role=tab]").count()).toBe(0);
-  await expect(page.locator("#adm-logout")).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator(".adm-h1row > #adm-logout")).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator(".adm5-side #adm-logout")).toHaveCount(0);
   await expect(page.locator("#acct-keys-list li").first()).toBeVisible({ timeout: 10_000 });
   await fits("/admin/account");
 
@@ -1628,7 +1657,7 @@ test("/admin/legal lists the two documents, keeps ?doc= state across click, relo
 
   // an unknown document: the status text plus a link back to the list
   await page.goto("/admin/legal?doc=nope");
-  const back = page.locator('#sec-legal .adm-empty a[href="/admin/legal"]');
+  const back = page.locator('#sec-legal [data-empty-state] a[href="/admin/legal"]');
   await expect(back).toBeVisible({ timeout: 10_000 });
   expect(await editor.count()).toBe(0);
   await back.click();
@@ -1701,7 +1730,7 @@ test("/admin/appearance renders the five blocks, canonicalises junk state, degra
     }
     await page.setViewportSize({ width: 1280, height: 900 });
   };
-  const h2s = page.locator("#sec-configuracion h2.cfg-h2");
+  const h2s = page.locator("#sec-configuracion h2.adm-group-h");
   const themeCards = page.locator("#sec-configuracion .cfg-theme[data-tema]");
   const status = page.locator("#configuracion-status");
   await page.goto("/admin/appearance");
@@ -1894,7 +1923,7 @@ test("/admin/hsi renders the conflicts panel, canonicalises junk state, stacks w
   }));
   await stubSync(0);
   await applyMove.click();
-  await expect(page.locator("#sec-hsi .hsi-vacio")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('#sec-hsi [data-empty-state="empty"]')).toBeVisible({ timeout: 10_000 });
   await expect(hsiStatus).toBeVisible({ timeout: 10_000 });
   await expect(hsiStatus).toHaveText(/Movido al primer turno libre/);
   expect(await table.count()).toBe(0);

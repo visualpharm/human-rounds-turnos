@@ -51,7 +51,7 @@ for (const [label, viewport] of [["phone", { width: 390, height: 844 }], ["deskt
     await open();
     await expect(field()).toHaveValue("");
     await expect(page.locator('label[for="med-ci0-dias-anticipacion"]')).toHaveText("Días de anticipación en este centro");
-    await expect(origin()).toHaveText(/^Heredado( del (médico|servicio .+|sitio))?: \d+\.$/);
+    await expect(origin()).toHaveText(/^Heredado( del (médico|servicio .+|sitio)| de sus servicios)?\.$/);
     await field().fill("14");
     await expect(origin()).toHaveText(/^Propio de este centro\. Vacío: hereda \d+\.$/);
     await save();

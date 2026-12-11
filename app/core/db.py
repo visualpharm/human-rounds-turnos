@@ -42,6 +42,7 @@ import sqlalchemy as sa
 
 from app.core import db_schema
 from app.core import schema_model as sm
+from app.core import server_timing
 from app.core import settings
 from app.core import sqlcore
 
@@ -367,7 +368,8 @@ def close_pools():
     que apunta DATABASE_URL a una base de test nueva por módulo y corre
     ~30 módulos en el mismo proceso: sin esto, el pool del módulo anterior
     se queda con hilos de fondo reintentando conexión contra una base que
-    `tear_down` ya dropeó. También limpia `_broken_urls` (ver su docstring):
+    `tear_down` ya dropeó. También limpia `_broken_urls` (ver su docstring)
+    y la pausa de una migración fallida (`db_schema._failed`):
     el próximo `_dbtest.PerModuleDb.set_up()` apunta DATABASE_URL a una base
     de test recién creada — sana — que no debe heredar el "esto está roto"
     de la base anterior."""
@@ -375,6 +377,7 @@ def close_pools():
         pools = list(_pools.values())
         _pools.clear()
         _broken_urls.clear()
+        db_schema._failed.clear()
     for pool in pools:
         try:
             pool.close()
@@ -535,12 +538,15 @@ def _connect():
         from psycopg_pool import PoolTimeout
     except Exception as e:  # noqa: BLE001
         raise DbUnavailable(f"psycopg no disponible: {e}")
+    waited_from = time.perf_counter()
     try:
         conn = pool.getconn(timeout=_pool_timeout())
     except PoolTimeout as e:
         raise DbUnavailable(_diagnose_pool_timeout(url, pool, e))
     except Exception as e:  # noqa: BLE001
         raise DbUnavailable(f"no se pudo conectar a la base: {e}")
+    finally:
+        server_timing.pool_wait(time.perf_counter() - waited_from)
     try:
         if url not in db_schema._ensured:
             # The first connection brings the schema to head: it may wait for another

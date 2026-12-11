@@ -61,23 +61,37 @@ test("abierto con dos franjas: `hasta` es el cierre de la franja ACTUAL", () => 
   assert.equal(r.hasta, 12 * 60);
 });
 
+test("`off`: un día cerrado de la fuente (licencia del médico) no tiene horas y se da el próximo abierto", () => {
+  // martes 2026-07-07 10:00 ya pasó el cierre de las 12? no: abierto hasta 12; con el día cerrado, no
+  const abierto = H.estado("Martes de 8 a 12 h", MAR_10, []);
+  assert.equal(abierto.abierto, true);
+  const r = H.estado("Martes de 8 a 12 h", MAR_10, [], ["2026-07-07"]);
+  assert.equal(r.abierto, false);
+  assert.equal(r.off, 7);
+  assert.equal(r.fecha, "2026-07-14");
+  // un domingo del cartel no vale: la licencia no deja horas, ni las del domingo
+  const dom = H.estado("Martes de 8 a 12 h y domingos de 9 a 12 h", MAR_10, [], ["2026-07-07"]);
+  assert.equal(dom.min, 9 * 60);
+  assert.equal(dom.off, 5);
+});
+
 test("intervalo simple: cerrado antes de abrir -> próxima apertura hoy", () => {
   const r = H.estado("Lunes a viernes de 8 a 13 h", LUN_07);
   assert.equal(r.abierto, false);
-  assert.equal(r.proxima, "lu 8:00");
+  assert.equal(r.proxima, "lu 08:00");
 });
 
 test("intervalo simple: cerrado el fin de semana -> abre el lunes", () => {
   const r = H.estado("Lunes a viernes de 8 a 13 h", SAB_10);
   assert.equal(r.abierto, false);
-  assert.equal(r.proxima, "lu 8:00");
+  assert.equal(r.proxima, "lu 08:00");
 });
 
 test("cerrado luego de la última franja -> próximo día", () => {
   // lunes 15:00, cierra 13:00 -> abre martes 8:00
   const r = H.estado("Lunes a viernes de 8 a 13 h", LUN_15);
   assert.equal(r.abierto, false);
-  assert.equal(r.proxima, "ma 8:00");
+  assert.equal(r.proxima, "ma 08:00");
 });
 
 test("formato terso L-V 8-13 se parsea igual", () => {
@@ -124,6 +138,26 @@ test("dos días distintos con intervalos distintos", () => {
   const wk = H.parse("Miércoles de 12 a 16 h y viernes de 8 a 12 h");
   assert.deepEqual(wk[3], [{ start: 720, end: 960 }]);
   assert.deepEqual(wk[5], [{ start: 480, end: 720 }]);
+});
+
+// The catalog writes weekends in the plural and half hours with a dot
+// (2026-11-16: «Lunes a viernes de 8 a 12 h y domingos de 9 a 12 h» gave the
+// weekdays both intervals and no Sunday; «9.30» opened at 9 with no end).
+test("plural weekend days and a dot in the hour", () => {
+  const wk = H.parse("Lunes a viernes de 8 a 12 h y domingos de 9 a 12 h");
+  assert.deepEqual(wk[1], [{ start: 480, end: 720 }]);
+  assert.deepEqual(wk[5], [{ start: 480, end: 720 }]);
+  assert.deepEqual(wk[0], [{ start: 540, end: 720 }]);
+  assert.equal(wk[6], undefined);
+  const we = H.parse("Sábados y domingos de 9 a 12 h");
+  assert.deepEqual(we[6], [{ start: 540, end: 720 }]);
+  assert.deepEqual(we[0], [{ start: 540, end: 720 }]);
+  const half = H.parse("Lunes de 9.30 a 11.30 h y jueves de 15 a 17 h");
+  assert.deepEqual(half[1], [{ start: 570, end: 690 }]);
+  assert.deepEqual(half[4], [{ start: 900, end: 1020 }]);
+  assert.deepEqual(H.parse("Martes, jueves y sábado de 8.30 a 11.30 h")[2], [{ start: 510, end: 690 }]);
+  const now = new Date("2026-07-10T12:00:00-03:00");
+  assert.match(H.frase(H.estado("El primer lunes de cada mes a las 8.30 h", now), now), /08:30/);
 });
 
 test("no interpretable -> null (agenda)", () => {
@@ -177,7 +211,7 @@ test("mensual: 'el último viernes del mes'", () => {
 
 test("frase: semanal sigue igual (no rompe lo que ya estaba)", () => {
   assert.equal(H.frase(H.estado("Lunes a viernes de 8 a 13 h", LUN_10)),
-    "Atiende ahora · hasta las 13:00");
+    "Atiende ahora hasta las 13:00");
   assert.equal(H.frase(H.estado("Jueves a las 8 h", LUN_10)), "Atiende el jueves, 08:00");
   assert.equal(H.frase(null), null);
 });
@@ -210,7 +244,7 @@ test("all shipped example schedules parse or return null without throwing", () =
 test("frase en inglés: sin artículo, día y mes con mayúscula", () => {
   withLang("en", (H2) => {
     assert.equal(H2.frase(H2.estado("Lunes a viernes de 8 a 13 h", LUN_10)),
-      "Open now · until 13:00");
+      "Open now until 13:00");
     assert.equal(H2.frase(H2.estado("Jueves a las 8 h", LUN_10)), "Open Thursday, 08:00");
   });
 });
@@ -238,7 +272,7 @@ test("frase en inglés: hoy/mañana siguen diciendo eso, no el nombre del día",
 test("castellano con el catálogo cargado: frase() no se mueve", () => {
   withLang("es", (H2) => {
     assert.equal(H2.frase(H2.estado("Lunes a viernes de 8 a 13 h", LUN_10)),
-      "Atiende ahora · hasta las 13:00");
+      "Atiende ahora hasta las 13:00");
     assert.equal(H2.frase(H2.estado("Jueves a las 8 h", LUN_10)), "Atiende el jueves, 08:00");
     const now = new Date("2026-07-10T12:00:00-03:00");
     assert.equal(H2.frase(H2.estado("El primer lunes de cada mes a las 9 h", now), now),

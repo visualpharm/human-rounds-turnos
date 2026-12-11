@@ -158,7 +158,7 @@ async function openDayQueue(page) {
     timeout: 20000,
   });
   await expect(page.locator("#sec-cola")).toBeVisible({ timeout: 15000 });
-  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12000 });
+  await expect(page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout: 12000 });
 }
 
 async function pickDoctorInQueue(page, doctorId) {
@@ -295,9 +295,9 @@ async function confirmAppointment(page) {
   await expect(page.locator("body")).toContainText("Turno creado", { timeout: 10000, useInnerText: true });
 }
 
-// A turno for a patient WITH a record: the dialog is taken down while the request is in flight and put
-// back as «Turno creado» when the server answers 200 (a refusal puts it back with the reason instead),
-// so "the dialog is gone" is true before the answer; wait for the dialog's own «Turno creado» and close it.
+// A turno for a patient WITH a record: the dialog stays open, busy, while the request is in flight and
+// turns into «Turno creado» when the server answers 200 (a refusal gives the form back with the reason),
+// so wait for the dialog's own «Turno creado» and close it.
 async function confirmAppointmentWithRecord(page) {
   await page.locator("#ct-ok").click();
   await expect(page.locator("#ct-modal h2"), "the server created the turno").toHaveText(/creado/, { useInnerText: true, timeout: 10000 });

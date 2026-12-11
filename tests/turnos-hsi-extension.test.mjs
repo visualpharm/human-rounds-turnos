@@ -489,6 +489,39 @@ test("lo recién aprobado o creado va solo, de a uno, y nunca dos veces", () => 
   assert.match(src, /pedido\.cargarAlAprobar = false;/);
 });
 
+// Ivan, 2026-11-25: «una operación grupal para cargar todo y no apretar cada uno».
+test("«Cargar todos en HSI (N)»: las filas sin guardar, de a una, por el mismo trabajo de cada fila", () => {
+  const src = leer("content-turnos.js");
+  // N counts the rows of the day not saved, not waiting and not under way; walk-in rows are a subset.
+  assert.match(src, /if \(!id \|\| hechos\[id\] \|\| e === "guardado" \|\| e === "en-cola" \|\| ACTIVOS\.indexOf\(e\) !== -1\) return;/);
+  assert.match(src, /if \(soloDemanda && !demandaIds\[id\]\) return;/);
+  assert.match(src, /if \(t\.demanda\) demandaIds\[t\.id\] = true;/);
+  assert.match(src, /"Cargar todos en HSI \(" \+ n \+ "\)"/);
+  // One after another through the same queue and the same per-row job (never a second path into HSI).
+  assert.match(src, /filas\.forEach\(function \(f\) \{\s*enCola\.push\(f\);[\s\S]{0,80}?poner\(f\.id, "en-cola"\);/);
+  assert.match(src, /var t = enCola\.splice\(i, 1\)\[0\];[\s\S]{0,200}?alTocar\(t\.id, t\.dia\);/);
+  // Pause holds the next row back; stop gives the unstarted rows back to their buttons.
+  // Pausing the group holds only the group's rows back: a single «Cargar en HSI» queued meanwhile still goes.
+  assert.match(src, /if \(grupo && grupo\.pausado\) \{\s*while \(i < enCola\.length && grupo\.ids\.indexOf\(enCola\[i\]\.id\) !== -1\) i\+\+;\s*if \(i >= enCola\.length\) return;/);
+  assert.match(src, /var t = enCola\.splice\(i, 1\)\[0\];/);
+  assert.doesNotMatch(src, /function siguiente\(\) \{\s*if \(grupo && grupo\.pausado\) return;/);
+  assert.match(src, /if \(estados\[t\.id\] && estados\[t\.id\]\.estado === "en-cola"\) poner\(t\.id, "reposo"\);/);
+  // Never in «Solo copiar el DNI» (copying needs each click).
+  assert.match(src, /if \(grupo \|\| modo === "manual"\) return;/);
+  // Progress: k of N and the row waiting for the operator.
+  assert.match(src, /"Cargando " \+ k \+ " de " \+ r\.total/);
+  assert.match(src, /"Te espera: "|\. Te espera: /);
+  // The bar's own repaint must not feed the observer forever.
+  assert.match(src, /firmaBarra\(\) !== barra\.getAttribute\("data-firma"\)/);
+  // The group never presses Confirmar or saves anything by itself: it only calls alTocar.
+  assert.doesNotMatch(src.slice(src.indexOf("function arrancarGrupo"), src.indexOf("function pausarGrupo")), /Confirmar|guardarSolo/);
+  // Stop only takes back the group's own rows; rows queued one by one stay in the queue.
+  assert.match(src, /enCola = enCola\.filter\(function \(t\) \{ return !suyos\[t\.id\]; \}\);/);
+  // «Solo demanda espontánea» reads the day queue at the press and never starts from stale or missing flags.
+  assert.match(src, /leerCola\(\)\.then\(function \(ok\) \{ if \(ok\) arrancarGrupo\(true\);/);
+  assert.match(src, /\.catch\(function \(\) \{ return false; \}\)/);
+});
+
 test("Confirmar solo se aprieta por la extensión con «guardar solo» encendido", () => {
   const src = leer("content-hsi.js");
   const clics = src.match(/botonConfirmar\.click\(\)/g) || [];
@@ -804,4 +837,79 @@ test("«Cargar en HSI»: la fecha de nacimiento vacía no bloquea la carga; el s
   assert.deepEqual(claves({ paciente: "", sexo: "", nacimiento: "" }), ["paciente", "sexo"]);
   // The alta still asks for it (content-hsi.js pedirDatosDelAlta).
   assert.match(leer("content-hsi.js"), /clave: "nacimiento", etiqueta: "Fecha de nacimiento"/);
+});
+
+test("la semana que HSI aún no pintó se espera, no se abandona: título vacío o a medio pintar y luego legible", async () => {
+  const titulos = ["", "", "cargando…", "lunes, 23 de noviembre de 2026 - domingo, 29 de noviembre de 2026"];
+  let lecturas = 0;
+  const esperar = (cond) => new Promise((ok) => {
+    const t = setInterval(() => { const r = cond(); if (r) { clearInterval(t); ok(r); } }, 1);
+  });
+  const faltan = await S.esperarSemana("2026-11-30", () => titulos[Math.min(lecturas++, titulos.length - 1)], esperar);
+  assert.equal(faltan, 1);
+  assert.ok(lecturas >= 4, "leyó el título varias veces antes de rendirse");
+  // Never legible: null (the caller turns it into the «a mano» notice); 0 is a real answer.
+  assert.equal(await S.esperarSemana("2026-11-30", () => "", () => Promise.resolve(null)), null);
+  assert.equal(await S.esperarSemana("2026-11-25", () => "lunes, 23 de noviembre de 2026", esperar), 0);
+});
+
+test("irALaSemana no se rinde con la primera lectura ilegible del título", () => {
+  const src = leer("content-hsi.js");
+  assert.match(src, /S\.esperarSemana\(turno\.dia, D\.tituloSemana, esperar\)/);
+  assert.doesNotMatch(src, /var faltan = S\.semanasHasta\(turno\.dia, enPantalla\)/);
+});
+
+test("un turno ya cargado se reconoce por el DNI de su ventana y no se escribe otro", () => {
+  assert.equal(S.esMismoPaciente("Turno DNI 90100101 - ID 1", "90.100.101"), true);
+  assert.equal(S.esMismoPaciente("Turno DNI 90100102 - ID 1", "90100101"), false);
+  assert.equal(S.esMismoPaciente("sin documento", ""), false);
+  const src = leer("content-hsi.js");
+  assert.match(src, /yaEstaba/);
+  // Checked whether or not the slot cell was found, and a window that will not close stops the reading.
+  assert.match(src, /return yaCargado\(\)\.then\(function \(ya\)/);
+  assert.match(src, /if \(!cerrada\) return mismo;/);
+  assert.match(src, /ya && ya\.yaEstaba \? ya : buscarPaciente\(\)/);
+  assert.match(src, /Ya estaba cargado/);
+});
+
+test("un turno que no se guardó se muestra con nombre completo y DNI entero, solo desde la memoria de la sesión", () => {
+  assert.equal(S.nombreCompleto("  bella   cruz   gómez "), "Bella Cruz Gómez");
+  assert.equal(S.nombreCompleto("MARTA DEL VALLE JUAREZ"), "Marta del Valle Juarez");
+  assert.equal(S.nombreCompleto(null), "");
+  assert.equal(S.dniCompleto("90100101"), "DNI 90.100.101");
+  assert.equal(S.dniCompleto("123"), "DNI 123");
+  assert.equal(S.dniCompleto(""), "");
+  const fondo = leer("background.js");
+  const popup = leer("popup.js");
+  // The whole identity is kept in memory only (storage.session), next to the DNI the popup already reads.
+  assert.match(fondo, /chrome\.storage\.session\.set\(\{ dnis: m, nombres: n \}\)/);
+  assert.match(fondo, /recordarDni\(turno\.id, turno\.dni, turno\.paciente\)/);
+  // The list on disk keeps the reduced form.
+  assert.match(fondo, /quien: S\.nombreCorto\(datos\.paciente\)/);
+  assert.match(fondo, /dni: S\.dniCorto\(datos\.dni\)/);
+  // The popup draws the whole identity only on a failed row, and falls back to the reduced one.
+  assert.match(popup, /storage\.session\.get\(\{ dnis: \{\}, nombres: \{\} \}\)/);
+  assert.match(popup, /S\.nombreCompleto\(/);
+});
+
+test("sexo adivinado por el nombre: se busca con él, una sola vez con el otro, y nunca se guarda", () => {
+  const hsi = leer("content-hsi.js");
+  const tur = leer("content-turnos.js");
+  // Sent by the server as its own marked field and carried into both turno shapes of the queue.
+  assert.equal((tur.match(/sexoProbable: t\.sexo_probable \|\| ""/g) || []).length, 2);
+  // Stored sex wins; the guess only fills the gap.
+  assert.match(hsi, /forzada \|\| S\.sexoHsi\(turno\.sexo\) \|\| S\.sexoHsi\(turno\.sexoProbable\)/);
+  assert.match(hsi, /turno\.sexoAdivinado = !forzada && !yaMarcado && !S\.sexoHsi\(turno\.sexo\) && !!etiqueta/);
+  // The one retry: only after «no encontrado», only for a guessed sex, only once, never for X.
+  assert.match(hsi, /turno\.sexoAdivinado \? sexoContrario\(turno\.sexoUsado\) : ""/);
+  assert.match(hsi, /!otro \|\| turno\.reintentoSexo\) return r;\s*turno\.reintentoSexo = true;/);
+  assert.match(hsi, /elegirSexoYBuscar\(d2, otro\)/);
+  // The button flow and auto mode both go through the retry.
+  assert.match(hsi, /return buscarConReintento\(dlg\);/);
+  assert.match(hsi, /Promise\.resolve\(dlg && buscarConReintento\(dlg\)\)/);
+  // Nothing is written back to Turnos from the retry.
+  const bloque = hsi.slice(hsi.indexOf("function buscarConReintento"), hsi.indexOf("function buscarPaciente"));
+  assert.doesNotMatch(bloque, /patient-data|fetch\(/);
+  // The row no longer stops for a missing sex when a guess exists.
+  assert.match(tur, /!S\.sexoHsi\(turno\.sexo\) && !S\.sexoHsi\(turno\.sexoProbable\)\) campos\.push/);
 });

@@ -106,7 +106,7 @@ class TestPermissionNavigation(_FakeConfigStore):
     def test_empty_grants_and_unrelated_bound_role_do_not_show_custom_screens(self):
         self._store["ENABLED_MODULES"] = "turnos"
         self.assertEqual(_section_ids(app_modules.sections_payload_for_role(
-            "synthetic_scheduler", permissions=frozenset())), ["cuenta"])
+            "synthetic_scheduler", permissions=frozenset())), ["cuenta", "novedades", "opinion"])
         with patch.object(admin_auth, "active_role", return_value="admin"), \
                 patch.object(admin_auth, "active_permissions", return_value=["medicos"]):
             self.assertEqual(_section_ids(app_modules.sections_payload_for_role(
@@ -573,7 +573,7 @@ class TestAdminModulesEndpoint(_FakeConfigStore):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         ids = set(_section_ids(payload["sections"]))
-        self.assertEqual(ids, {"solicitudes", "cola", "mis-turnos", "mis-pacientes", "cuenta", "onboarding", "my-schedules", "consulta"})
+        self.assertEqual(ids, {"solicitudes", "cola", "mis-turnos", "mis-pacientes", "cuenta", "onboarding", "my-schedules", "consulta", "novedades", "opinion"})
         self.assertNotIn("modules", payload)
         # Admin-only sections stay invisible to medico.
         self.assertNotIn("servicios", ids)

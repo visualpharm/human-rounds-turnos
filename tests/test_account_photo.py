@@ -65,7 +65,14 @@ class _FotoBase(unittest.TestCase):
         self._orig_dir = account_photo.PHOTOS_DIR
         self._orig_usuario = account_photo._user
         account_photo.PHOTOS_DIR = self._tmp
-        account_photo._user = lambda handler: {"dni": "30123456"}
+        account_photo._user = lambda handler: {"dni": "30123456", "id": 41}
+        # The removal journal (`purged_files`) without a database: what was journaled, in order.
+        self.journal = []
+        import unittest.mock as mock
+        patcher = mock.patch("app.core.db_backup.purged_file_record",
+                             side_effect=lambda key, reason, conn=None: self.journal.append((key, reason)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         app = FastAPI()
         app.include_router(account_photo_router.router)
         from app.core import deps as _early_deps
@@ -77,6 +84,9 @@ class _FotoBase(unittest.TestCase):
         account_photo._user = self._orig_usuario
         self.client.close()
         shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def _keys(self):
+        return account_photo.keys_of(41)
 
     def _post(self, raw_or_b64):
         data = raw_or_b64 if isinstance(raw_or_b64, str) else _b64(raw_or_b64)
@@ -102,16 +112,24 @@ class TestRutaYAuth(_FotoBase):
 
 
 class TestSubidaYServir(_FotoBase):
-    def test_get_sin_foto_404(self):
+    def test_get_sin_foto_204_vacio(self):
+        # sin foto es un estado normal de la cuenta: 204 vacio (el <img> del encabezado
+        # deja las iniciales, sin un 404 en la consola), cacheado en el navegador del dueno
         response = self.client.get("/api/account/photo")
-        self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.json().get("error"), "sin_foto")
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
+        self.assertNotIn("content-length", response.headers)
+        self.assertEqual(response.headers.get("cache-control"), "private, max-age=600")
+        # la URL no nombra la cuenta: en una compu compartida otra sesion no hereda este 204
+        self.assertIn("Cookie", response.headers.get("vary", ""))
 
     def test_subir_png_ok(self):
         response = self._post(PNG)
         self.assertEqual(response.json(), {"ok": True})
-        # el guard re-encoda: en disco queda SIEMPRE un jpg real
-        self.assertTrue(os.path.isfile(os.path.join(self._tmp, "30123456.jpg")))
+        # el guard re-encoda: queda SIEMPRE un jpg real, por la cuenta y nunca por el DNI
+        [key] = self._keys()
+        self.assertRegex(key, r"^cuenta-fotos/41/[0-9a-f]+-[0-9a-f]{8}\.jpg$")
+        self.assertNotIn("30123456", "".join(os.listdir(self._tmp)))
 
     def test_servir_devuelve_jpeg_decodificable(self):
         self._post(PNG)
@@ -123,6 +141,8 @@ class TestSubidaYServir(_FotoBase):
             self.assertEqual(im.size, (120, 80))
         # dato personal: cachea en el navegador del dueño, nunca en cache compartido
         self.assertIn("private", response.headers.get("cache-control", ""))
+        # y nunca para la sesion siguiente en el mismo navegador (CAPS, compu de la familia)
+        self.assertIn("Cookie", response.headers.get("vary", ""))
 
     def test_subir_persiste_en_disco_entre_clientes(self):
         # persistencia real: otro cliente (otra "sesión") sobre el MISMO
@@ -140,22 +160,53 @@ class TestSubidaYServir(_FotoBase):
 
     def test_disco_lleno_devuelve_507_no_crashea(self):
         import unittest.mock as mock
-        with mock.patch("app.cuentas.account_photo.open", side_effect=OSError(28, "No space left on device"), create=True):
+        from app.core import file_store
+        with mock.patch.object(file_store.LocalStore, "put", side_effect=OSError(28, "No space left on device")):
             response = self._post(PNG)
         self.assertEqual(response.status_code, 507)
         self.assertEqual(response.json().get("ok"), False)
 
     def test_un_usuario_un_archivo(self):
         self._post(PNG)
-        self._post(WEBP)  # reemplaza: queda sólo el jpg nuevo
+        [primera] = self._keys()
+        self._post(WEBP)  # reemplaza: queda sólo el jpg nuevo, y el anterior queda en el diario
+        [nueva] = self._keys()
+        self.assertNotEqual(nueva, primera)
+        self.assertEqual(self.journal, [(primera, "replaced by a new upload")])
+
+    def test_una_clave_del_diario_nunca_nombra_una_foto_nueva(self):
+        # purged_files bloquea para siempre el respaldo y la restauracion de una clave: cada subida tiene la suya.
+        self._post(PNG)
+        self.client.delete("/api/account/photo")
+        self._post(PNG)
+        [key] = self._keys()
+        self.assertNotIn(key, [k for k, _r in self.journal])
+
+    def test_una_foto_de_antes_por_dni_se_sirve_y_se_borra(self):
+        with open(os.path.join(self._tmp, "30123456.png"), "wb") as f:
+            f.write(PNG)
+        response = self.client.get("/api/account/photo")
+        self.assertEqual((response.status_code, response.headers["content-type"]), (200, "image/png"))
+        self.client.delete("/api/account/photo")
         self.assertFalse(os.path.exists(os.path.join(self._tmp, "30123456.png")))
-        self.assertTrue(os.path.isfile(os.path.join(self._tmp, "30123456.jpg")))
-        self.assertEqual(len(os.listdir(self._tmp)), 1)
+        self.assertEqual(self.client.get("/api/account/photo").status_code, 204)
+
+    def test_una_subida_borra_la_foto_de_antes(self):
+        with open(os.path.join(self._tmp, "30123456.png"), "wb") as f:
+            f.write(PNG)
+        self._post(WEBP)
+        self.assertFalse(os.path.exists(os.path.join(self._tmp, "30123456.png")))
+        self.client.delete("/api/account/photo")
+        self.assertEqual(self.client.get("/api/account/photo").status_code, 204, "nothing from before comes back")
+
+    def test_una_cuenta_que_la_base_no_conoce_401(self):
+        account_photo._user = lambda handler: {"dni": "30123456"}
+        self.assertEqual(self.client.get("/api/account/photo").status_code, 401)
 
     def test_webp_ok(self):
         response = self._post(WEBP)
         self.assertEqual(response.json(), {"ok": True})
-        self.assertTrue(os.path.isfile(os.path.join(self._tmp, "30123456.jpg")))
+        self.assertEqual(len(self._keys()), 1)
 
     def test_prefijo_data_url_se_ignora(self):
         response = self._post("data:image/png;base64," + _b64(PNG))
@@ -197,13 +248,15 @@ class TestSubidaYServir(_FotoBase):
     def test_heic_con_decodificador_queda_jpg(self):
         response = self._post(_heic_bytes())
         self.assertEqual(response.json(), {"ok": True})
-        self.assertTrue(os.path.isfile(os.path.join(self._tmp, "30123456.jpg")))
+        self.assertEqual(len(self._keys()), 1)
 
     def test_quitar(self):
         self._post(PNG)
+        [key] = self._keys()
         response = self.client.delete("/api/account/photo")
         self.assertEqual(response.json(), {"ok": True})
-        self.assertIsNone(account_photo._existing("30123456"))
+        self.assertEqual(self._keys(), [])
+        self.assertEqual(self.journal, [(key, "deleted by the account owner")])
 
     def test_quitar_sin_foto_es_idempotente(self):
         self.assertEqual(self.client.delete("/api/account/photo").json(), {"ok": True})
@@ -223,7 +276,7 @@ class TestProbeYGravatar(_FotoBase):
             (self.GRAV_PNG, "png", "image/png") if (email or "").strip().lower() == "con@grav.com" else None
         )
         # usuario con email que TIENE gravatar
-        account_photo._user = lambda handler: {"dni": "30123456", "email": "con@grav.com"}
+        account_photo._user = lambda handler: {"dni": "30123456", "id": 41, "email": "con@grav.com"}
 
     def tearDown(self):
         account_photo._gravatar = self._orig_grav
@@ -240,7 +293,7 @@ class TestProbeYGravatar(_FotoBase):
         self.assertEqual(self._probe(), {"ok": True, "source": "upload"})
 
     def test_probe_none_sin_gravatar(self):
-        account_photo._user = lambda handler: {"dni": "30123456", "email": "sin@grav.com"}
+        account_photo._user = lambda handler: {"dni": "30123456", "id": 41, "email": "sin@grav.com"}
         self.assertEqual(self._probe(), {"ok": True, "source": "none"})
 
     def test_servir_cae_al_gravatar(self):
@@ -256,9 +309,9 @@ class TestProbeYGravatar(_FotoBase):
         # la subida se normaliza a JPEG; el gravatar crudo se sirve tal cual
         self.assertEqual(response.headers["content-type"], "image/jpeg")
 
-    def test_servir_404_sin_subida_ni_gravatar(self):
-        account_photo._user = lambda handler: {"dni": "30123456", "email": "sin@grav.com"}
-        self.assertEqual(self.client.get("/api/account/photo").status_code, 404)
+    def test_servir_204_sin_subida_ni_gravatar(self):
+        account_photo._user = lambda handler: {"dni": "30123456", "id": 41, "email": "sin@grav.com"}
+        self.assertEqual(self.client.get("/api/account/photo").status_code, 204)
 
 
 class TestSniff(unittest.TestCase):
@@ -276,10 +329,13 @@ class TestSniff(unittest.TestCase):
 
 
 class TestNavAvatarFallback(unittest.TestCase):
-    def test_nav_probea_antes_de_pedir_la_foto(self):
+    def test_nav_pide_la_foto_una_sola_vez(self):
+        # una sola peticion: directo a la imagen (el 204 vacio deja las iniciales),
+        # sin el ?probe=1 previo que costaba una ida y vuelta en cada pagina
         with open(os.path.join(ROOT, "static/platform/nav.mjs"), encoding="utf-8") as f:
             source = f.read()
-        self.assertIn('fetch("/api/account/photo?probe=1"', source)
+        self.assertNotIn("/api/account/photo?probe=1", source)
+        self.assertEqual(source.count('img.src = "/api/account/photo?v="'), 1)
         self.assertIn(
             '<span class="stznav-cuenta-av noimg"><img alt="" width="40" height="40">',
             source)

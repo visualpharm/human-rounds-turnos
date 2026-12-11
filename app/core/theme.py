@@ -14,6 +14,7 @@ Never raises: a down DB = default theme, the site never goes down over this.
 """
 
 import os
+from html import escape
 
 from app.core import catalog_setting
 from app.core import paths
@@ -57,6 +58,28 @@ def brand_name(theme_id=None):
     """
     tid = theme_id or current()
     return _BRAND_NAMES.get(tid, _BRAND_NAMES[DEFAULT])
+
+
+# Language of a brand that is a proper name in one language (platform/nav.mjs
+# IDIOMA_MARCA mirrors it): a screen reader reads it in that language whatever
+# the site's language is.
+_BRAND_LANG = {"pinamar": "es"}
+
+
+def nav_brand_html(theme_id=None):
+    """The site bar's brand (mark + name) as the server sends it inside
+    ``<header id="stznav">``, so the first paint shows the bar with its brand
+    instead of an empty band while platform/nav.mjs and its catalog load
+    (demo review 2026-11-16: an empty ~70px band under the demo bar on /news).
+    Same markup nav.mjs renders (``html()``): a name longer than 20 letters
+    takes ``.stznav-name-long``. nav.mjs replaces it on mount."""
+    tid = theme_id or current()
+    name = brand_name(tid)
+    cls = "stznav-name-long" if len(name) > 20 else "stznav-name"
+    lang = f' lang="{_BRAND_LANG[tid]}"' if tid in _BRAND_LANG else ""
+    return ('<div class="stznav-inner"><a class="stznav-brand" href="/">'
+            '<span class="stznav-mark"></span>'
+            f'<span class="{cls}"{lang}>{escape(name)}</span></a></div>')
 
 
 def brand_is_page_title(theme_id=None):

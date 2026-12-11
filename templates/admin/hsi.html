@@ -1,5 +1,6 @@
 {# Shared shell owns navigation; the native controller owns HSI's lifetime. #}
 {% extends "admin/base.html" %}
+{% from "admin/partials/empty.html" import empty_state %}
 
 {% block title %}{{ t('admin.hsi.title', 'Sincronización con HSI') }}{% endblock %}
 
@@ -14,8 +15,7 @@
 
 {% block scripts %}
 <template id="hsi-load-recovery">
-  <p class="adm-empty" role="alert">{{ t('admin.hsi.load_error', 'No se pudo cargar la sincronización con HSI.') }}</p>
-  <button type="button" class="btn" data-retry>{{ t('admin.content.common.reload', 'Recargar') }}</button>
+  {{ empty_state(t('admin.hsi.load_error', 'No se pudo cargar la sincronización con HSI.'), kind='error', action={'label': t('admin.content.common.reload', 'Recargar'), 'attrs': {'data-retry': true}}) }}
 </template>
 <script type="module">
   import { bootScreen } from "{{ static('platform/screen-boot.mjs') }}";

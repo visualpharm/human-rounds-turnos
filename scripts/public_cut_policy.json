@@ -110,7 +110,7 @@
     {
       "id": "private-working-files",
       "match": "regex",
-      "pattern": "^(CLAUDE\\.md|docs/design/design-qa\\.md|design-qa\\.md|scripts/usability/usability\\.pinamar\\.config\\.json|docs/design/plans(/.*)?|design-plans(/.*)?|docs/pinamar(/.*)?|docs/portal-gateway-identity\\.md|scripts/check_caps_movil\\.py|scripts/nightly-local\\.plist|scripts/public_cut_private_digests\\.json|scripts/fixes/staff_portal_admin\\.py|tests/test_demo_deploy_after_push\\.py|tests/test_admin_simplification_guard\\.py|tests/test_credential_boundary\\.py|tests/test_story_coverage_guard\\.py|tests/test_story_coverage_ratchet\\.py|tests/test_claude_md_size\\.py|tests/test_check_caps_movil\\.py|docs/studies(/.*)?|docs/usability-study(/.*)?|docs/coneiturno-findings\\.md|docs/(home|list|mobile|modal-book|settings|slots-grouped|turnos-slots|turnos-ui)\\.png|static/humor(/.*)?|scripts/translate_memes_lote2\\.py|scripts/public_tree_hygiene_audit\\.py|tests/test_public_tree_hygiene\\.py)$",
+      "pattern": "^(CLAUDE\\.md|docs/design/design-qa\\.md|design-qa\\.md|scripts/usability/usability\\.pinamar\\.config\\.json|docs/design/plans(/.*)?|design-plans(/.*)?|docs/pinamar(/.*)?|docs/portal-gateway-identity\\.md|scripts/check_caps_movil\\.py|scripts/nightly-local\\.plist|scripts/public_cut_private_digests\\.json|scripts/fixes/staff_portal_admin\\.py|tests/test_admin_simplification_guard\\.py|tests/test_credential_boundary\\.py|tests/test_story_coverage_guard\\.py|tests/test_story_coverage_ratchet\\.py|tests/test_claude_md_size\\.py|tests/test_check_caps_movil\\.py|docs/studies(/.*)?|docs/usability-study(/.*)?|docs/coneiturno-findings\\.md|docs/(home|list|mobile|modal-book|settings|slots-grouped|turnos-slots|turnos-ui)\\.png|static/humor(/.*)?|scripts/translate_memes_lote2\\.py|scripts/public_tree_hygiene_audit\\.py|tests/test_public_tree_hygiene\\.py)$",
       "description": "installation operations notes and design working files kept out of the cut by .gitattributes export-ignore"
     },
     {
@@ -173,6 +173,11 @@
       "id": "known-private-token",
       "format": "token-sha256",
       "description": "a person's name, account id or infrastructure id of this installation, listed only as a salted digest",
+      "exempt_prefixes": [
+        "app/core/given_names.json",
+        "scripts/build_given_names.py",
+        "static/platform/given-names.mjs"
+      ],
       "salt": "hr-public-cut:tokens:v1:",
       "hashes_file": "public_cut_private_digests.json"
     }
@@ -199,5 +204,5 @@
   "prune_dirs": [".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache", ".story-cache", ".next", ".mypy_cache", ".ruff_cache"],
   "text_scan_extensions": [".py", ".js", ".mjs", ".json", ".md", ".txt", ".sh", ".yml", ".yaml", ".toml", ".cfg", ".ini", ".html", ".css", ".sql"],
   "text_scan_extensionless": ["Dockerfile", "Makefile", "LICENSE", ".gitignore", ".dockerignore", ".env.example"],
-  "max_scan_bytes": 1048576
+  "max_scan_bytes": 4194304
 }

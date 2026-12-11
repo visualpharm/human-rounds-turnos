@@ -20,7 +20,7 @@
   "directory.wait.none": "No online appointments",
   "directory.wait.today": "Appointment today",
   "directory.wait.tomorrow": "Appointment tomorrow",
-  "directory.wait.week_one": "Appointment in ~{n} week",
+  "directory.wait.weeks_one": "Appointment in ~{n} week",
   "directory.wait.weeks": "Appointment in ~{n} weeks",
   "directory.walkin_sub": "No appointment, first come first served"
 }

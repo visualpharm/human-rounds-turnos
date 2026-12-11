@@ -59,7 +59,7 @@ class TestDoctorWithSeveralServices(unittest.TestCase):
         }
         doctors = site_catalog._doctors() + [self.doctor]
         for owner, name, value in (
-                (site_catalog, "_doctors", lambda: doctors),
+                (site_catalog, "_doctors", lambda localize=True: doctors),
                 (site_doctors, "_doctor_by_id", lambda mid: next((d for d in doctors if d.get("id") == mid), None))):
             patcher = mock.patch.object(owner, name, value)
             patcher.start()

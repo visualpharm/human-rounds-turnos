@@ -354,7 +354,9 @@ test("list, new and detail navigation own one screen at a time", async ({ page, 
   await page.click("a.pat-title-new");
   await expect(page.locator("#pac-form")).toBeVisible();
   expect(new URL(page.url()).search).toBe("?new=1");
-  await page.locator(".cnt-crumb a").click();
+  // «Nuevo paciente» has its crumb in the shared header, like «Nuevo médico».
+  await expect(page.locator("#adm-h1")).toHaveText(/Pacientes\s*\/\s*Nuevo paciente/);
+  await page.locator("#adm-h1 a.adm-crumb").click();
   await readyList(page);
   await page.locator('a[href="/admin/pacientes?patient=30111222"]').click();
   await readyDetail(page, "30111222");
@@ -589,7 +591,8 @@ test("on the read-only demo, searching and opening a card raises no save error",
   const owner = await browser.newContext({ baseURL: fixture.baseUrl });
   cleanup(() => owner.close());
   const ownerPage = await owner.newPage();
-  await loginAdmin(ownerPage, fixture.baseUrl);
+  // In demo mode /admin/login signs a role in by itself: the password form is behind ?password=1.
+  await loginAdmin(ownerPage, fixture.baseUrl, undefined, undefined, "/admin/account", { ownerForm: true });
   // Outside the demo seed's own patients (scripts/seed_demo_all.py: 30000000 + i * 137,
   // and 30009042 is its patient 66): the demo seeds them in the background at boot, so
   // that DNI answered 409 whenever the seed got there first (under load, 2 of 3 attempts).

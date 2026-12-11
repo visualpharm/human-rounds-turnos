@@ -36,19 +36,32 @@ def fingerprint(value):
 # Deliberately bump the owning entry when its behavior changes. Never hash
 # source files or interpreter-dependent AST representations for this field.
 FUNCTIONALITY_VERSIONS = {
-    'referral': 1, 'interview': 2, 'triage': 3, 'health_profile': 2,
+    'referral': 2, 'interview': 2, 'triage': 3, 'health_profile': 2,
     'consult_documents': 2, 'chart_summary': 1, 'lab_reading': 1,
-    'lab_upload': 1, 'booking_chat': 2, 'chat_memory': 1, 'mcp_assistant': 2,
-    'dni_reading': 1, 'translation': 2, 'prompt_translation': 2,
-    'knowledge_properties': 1, 'health_probe': 1, 'voice_transcription': 2,
+    'lab_upload': 2, 'booking_chat': 2, 'chat_memory': 1, 'mcp_assistant': 3,
+    'dni_reading': 2,'translation': 2, 'prompt_translation': 2,
+    'knowledge_properties': 1, 'health_probe': 1, 'voice_transcription': 3,
     'case_chat': 1,
 }
+
+# «Protección de identidad» in the panel's words: the filter is named by what
+# it does, never by its file or a tool's name (admin review 2026-11-08, C6;
+# the product owner, 04.09: «ID is unnecessary»). The filter itself is
+# app/core/pii.py.
+_PII_STANDARD = 'Texto seudonimizado y restaurado por el filtro de identidad; esfuerzo razonable.'
+_PII_EXCEPTION = ('Texto seudonimizado y restaurado por el filtro de identidad cuando corresponde. '
+                  'Excepción deliberada: imagen/PDF completo; puede contener identidad.')
+_PII_MCP = ('La conexión autorizada por token entrega datos de herramientas al cliente externo, '
+            'incluida la identidad de la persona conectada. El filtro de identidad no se aplica a esa '
+            'respuesta al cliente. Los lectores IA internos conservan el filtro/las excepciones documentadas.')
+_PII_VOICE = ('Excepción de transcripción: audio completo al proveedor/CDN Fal; no se puede redactar la voz '
+              'antes de reconocerla. El texto del chat posterior sí pasa por el filtro de identidad.')
+
 
 def _function(id_, purpose, data, oversight, notice, surface, prompts=(), exception=False,
               clinical=True, switches=()):
     return {'id': id_, 'functionality_version': FUNCTIONALITY_VERSIONS[id_], 'purpose': purpose, 'data_categories': list(data),
-            'pii_handling': ('Texto seudonimizado/restaurado con core/pii.py cuando corresponde. Excepción deliberada: imagen/PDF completo; puede contener identidad.'
-                             if exception else 'Texto seudonimizado/restaurado con core/pii.py; esfuerzo razonable.'),
+            'pii_handling': _PII_EXCEPTION if exception else _PII_STANDARD,
             'human_oversight': oversight, 'risk_level': 'alto' if clinical else 'limitado',
             'risk_rationale': ('Contenido clínico o identidad: alto hasta evaluación del hospital.'
                                if clinical else 'Contenido institucional/técnico; sin decisiones individuales.'),
@@ -144,9 +157,9 @@ CALL_SITES = {
     'modules/chat/voice.py:_json_request': ('voice_transcription',),
     'modules/chat/voice.py:_fal_upload_audio': ('voice_transcription',),
     'modules/chat/voice.py:_fal_transcribe': ('voice_transcription',),
-    'modules/chat/voice.py:transcribe_result': ('voice_transcription',),
+    'modules/chat/voice.py:_transcribe': ('voice_transcription',),
     'scripts/translate_locales.py:_call': ('translation',),
-    'ai/lab_upload.py:leer_resultado': ('lab_upload',),
+    'ai/lab_upload.py:_leer': ('lab_upload',),
     'ai/prompts.py:_call_text': ('prompt_translation',),
     'ai/prompts.py:translate_paragraphs': ('prompt_translation',),
     'ai/chart_summary.py:generate': ('chart_summary',),
@@ -241,50 +254,123 @@ def scan_call_sites(root):
     return found
 
 
+def _state(off_switch, module_on, unused, fake, has_key, unserved=False):
+    """The one runtime state of a function, from the same switches its caller obeys, in their order: the
+    installation's AI switch, the owning module, a switch or setup that leaves the function unused, the
+    simulated mode, the credential, a model the provider pin leaves without an endpoint."""
+    if off_switch:
+        return _STATE_OFF
+    if not module_on:
+        return 'deshabilitada'
+    if unused:
+        return unused
+    if fake:
+        return 'simulada'
+    if not has_key:
+        return _STATE_NO_KEY
+    return _STATE_PIN_UNSERVED if unserved else 'habilitada; disponibilidad no verificada'
+
+
+def _fake_for(function_id):
+    """The simulated mode exactly as the function's own caller reads it: the chat by
+    TURNOS_FAKE_CHAT_AI (chat_agent), translation by TURNOS_FAKE_TRANSLATE (translate._fake),
+    each falling back to TURNOS_FAKE_AI; the chart summary and the lab reading from the
+    process environment only (chart_summary, lab_analysis)."""
+    if function_id in ('booking_chat', 'chat_memory'):
+        return config.get('TURNOS_FAKE_CHAT_AI', config.get('TURNOS_FAKE_AI')) == '1'
+    if function_id in ('translation', 'prompt_translation'):
+        from app.core import translate
+        return translate._fake()
+    if function_id in ('chart_summary', 'lab_reading'):
+        return config.environ_text('TURNOS_FAKE_AI') == '1'
+    return config.get('TURNOS_FAKE_AI') == '1'
+
+
+def pin_unserved(rows=None):
+    """[(function id, model)] of every function whose model has no endpoint under the provider pin, so
+    each of its calls fails (an unserved fallback is already dropped, ai_policy.fallback_model). From
+    the configuration and ai_client.VERTEX_MODELS, never asked of OpenRouter."""
+    return [(row['id'], row['model']) for row in (inventory() if rows is None else rows)
+            if row.get('runtime_state') == _STATE_PIN_UNSERVED]
+
+
+def pin_dropped_fallback():
+    """The fallback model set by the installation (TURNOS_AI_MODEL_FALLBACK) that the provider pin
+    drops for having no endpoint under the pinned provider, or ''. The built-in ':free' default is not named:
+    it is dropped on every pinned installation by design."""
+    value = str(config.get('TURNOS_AI_MODEL_FALLBACK') or '').strip()
+    if not value or value.lower() in ('none', 'off', '0'):
+        return ''
+    return '' if ai_policy.fallback_model() else value
+
+
 def inventory(voice_model=None):
+    from app.ai import ai_client, ai_referral
     from app.core import app_modules
+    from app.cuentas import portal_identity
     profile = str(config.get('AI_INFERENCE_PROFILE') or 'cloud_shared').strip().lower()
     host = 'openrouter.ai' if profile == 'cloud_shared' else urlsplit(
         str(config.get('AI_INFERENCE_BASE_URL') or '')).hostname
+    pin = ai_client.provider_pin(profile)
+    has_key = bool(ai_client.transport_snapshot()['configured'])
+    unused = {'referral': None if ai_referral.reading_enabled() else _STATE_OFF,
+              'dni_reading': _STATE_DNI_UNUSED if portal_identity.patient_login_enabled() else None}
     rows = deepcopy(list(FUNCTIONS))
     for row in rows:
         row['provider'] = {'profile': profile, 'host': host,
-                           'downstream': 'No verificado; ruteado por proveedor' if profile == 'cloud_shared' else 'Configurado por instalación'}
+                           'downstream': (_PINNED_DOWNSTREAM if pin else 'No verificado; ruteado por proveedor')
+                           if profile == 'cloud_shared' else 'Configurado por instalación'}
         row['model'] = ai_policy.model(row['id'])
+        if pin:
+            row['provider']['routing'] = ai_client.provider_pin(profile, row['model'])
         row['fallback_model'] = ai_policy.fallback_model() if row['id'] in ('referral', 'lab_upload', 'dni_reading') else None
         free_models = [m for m in (row['model'], row['fallback_model']) if m and ':free' in m]
-        row['retention_risk'] = (_RETENTION_FREE + ', '.join(free_models)
-                                 if free_models and profile == 'cloud_shared' else 'Retención y proveedor final no verificados; confirmar por instalación.')
+        # Under the pin a ':free' model has no Vertex endpoint: the call is refused, nothing is kept.
+        row['retention_risk'] = (_RETENTION_PINNED if pin
+                                 else _RETENTION_FREE + ', '.join(free_models)
+                                 if free_models and profile == 'cloud_shared' else _RETENTION_UNVERIFIED)
         if row['id'] in ('translation', 'prompt_translation', 'health_probe'):
             row['pii_handling'] = 'Contenido institucional/público o técnico, no datos de pacientes. Se envía sin el filtro de identidad para conservar contactos y ejemplos.'
         owner = ('intake' if row['id'] in ('interview', 'triage', 'health_profile', 'consult_documents')
                  else 'chat' if row['id'] in ('booking_chat', 'chat_memory', 'mcp_assistant', 'voice_transcription')
                  else None if row['id'] in ('translation', 'health_probe') else 'turnos')
-        row['enabled'] = not ai_policy.disabled() and (owner is None or app_modules.is_enabled(owner))
         if owner == 'intake':
             row['intake_default_enabled'] = str(config.get('INTAKE_ENABLED', '0')).strip() != '0'
             row['doctor_override_state'] = 'No verificado por médico; override gana sobre el valor heredado'
-        row['runtime_state'] = ('deshabilitada' if not row['enabled'] else
-                                'simulada' if config.get('TURNOS_FAKE_AI') == '1' else 'habilitada; disponibilidad no verificada')
+        if row['id'] == 'referral':
+            row['kill_switch'].append('TURNOS_AI_REFERRAL_READING=0')
+        row['runtime_state'] = _state(ai_policy.disabled(), owner is None or app_modules.is_enabled(owner),
+                                      unused.get(row['id']), _fake_for(row['id']), has_key,
+                                      bool(pin) and not ai_client.pin_serves(row['model']))
+        row['enabled'] = row['runtime_state'] in _STATES_ON
         if row['id'] == 'mcp_assistant':
             readers = dict(row['provider'], model=row['model'])
             row['provider'] = {'profile': None, 'host': None, 'product_readers': readers,
                                'external_assistant': 'No verificado; elegido por el cliente conectado'}
             row['model'] = None
-            row['enabled'] = app_modules.is_enabled('chat')
-            row['runtime_state'] = ('herramientas habilitadas; IA externa no verificada' if row['enabled'] else 'deshabilitada')
+            # Where patients enter through the municipal portal the application closes /mcp itself
+            # (mcp_api.connection_closed): no token is handed out, nothing reaches an external assistant.
+            closed = portal_identity.municipal_patient_login()
+            row['enabled'] = app_modules.is_enabled('chat') and not closed
+            row['runtime_state'] = ('herramientas habilitadas; IA externa no verificada' if row['enabled']
+                                    else _STATE_MCP_CLOSED if closed else 'deshabilitada')
             row['kill_switch'] = ['module chat off', 'TURNOS_AI_DISABLED=1 (sólo lectores IA del producto)']
-            row['pii_handling'] = ('La conexión autorizada por token entrega datos de herramientas al cliente externo, '
-                                   'incluida identidad mediante whoami. No se aplica pii.py a esa respuesta al cliente. '
-                                   'Los lectores IA internos conservan el filtro/las excepciones documentadas.')
+            # The pin binds only the product's own readers: what the connected assistant keeps is its own.
+            row['retention_risk'] = _RETENTION_UNVERIFIED
+            row['pii_handling'] = _PII_MCP
         if row['id'] == 'voice_transcription':
             row['model'] = voice_model or ai_policy.voice_model()
             row['provider'] = {'profile': 'fal_queue', 'host': urlsplit(ai_policy.VOICE_QUEUE_URL).hostname,
-                               'upload_host': urlsplit(ai_policy.VOICE_UPLOAD_URL).hostname}
-            row['enabled'] = ai_policy.voice_enabled() and app_modules.is_enabled('chat')
-            row['runtime_state'] = 'deshabilitada' if not row['enabled'] else 'simulada' if config.get('TURNOS_FAKE_AI') == '1' else 'habilitada; disponibilidad no verificada'
-            row['pii_handling'] = ('Excepción de transcripción: audio completo al proveedor/CDN Fal; '
-                                   'no se puede redactar la voz antes de reconocerla. El texto del chat posterior sí usa pii.py.')
+                               'upload_host': urlsplit(ai_policy.VOICE_UPLOAD_URL).hostname,
+                               'request_storage': 'X-Fal-Store-IO: 0', 'upload_expiry_seconds': 3600}
+            # The same checks the dictation route makes (voice.py): the AI switch or TURNOS_VOICE_ENABLED=0
+            # turn it off, and without FAL_KEY it answers "not configured".
+            voice_off = not ai_policy.voice_enabled()
+            row['runtime_state'] = _state(voice_off, app_modules.is_enabled('chat'), None, _fake_for(row['id']),
+                                          bool(str(config.get('FAL_KEY') or '').strip()))
+            row['enabled'] = row['runtime_state'] in _STATES_ON
+            row['retention_risk'] = _RETENTION_VOICE
+            row['pii_handling'] = _PII_VOICE
     return rows
 
 
@@ -296,6 +382,23 @@ def inventory(voice_model=None):
 # `ai.oversight.<id>`; the retention warning is a prefix plus the model list.
 _RETENTION_FREE = ('Modelo :free: retención/uso para entrenamiento y proveedor final no verificados. '
                    'Puede recibir imágenes completas con identidad; verificar política antes de habilitar. Modelos: ')
+_RETENTION_UNVERIFIED = 'Retención y proveedor final no verificados; confirmar por instalación.'
+# The runtime states that are not "it runs" (the printed sheet says them as they are).
+_STATE_OFF = 'apagada'
+_STATE_NO_KEY = 'sin clave — inactiva'
+_STATE_DNI_UNUSED = 'sin uso: la cuenta del paciente se crea desde el portal, sin foto del DNI'
+_STATE_MCP_CLOSED = 'cerrada: los pacientes entran por el portal municipal y la conexión de asistentes no se ofrece'
+# Under the provider pin a model OpenRouter does not serve on Google Vertex
+# (`ai_client.VERTEX_MODELS`) answers 404 on every call: the sheet says so.
+_STATE_PIN_UNSERVED = 'modelo sin punto en el proveedor fijado: los pedidos fallan'
+_STATES_ON = ('simulada', 'habilitada; disponibilidad no verificada')
+_PINNED_DOWNSTREAM = 'Sólo los proveedores fijados para el modelo (Fireworks y, si no responde, Together AI o DeepInfra para GLM 5.3 Flash; Google Vertex para Gemini); sin pasar a otro proveedor; sólo sin retención de datos (ZDR)'
+_RETENTION_PINNED = ('Cada pedido exige a OpenRouter sólo los proveedores fijados para el modelo (Fireworks y, si no responde, '
+                     'Together AI o DeepInfra para GLM 5.3 Flash; Google Vertex para los modelos Gemini), sin pasar a otro proveedor, sólo puntos sin retención de datos (ZDR) '
+                     'y sin uso de los datos para entrenamiento; si no se cumple, el pedido falla. Las condiciones del contrato '
+                     'con ese proveedor no las verifica el producto.')
+_RETENTION_VOICE = ('Fal no guarda la entrada ni la salida del pedido (X-Fal-Store-IO: 0). El audio subido a su '
+                    'CDN vence a la hora. Las condiciones del contrato con Fal no las verifica el producto.')
 
 TEXT_KEYS = {
     'imagen/PDF de orden': 'ai.data.order_file',
@@ -352,23 +455,27 @@ TEXT_KEYS = {
     'INTAKE_ENABLED (valor heredado, OFF por defecto; los overrides explícitos por médico ganan)': 'ai.kill.intake_enabled',
     'TURNOS_SUMMARY_PREGEN=0 (sólo daemon)': 'ai.kill.summary_pregen',
     'TURNOS_AI_DISABLED=1 (sólo lectores IA del producto)': 'ai.kill.ai_disabled_readers',
-    'Texto seudonimizado/restaurado con core/pii.py cuando corresponde. Excepción deliberada: imagen/PDF completo; puede contener identidad.': 'ai.pii.exception',
-    'Texto seudonimizado/restaurado con core/pii.py; esfuerzo razonable.': 'ai.pii.standard',
+    _PII_EXCEPTION: 'ai.pii.exception',
+    _PII_STANDARD: 'ai.pii.standard',
     'Contenido institucional/público o técnico, no datos de pacientes. Se envía sin el filtro de identidad para conservar contactos y ejemplos.': 'ai.pii.institutional',
-    ('La conexión autorizada por token entrega datos de herramientas al cliente externo, '
-     'incluida identidad mediante whoami. No se aplica pii.py a esa respuesta al cliente. '
-     'Los lectores IA internos conservan el filtro/las excepciones documentadas.'): 'ai.pii.mcp',
-    ('Excepción de transcripción: audio completo al proveedor/CDN Fal; '
-     'no se puede redactar la voz antes de reconocerla. El texto del chat posterior sí usa pii.py.'): 'ai.pii.voice',
+    _PII_MCP: 'ai.pii.mcp',
+    _PII_VOICE: 'ai.pii.voice',
     'alto': 'ai.risk.high',
     'limitado': 'ai.risk.limited',
     'Contenido clínico o identidad: alto hasta evaluación del hospital.': 'ai.risk.rationale_clinical',
     'Contenido institucional/técnico; sin decisiones individuales.': 'ai.risk.rationale_institutional',
-    'Retención y proveedor final no verificados; confirmar por instalación.': 'ai.retention.unverified',
+    _RETENTION_UNVERIFIED: 'ai.retention.unverified',
     'deshabilitada': 'ai.state.disabled',
     'simulada': 'ai.state.simulated',
     'habilitada; disponibilidad no verificada': 'ai.state.enabled',
     'herramientas habilitadas; IA externa no verificada': 'ai.state.tools_enabled',
+    _STATE_OFF: 'ai.state.off',
+    _STATE_NO_KEY: 'ai.state.no_key',
+    _STATE_DNI_UNUSED: 'ai.state.dni_unused',
+    _STATE_MCP_CLOSED: 'ai.state.mcp_closed',
+    _STATE_PIN_UNSERVED: 'ai.state.pin_unserved',
+    _RETENTION_PINNED: 'ai.retention.pinned',
+    _RETENTION_VOICE: 'ai.retention.voice',
 }
 RETENTION_FREE_KEY = 'ai.retention.free'
 
@@ -433,6 +540,53 @@ NOTICES = {
 }
 
 
+_AI_KEY_FIELDS = ('AI_INFERENCE_API_KEY', 'AI_INFERENCE_API_KEY_BACKUP',
+                  'OPENROUTER_API_KEY', 'OPENROUTER_API_KEY_BACKUP')
+_KEY_FIELDS = _AI_KEY_FIELDS + ('FAL_KEY',)
+
+
+def _effective_keys(doc):
+    """Whether the AI functions and dictation have a key with `doc` as the panel's saved settings."""
+    from app.ai import ai_client
+    with config.reading_overrides(doc):
+        return {'ai': bool(ai_client.transport_snapshot()['configured']),
+                'fal': bool(str(config.get('FAL_KEY') or '').strip())}
+
+
+# The narrow switch first: a function whose own switch changed in the same save is
+# recorded under it, not under TURNOS_FAKE_AI it falls back to.
+_FAKE_FIELDS = {'TURNOS_FAKE_CHAT_AI': ('booking_chat', 'chat_memory'),
+                'TURNOS_FAKE_TRANSLATE': ('translation', 'prompt_translation'),
+                'TURNOS_FAKE_AI': None}
+
+
+def _effective_fakes(doc):
+    """Whether each function runs simulated with `doc` as the panel's saved settings (_fake_for)."""
+    with config.reading_overrides(doc):
+        return {f['id']: _fake_for(f['id']) for f in FUNCTIONS if f['id'] != 'mcp_assistant'}
+
+
+def _fake_events(before, after):
+    """One event per function whose simulated mode this save really changes: a switch its
+    caller does not read (the chart summary and the lab reading read only the process
+    environment), or one overridden by the function's own switch, records nothing."""
+    keys = [key for key in _FAKE_FIELDS if before.get(key) != after.get(key)]
+    if not keys:
+        return []
+    was_fake, now_fake = _effective_fakes(before), _effective_fakes(after)
+    events, done = [], set()
+    for key in keys:
+        for fid in _FAKE_FIELDS[key] or tuple(was_fake):
+            if fid in done or was_fake[fid] == now_fake[fid]:
+                continue
+            done.add(fid)
+            events.append({'function_id': fid, 'kind': 'enabled', 'actor': _ACTOR.get(),
+                           'substantial': False,
+                           'details': {'field': key, 'before': fingerprint(before.get(key)),
+                                       'after': fingerprint(after.get(key))}})
+    return events
+
+
 def setting_events(before, after):
     events = []
     fields = {'TURNOS_AI_MODEL': 'model', 'TURNOS_AI_MODEL_FALLBACK': 'model',
@@ -443,24 +597,47 @@ def setting_events(before, after):
               'TURNOS_AI_DISABLED': 'enabled', 'TURNOS_FAKE_AI': 'enabled',
               'INTAKE_ENABLED': 'enabled', 'TURNOS_FAKE_CHAT_AI': 'enabled',
               'ENABLED_MODULES': 'enabled', 'TURNOS_SUMMARY_PREGEN': 'enabled'}
-    fields.update({'TURNOS_VOICE_MODEL':'model', 'TURNOS_VOICE_ENABLED':'enabled'})
+    fields.update({'TURNOS_VOICE_MODEL':'model', 'TURNOS_VOICE_ENABLED':'enabled', 'TURNOS_FAKE_TRANSLATE':'enabled'})
+    # A key turns a function on or leaves it «sin clave — inactiva»: only whether
+    # one is present is recorded, never a fingerprint of the secret itself — and
+    # only when whether the functions have a key at all changes (this save, the
+    # environment and .env together, as ai_client resolves them): a panel key saved
+    # next to one in the environment takes its place but turns nothing on or off.
+    fields.update({key: 'enabled' for key in _KEY_FIELDS})
+    events.extend(_fake_events(before, after))
+    effective = None
+    recorded_groups = set()
     for key, kind in fields.items():
-        if before.get(key) == after.get(key):
+        was, now = before.get(key), after.get(key)
+        if key in _FAKE_FIELDS:
             continue
-        ids = (('voice_transcription',) if key.startswith('TURNOS_VOICE_') else
+        if key in _KEY_FIELDS:
+            if bool(was) == bool(now):
+                continue
+            if effective is None:
+                effective = (_effective_keys(before), _effective_keys(after))
+            group = 'fal' if key == 'FAL_KEY' else 'ai'
+            if effective[0][group] == effective[1][group] or group in recorded_groups:
+                continue
+            recorded_groups.add(group)
+            was, now = ('configured' if effective[0][group] else ''), ('configured' if effective[1][group] else '')
+        if was == now:
+            continue
+        ids = (('voice_transcription',) if key.startswith('TURNOS_VOICE_') or key == 'FAL_KEY' else
                ('interview',) if key.startswith('INTAKE_INTERVIEW_') else
                ('health_profile',) if key == 'INTAKE_PROFILE_MODEL' else tuple(f['id'] for f in FUNCTIONS))
-        if key in ('TURNOS_AI_MODEL', 'TURNOS_AI_MODEL_FALLBACK', 'AI_INFERENCE_PROFILE', 'AI_INFERENCE_BASE_URL'):
+        if key in ('TURNOS_AI_MODEL', 'TURNOS_AI_MODEL_FALLBACK', 'AI_INFERENCE_PROFILE', 'AI_INFERENCE_BASE_URL',
+                   *_AI_KEY_FIELDS):
             ids = tuple(fid for fid in ids if fid not in ('mcp_assistant', 'voice_transcription'))
         if key == 'TURNOS_AI_MODEL_FALLBACK':
             ids = ('referral', 'dni_reading', 'lab_upload')
-        if key in ('TURNOS_AI_DISABLED', 'TURNOS_FAKE_AI'):
+        if key == 'TURNOS_AI_DISABLED':
             ids = tuple(fid for fid in ids if fid != 'mcp_assistant')
         for fid in ids:
             events.append({'function_id': fid, 'kind': kind, 'actor': _ACTOR.get(),
                            'substantial': kind in ('model', 'provider'),
-                           'details': {'field': key, 'before': fingerprint(before.get(key)),
-                                       'after': fingerprint(after.get(key))}})
+                           'details': {'field': key, 'before': fingerprint(was),
+                                       'after': fingerprint(now)}})
     return events
 
 

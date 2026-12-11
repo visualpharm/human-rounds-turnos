@@ -22,6 +22,7 @@ invariants this file is bound by.
 """
 
 from app.core import db
+from app.core import db_attendance
 from app.core import db_booking
 from app.core import db_operators
 from app.core import db_accounts
@@ -36,8 +37,10 @@ from app.core import db_backup
 # keep catching exactly what core.db raises.
 DbUnavailable = db.DbUnavailable
 LimitReached = db_booking.LimitReached
+SlotTaken = db_slots.SlotTaken
 AlreadyProcessed = db_booking.AlreadyProcessed
 SlotConflict = db_booking.SlotConflict
+NotMovable = db_booking.NotMovable
 OverbookingCapacityReached = db_booking.OverbookingCapacityReached
 
 
@@ -49,28 +52,39 @@ def create_booking_request_with_limit(dni, nombre, apellido, nacimiento, contact
                     preferencia_horario=None, solicitante_dni=None,
                     slot_medico_id=None, idem_key=None,
                     estados_activos=("pendiente", "aprobada"), actor=None,
-                    nota_paciente=None, turno_pedido=None):
-    return db_booking.create_booking_request_with_limit(dni=dni, nombre=nombre, apellido=apellido, nacimiento=nacimiento, contacto=contacto, servicio_id=servicio_id, centro_slug=centro_slug, limite=limite, orden_mime=orden_mime, sexo=sexo, preferencia_horario=preferencia_horario, solicitante_dni=solicitante_dni, slot_medico_id=slot_medico_id, idem_key=idem_key, estados_activos=estados_activos, actor=actor, nota_paciente=nota_paciente, turno_pedido=turno_pedido)
+                    nota_paciente=None, turno_pedido=None, hold=None, cualquiera=False):
+    return db_booking.create_booking_request_with_limit(dni=dni, nombre=nombre, apellido=apellido, nacimiento=nacimiento, contacto=contacto, servicio_id=servicio_id, centro_slug=centro_slug, limite=limite, orden_mime=orden_mime, sexo=sexo, preferencia_horario=preferencia_horario, solicitante_dni=solicitante_dni, slot_medico_id=slot_medico_id, idem_key=idem_key, estados_activos=estados_activos, actor=actor, nota_paciente=nota_paciente, turno_pedido=turno_pedido, hold=hold, cualquiera=cualquiera)
 
 
 def get_booking_request(sid):
     return db_booking.get_booking_request(sid=sid)
 
 
-def update_booking_patient_data(sid, campos):
-    return db_booking.update_booking_patient_data(sid=sid, campos=campos)
+def update_booking_patient_data(sid, campos, actor=None, restores_id=None):
+    return db_booking.update_booking_patient_data(sid=sid, campos=campos, actor=actor,
+                                                  restores_id=restores_id)
 
 
-def user_admin_update(dni, campos):
-    return db_accounts.user_admin_update(dni, campos)
+def user_admin_update(dni, campos, actor=None, restores_id=None):
+    return db_accounts.user_admin_update(dni, campos, actor=actor, restores_id=restores_id)
+
+
+def patient_changes_history(dni, limit=60, request_id=None):
+    from app.core import db_patient_changes
+    return db_patient_changes.history(dni, limit, request_id=request_id)
+
+
+def patient_change_get(change_id):
+    from app.core import db_patient_changes
+    return db_patient_changes.get(change_id)
 
 
 def get_booking_request_by_idem_key(idem_key):
     return db_slots.get_booking_request_by_idem_key(idem_key=idem_key)
 
 
-def set_referral(sid, orden_path, orden_mime=None):
-    return db_booking.set_referral(sid=sid, orden_path=orden_path, orden_mime=orden_mime)
+def set_referral(sid, orden_path, orden_mime=None, orden_key=None):
+    return db_booking.set_referral(sid=sid, orden_path=orden_path, orden_mime=orden_mime, orden_key=orden_key)
 
 
 def save_ai(sid, ai_json):
@@ -95,6 +109,11 @@ def purged_file_paths(conn=None):
 
 def assign_pending_booking_request(sid, medico, medico_id):
     return db_booking.assign_pending_booking_request(sid=sid, medico=medico, medico_id=medico_id)
+
+
+def assign_approved_without_doctor(sid, medico, medico_id, actor):
+    return db_booking.assign_approved_without_doctor(
+        sid=sid, medico=medico, medico_id=medico_id, actor=actor)
 
 
 def approve(sid, turno_dt, hsi_result=None, servicio_id=None, medico_asignado=None,
@@ -129,19 +148,31 @@ def slot_taken(service, when, sid):
 
 
 def mark_attendance(sid, asistencia, operador, origen="sana", exigir_no_futuro=True):
-    return db_booking.mark_attendance(sid=sid, asistencia=asistencia, operador=operador, origen=origen, exigir_no_futuro=exigir_no_futuro)
+    row = db_booking.mark_attendance(sid=sid, asistencia=asistencia, operador=operador, origen=origen, exigir_no_futuro=exigir_no_futuro)
+    if row and asistencia == "presente" and row.get("animal"):
+        # The castration visit happened: the animal of the account is neutered from now on. The
+        # attendance stands whatever this does (a failed mark is one line, never an error).
+        try:
+            from app.modules.turnos import animal_booking
+            animal_booking.after_visit(row)
+        except Exception as exc:  # noqa: BLE001
+            import sys
+            from app.core import log_pii
+            print(f"[solicitudes] animal castrado id={sid}: {log_pii.exc(exc)}", file=sys.stderr, flush=True)
+    return row
 
 
 def update_hsi(sid, hsi_result):
     return db_booking.update_hsi(sid=sid, hsi_result=hsi_result)
 
 
-def reassign_appointment(sid, turno_dt, hsi_result=None, actor=None, slot_capacity=None):
-    return db_booking.reassign_appointment(sid=sid, turno_dt=turno_dt, hsi_result=hsi_result, actor=actor, slot_capacity=slot_capacity)
+def reassign_appointment(sid, turno_dt, hsi_result=None, actor=None, slot_capacity=None, desk_move=False, destino=None, esperado_dt=None):
+    return db_booking.reassign_appointment(sid=sid, turno_dt=turno_dt, hsi_result=hsi_result, actor=actor, slot_capacity=slot_capacity, desk_move=desk_move, destino=destino, esperado_dt=esperado_dt)
 
 
-def reschedule_preference(sid, preferencia):
-    return db_booking.reschedule_preference(sid=sid, preferencia=preferencia)
+def reschedule_preference(sid, preferencia, turno_pedido=None, slot_medico_id=None, actor=None):
+    return db_booking.reschedule_preference(sid=sid, preferencia=preferencia, turno_pedido=turno_pedido,
+                                            slot_medico_id=slot_medico_id, actor=actor)
 
 
 def list_admin(estado=None, limit=None, offset=0):
@@ -170,12 +201,26 @@ def overbooking_count(desde, hasta, medico, medico_id=None, center_slug=None, ex
                                 exclude_sid=exclude_sid)
 
 
-def attendance_summary_dni(dni, limite=3):
-    return db_booking.attendance_summary_dni(dni=dni, limite=limite)
+def attendance_world(center_slug):
+    """The world a center's attendance is counted in, as `db_attendance` takes it: ("zoo", slugs) for a
+    center that sees animals, ("hospital", slugs) for any other, None on an installation with no animal
+    center. Zoonosis and the hospital never count each other's no-shows (2026-11-27)."""
+    try:
+        from app.patient_web import catalog
+        zoo = sorted(catalog.animal_center_slugs())
+    except Exception:  # noqa: BLE001 — no catalog: one world, as before
+        return None
+    if not zoo:
+        return None
+    return ("zoo" if center_slug in zoo else "hospital", tuple(zoo))
 
 
-def attendance_summary_by_dnis(dnis, limite=3):
-    return db_booking.attendance_summary_by_dnis(dnis=dnis, limite=limite)
+def attendance_summary_dni(dni, limite=3, mundo=None):
+    return db_attendance.attendance_summary_dni(dni=dni, limite=limite, mundo=mundo)
+
+
+def attendance_summary_by_dnis(dnis, limite=3, mundo=None):
+    return db_attendance.attendance_summary_by_dnis(dnis=dnis, limite=limite, mundo=mundo)
 
 
 # --- Holds linkage (slot-holds family, the four booking-coupled fns;
@@ -193,8 +238,8 @@ def hold_of_booking_request(sid):
     return db_slots.hold_of_booking_request(sid=sid)
 
 
-def hold_release(token):
-    return db_slots.hold_release(token=token)
+def hold_release(token, slot=None):
+    return db_slots.hold_release(token=token, slot=slot)
 
 
 # --- Cross-family pass-throughs (documented, re-point when the owning
@@ -204,8 +249,16 @@ def waitlist_active(solicitud_id):
     return db_slots.waitlist_active(solicitud_id=solicitud_id)
 
 
+def waitlist_active_ids(solicitud_ids):
+    return db_slots.waitlist_active_ids(solicitud_ids)
+
+
 def get_user(dni):
     return db_accounts.get_user(dni=dni)
+
+
+def list_dependents(adulto_dni):
+    return db_slots.list_dependents(adulto_dni)
 
 
 def operator_doctor_id(usuario):

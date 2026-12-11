@@ -98,13 +98,20 @@ test("seven walk-in clusters never push the cut below zero: at most six cards, a
 });
 
 for (const [total, portraits] of [[5, 5], [6, 6], [7, 6], [12, 6], [6, 5], [2, 1], [4, 2]]) {
-  test(total + " doctors with " + portraits + " portraits: " + portraits + " faces, no badge, the count in the line", async () => {
-    const html = await cardOf({ id: "cardio", nombre: "Cardiología", n_medicos: total, avatares: fotos(portraits) });
+  test(total + " doctors with " + portraits + " portraits: " + portraits + " faces, no badge, the wait in the line", async () => {
+    const html = await cardOf({ id: "cardio", nombre: "Cardiología", n_medicos: total, avatares: fotos(portraits),
+      espera_dias: 4, espera: "Turno en ~4 días" });
     assert.equal(countFaces(html), portraits);
     assert.doesNotMatch(html, /dc-av--more|>\+\d+</);
-    assert.match(html, new RegExp(total + " médicos</div>"));
+    assert.match(html, /<div class="dc-sub">Turno en ~4 días<\/div>/);
+    assert.doesNotMatch(html, /médicos?</);
   });
 }
+
+test("a specialty whose doctors offer no free appointment says nothing under its title", async () => {
+  const html = await cardOf({ id: "cardio", nombre: "Cardiología", n_medicos: 3, avatares: fotos(3), espera: null });
+  assert.match(html, /<div class="dc-sub"><\/div>/);
+});
 
 test("a cluster with no portraits stays in the list: no card, a row with its icon and no number", async () => {
   globalThis.fetch = async () => ({

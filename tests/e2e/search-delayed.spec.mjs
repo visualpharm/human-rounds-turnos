@@ -50,6 +50,9 @@ const SERVICE_NAME = "Electrocardiograma";
 const DET_OPEN = "aside.sol-det[data-id]";
 // A center drawn by renderCentros(): a row of the list or a name on the map.
 const CENTER_DRAWN = "#centros :is(.cl-row, .cmap-name)";
+// The same, hidden: the map places its names only once its frame has a size,
+// so under html.home-q renderCentros() leaves the frame (.cmap) or the rows.
+const CENTER_RENDERED = "#centros :is(.cl-row, .cmap)";
 const HOME_NAV_ARTIFACT_ROOT = artifactPath("human-rounds");
 
 function observe(page, { allowFailedPaths = [] } = {}) {
@@ -163,7 +166,7 @@ async function homeNavGeometry(page) {
       header: rect("#stznav"),
       main: rect("main.wrap"),
       searchbarTop: getComputedStyle(document.querySelector(".searchbar")).top,
-      mounted: !!document.querySelector("#stznav .stznav-inner"),
+      mounted: !!document.querySelector("#stznav.stznav .stznav-inner"),
       observerSupported: window.__homeNavShiftObserverSupported === true,
       observerInstalled: window.__homeNavShiftObserverInstalled === true,
       shifts: window.__homeNavDrainShifts ? window.__homeNavDrainShifts() : [],
@@ -226,7 +229,7 @@ test("home reserves the real nav footprint before its fingerprinted script arriv
         }));
         held.release();
         await page.waitForLoadState("domcontentloaded", { timeout: 15000 });
-        await expect(page.locator("#stznav .stznav-inner")).toBeVisible({ timeout: 10000 });
+        await expect(page.locator("#stznav.stznav .stznav-inner")).toBeVisible({ timeout: 10000 });
         await afterPaint(page);
         const after = await homeNavGeometry(page);
         proof.after = after;
@@ -319,7 +322,8 @@ test("home holds the query until native Search arrives, never the retired global
 
     held.release();
 
-    const nameLink = page.locator(`#resultados a[href="/service/${SERVICE_ID}/book"]`).first();
+    // the name opens the service's page (round 12, 2026-11-29); booking is the time button
+    const nameLink = page.locator(`#resultados a[href="/service/${SERVICE_ID}"]`).first();
     await expect(nameLink).toBeVisible({ timeout: 15000 });
     await expect(nameLink).toHaveText(SERVICE_NAME);
 
@@ -400,14 +404,16 @@ test("a URL fallback never overwrites a query typed or cleared before delayed i1
     heldServices.release();
     // A rendered center is produced by renderCentros(), which is called
     // before the later catalog fallback/replay block. This proves the full
-    // Promise.all continuation ran; a response alone would not.
-    await expect(page.locator(CENTER_DRAWN).first()).toBeVisible({ timeout: 15000 });
+    // Promise.all continuation ran; a response alone would not. Attached, not
+    // visible: with a query in the field the search owns the screen and the
+    // centers stay hidden under html.home-q (no-flash, 2026-11-19).
+    await expect(page.locator(CENTER_RENDERED).first()).toBeAttached({ timeout: 15000 });
     expect(await query.inputValue(), `${name}: delayed i18n/catalog did not restore seed`).toBe(expected);
     expect(await page.locator("#resultados").innerText()).toBe("");
 
     heldSearch.release();
     if (typed) {
-      await expect(page.locator(`#resultados a[href="/service/${SERVICE_ID}/book"]`).first())
+      await expect(page.locator(`#resultados a[href="/service/${SERVICE_ID}"]`).first())
         .toBeVisible({ timeout: 15000 });
     }
     expect(await query.inputValue(), `${name}: native Search retained intent`).toBe(expected);
@@ -415,7 +421,7 @@ test("a URL fallback never overwrites a query typed or cleared before delayed i1
       `${name}: URL matches visible query once the deferred modules are ready`).toBe(expected);
     await page.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
     if (typed) {
-      await expect(page.locator(`#resultados a[href="/service/${SERVICE_ID}/book"]`).first())
+      await expect(page.locator(`#resultados a[href="/service/${SERVICE_ID}"]`).first())
         .toBeVisible({ timeout: 15000 });
     } else {
       await expect(page.locator(CENTER_DRAWN).first()).toBeVisible({ timeout: 15000 });

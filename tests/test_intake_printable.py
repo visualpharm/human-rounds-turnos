@@ -40,6 +40,9 @@ _db = _dbtest.PerModuleDb("sana_turnos_test_intakeprintable", seed=lambda: db_op
 
 def setUpModule():
     global HAVE_DB, DB_SKIP_REASON, _TEST_URL, _MAINT_URL
+    # Only for this file's tests, put back when they are done: set at import it stayed in the process and
+    # switched modules off for every file run after it in the one-process run.
+    _env.set_env_for_module(ENABLED_MODULES="turnos,intake")
     _db.set_up()
     HAVE_DB, DB_SKIP_REASON = _db.have_db, _db.skip_reason
     _TEST_URL, _MAINT_URL = _db.test_url, _db.maint_url
@@ -59,7 +62,6 @@ def _reset_tables():
             cur.execute("TRUNCATE consultations RESTART IDENTITY CASCADE")
 
 
-_env.process_set(ENABLED_MODULES="turnos,intake")
 _APP = FastAPI()
 _APP.include_router(printable_router.router)
 _CLIENT = TestClient(_APP)

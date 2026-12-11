@@ -1,0 +1,13 @@
+{
+  "_comment": "Usability round 54 (2026-12-08). Postal code of each town of the province, for the patient forms: choosing or typing a town under «Localidad» fills its code (site_identity.localities()). The form offers the installation's own sitio.json city and example-localities.json first, then every town of this list (code review of round 54, R1). Was a list written into static/platform/account-form.mjs, which the demo showed too. Names as written; the lookup ignores case and accents.",
+  "postal_codes": {
+    "Pinamar": "7167",
+    "Cariló": "7167",
+    "Ostende": "7167",
+    "Valeria del Mar": "7167",
+    "Montecarlo": "7167",
+    "General Madariaga": "7163",
+    "Villa Gesell": "7165",
+    "Mar de las Pampas": "7165"
+  }
+}

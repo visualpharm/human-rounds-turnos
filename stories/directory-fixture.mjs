@@ -9,9 +9,10 @@
    · a long specialty name (the 2-line wrap case the card CSS is written for),
    · icon-only rubros — `top` set, no portraits — which must land in the list
      below, never as an empty card,
-   · a 7-doctor cluster with 6 portraits, so the avatar row shows 5 faces and
-     the "+2" overflow (one portrait-less doctor is counted, not drawn),
-   · a 1-doctor cluster, for the singular "médico" subtitle branch. */
+   · a 7-doctor cluster with 6 portraits: the avatar row draws the faces it
+     has and no overflow count,
+   · a cluster whose doctors offer no free appointment (`espera` null): its
+     card has no line under the title. */
 
 const foto = (id) =>
   "background-image:url('/demo-fotos/" + id + ".jpg');background-size:cover;background-position:center";
@@ -22,7 +23,7 @@ export const DIRECTORY_PAYLOAD = {
   clusters: [
     {
       id: "clinica", nombre: "Clínica y medicina general", top: 1,
-      n_medicos: 7, n_servicios: 3,
+      n_medicos: 7, n_servicios: 3, espera_dias: 3, espera: "Turno en ~3 días",
       avatares: avs(["garcia-jorge", "rojas-ana", "katz-laura", "wu-carlos", "torres-claudia", "kim-daniel"]),
     },
     {
@@ -31,7 +32,8 @@ export const DIRECTORY_PAYLOAD = {
     },
     {
       id: "trauma-kine", nombre: "Traumatología y kinesiología", top: 3,
-      n_medicos: 2, n_servicios: 1, avatares: avs(["nowak-marcelo", "diallo-luis"]),
+      n_medicos: 2, n_servicios: 1, espera_dias: 1, espera: "Turno mañana",
+      avatares: avs(["nowak-marcelo", "diallo-luis"]),
     },
     // Rubros sin médicos con ficha: los atiende el vacunatorio o un equipo —
     // con `top` igual van al listado de abajo, como fila con chip.

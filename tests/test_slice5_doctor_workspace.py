@@ -34,9 +34,23 @@ class TestDoctorEntry(unittest.TestCase):
         self.assertNotIn('/admin/solicitudes', [x['href'] for x in items])
         self.assertIn('/admin/my-schedules', [x['href'] for x in items])
 
-    def test_first_login_precedes_saved_or_explicit_screen(self):
-        with patch('app.core.db_operators.operator_get', return_value={'medico_id': 'doctor', 'onboarding_completed_at': None}), patch.object(permissions, 'access_for', side_effect=Exception('offline')):
+    def test_first_login_with_a_missing_required_field_precedes_saved_or_explicit_screen(self):
+        from app.admin_panel import doctor_workspace
+        with patch('app.core.db_operators.operator_get', return_value={'medico_id': 'doctor', 'onboarding_completed_at': None}), \
+                patch.object(doctor_workspace, 'onboarding_missing', return_value=['email']), \
+                patch.object(permissions, 'access_for', side_effect=Exception('offline')):
             self.assertEqual(admin_navigation.resolve_target({'rol': 'medico', 'usuario': 'doctor'}, '/admin/cola'), '/admin/onboarding')
+
+    def test_first_login_of_a_doctor_the_admin_already_filled_skips_the_wizard(self):
+        # The invited doctor's profile was completed by the admin: after the
+        # link they land on their agenda and the wizard is marked done.
+        from app.admin_panel import doctor_workspace
+        with patch('app.core.db_operators.operator_get', return_value={'medico_id': 'doctor', 'onboarding_completed_at': None}), \
+                patch.object(doctor_workspace, 'onboarding_missing', return_value=[]), \
+                patch('app.core.db_operators.operator_complete_onboarding', return_value=True) as done, \
+                patch.object(permissions, 'access_for', side_effect=Exception('offline')):
+            self.assertEqual(admin_navigation.resolve_target({'rol': 'medico', 'usuario': 'doctor'}, '/admin/cola'), '/admin/cola')
+            done.assert_called_once_with('doctor')
 
     def test_completed_login_uses_normal_landing(self):
         with patch('app.core.db_operators.operator_get', return_value={'medico_id': 'doctor', 'onboarding_completed_at': '2026-10-14'}), patch.object(permissions, 'access_for', side_effect=Exception('offline')):
@@ -63,6 +77,18 @@ class TestDoctorEntry(unittest.TestCase):
         self.assertFalse(rows[0]['editable'])
         # Slice4 currently makes a managed doctor's whole editor read-only.
         self.assertFalse(rows[1]['editable'])
+
+    def test_who_can_edit_the_service_is_not_sent_to_the_administrator(self):
+        # Admin review 2026-11-22: «Lo cambia el administrador» was shown to
+        # the administrator on «Mis agendas».
+        from app.admin_panel import doctor_workspace
+        doctor = {'id': 'doctor', 'centro': 'ostende', 'cluster': 'general', 'centros': [{'centro': 'ostende', 'franjas': []}]}
+        service = {'id': 'general', 'centro': 'ostende', 'cluster': 'general', 'nombre': 'Consultorio general', 'agenda': {'dias': [2], 'desde': '08:00', 'hasta': '10:00', 'cada_min': 20}}
+        centers = [{'slug': 'ostende', 'name': 'Ostende'}]
+        doctor_line = doctor_workspace.schedule_rows(doctor, [service], centers)[0]['message']
+        admin_line = doctor_workspace.schedule_rows(doctor, [service], centers, can_edit_services=True)[0]['message']
+        self.assertEqual(doctor_line, 'El horario lo define el servicio. Lo cambia el administrador.')
+        self.assertEqual(admin_line, 'El horario lo define el servicio para todos sus médicos.')
 
 
 class TestPortraitPipeline(unittest.TestCase):
@@ -115,7 +141,8 @@ class TestPortraitPipeline(unittest.TestCase):
             old_public=doctor_photos.photo_bytes('doctor')[0]
             real_replace=os.replace
             def fail_public(src,dest):
-                if str(dest).endswith('doctor.webp'):
+                # core/file_store: `done` is the commit of a version, the last file written
+                if str(dest).endswith('/done'):
                     raise OSError('disk failure')
                 return real_replace(src,dest)
             with patch.object(doctor_photos.os,'replace',side_effect=fail_public), self.assertRaises(doctor_photos.DoctorPhotoError):
@@ -149,8 +176,8 @@ class TestPortraitPipeline(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder,patch.object(doctor_photos,'PHOTOS_DIR',folder),patch.object(doctor_photos,'_doc',return_value={'id':'doctor'}):
             doctor_photos.upload_payload('doctor',{'data_b64':base64.b64encode(raw).decode()})
             doctor_photos.remove_payload('doctor')
-            private=os.path.join(folder,'.originals','doctor')
-            self.assertEqual(os.listdir(private),['lock'])
+            # core/file_store: every version (original, portrait, metadata) goes; nothing of the doctor is left
+            self.assertEqual(os.listdir(folder),[])
             with self.assertRaises(doctor_photos.DoctorPhotoError):doctor_photos.original_bytes('doctor')
 
 
@@ -320,8 +347,8 @@ class TestWorkspaceTransport(unittest.TestCase):
             response=self.client.get('/admin/onboarding',cookies={'st_admin':'medico'})
         self.assertEqual(response.status_code,200,response.text)
         self.assertRegex(response.text,r'<input type="email" name="email"[^>]* required>')
-        self.assertRegex(response.text,r'<select name="especialidad" required>\s*<option value="" selected>')
-        self.assertRegex(response.text,r'<select name="centro" data-center-select required>')
+        self.assertRegex(response.text,r'<select class="adm-sel" name="especialidad" required>\s*<option value="" selected>')
+        self.assertRegex(response.text,r'<select class="adm-sel" name="centro" data-center-select required>')
         self.assertIn('<option value="ostende">CAPS Ostende</option>',response.text)
         self.assertIn('data-center-new',response.text)
         self.assertEqual(response.text.count('data-day="'),7)
@@ -329,6 +356,13 @@ class TestWorkspaceTransport(unittest.TestCase):
         with patch.object(doctor_workspace,'workspace_data',return_value=base):
             response=self.client.get('/admin/onboarding',cookies={'st_admin':'medico'})
         self.assertNotIn('data-center-new',response.text)
+        # The same doctor on «Mis agendas» is told where the centre and the hours are entered: the page is
+        # never blank (staff usability round 3). The admin's empty list gets no such link.
+        with patch.object(doctor_workspace,'workspace_data',return_value=base):
+            own=self.client.get('/admin/my-schedules',cookies={'st_admin':'medico'}).text
+            admin=self.client.get('/admin/my-schedules',cookies={'st_admin':'admin'}).text
+        self.assertRegex(own,r'data-no-agenda><p>[^<]*</p>\s*<div[^>]*><a[^>]*href="/admin/onboarding"')
+        self.assertNotIn('data-no-agenda',admin)
 
     def test_schedule_screen_role_matrix(self):
         from app.admin_panel import doctor_workspace
@@ -389,6 +423,31 @@ class TestWorkspaceTransport(unittest.TestCase):
         self.assertEqual(doctor.status_code, 200, doctor.text)
         self.assertNotIn('data-agenda-list', doctor.text)
         self.assertIn('dw-card', doctor.text)
+
+    def test_admin_list_names_a_doctors_center_once_per_run(self):
+        # Critical review 08.11, D2 («Sergio Ruiz · Sampleton Hospital» in four
+        # rows in a row): the doctor's next agenda at the same center shows
+        # only its consultorio; another center, or another doctor, names it.
+        from app.admin_panel import doctor_workspace
+        band = {'dias': [1, 3], 'desde': '08:00', 'hasta': '12:00'}
+        def row(doc, centro, center, room):
+            return {'centro': centro, 'center': center, 'doctor_id': doc, 'doctor_name': doc.title(),
+                    'consultorio': room, 'franjas': [band], 'editable': False}
+        rows = [row('ana', 'ostende', 'Ostende', 'Consultorio 1'), row('ana', 'ostende', 'Ostende', 'Consultorio 2'),
+                row('ana', 'ostende', 'Ostende', ''), row('ana', 'valeria', 'Valeria', ''),
+                row('beto', 'valeria', 'Valeria', '')]
+        base = {'doctors': [{'id': 'ana', 'nombre': 'Ana'}, {'id': 'beto', 'nombre': 'Beto'}], 'editable': False,
+                'days': [{'id': d, 'key': 'day.' + str(d), 'label': str(d)} for d in (1, 2, 3, 4, 5, 6, 0)],
+                'schedules': rows}
+        with patch.object(doctor_workspace, 'workspace_data', return_value=base):
+            admin = self.client.get('/admin/my-schedules', cookies={'st_admin': 'admin'})
+        self.assertEqual(admin.status_code, 200, admin.text)
+        table = admin.text[admin.text.index('data-agenda-list'):admin.text.index('</table>')]
+        self.assertEqual(table.count('<td class="dw-l-center">Ostende'), 1)
+        self.assertEqual(table.count('<td class="dw-l-center dw-l-again"><span class="sr-only">Ostende</span>'), 2)
+        self.assertIn('<td class="dw-l-center dw-l-again"><span class="sr-only">Ostende</span><span class="dw-l-room">Consultorio 2</span>', table)
+        # a new center for the same doctor, and the next doctor, name the center again
+        self.assertEqual(table.count('<td class="dw-l-center">Valeria'), 2)
 
     def test_unavailable_onboarding_keeps_its_reload_control_interactive(self):
         from app.admin_panel import doctor_workspace

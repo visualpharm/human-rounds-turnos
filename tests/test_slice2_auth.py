@@ -21,7 +21,7 @@ class RenameTests(unittest.TestCase):
 
 class StaffTests(unittest.TestCase):
     def test_patient_failure_can_handoff_to_staff(self):
-        with patch.object(accounts, '_effective_auth_mode', return_value='password'), patch.object(accounts.turnstile, 'verificar_from', return_value=True), patch.object(accounts.store, 'verify_password', return_value=None), patch.object(admin_auth, 'patient_staff_login', create=True, return_value=admin_auth.AuthResult(200, {'ok':True,'redirect':'/admin'}, set_cookie='st_admin=synthetic')):
+        with patch.object(accounts, '_effective_auth_mode', return_value='password'), patch.object(accounts.turnstile, 'verificar_from', return_value=True), patch.object(accounts.store, 'verify_password', return_value=None), patch.object(accounts.store, 'pending_claimants', return_value=[]), patch.object(admin_auth, 'patient_staff_login', create=True, return_value=admin_auth.AuthResult(200, {'ok':True,'redirect':'/admin'}, set_cookie='st_admin=synthetic')):
             result = accounts._login_core({}, '127.0.0.1', {'dni':'12345678','password':'synthetic'}, 'slice2')
             self.assertEqual(result.status, 200)
             self.assertEqual(result.json_body['redirect'], '/admin')
@@ -116,7 +116,7 @@ class StaffDomainTests(unittest.TestCase):
             admin_auth.register_staff_doctors_provider(prev)
 
     def test_valid_patient_always_wins_and_creates_only_patient_session(self):
-        with patch.object(accounts,'_effective_auth_mode',return_value='password'), patch.object(accounts.turnstile,'verificar_from',return_value=True), patch.object(accounts.store,'verify_password',return_value={'dni':'12345678'}), patch.object(accounts.store,'create_session',return_value='patient-token'), patch.object(accounts,'_user_json',return_value={'dni':'12345678'}), patch.object(admin_auth,'patient_staff_login') as staff:
+        with patch.object(accounts,'_effective_auth_mode',return_value='password'), patch.object(accounts.turnstile,'verificar_from',return_value=True), patch.object(accounts.store,'verify_password',return_value={'dni':'12345678'}), patch.object(accounts.store,'create_session',return_value='patient-token'), patch.object(accounts,'_user_json',return_value={'dni':'12345678'}), patch.object(accounts,'_dni_claims_enabled',return_value=True), patch.object(accounts.store,'open_claim_of',return_value=None), patch.object(admin_auth,'patient_staff_login') as staff:
             result=accounts._login_core({},'192.0.2.1',{'dni':'12345678','password':'synthetic'},'192.0.2.1')
             self.assertEqual(result.status,200)
             self.assertNotIn('redirect',result.json_body)

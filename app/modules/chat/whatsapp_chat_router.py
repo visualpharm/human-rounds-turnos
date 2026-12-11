@@ -89,5 +89,8 @@ async def incoming_webhook(request: Request):
         return _json_response({"ok": True})
 
     forwarded = bool(request.headers.get(whatsapp_chat.FORWARD_HEADER))
-    await run_in_threadpool(whatsapp_chat.process_webhook_payload, body, forwarded)
+    status = await run_in_threadpool(whatsapp_chat.accept_webhook, body, forwarded)
+    if status != 200:
+        # The message could not be queued for the worker: a non-2xx makes the provider deliver it again.
+        return _json_response({"error": "no_disponible"}, status=503)
     return _json_response({"ok": True})

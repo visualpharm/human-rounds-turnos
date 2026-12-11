@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
+from app.auth import admin_auth
 from app.admin_panel import admin_preferences
 from app.core import db
 from app.core import db_operators
@@ -230,7 +231,19 @@ def resolve_target(identity: dict, explicit_next: object = "") -> str | None:
         except db.DbUnavailable:
             operator = None
         if operator and operator.get('medico_id') and not operator.get('onboarding_completed_at'):
-            return '/admin/onboarding'
+            # The wizard is for a doctor who really lacks something required
+            # (name, specialty, email, center). One whose profile the admin
+            # already filled goes straight to the agenda; the wizard is marked
+            # done so the account reads as complete (2026-11-26).
+            from app.admin_panel import doctor_workspace
+            try:
+                missing = doctor_workspace.onboarding_missing(identity)
+                if not missing:
+                    db_operators.operator_complete_onboarding(identity.get('usuario'))
+            except Exception:  # a failed read keeps the old landing, the wizard
+                missing = ['unknown']
+            if missing:
+                return '/admin/onboarding'
 
     # Try to get user permissions from database; fall back to role-only
     user_perms = None
@@ -238,6 +251,8 @@ def resolve_target(identity: dict, explicit_next: object = "") -> str | None:
         access_info = permissions.access_for(identity.get("usuario"), role)
         if access_info.get("state") == "ok":
             user_perms = access_info.get("permissions")
+            if "animales" in (user_perms or ()) and admin_auth.animals_hidden(identity):
+                user_perms = frozenset(user_perms) - {"animales"}   # same rule as the gate
     except Exception:
         # Database error or user not found; fall back to role-only behavior
         pass
@@ -246,11 +261,30 @@ def resolve_target(identity: dict, explicit_next: object = "") -> str | None:
     # /admin is the login form's no-continuation sentinel.  Any other supplied
     # value is either a valid role-safe continuation or an invalid/tampered
     # request; the latter must *not* resurrect an old preference.
+    zoo = admin_auth.is_zoonosis_identity(identity)
+
+    def _open(target):
+        # A Zoonosis account never lands on a screen its gate answers 404.
+        if target and zoo and admin_auth.zoo_world_denies(target.partition("?")[0]):
+            return None
+        return target
+
+    def _default():
+        # The login has no request-bound identity, so the menu behind the role's default is
+        # not filtered yet: the default goes through the same rule, then the first open screen.
+        target = default_path_for_role(role, user_perms)
+        if not zoo or _open(target):
+            return target
+        for item in screen_nav.nav_items(role, permissions=user_perms):
+            if _open(item.get("href")):
+                return item["href"]
+        return "/admin/account"
+
     if supplied and supplied != "/admin":
-        explicit = target_for_role(role, supplied, user_perms)
-        return explicit or default_path_for_role(role, user_perms)
+        explicit = _open(target_for_role(role, supplied, user_perms))
+        return explicit or _default()
     try:
         stored = admin_preferences.get_items(identity["usuario"]).get(NAV_LAST_SCREEN)
     except Exception:  # Preferences improve return navigation, never login availability.
         stored = None
-    return saved_path_for_role(role, stored, user_perms) or default_path_for_role(role, user_perms)
+    return _open(saved_path_for_role(role, stored, user_perms)) or _default()

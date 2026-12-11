@@ -231,16 +231,16 @@ test("Settings: holidays added, renamed and removed keep their date and name aft
     await row.locator("[data-feriado-fecha]").fill(fecha);
     await row.locator("[data-feriado-nombre]").fill(nombre);
   }
-  await write(page, "/api/admin/settings", () => card().locator("[data-feriados-guardar]").click());
-  await expect(page.locator('[data-msg="feriados"]').filter({ hasText: "Guardado" })).toBeVisible();
+  await write(page, "/api/admin/settings", () => page.locator('[data-guardar-todo]').click());
+  await expect(page.locator('[data-msg="general"]').filter({ hasText: "Guardado" })).toBeVisible();
   await page.reload();
   await expect(rows()).toHaveCount(before + 2);
   const one = rows().filter({ has: page.locator('[data-feriado-fecha][value="2031-03-02"]') });
   await expect(one.locator("[data-feriado-nombre]")).toHaveValue("Audit holiday one");
   await one.locator("[data-feriado-nombre]").fill("Audit holiday renamed");
   await rows().filter({ has: page.locator('[data-feriado-fecha][value="2031-03-03"]') }).locator("[data-feriado-quitar]").click();
-  await write(page, "/api/admin/settings", () => card().locator("[data-feriados-guardar]").click());
-  await expect(page.locator('[data-msg="feriados"]').filter({ hasText: "Guardado" })).toBeVisible();
+  await write(page, "/api/admin/settings", () => page.locator('[data-guardar-todo]').click());
+  await expect(page.locator('[data-msg="general"]').filter({ hasText: "Guardado" })).toBeVisible();
   await page.reload();
   await expect(rows()).toHaveCount(before + 1);
   await expect(rows().filter({ has: page.locator('[data-feriado-fecha][value="2031-03-02"]') })
@@ -260,8 +260,8 @@ test("Settings: the location, languages and booking-window fields the round-trip
     return next;
   };
   const save = async (group) => {
-    await write(page, "/api/admin/settings", () => page.locator(`.set-card[data-grupo="${group}"] .set-guardar`).click());
-    await expect(page.locator(`[data-msg="${group}"]`).filter({ hasText: "Guardado" })).toBeVisible();
+    await write(page, "/api/admin/settings", () => page.locator('[data-guardar-todo]').click());
+    await expect(page.locator('[data-msg="general"]').filter({ hasText: "Guardado" })).toBeVisible();
   };
   const expected = {};
   expected.SITE_ID_MAIN_CENTER = await otherOption("SITE_ID_MAIN_CENTER");
@@ -299,7 +299,7 @@ test("Settings: the location, languages and booking-window fields the round-trip
   // The later tests of this file read Spanish labels: put the language defaults back.
   for (const [key, value] of Object.entries(languagesBefore)) await page.locator(`select[data-key="${key}"]`).selectOption(value);
   await english.setChecked(englishBefore);
-  await write(page, "/api/admin/settings", () => page.locator('.set-card[data-grupo="languages"] .set-guardar').click());
+  await write(page, "/api/admin/settings", () => page.locator('[data-guardar-todo]').click());
 });
 
 test("Settings: generating the backup recovery key leaves its fingerprint and «Rotar clave» after a reload", async ({ adminPage: page }) => {

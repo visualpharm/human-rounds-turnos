@@ -26,7 +26,7 @@
 //   (`ready()`'s hidden status, request counters, the replacement-owner text, the checkbox restored
 //   after a refused mutation, the visible removal button after a cancelled dialog, and every
 //   absence `count()` of 0 the original read once).
-// - Locators that stay CSS: `#sec-configuracion`, `.cfg-h2`, `#cfg-*`, `[data-retry]`, `[data-tema]`,
+// - Locators that stay CSS: `#sec-configuracion`, `.adm-group-h`, `#cfg-*`, `[data-retry]`, `[data-tema]`,
 //   `[data-auth]` and friends are the Appearance screen's own markup contract; the geometry sweep
 //   (gutters, 16px fonts, 44px controls) is one in-page evaluation exactly as before.
 import fs from "node:fs/promises";
@@ -90,7 +90,7 @@ async function session(page, app, lang = "es") {
   await context.addCookies([{ name: "lang", value: lang, url: app.baseUrl }]);
 }
 async function ready(page) {
-  await page.waitForFunction(() => document.querySelectorAll("#sec-configuracion h2.cfg-h2").length === 5);
+  await page.waitForFunction(() => document.querySelectorAll("#sec-configuracion h2.adm-group-h").length === 5);
   expect(await page.locator("#configuracion-status").isHidden()).toBe(true);
 }
 
@@ -199,7 +199,7 @@ for (const dependency of ["admin-appearance", "admin-session", "i18n"]) test(`Ap
   await page.route(matcher, (route) => route.fulfill({ status: 503, body: "" }));
   await page.goto("/admin/appearance", { waitUntil: "load" });
   await expect(page.locator("#sec-configuracion [data-retry]")).toBeVisible({ timeout: 12000 });
-  expect(await page.locator("#sec-configuracion h2.cfg-h2").count()).toBe(0);
+  expect(await page.locator("#sec-configuracion h2.adm-group-h").count()).toBe(0);
   await page.unroute(matcher);
   await page.locator("#sec-configuracion [data-retry]").click();
   await ready(page);
@@ -211,7 +211,7 @@ test("Appearance partial failure preserves healthy controls and Reload restores 
   await page.route(matcher, (route) => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
   await page.goto("/admin/appearance");
   await expect(page.locator("#cfg-retry")).toBeVisible();
-  await expect(page.locator("#sec-configuracion h2.cfg-h2")).toHaveCount(4);
+  await expect(page.locator("#sec-configuracion h2.adm-group-h")).toHaveCount(4);
   await expect(page.locator("#cfg-voice-model")).toBeVisible();
   await saveShot(testInfo, page, join(evidence, "partial-failure-390.png"), { fullPage: true });
   await page.unroute(matcher);
@@ -226,7 +226,7 @@ for (const [endpoint, selector] of [
   await session(page, app);
   await page.route("**/api/admin/" + endpoint, (route) => route.fulfill({ status: 404, contentType: "application/json", body: "{}" }));
   await page.goto("/admin/appearance");
-  await page.waitForFunction(() => document.querySelectorAll("#sec-configuracion h2.cfg-h2").length === 4);
+  await page.waitForFunction(() => document.querySelectorAll("#sec-configuracion h2.adm-group-h").length === 4);
   expect(await page.locator("#sec-configuracion " + selector).count()).toBe(0);
   expect(await page.locator("#configuracion-status").isHidden()).toBe(true);
   expect(await page.locator("#cfg-retry").count()).toBe(0);
@@ -252,7 +252,7 @@ for (const [label, status, body, whoamiExpired, destination] of [
   } else {
     await expect(page.locator("#cfg-retry")).toBeVisible();
     expect(new URL(page.url()).pathname).toBe("/admin/appearance");
-    expect(await page.locator("#sec-configuracion h2.cfg-h2").count()).toBe(0);
+    expect(await page.locator("#sec-configuracion h2.adm-group-h").count()).toBe(0);
   }
 });
 

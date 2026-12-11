@@ -85,6 +85,10 @@ class TestAdminRequestsBodyContract(RouteTestCase):
         self._pin("/api/admin/requests/1/reject", {"motivo": "sin cupo este mes"},
                   docs=(t.RejectIn, t.StaffRequestOut))
 
+    def test_reschedule(self):
+        self._pin("/api/admin/requests/1/reschedule", {"dia": "2030-01-07", "hora": "10:00"},
+                  docs=(t.DeskRescheduleIn, t.StaffRequestOut))
+
     def test_edit_field(self):
         self._pin("/api/admin/requests/1/campos", {"campo": "diagnostico", "valor": "control anual"},
                   docs=(t.EditFieldIn, None))

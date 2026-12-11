@@ -109,6 +109,53 @@ def _doctor_appointment_busy(medico, turno_dt, exclude_sid=None, center_slug=Non
                                              medico_id=medico_id))
 
 
+def _named_agendas(doctor, service, row):
+    """The agendas that decide a named doctor's times for the turno `row`."""
+    from app.modules.turnos import schedule_policy
+    if service and (service.get("centro") or schedule_policy.has_schedule(service)):
+        return schedule_policy.doctor_agendas(doctor, service)
+    # Deleted service, or a legacy one with neither a center nor a
+    # schedule: the request's stored center is the only center signal.
+    agendas, centro = [], row.get("centro_slug")
+    for c in (doctor.get("centros") or []):
+        if not centro or c.get("centro") == centro:
+            agendas.append({"franjas": c.get("franjas") or [],
+                            "excepciones": c.get("excepciones") or []})
+    if not agendas and doctor.get("agenda"):
+        agendas.append(doctor["agenda"])
+    return agendas
+
+
+def left_by_schedule_change(medico, turno_dt, row, medico_id=None):
+    """Whether the turno's minute sat in hours of its doctor that have since ended (the schedule was
+    changed from a date, `schedule_policy.merge_bands`): what tells a turno the new hours left outside
+    from one that never was inside any. Asked only once `_doctor_appointment_in_schedule` answered
+    `turno_medico_fuera_de_agenda`."""
+    try:
+        from app.patient_web import catalog, site_base
+        from app.modules.turnos import doctor_windows, schedule_policy
+        wanted = site_base._norm_name(medico)
+        doctors = catalog.doctors() or []
+        doctor = (next((m for m in doctors if medico_id and str(m.get("id") or "") == str(medico_id)), None)
+                  or next((m for m in doctors if site_base._norm_name(m.get("nombre")) == wanted), None))
+        if not doctor or turno_dt is None:
+            return False
+        local = turno_dt.astimezone(bkr._ART) if turno_dt.tzinfo else turno_dt.replace(tzinfo=bkr._ART)
+        service = bkr._service_full(row.get("servicio_id")) or {}
+        for agenda in _named_agendas(doctor, service, row):
+            agenda = doctor_windows.service_schedule(agenda, row.get("servicio_id"))
+            if not agenda:
+                continue
+            bands = agenda.get("franjas") or ([agenda] if agenda.get("dias") else [])
+            if schedule_policy.left_outside(bands, local.date(), local.strftime("%H:%M")):
+                return True
+        return False
+    except store.DbUnavailable:
+        raise
+    except Exception:  # noqa: BLE001 — a malformed agenda names no turno
+        return False
+
+
 def _doctor_appointment_in_schedule(medico, turno_dt, row, medico_id=None, *, staff_capacity=False):
     """Return the exact doctor window for an operator-selected appointment.
 
@@ -146,7 +193,10 @@ def _doctor_appointment_in_schedule(medico, turno_dt, row, medico_id=None, *, st
                 # Service ownership controls appointment times. Historic
                 # doctor bands can still carry the staff-only extra capacity;
                 # they may never authorize a time outside the service agenda.
-                own = schedule_policy.doctor_own_agendas(doctor, service)
+                # Only hours of the doctor's own count here: an entry that holds nothing but the
+                # doctor's days off (no bands) authorizes no extra capacity.
+                own = [a for a in schedule_policy.doctor_own_agendas(doctor, service)
+                       if schedule_policy.has_hours(a)]
                 service_band, error = _doctor_appointment_in_schedule(medico, turno_dt, row, medico_id)
                 if error:
                     return None, error
@@ -154,17 +204,9 @@ def _doctor_appointment_in_schedule(medico, turno_dt, row, medico_id=None, *, st
                     return service_band, None
                 agendas = own
             else:
-                agendas = schedule_policy.doctor_agendas(doctor, service)
+                agendas = _named_agendas(doctor, service, row)
         else:
-            # Deleted service, or a legacy one with neither a center nor a
-            # schedule: the request's stored center is the only center signal.
-            centro = row.get("centro_slug")
-            for c in (doctor.get("centros") or []):
-                if not centro or c.get("centro") == centro:
-                    agendas.append({"franjas": c.get("franjas") or [],
-                                    "excepciones": c.get("excepciones") or []})
-            if not agendas and doctor.get("agenda"):
-                agendas.append(doctor["agenda"])
+            agendas = _named_agendas(doctor, service, row)
         agendas = [a for ag in agendas if (a := doctor_windows.service_schedule(ag, row.get("servicio_id")))]
         if not agendas:
             return None, "turno_medico_sin_agenda"
@@ -173,8 +215,7 @@ def _doctor_appointment_in_schedule(medico, turno_dt, row, medico_id=None, *, st
             if any(e.get("tipo") == "cerrado" for e in excs):
                 return None, "turno_medico_horario_cerrado"
             bands = agenda.get("franjas") or ([agenda] if agenda.get("dias") else [])
-            ventanas = [fr for fr in bands
-                        if (dia.isoweekday() % 7) in (fr.get("dias") or [])]
+            ventanas = schedule_policy.bands_for_day(bands, dia)
             ventanas += [e for e in excs if e.get("tipo") == "extra"]
             for franja in ventanas:
                 if not (str(franja.get("desde") or "") <= hora < str(franja.get("hasta") or "")):
@@ -184,7 +225,12 @@ def _doctor_appointment_in_schedule(medico, turno_dt, row, medico_id=None, *, st
                 inicio_h, inicio_m = (int(x) for x in str(franja["desde"]).split(":"))
                 cada = int(franja.get("cada_min") or 20)
                 minuto = local.hour * 60 + local.minute
-                if cada > 0 and (minuto - (inicio_h * 60 + inicio_m)) % cada == 0:
+                try:
+                    fin_h, fin_m = (int(x) for x in str(franja["hasta"]).split(":"))
+                except ValueError:
+                    continue
+                if cada > 0 and schedule_policy.slot_fits(
+                        inicio_h * 60 + inicio_m, fin_h * 60 + fin_m, cada, minuto):
                     # Keep the day exceptions with this otherwise catalog-owned
                     # window: percentage capacity must omit partially blocked
                     # regular slots as the public generator does.
@@ -235,7 +281,8 @@ def _percentage_overbooking_policy(medico, turno_dt, franja, row=None, medico_id
         return False
     excs = franja.get("_overbooking_exceptions") or []
     regular_slots = []
-    for minute in range(start_h * 60 + start_m, end_h * 60 + end_m, cada):
+    from app.modules.turnos import schedule_policy
+    for minute in schedule_policy.slot_starts(start_h * 60 + start_m, end_h * 60 + end_m, cada):
         hora = f"{minute // 60:02d}:{minute % 60:02d}"
         try:
             from app.patient_web import site_availability

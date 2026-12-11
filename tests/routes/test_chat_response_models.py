@@ -119,6 +119,30 @@ class TestChatAnswers(area.AnswerChecks, RouteTestCase):
                              body={"model": setting["default_model"]})
         self.assertEqual(saved, {"ok": True, "model": setting["default_model"]})
 
+    @answers(("get", "/api/chat/transcribe/{lectura}"))
+    def test_dictation_job(self):
+        import shutil
+        import tempfile
+        from unittest.mock import patch
+        from app.core import jobs
+        from app.modules.chat import voice
+        _env.set_env(self, TURNOS_QUEUE_WORKER="1", TURNOS_WORKER_GROUPS=None, FAL_KEY="fal-test-key")
+        kept = tempfile.mkdtemp(prefix="response-models-voice-")
+        self.addCleanup(shutil.rmtree, kept, True)
+        self.enterContext(patch.object(voice, "VOICE_DIR", kept))
+        self.enterContext(patch.object(voice, "_prepare_audio", side_effect=lambda data, mime: (data, mime)))
+        self.enterContext(patch.object(voice, "_fal_transcribe", return_value="me duele la cabeza"))
+        deferred = []
+        real = jobs.submit
+        self.enterContext(patch.object(jobs, "submit", lambda *a, **k: real(
+            *a, defer=lambda job_result_id, conn: deferred.append(job_result_id), **k)))
+        status, asked = voice._ask_job(b"\x1aE\xdf\xa3fixture", "audio/webm")
+        self.assertEqual(status, 200)
+        path = f"/api/chat/transcribe/{asked['lectura']}"
+        self.assertEqual(self._answer("get", "/api/chat/transcribe/{lectura}", path)["estado"], "transcribiendo")
+        jobs.run(deferred[0])
+        self.assertEqual(self._answer("get", "/api/chat/transcribe/{lectura}", path)["texto"], "me duele la cabeza")
+
     @answers(("get", "/api/account/mcp"), ("get", "/api/account/mcp/"),
              ("post", "/api/account/mcp/regenerate"), ("post", "/api/account/mcp/regenerate/"))
     def test_mcp_connection(self):

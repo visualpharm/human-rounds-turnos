@@ -4,7 +4,9 @@
 only wakes an SSE connection quickly; a missed notification, a new ASGI
 worker, and an EventSource reconnect all converge by replaying rows after the
 browser's ``Last-Event-ID``. Stored events contain routing metadata only,
-never patient or attendance data.
+never patient or attendance data. The rows and the NOTIFY are written by the
+deferred trigger on ``booking_requests`` (Alembic 0048) that also counts the
+day's revision, so every write path of an appointment reaches the other desks.
 """
 
 from __future__ import annotations
@@ -154,20 +156,29 @@ async def stream(listener, cursor, identity, disconnected):
     `listener` and `cursor` come from `open_feed`, awaited by the route BEFORE the response
     starts. A database lost once the stream is running ends the stream cleanly with one log
     line: the headers are already sent, and the browser's reconnect replays from `Last-Event-ID`.
-    Errors that are not an outage keep their normal path."""
+    Errors that are not an outage keep their normal path.
+
+    One `queue-update` per local day of each batch of committed rows, carrying the day and its
+    revision, both read with the rows in one statement (so the revision counts all of them): a
+    move writes a row for each side, a transaction may change a row several times and a sweep
+    commits many in a row, the desk rereads the day once. Each frame's id is the last row of its
+    day, frames in that order, so a reconnect after any frame replays every day not yet framed."""
     try:
         yield _frame("ready", {"cursor": cursor}, cursor)
         while not await disconnected():
             pending = await asyncio.to_thread(db_slots.day_queue_events_after, cursor)
             if pending:
+                last_of_day = {}
                 for event in pending:
                     cursor = int(event["id"])
-                    if _visible(identity, event):
-                        yield _frame(
-                            "queue-update",
-                            {"day": event["appointment_day"].isoformat()},
-                            cursor,
-                        )
+                    day = event.get("day")
+                    if day is not None and _visible(identity, event):
+                        last_of_day.pop(day, None)
+                        last_of_day[day] = (cursor, int(event["revision"]))
+                for day, (event_id, revision) in last_of_day.items():
+                    # A desk already showing this revision (its own write's answer) has nothing
+                    # to reread.
+                    yield _frame("queue-update", {"day": day.isoformat(), "revision": revision}, event_id)
                 continue
             notification = await listener.wait(_KEEPALIVE_SECONDS)
             if notification is None:

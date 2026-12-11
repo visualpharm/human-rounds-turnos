@@ -43,11 +43,15 @@
   "chat.send_label": "Enviar mensaje",
   "chat.sign_in": "Iniciar sesión",
   "chat.slot_aria": "Sacar turno el {fecha} a las {hora}",
+  "chat.slot_aria_change": "Cambiar el turno al {fecha} a las {hora}",
+  "chat.slot_aria_change_when": "Cambiar el turno para {when}",
+  "chat.slot_aria_when": "Sacar turno {when}",
   "chat.slot_center_times": "{centro} a las {horas}",
   "chat.slot_join_and": " y ",
   "chat.sources": "Ver fuentes",
   "chat.title": "Chat con IA",
   "chat.typing": "Escribiendo…",
   "chat.whatsapp_switch": "Pasar a WhatsApp",
-  "chat.whatsapp_tooltip": "Pasar esta conversación a WhatsApp"
+  "chat.whatsapp_tooltip": "Pasar esta conversación a WhatsApp",
+  "chat.animal_book_on_web": "este turno se pide en la web, eligiendo el animal: usá el botón Pedir turno de la página del servicio"
 }

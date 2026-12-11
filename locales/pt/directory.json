@@ -20,7 +20,7 @@
   "directory.wait.none": "Sem vagas online",
   "directory.wait.today": "Vaga hoje",
   "directory.wait.tomorrow": "Vaga amanhã",
-  "directory.wait.week_one": "Consulta em ~{n} semana",
+  "directory.wait.weeks_one": "Turno em ~{n} semana",
   "directory.wait.weeks": "Consulta em ~{n} semanas",
   "directory.walkin_sub": "Sem agendamento, por ordem de chegada"
 }

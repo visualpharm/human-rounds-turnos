@@ -7,5 +7,8 @@
   "demo.banner.link_doctor_demo": "医師用コンソール",
   "demo.banner.link_patient_demo": "患者",
   "demo.banner.link_public_site": "公開サイト",
-  "demo.banner.public": "デモ用。すべてのデータは架空のものです。"
+  "demo.banner.link_zoonosis": "人獣共通感染症パネル",
+  "demo.banner.public": "デモ用。すべてのデータは架空のものです。",
+  "demo.banner.link_doctor_short": "医師",
+  "demo.banner.link_zoonosis_short": "人獣共通感染症（ズーノーシス）"
 }

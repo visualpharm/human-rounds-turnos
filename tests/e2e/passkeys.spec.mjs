@@ -80,8 +80,7 @@ test("password plus TOTP registers a passkey, then passkey-only login reaches th
     await page.reload();
     await expect(page.locator("#acct-keys-list li:not(.acct-vacio)")).toHaveCount(1);
 
-    // At 390 «Cerrar sesión» is an item of the «Menú» (one screen header, 2026-11-08).
-    await page.locator("details.adm5-menu > summary").click();
+    // «Cerrar sesión» is a button of the Account page header at every width (2026-11-29).
     await Promise.all([
       page.waitForURL((url) => new URL(url).pathname === "/admin/login", { timeout: 15_000 }),
       page.locator("#adm-logout").click(),

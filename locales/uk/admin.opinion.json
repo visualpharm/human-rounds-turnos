@@ -1,0 +1,16 @@
+{
+  "_comment": "The panel's «Tu opinión» screen (static/platform/admin-opinion.mjs).",
+  "admin.opinion.title": "Твоя думка",
+  "admin.opinion.button": "Твій відгук",
+  "admin.opinion.screenshot": "Додати знімок цього екрана",
+  "admin.opinion.label": "Чого тобі не вистачає? Що б ти хотів, щоб система робила?",
+  "admin.opinion.placeholder": "Будь ласка, без даних пацієнтів.",
+  "admin.opinion.send": "Надіслати",
+  "admin.opinion.sending": "Надсилаємо…",
+  "admin.opinion.thanks": "Дякуємо, ми це прочитаємо.",
+  "admin.opinion.another": "Написати ще",
+  "admin.opinion.retry": "Спробувати ще раз",
+  "admin.opinion.err_message": "Напиши кілька слів, щоб можна було надіслати.",
+  "admin.opinion.err_limit": "Ти вже писав кілька разів. Спробуй пізніше.",
+  "admin.opinion.err_generic": "Не вдалося надіслати. Спробуй ще раз."
+}

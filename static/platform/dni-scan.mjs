@@ -16,64 +16,99 @@
 // Módulo ES canónico. Todos los consumidores importan su namespace; no
 // publica un segundo contrato global.
 
-const DATE_RE = /^(\d{2})\/(\d{2})\/(\d{4})$/;
+// Fechas: el DNI nuevo trae DD/MM/AAAA; el lector escribe «-» en lugar de «/»
+// cuando su teclado y el de Windows no coinciden (la tecla de la barra del
+// teclado de EE.UU. es el guion del español); el DNI de tarjeta anterior trae
+// «25 FEB 1970». También se acepta AAAA-MM-DD.
+const DATE_RE = /^(\d{1,2})[\/\-.\s]+(\d{1,2})[\/\-.\s]+(\d{4})$/;
+const ISO_RE = /^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/;
+const TEXT_DATE_RE = /^(\d{1,2})[\s\-\/.]*(\p{L}{3,10})\.?[\s\-\/.]*(\d{4})$/u;
+const MESES = { ene: 1, jan: 1, feb: 2, mar: 3, abr: 4, apr: 4, may: 5, jun: 6, jul: 7, ago: 8, aug: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12, dec: 12 };
 const clean = (s) => (s == null ? '' : String(s)).trim();
-const cleanName = (s) => clean(s).replace(/\s+/g, ' ').replace(/[\x00-\x1f\x7f]/g, '').toUpperCase();
-const isDate = (s) => DATE_RE.test(clean(s));
-const yearOf = (s) => { const m = DATE_RE.exec(clean(s)); return m ? Number(m[3]) : 0; };
+// Un campo viene a veces entre comillas ("PEREZ"): las comillas no son parte.
+const unquote = (s) => clean(s).replace(/^"+|"+$/g, '').trim();
+// La Ñ: un lector con otra distribución que la de Windows la escribe con la
+// tecla de «;» («ñ») o «:» («Ñ») del teclado de EE.UU.; en un nombre ninguno de
+// los dos puede ser otra cosa.
+function repairName(s) { return clean(s).replace(/[;:]/g, 'Ñ').replace(/ñ/g, 'Ñ'); }
+const cleanName = (s) => repairName(s).replace(/\s+/g, ' ').replace(/[\x00-\x1f\x7f]/g, '').trim().toUpperCase();
 
-function toIso(s) {
-  const m = DATE_RE.exec(clean(s));
-  if (!m) return null;
-  const d = Number(m[1]), mo = Number(m[2]);
-  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-  return m[3] + '-' + m[2] + '-' + m[1];
+function ymd(y, mo, d) {
+  const now = new Date().getFullYear();
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 1880 || y > now + 1) return null;
+  return String(y) + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
 }
 
-function normSex(s) { const v = clean(s).toUpperCase(); return (v === 'M' || v === 'F' || v === 'X') ? v : null; }
+function toIso(s) {
+  const t = unquote(s);
+  let m = DATE_RE.exec(t);
+  if (m) return ymd(Number(m[3]), Number(m[2]), Number(m[1]));
+  m = ISO_RE.exec(t);
+  if (m) return ymd(Number(m[1]), Number(m[2]), Number(m[3]));
+  m = TEXT_DATE_RE.exec(t);
+  if (m) {
+    const mes = MESES[m[2].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').slice(0, 3)];
+    return mes ? ymd(Number(m[3]), mes, Number(m[1])) : null;
+  }
+  return null;
+}
+const isDate = (s) => toIso(s) !== null;
+const yearOf = (s) => { const iso = toIso(s); return iso ? Number(iso.slice(0, 4)) : 0; };
 
-// Un lector de teclado escribe con la distribución del sistema: con el teclado
-// en español, las arrobas del documento salen como comillas.
+function normSex(s) { const v = unquote(s).toUpperCase(); return (v === 'M' || v === 'F' || v === 'X') ? v : null; }
+
+// Un lector de teclado escribe con la distribución del sistema, no la suya:
+// con el teclado en español, las arrobas del documento salen como comillas, y
+// el DNI de tarjeta (campos entre comillas) llega con tres seguidas. Los vacíos
+// no cuentan: los campos se buscan por su forma.
 function splitFields(text) {
-  if (text.indexOf('@') !== -1) return text.split('@').map(clean);
-  if (text.split('"').length >= 4) return text.split('"').map(clean);
-  const alt = text.split(/[|\t\r\n]+/).map(clean).filter((x) => x.length);
-  return alt.length > 1 ? alt : [text];
+  const t = text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
+  if (t.indexOf('@') !== -1) return t.split('@').map(unquote).filter(Boolean);
+  if (t.split('"').length >= 4) return t.split('"').map(clean).filter(Boolean);
+  const alt = t.split(/[|\t\r\n]+/).map(clean).filter((x) => x.length);
+  return alt.length > 1 ? alt : [t];
 }
 
 // Búsqueda por FORMA, no por posición (el orden de los campos cambia entre
-// tandas de documentos): el sexo es la M/F/X suelta, el DNI el numérico de 7-8
-// dígitos, el trámite el de 9 o más, y la fecha de nacimiento la más vieja.
+// tandas y entre el DNI nuevo y el de tarjeta anterior): el DNI es el numérico
+// de 7-8 dígitos, el trámite el de 9 o más, el sexo la M/F/X suelta que no es
+// el ejemplar (la letra pegada después del DNI), y la fecha de nacimiento la
+// más vieja.
 export function parsePayload(raw) {
   const text = clean(raw);
   if (!text) return null;
   const p = splitFields(text);
 
-  let sexIdx = -1;
-  for (let i = 0; i < p.length; i++) { if (normSex(p[i])) { sexIdx = i; break; } }
-  if (sexIdx === -1) return null;
-
   const dates = [], numerics = [];
   for (let j = 0; j < p.length; j++) {
     if (isDate(p[j])) dates.push(j);
-    else if (/^\d{6,}$/.test(clean(p[j]))) numerics.push(j);
+    else if (/^\d{6,}$/.test(unquote(p[j]))) numerics.push(j);
   }
   let dniIdx = -1;
   for (let k = 0; k < numerics.length; k++) {
-    const len = clean(p[numerics[k]]).length;
+    const len = unquote(p[numerics[k]]).length;
     if (len >= 7 && len <= 8 && dniIdx === -1) dniIdx = numerics[k];
   }
   if (dniIdx === -1 && numerics.length) dniIdx = numerics[0];
+  if (dniIdx === -1) return null;
+
+  // el ejemplar (A, B, ...) va siempre justo después del DNI y a veces es M/F/X
+  let ejemplarIdx = dniIdx + 1 < p.length && /^[A-Za-z]$/.test(unquote(p[dniIdx + 1])) ? dniIdx + 1 : -1;
+  let sexIdx = -1;
+  for (let i = 0; i < p.length; i++) { if (i !== ejemplarIdx && normSex(p[i])) { sexIdx = i; break; } }
+  // un formato con el sexo pegado al DNI: sin otro campo de sexo, esa letra es el sexo
+  if (sexIdx === -1 && ejemplarIdx !== -1 && normSex(p[ejemplarIdx])) { sexIdx = ejemplarIdx; ejemplarIdx = -1; }
+  if (sexIdx === -1) return null;
 
   const names = [];
   for (let n = 0; n < p.length; n++) {
-    if (n === sexIdx) continue;
-    const v = clean(p[n]);
-    if (v && /[A-Za-z]/.test(v) && !isDate(v) && !/^\d+$/.test(v)) names.push(v);
+    if (n === sexIdx || n === ejemplarIdx) continue;
+    const v = repairName(unquote(p[n]));
+    if (v.length >= 2 && /\p{L}/u.test(v) && !/\d/.test(v) && !isDate(v)) names.push(v);
   }
-  const byYear = dates.slice().sort((a, b) => yearOf(clean(p[a])) - yearOf(clean(p[b])));
+  const byYear = dates.slice().sort((a, b) => yearOf(p[a]) - yearOf(p[b]));
 
-  const dni = dniIdx >= 0 ? clean(p[dniIdx]).replace(/\D/g, '') : '';
+  const dni = unquote(p[dniIdx]).replace(/\D/g, '');
   const sexo = normSex(p[sexIdx]);
   if (!sexo || !/^\d{6,9}$/.test(dni)) return null;
 
@@ -82,7 +117,7 @@ export function parsePayload(raw) {
     apellido: names[0] ? cleanName(names[0]) : '',
     nombres: names[1] ? cleanName(names[1]) : '',
     sexo,
-    nacimiento: byYear.length ? toIso(clean(p[byYear[0]])) : null
+    nacimiento: byYear.length ? toIso(p[byYear[0]]) : null
   };
 }
 
@@ -99,7 +134,7 @@ export function nombreLegible(s) {
 export function pareceBarcode(text) {
   const t = clean(text);
   if (t.length < 20) return false;
-  return t.split('@').length >= 4 || /\d{7,8}/.test(t) && t.split(/[|\t"]/).length >= 4;
+  return t.split('@').length >= 4 || /\d{7,8}/.test(t) && t.split(/[|\t"]/).filter(Boolean).length >= 4;
 }
 
 // Un lector escribe el documento tecla por tecla, de corrido, y casi siempre
@@ -182,10 +217,20 @@ export function escucharLectorEnFormulario(root, onDni, opts) {
     const t = r.ahora();
     if (buffer && t - ultima > RAFAGA_MS) soltar();
     if (key === 'Enter') {
-      if (leer() && e.preventDefault) e.preventDefault();
+      // El Enter que cierra el documento no sigue viaje: ni el Enter del campo
+      // que tenía el foco (elegir sugerencia, enviar) ni un botón lo ven.
+      if (leer()) {
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+      }
       return;
     }
     if (key.length !== 1) return;
+    // Los nombres traen espacios: con el foco en un botón o una casilla, el
+    // espacio de la ráfaga lo accionaría. Se frena sólo cuando lo tipeado ya
+    // lleva dos separadores del documento (@ o comillas): una persona que
+    // escribe un nombre con espacios no pasa por ahí.
+    if (key === ' ' && buffer.split(/[@"]/).length >= 3 && e.preventDefault) e.preventDefault();
     if (!buffer) {
       campo = e.target || null;
       // keydown llega antes de que la tecla entre al campo: ese es su valor previo
@@ -199,4 +244,181 @@ export function escucharLectorEnFormulario(root, onDni, opts) {
   };
   root.addEventListener('keydown', handler, true);
   return function () { soltar(); root.removeEventListener('keydown', handler, true); };
+}
+
+// ---- los dos botones de la mesa: «Escanear DNI» y «Foto del DNI» ------------
+// Un solo control para todas las pantallas donde la mesa carga a una persona
+// («Crear turno», «Pacientes › Nuevo paciente»). La pistola no necesita botón
+// (escucharLectorEnFormulario); «Escanear DNI» abre la cámara para el código del
+// dorso y «Foto del DNI» acepta el frente, el dorso o los dos. Cada imagen se
+// intenta primero como código de barras (en el navegador, sin red); si no hay
+// código, el frente lo lee el servidor (la foto no se guarda). Lo que sale de
+// varias fotos se junta: el código manda, y sólo se llenan los campos leídos.
+var CAMPOS_DNI = ['dni', 'apellido', 'nombres', 'sexo', 'nacimiento'];
+
+export function juntarLeido(base, nuevo, nuevoManda) {
+  var out = {};
+  // otro documento no se mezcla con el anterior: una foto de otra persona empieza de cero
+  var dA = base && String(base.dni || '').replace(/\D/g, ''), dB = nuevo && String(nuevo.dni || '').replace(/\D/g, '');
+  if (dA && dB && dA !== dB) base = null;
+  CAMPOS_DNI.forEach(function (k) {
+    var a = base && base[k], b = nuevo && nuevo[k];
+    out[k] = nuevoManda ? (b || a || '') : (a || b || '');
+  });
+  return out;
+}
+
+var CSS_BOTONES = [
+  '.dni-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;}',
+  '.dni-btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;font:inherit;font-size:var(--fs-body);color:var(--text);background:var(--surface,#fff);border:1px solid var(--border,var(--line));border-radius:10px;cursor:pointer;}',
+  '.dni-btn:hover{border-color:var(--hover-bd);background:var(--hover-bg);}',
+  '.dni-btn-ico{width:20px;height:20px;flex:none;background:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat;}',
+  '.dni-msg{margin:6px 0 0;font-size:var(--fs-body);color:var(--hint-ink);}',
+].join('');
+
+function estilosBotones(d) {
+  if (!d || !d.head || !d.createElement || (d.getElementById && d.getElementById('dni-btns-css'))) return;
+  var st = d.createElement('style');
+  st.id = 'dni-btns-css';
+  st.textContent = CSS_BOTONES;
+  d.head.appendChild(st);
+}
+
+/** HTML de los dos botones, los dos selectores de archivo y la línea de aviso.
+ *  prefix → ids `<prefix>-scan`, `<prefix>-foto`, `<prefix>-scan-file`, `<prefix>-foto-file`, `<prefix>-scan-msg`.
+ *  t(key, español) devuelve el texto en el idioma activo. */
+export function botonesDniHtml(prefix, t) {
+  var ico = function (n) { return '<span class="dni-btn-ico" style="--ico:url(/static/icons/' + n + '-sf-regular.svg)" aria-hidden="true"></span>'; };
+  return '<div class="dni-btns">'
+    + '<button type="button" class="dni-btn" id="' + prefix + '-scan">' + ico('barcode') + t('admin.queue.create_appt.escanear_dni_btn', 'Escanear DNI') + '</button>'
+    + '<button type="button" class="dni-btn" id="' + prefix + '-foto">' + ico('camera') + t('admin.queue.create_appt.foto_dni_btn', 'Foto del DNI') + '</button></div>'
+    + '<input type="file" id="' + prefix + '-scan-file" accept="image/*" capture="environment" hidden>'
+    + '<input type="file" id="' + prefix + '-foto-file" accept="image/*" multiple hidden>'
+    + '<p class="dni-msg" id="' + prefix + '-scan-msg" hidden></p>';
+}
+
+/** Escribe en la línea de aviso de los botones. */
+export function avisoDni(root, prefix, txt) {
+  var e = root && root.querySelector && root.querySelector('#' + prefix + '-scan-msg');
+  if (!e) return;
+  e.textContent = txt || '';
+  e.hidden = !txt;
+}
+
+// reduce la foto del teléfono: 1600 px de lado largo alcanzan para leer el frente
+function imagenParaLeer(file) {
+  return new Promise(function (resolve, reject) {
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function () {
+      var k = Math.min(1, 1600 / Math.max(img.width, img.height));
+      var c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('imagen')); };
+    img.src = url;
+  });
+}
+
+/* La lectura de la foto como trabajo en segundo plano (el dueño, 2026-11-30: lo pesado nunca en el
+   proceso web). Donde el servidor la deja al worker, la subida contesta {estado: "leyendo", lectura};
+   se pregunta GET `<url>/<lectura>` cada LECTURA_CADA_MS hasta LECTURA_TOPE_MS y después se sigue
+   como con el lector caído (el formulario a mano, nunca un error distinto). Mismo plazo que la orden. */
+var LECTURA_CADA_MS = 2000, LECTURA_TOPE_MS = 60000;
+
+/** `r` = {ok, j} de la subida; devuelve {ok, j} con lo leído (o el lector no disponible). */
+export function esperarLecturaDni(r, url) {
+  var j = (r && r.j) || {};
+  if (!(r && r.ok && j.estado === 'leyendo' && j.lectura)) return Promise.resolve(r);
+  var hasta = Date.now() + LECTURA_TOPE_MS;
+  var sinLector = { ok: true, j: { ok: false, motivo: 'ia_no_disponible' } };
+  function vuelta() {
+    if (Date.now() >= hasta) return Promise.resolve(sinLector);
+    return new Promise(function (ok) { setTimeout(ok, LECTURA_CADA_MS); }).then(function () {
+      return fetch(url + '/' + encodeURIComponent(j.lectura), { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (b) { return { ok: res.ok, j: b }; });
+    }).then(function (p) {
+      if (p.ok && p.j && p.j.estado === 'listo') return p;
+      if (p.ok && p.j && p.j.estado === 'leyendo') return vuelta();
+      return sinLector;
+    }, function () { return sinLector; });
+  }
+  return vuelta();
+}
+
+/** Ata los botones de `botonesDniHtml` dentro de `root`.
+ *  o: { prefix, t(key, español), barcode() → Promise<módulo dni-barcode>,
+ *       post(dataUrl) → Promise<{ok, j}> (lectura del frente en el servidor; si contesta
+ *       «leyendo», se espera en GET /api/admin/dni-photo/<lectura>),
+ *       onRead(paciente, {foto: true}) → lo leído, listo para usar,
+ *       estado: objeto {acum} opcional que sobrevive al redibujo }.
+ *  Devuelve { reset() } (olvida lo leído de fotos anteriores). */
+export function cablearBotonesDni(root, o) {
+  var p = o.prefix, t = o.t;
+  var q = function (s) { return root.querySelector('#' + p + '-' + s); };
+  var scan = q('scan'), foto = q('foto'), scanFile = q('scan-file'), fotoFile = q('foto-file');
+  // lo leído de las fotos vive en `o.estado` (la pantalla puede redibujar los botones entre fotos)
+  var st = o.estado || { acum: null };
+  var ctl = { reset: function () { st.acum = null; } };
+  if (!scan || !foto || !scanFile || !fotoFile) return ctl;
+  estilosBotones(root.ownerDocument || (typeof document !== 'undefined' ? document : null));
+  // en el escritorio no hay cámara trasera: el selector de archivos acepta varias fotos
+  var tactil = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer:coarse)').matches;
+  if (!tactil) scanFile.removeAttribute('capture'); else fotoFile.setAttribute('capture', 'environment');
+
+  function leerUna(file) {
+    return Promise.resolve(o.barcode()).then(function (mod) { return mod.readDni(file); })
+      .catch(function () { return null; }).then(function (codigo) {
+        if (codigo) return { leido: codigo, codigo: true, sinIA: false };
+        return imagenParaLeer(file).then(o.post).then(function (r) {
+          return esperarLecturaDni(r, '/api/admin/dni-photo');
+        }).then(function (r) {
+          var j = (r && r.j) || {};
+          if (r && r.ok && j.ok && j.patient) return { leido: j.patient, codigo: false, sinIA: false };
+          return { leido: null, codigo: false, sinIA: j.motivo === 'ia_no_disponible' };
+        }).catch(function () { return { leido: null, codigo: false, sinIA: false }; });
+      });
+  }
+
+  function leerFotos(files) {
+    avisoDni(root, p, t('admin.queue.create_appt.leyendo_documento', 'Leyendo el documento…'));
+    var sinIA = false, alguna = false, cadena = Promise.resolve();
+    Array.prototype.slice.call(files).forEach(function (f) {
+      cadena = cadena.then(function () {
+        return leerUna(f).then(function (r) {
+          sinIA = sinIA || r.sinIA;
+          if (!r.leido) return;
+          alguna = true;
+          st.acum = juntarLeido(st.acum, r.leido, r.codigo);
+        });
+      });
+    });
+    return cadena.then(function () {
+      if (!alguna) {
+        avisoDni(root, p, sinIA
+          ? t('admin.queue.create_appt.frente_no_disponible', 'El frente no se puede leer acá. Sacá la foto del dorso (código de barras) o escribí el dato.')
+          : t('admin.queue.create_appt.dni_no_leido_codigo', 'No se pudo leer el código del DNI. Probá de nuevo o escribí el dato.'));
+        return;
+      }
+      return o.onRead(st.acum, { foto: true });
+    });
+  }
+
+  var alLeer = function (inp) {
+    return function () {
+      var fs = inp.files;
+      if (!fs || !fs.length) return;
+      leerFotos(fs).catch(function () {
+        avisoDni(root, p, t('admin.queue.create_appt.dni_no_leido_documento', 'No se pudo leer el documento. Escribí el dato.'));
+      }).then(function () { inp.value = ''; });
+    };
+  };
+  scan.addEventListener('click', function () { scanFile.click(); });
+  foto.addEventListener('click', function () { fotoFile.click(); });
+  scanFile.addEventListener('change', alLeer(scanFile));
+  fotoFile.addEventListener('change', alLeer(fotoFile));
+  return ctl;
 }

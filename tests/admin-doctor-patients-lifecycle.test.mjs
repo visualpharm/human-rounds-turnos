@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
+import vm from "node:vm";
 import { mountDoctorPatients } from "../static/platform/admin-doctor-patients.mjs";
 import { placeHost, withScreenBoot, withSiblings } from "./screen-boot-fixture.mjs";
 const patientsTemplate = await readFile(new URL("../templates/admin/my-patients.html", import.meta.url), "utf8");
 const patientsBootstrap = [...patientsTemplate.matchAll(/<script type="module">\n([\s\S]*?)<\/script>/g)].at(-1)?.[1];
 assert.ok(patientsBootstrap, "the actual patients template has a native bootstrap");
-const FILTERS_URL = new URL("../static/platform/admin-filter-controls.mjs", import.meta.url).href;
+// admin/base.html loads the panel shell before any screen: its «could not load» line.
+const SHELL = { window: {}, document: {} };
+vm.runInNewContext(await readFile(new URL("../static/root/admin-shell.js", import.meta.url), "utf8"), SHELL);
+const FILTERS_URL =new URL("../static/platform/admin-filter-controls.mjs", import.meta.url).href;
 const tick = () => new Promise(resolve => setImmediate(resolve)); async function settle(n = 8) { while (n--) await tick(); }
 function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
 function response(status = 200, body = {}) { return { status, ok: status >= 200 && status < 300, json: () => Promise.resolve(body) }; }
@@ -28,6 +32,7 @@ function fixture(fetches, t, session="data:text/javascript,export const confirma
   const saved = Object.fromEntries(["window","document","fetch","location","history"].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)])); const ds=[];
   globalThis.document={head:{appendChild(){}},getElementById:id=>nodes.get(id)||null,querySelector:s=>s==="#sec-mis-pacientes"?host:null,querySelectorAll:()=>[],createElement:()=>new Node()};
   globalThis.window={SANA_STATIC:{"platform/dates.mjs":"data:text/javascript,export const relativo=()=>'';export const amigable=()=>''","platform/format.mjs":"data:text/javascript,export const dni=x=>x;export const nombre=x=>x;export const contactoHtml=()=>''","platform/admin-preferences.mjs":"data:text/javascript,export const load=()=>Promise.resolve()","platform/admin-table.mjs":"data:text/javascript,export const crear=()=>({programarFit(){},dispose(){globalThis.__td++}});export const columnas=()=>({activas(){return[{key:'paciente',label:'Paciente',always:true}]},gearHtml(){return''},dispose(){globalThis.__pd++}})","platform/admin-session.mjs":session,"platform/i18n.mjs":"data:text/javascript,export const t=(k,v,f)=>f","platform/admin-filter-controls.mjs":FILTERS_URL},addEventListener(n,f){events.set(n,f)},removeEventListener(n){events.delete(n)},requestAnimationFrame:f=>{f();return 1},cancelAnimationFrame(){}};
+  globalThis.window.sanaLoadRetry=SHELL.window.sanaLoadRetry; globalThis.window.sanaEmptyState=SHELL.window.sanaEmptyState;
   globalThis.location={href:"https://example.test/admin/my-patients?doctor=one",search:"?doctor=one",pathname:"/admin/my-patients"}; globalThis.history={pushState(){},replaceState(){}}; globalThis.window.location=globalThis.location; globalThis.window.history=globalThis.history; globalThis.__td=0;globalThis.__pd=0;
   globalThis.fetch=url=>{seen.push(url);const x=fetches.shift();assert.ok(x,"unexpected "+url);return x}; t.after(()=>{ds.forEach(d=>d());for(const[k,v]of Object.entries(saved))v?Object.defineProperty(globalThis,k,v):delete globalThis[k]});
   return {host,seen,run(role="admin"){const d=mountDoctorPatients({root:globalThis.document,role});ds.push(d);return d}};
@@ -143,8 +148,10 @@ test("roster dates keep the hospital's wall clock whatever the browser's timezon
     export const columnas=()=>({activas(){return[{key:'paciente',label:'Paciente'},{key:'entrevista',label:'Entrevista'},{key:'turno',label:'Turno'}]},gearHtml(){return''},dispose(){}});
   `);
   await p.run("medico").ready;await settle();
-  assert.match(p.host.innerHTML,/2 de marzo( de 2026)?, 09:15/,"the last interview at 09:15 in Pinamar");
-  assert.match(p.host.innerHTML,/3 de marzo de 2099, 09:00/,"the next appointment at 09:00 in Pinamar");
+  // The last interview reads as an age («hace 9 meses», dates.antiguedad since
+  // 2026-11-29), with no clock to go wrong; the next appointment keeps its clock.
+  assert.match(p.host.innerHTML,/dp-iv-link">(hace |ayer|el año pasado)/,"the last interview as an age");
+  assert.match(p.host.innerHTML,/3 mar 2099, 09:00/,"the next appointment at 09:00 in Pinamar");
   assert.doesNotMatch(p.host.innerHTML,/12:15|12:00/,"never the browser's clock");
 });
 
@@ -208,17 +215,19 @@ async function columnKeysFor(t, roster, role = "medico") {
   await p.run(role).ready; await settle();
   return globalThis.__dpCols;
 }
-const ENTREVISTA_KEYS = ["triage", "entrevista", "resumen"];
-test("without entrevista_activa the roster has no triage, interview or summary column", async t => {
+// 2026-11-29: the roster is a catalogue of people in the order of «Mis turnos». Triage is
+// never a column; the summary is the line about the person's health and is always there;
+// only «Última entrevista» depends on entrevista_activa.
+const ORDEN = ["paciente", "dni", "edad", "asistencia", "resumen", "turno"];
+test("without entrevista_activa the roster has no interview column, and never a triage one", async t => {
   const keys = await columnKeysFor(t, { medico_id: "self", medico: "Dra Yo", entrevista_activa: false, items: [{ nombre: "Ana", dni: "1", ultima_entrevista: null }] });
-  assert.deepEqual(ENTREVISTA_KEYS.filter(k => keys.includes(k)), []);
-  assert.ok(keys.includes("paciente") && keys.includes("turno"));
+  assert.deepEqual(keys, [...ORDEN, "contacto", "relleno"]);
 });
 test("a roster that does not say entrevista_activa is treated as off", async t => {
   const keys = await columnKeysFor(t, { medico_id: "self", medico: "Dra Yo", items: [{ nombre: "Ana", dni: "1" }] });
-  assert.deepEqual(ENTREVISTA_KEYS.filter(k => keys.includes(k)), []);
+  assert.ok(!keys.includes("entrevista") && !keys.includes("triage"));
 });
-test("with entrevista_activa the roster keeps the triage, interview and summary columns", async t => {
+test("with entrevista_activa the last interview comes after the next appointment, before the contact", async t => {
   const keys = await columnKeysFor(t, { medico_id: "self", medico: "Dra Yo", entrevista_activa: true, items: [{ nombre: "Ana", dni: "1" }] });
-  assert.deepEqual(ENTREVISTA_KEYS.filter(k => keys.includes(k)), ENTREVISTA_KEYS);
+  assert.deepEqual(keys, [...ORDEN, "entrevista", "contacto", "relleno"]);
 });

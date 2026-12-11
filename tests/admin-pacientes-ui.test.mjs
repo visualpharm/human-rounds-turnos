@@ -53,12 +53,14 @@ test("el número de turnos es un número simple con el detalle en el hint; sin c
   assert.doesNotMatch(pac, /pat-account/);
 });
 
-test("en la tarjeta del teléfono los datos se separan con espacio, sin el punto compartido que empezaba la línea", () => {
-  // The shared " · " is keyed on an earlier (hidden) cell, so the first visible
-  // fact began with a stray dot; Pacientes switches it off and keeps one label.
-  assert.match(pac, /td\[data-col\]:not\(\[data-col="nombre"\]\)::before\{content:none;\}/);
+test("la tarjeta del teléfono es la del panel: ningún punto empieza una línea, Turnos al final del renglón del nombre", () => {
+  // 2026-11-30: the panel's one phone card (tbl-cards) draws the dot in the gap
+  // before a datum, so a line never starts with one; the list keeps no card rule.
+  assert.match(pac, /"cnt-table pat-table tbl-cards"/);
+  assert.doesNotMatch(pac, /\.pat-table thead\{display:none/);
+  assert.doesNotMatch(pac, /::before\{content:none;\}/);
   // The Turnos count is a pill at the right edge of the first row: no «Turnos N» label repeats in every card (the product owner, 2026-11-04).
-  assert.match(pac, /td\[data-col="turnos"\]\{order:0;margin-left:auto;\}/);
+  assert.match(col(pac, "turnos"), /card: "end"/);
 });
 
 test("lo que se repite en cada fila no se escribe: sin «Sin cobertura», sin columna Estado por defecto; el archivado se marca junto al DNI", () => {
@@ -76,8 +78,11 @@ test("una columna sin ningún valor en las filas visibles se oculta entera, enca
 });
 
 test("en el teléfono los datos de la tarjeta tienen el tamaño y el color del DNI, para que todas las filas midan igual", () => {
-  assert.match(pac, /td\[data-col\]:not\(\[data-col="nombre"\]\)\{font-size:14px;line-height:1\.4;color:var\(--text\);/);
-  assert.doesNotMatch(pac, /td\[data-col\]:not\(\[data-col="nombre"\]\)\{font-size:16px/);
+  // One size and colour for every datum of the panel's phone card (admin-direct.css);
+  // the list sets none of its own.
+  const css = readFileSync(join(ROOT, "static", "root", "admin-direct.css"), "utf8");
+  assert.match(css, /table\.cnt-table\.tbl-cards td\[data-col\]\{order:2;[^}]*font-size:14px;line-height:1\.45;color:var\(--text\);/);
+  assert.doesNotMatch(pac, /td\[data-col\]:not\(\[data-col="nombre"\]\)\{font-size/);
 });
 
 test("el teléfono y el mail son iconos del formateador compartido, nunca texto", () => {
@@ -114,11 +119,17 @@ test("la fila del título (nombre + Editar datos; Pacientes + Nuevo paciente) se
   assert.match(pac, /\.adm-h1row:has\(> a\.btn\.pat-title-new\)\{align-items:baseline;\}/);
 });
 
+test("el título de Pacientes usa la regla compartida de la fila (min-content): sin min-width:0 propio que lo recorte bajo el botón", () => {
+  assert.doesNotMatch(pac, /\.adm-h1:has\(\+ a\.btn\.pat-title-new\)/);
+});
+
 test("«Persona a cargo» se dice una vez: el botón abre el formulario sin encabezado propio y el botón se va mientras está abierto", () => {
   // El h3 existe solo al EDITAR a una persona concreta (lleva su nombre).
-  assert.match(pac, /\(editando\s*\? '<h3 class="pat-dep-h3">'/);
+  assert.match(pac, /\(editando\s*\? Title\.groupHtml\(\{ level: 3, text: T\("admin\.queue\.dependents\.edit_title"/);
   assert.match(pac, /seccion\.setAttribute\("data-form", "new"\)/);
-  assert.match(pac, /#pat-deps\[data-form="new"\] #pac-dep-add\{display:none;\}/);
+  // The button may be in the title line (nobody in charge yet): the rule
+  // reaches it there too.
+  assert.match(pac, /#sec-pacientes:has\(#pat-deps\[data-form="new"\]\) #pac-dep-add\{display:none;\}/);
 });
 
 test("la tabla de turnos de la ficha mide igual con o sin botones y no repite el nombre del paciente", () => {
@@ -135,7 +146,7 @@ test("la tabla de turnos de la ficha mide igual con o sin botones y no repite el
 // Revisión con Opus (2026-11-05). Guardas de fuente; el ancho y la altura
 // vivos los miden admin-patients-lifecycle.spec.mjs y admin-table-columns-fit.
 test("las columnas se miden por su contenido, a ancho natural, y el que sobra va al médico", () => {
-  assert.match(pac, /medirClase: "pat-measuring",/);
+  assert.match(pac, /medirClase: "pat-measuring"/);
   assert.match(pac, /#pat-table\.pat-measuring \.pat-table\{table-layout:auto!important;width:auto!important;\}/);
   // El nombre no es elástico: ni toma lo que sobra ni se corta con «…» a
   // 768-1024 (medico y servicio ceden primero).
@@ -145,24 +156,37 @@ test("las columnas se miden por su contenido, a ancho natural, y el que sobra va
   assert.doesNotMatch(pac, /td\[data-col="servicio"\]\{white-space:normal;/);
 });
 
+test("en la tarjeta la asistencia es su propia línea bajo el nombre, sin cortarse", () => {
+  // ui-expert 30.11: «Always» stayed on the name's line and «shows up» fell
+  // to the next one. Bars and word are one piece, a line of their own.
+  assert.match(pac, /'<span class="pat-asis">' \+ barrasHtml\(r\) \+ Forecast\.cardWordHtml\(r, T\)/);
+  assert.match(pac, /#sec-pacientes \.pat-asis\{white-space:nowrap;\}/);
+  assert.match(pac, /@container tbl-card \(min-width:0\)\{[\s\S]*?#sec-pacientes \.pat-table \.pat-nameline \.pat-asis\{display:block;/);
+});
+
 test("un solo borde derecho y una sola altura en la barra de herramientas", () => {
-  assert.match(pac, /#sec-pacientes \.pat-table :is\(th,td\):last-child,#sec-pacientes \.pat-appts td:last-child\{padding-right:0;\}/);
+  // The list's edge follows the list's own width (the wide table, container
+  // tbl-wide); the detail's appointments table keeps the window's 1025px.
+  assert.match(pac, /@container tbl-wide \(min-width:0\)\{[\s\S]*?#sec-pacientes \.pat-table :is\(th,td\):last-child\{padding-right:0;\}/);
+  assert.match(pac, /@media\(min-width:1025px\)\{\s*#sec-pacientes \.pat-appts td:last-child\{padding-right:0;\}/);
   // The toolbar's one 44px height is the shared list-row rule in
   // admin-direct.css (tests/admin-list-row-height.test.mjs); the screen keeps none.
   assert.doesNotMatch(pac, /\.cnt-toolbar-filters \.adm-sel\{height:44px/);
-  // Tableta: los filtros con el ancho de lo que dicen, junto a la búsqueda;
-  // si los tres no entran a su lado, juntos en el renglón siguiente.
-  assert.match(pac, /@media\(min-width:641px\) and \(max-width:1024px\)\{[^}]*\}\s*#sec-pacientes \.cnt-toolbar-filters\{display:flex;flex-wrap:wrap;flex:1 1 0;min-width:0;width:auto;container:pat-filtros \/ inline-size;\}/);
-  assert.match(pac, /#sec-pacientes \.cnt-toolbar-filters \.adm-sel\{flex:0 0 auto;width:var\(--control-fit-width,auto\);min-width:var\(--control-fit-width,max-content\);grid-column:auto;\}/);
-  assert.doesNotMatch(pac, /\.adm-sel\{flex:1 1 11rem;/);
-  assert.match(pac, /@container pat-filtros \(max-width:599px\)\{\s*#sec-pacientes \.cnt-toolbar-filters:has\(\.adm-sel:not\(\[hidden\]\) ~ \.adm-sel:not\(\[hidden\]\) ~ \.adm-sel:not\(\[hidden\]\)\) \.cnt-search\{flex-basis:100%;\}/);
+  // Tableta: los filtros con el ancho de lo que dicen, junto a la búsqueda; si
+  // los tres no entran a su lado, juntos en el renglón siguiente. Es la ÚNICA
+  // regla de la fila de búsqueda (admin-direct.css, 2026-11-30): la pantalla
+  // no guarda copia (tests/admin-users-direct.test.mjs fija la regla).
+  assert.doesNotMatch(pac, /#sec-pacientes \.cnt-toolbar-filters\{/);
+  assert.doesNotMatch(pac, /#sec-pacientes \.cnt-toolbar-filters \.adm-sel\{/);
+  assert.doesNotMatch(pac, /@container pat-filtros/);
 });
 
 test("la tarjeta del teléfono: servicio y médico comparten un renglón", () => {
-  assert.match(pac, /#sec-pacientes \.pat-table tbody tr::after\{content:"";order:4;flex:0 0 100%;height:0;\}/);
-  assert.match(pac, /td\[data-col="servicio"\]\{order:5;flex:0 1 auto;min-width:0;max-width:60%;/);
-  assert.match(pac, /td\[data-col="medico"\]\{order:6;flex:1 1 0;min-width:0;/);
-  assert.doesNotMatch(pac, /td\[data-col="servicio"\]\{order:5;flex:0 0 100%/);
+  // The card's last line (card role «break»), the service cut short and the doctor taking the rest.
+  assert.match(col(pac, "servicio"), /card: "break"/);
+  assert.match(col(pac, "medico"), /card: "break"/);
+  assert.match(pac, /td\[data-col="servicio"\]\{max-width:60%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;\}/);
+  assert.match(pac, /td\[data-col="medico"\]\{flex:1 1 0;\}/);
 });
 
 test("ficha: el DNI sin etiqueta, el nombre con su renglón en el teléfono y los botones al lado del turno", () => {
@@ -190,10 +214,12 @@ test("los filtros son <select>, nunca pills", () => {
   // defecto ES la etiqueta del campo (mismo idioma que los filtros de
   // Médicos), no un "Todos" genérico.
   for (const id of ["pac-f-estado", "pac-f-banda", "pac-f-cobertura"]) {
-    assert.match(pac, new RegExp(`<select class="adm-sel" id="${id}"`), `falta el filtro ${id}`);
+    assert.match(pac, new RegExp(`sel\\("${id}", T\\(`), `falta el filtro ${id}`);
   }
   assert.doesNotMatch(pac, /pac-f-edad/, "no hay filtro por edad (responsable del producto, 2026-11-03)");
-  assert.match(pac, /opts\(\[\["activo", T\("admin\.queue\.patients\.filter\.active", null, "Activos"\)\], \["archivado", T\("admin\.queue\.patients\.filter\.archived", null, "Archivados"\)\]\], FILTROS\.estado, T\("admin\.queue\.patients\.col\.status", null, "Estado"\)\)/);
+  // the filter's own name is its empty option and its accessible name
+  assert.match(pac, /Filters\.select\(\{\s*value: value, label: label, attrs: \{ id: id \},\s*options: \[\{ value: "", label: label \}\]/);
+  assert.match(pac, /sel\("pac-f-estado", T\("admin\.queue\.patients\.col\.status", null, "Estado"\),\s*\[\["activo", T\("admin\.queue\.patients\.filter\.active", null, "Activos"\)\], \["archivado", T\("admin\.queue\.patients\.filter\.archived", null, "Archivados"\)\]\], FILTROS\.estado\)/);
   assert.doesNotMatch(pac, /class="pill/);
 });
 
@@ -217,9 +243,10 @@ test("apagar la columna por la que se ordena no deja la tabla sin orden", () => 
 
 test("Usuarios también se ordena con el teclado", () => {
   // La mesa incluye a una persona que trabaja con lector de pantalla.
+  // Las teclas y aria-sort los pone la cabecera única del panel.
   assert.match(usr, /keydown/);
-  assert.match(usr, /e\.key !== "Enter" && e\.key !== " "/);
-  assert.match(usr, /aria-sort/);
+  assert.match(usr, /Filters\.sortKeyOf\(e\)/);
+  assert.match(usr, /Filters\.headHtml\(activas, SORT\)/);
 });
 
 // (La guarda vieja "Reportes va con lo de dirección" leía la nav del
@@ -262,4 +289,22 @@ test("ficha: a turno without a date shows nothing in its place, never «Sin fech
   assert.match(pac, /if \(!t\.dia\) cuando = "";/);
   // No empty «when» span either: the fit pass reads data-largo/data-corto off it.
   assert.match(pac, /\(cuando \? '<span class="pat-appt-when" data-largo="/);
+});
+
+test("ficha: a confirmed upcoming turno with no doctor says «Sin médico asignado» (reception, 2026-12-01)", () => {
+  assert.match(pac, /t\.sin_medico && t\.estado === "aprobada" && t\.futuro \? ' <span class="pat-appt-sin-medico">'/);
+  assert.match(pac, /T\("admin\.queue\.group\.sin_medico", null, "Sin médico asignado"\)/);
+});
+
+test("«Vínculo»: every relationship the patient site stores is offered, and one the list does not know stays as its own option", () => {
+  const cuentas = readFileSync(join(ROOT, "app", "cuentas", "accounts.py"), "utf8");
+  const panel = readFileSync(join(ROOT, "app", "admin_panel", "admin_patients.py"), "utf8");
+  const words = (src, name) => (new RegExp(name + " = \\(([^)]*)\\)").exec(src)[1].match(/"([a-z]+)"/g) || []).map((w) => w.slice(1, -1));
+  const offered = /var VINCULOS = \[([^\]]*)\];/.exec(pac)[1].match(/"([a-z]+)"/g).map((w) => w.slice(1, -1));
+  assert.deepEqual(offered, words(panel, "_RELATIONSHIPS"));
+  for (const w of words(cuentas, "DEPENDENT_RELATIONSHIPS")) assert.ok(offered.includes(w), w);
+  assert.ok(offered.includes("tutoriado"));
+  // The stored value is appended, so the select never falls back to another option on save.
+  assert.match(pac, /return actual && VINCULOS\.indexOf\(actual\) < 0 \? VINCULOS\.concat\(\[actual\]\) : VINCULOS;/);
+  assert.match(pac, /vinculoOpciones\(d\.vinculo\)\.map\(/);
 });

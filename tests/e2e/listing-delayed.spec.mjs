@@ -32,7 +32,7 @@
 //   input, which made this test float; cabc540d fixed that in the product and
 //   booking-upload-chooser.spec.mjs pins it).
 // - Locators: ids/classes/data-* stay CSS (#q, #resultados, #wz-file, #prep-turnos,
-//   #medicos-tabla, `a[href="/service/.../book"]`) because the checks are about the
+//   #medicos-tabla, `a[href="/service/..."]`) because the checks are about the
 //   markup contract and computed state; texts use `toHaveText`.
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -48,6 +48,9 @@ test.use({
 
 const MODULE_NAME = "platform/listing.mjs";
 const MODULE_PATH = /\/static\/platform\/listing\.[a-f0-9]{8}\.mjs$/;
+// A rejected import: the turnos boot loader retries a module that did not
+// arrive once, at its own URL plus ?retry=1, which a glob ending in .mjs lets through.
+const MODULE_URL = /\/static\/platform\/listing\.[a-f0-9]{8}\.mjs(\?.*)?$/;
 const CLASSIC = /(?:^|\/)listing\.js$/;
 const SERVICE_ID = "electrocardiograma-hospital";
 const SERVICE_NAME = "Electrocardiograma";
@@ -158,7 +161,8 @@ test("home holds the query until native Listing arrives, never the retired globa
 
     held.releaseModule();
 
-    const nameLink = page.locator(`#resultados a[href="/service/${SERVICE_ID}/book"]`).first();
+    // the name opens the service's page (round 12, 2026-11-29); booking is the time button
+    const nameLink = page.locator(`#resultados a[href="/service/${SERVICE_ID}"]`).first();
     await expect(nameLink).toBeVisible({ timeout: 15000 });
     await expect(nameLink).toHaveText(SERVICE_NAME);
 
@@ -221,7 +225,7 @@ test("home holds the query until native Listing arrives, never the retired globa
     // A complete document reload must import the emitted native module again,
     // preserve the query URL contract, and never revive a compatibility global.
     await page.reload({ waitUntil: "load", timeout: 20000 });
-    await expect(page.locator(`#resultados a[href="/service/${SERVICE_ID}/book"]`).first())
+    await expect(page.locator(`#resultados a[href="/service/${SERVICE_ID}"]`).first())
       .toBeVisible({ timeout: 15000 });
     const afterReload = await page.evaluate(() => ({
       query: document.getElementById("q")?.value || "",
@@ -241,7 +245,7 @@ test("home holds the query until native Listing arrives, never the retired globa
 
 test("native Listing rejection leaves a visible home recovery and Upload Order does not strand its real result spinner", async ({ page }) => {
   const seen = observe(page, { expectedFailed: [MODULE_PATH] });
-  await page.route("**/static/platform/listing.*.mjs", (route) => route.abort("failed"));
+  await page.route(MODULE_URL, (route) => route.abort("failed"));
   await page.goto(`/?q=${encodeURIComponent(SERVICE_NAME)}`, {
     waitUntil: "load", timeout: 20000,
   });
@@ -275,11 +279,11 @@ test("native Listing rejection leaves a visible home recovery and Upload Order d
 
   // Removing the deliberate transport fault makes a genuine reload usable;
   // no rejected-module cache or root-global fallback may survive it.
-  await page.unroute("**/static/platform/listing.*.mjs");
+  await page.unroute(MODULE_URL);
   await page.goto(`/?q=${encodeURIComponent(SERVICE_NAME)}`, {
     waitUntil: "load", timeout: 20000,
   });
-  await expect(page.locator(`#resultados a[href="/service/${SERVICE_ID}/book"]`).first())
+  await expect(page.locator(`#resultados a[href="/service/${SERVICE_ID}"]`).first())
     .toBeVisible({ timeout: 15000 });
   expect(await page.evaluate(() => typeof window.SanaListing)).toBe("undefined");
   expect(seen.failures).toEqual([]);

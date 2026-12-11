@@ -14,6 +14,7 @@
   "admin.doctor_import.row_email": "Ungültige E-Mail-Adresse.",
   "admin.doctor_import.row_center": "Unbekanntes oder doppeltes Zentrum.",
   "admin.doctor_import.row_specialty": "Unbekannte Fachrichtung.",
+  "admin.doctor_import.row_name_person": "Gib den Vor- und Nachnamen der Fachkraft ein.",
   "admin.doctor_import.row_email_taken": "Diese E-Mail wird bereits von einem anderen Arzt verwendet.",
   "admin.doctor_import.row_portal_email": "In dieser Installation ist die E-Mail erforderlich: Sie dient als Portal-Konto.",
   "admin.doctor_import.row_duplicate": "Ist in der Liste doppelt vorhanden.",

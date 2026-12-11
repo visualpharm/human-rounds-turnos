@@ -1182,7 +1182,7 @@ test("Preparations shared table engine drops columns at 360 and restores them at
   const wideTexts = (key) => wide.columns.find((col) => col.key === key).cellTexts;
   expect(wideTexts("nombre")).toEqual(["Ecografía de prueba", "Laboratorio de prueba"]);
   expect(wideTexts("resumen")).toEqual(["Resumen eco sintético", "Resumen laboratorio sintético"]);
-  expect(wideTexts("match")).toEqual(["eco · ultrasonido", "lab"]);
+  expect(wideTexts("match")).toEqual(["eco, ultrasonido", "lab"]);
   // No fasting is an empty cell, not a «No» (2026-11-15, c1a75f220).
   expect(wideTexts("ayuno")).toEqual(["8 h", ""]);
   await page.locator('#sec-preparaciones a[href="/admin/preparations?item=eco"]').click();

@@ -16,15 +16,20 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Every screen file that renders a list search, and the row that holds it.
 const SCREENS = [
-  ["templates/admin/solicitudes.html", '<div class="adm-band">', "Solicitudes"],
+  // The Toolbar's Jinja mirror emits the same `.cnt-toolbar` on the server.
+  ["templates/admin/solicitudes.html", "{{ toolbar(name='sol-toolbar'", "Solicitudes"],
+  ["templates/admin/partials/toolbar.html", '<div class="cnt-toolbar', "the Toolbar's Jinja mirror"],
   ["static/platform/admin-queue.mjs", '<div class="queue-controls">', "Cola, Mis turnos"],
-  ["static/platform/admin-patients.mjs", '<div class="cnt-toolbar">', "Pacientes"],
-  ["static/platform/admin-content.mjs", '<div class="cnt-toolbar">', "Médicos, Servicios, Centros"],
-  ["static/platform/admin-content.mjs", '<div class="medcal-filters">', "calendario del médico"],
-  ["static/platform/admin-doctor-patients.mjs", '<div class="adm-band">', "Mis pacientes"],
-  ["static/platform/admin-users.mjs", '<div class="cnt-toolbar">', "Usuarios"],
-  ["app/modules/intake/admin-entrevistas.mjs", '<div class="cnt-toolbar ent-tools">', "Entrevistas"],
-  ["static/platform/admin-knowledge.mjs", '<div class="kn-toolbar">', "Wiki"],
+  // The Toolbar (admin-filter-controls.mjs) emits `.cnt-toolbar` for these.
+  ["static/platform/admin-patients.mjs", "Filters.toolbarHtml({", "Pacientes"],
+  ["static/platform/admin-content.mjs", "Filters.toolbarHtml({", "Médicos, Servicios, Centros"],
+  ["static/platform/admin-content.mjs", 'Filters.toolbarHtml({\n      name: "medcal-filters"', "calendario del médico"],
+  ["static/platform/admin-doctor-patients.mjs", 'name: "dp-toolbar"', "Mis pacientes"],
+  ["static/platform/admin-users.mjs", "Filters.toolbarHtml({", "Usuarios"],
+  ["app/modules/intake/admin-entrevistas.mjs", 'name: "ent-tools"', "Entrevistas"],
+  ["static/platform/admin-knowledge.mjs", 'Filters.toolbarHtml({ name: "kn-toolbar"', "Wiki"],
+  ["static/platform/admin-animals.mjs", 'Filters.toolbarHtml({ name: "an-bar"', "Animales"],
+  ["static/platform/admin-filter-controls.mjs", '<div class="cnt-toolbar', "the Toolbar itself"],
 ];
 // A search that is not a list's: the consult form's diagnosis/study picker.
 const NOT_A_LIST = new Set(["app/modules/intake/admin-consult.mjs"]);

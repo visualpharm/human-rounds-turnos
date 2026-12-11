@@ -19,7 +19,11 @@
       "palabras": [
         "médico clínico",
         "medicina general",
-        "clínica médica"
+        "clínica médica",
+        "renovar receta",
+        "renovar medicamentos",
+        "receta de medicamentos",
+        "medicación habitual"
       ],
       "consultorio": "Consultorio 1",
       "agenda": {
@@ -68,7 +72,11 @@
       "palabras": [
         "médico clínico",
         "medicina general",
-        "clínica médica"
+        "clínica médica",
+        "renovar receta",
+        "renovar medicamentos",
+        "receta de medicamentos",
+        "medicación habitual"
       ],
       "consultorio": "Consultorio 1",
       "agenda": {
@@ -104,7 +112,11 @@
       "palabras": [
         "médico clínico",
         "medicina general",
-        "clínica médica"
+        "clínica médica",
+        "renovar receta",
+        "renovar medicamentos",
+        "receta de medicamentos",
+        "medicación habitual"
       ],
       "consultorio": "Consultorio 1",
       "agenda": {
@@ -124,6 +136,8 @@
       "top": 4,
       "top_label": "Demanda espontánea",
       "nombre": "Demanda espontánea",
+      "grupo": "Medicina general",
+      "variante": "Demanda espontánea",
       "centro": "riverside-clinic",
       "modo": "walkin",
       "descripcion": "Se atiende sin turno, por llegada, en Riverside Clinic.",
@@ -137,8 +151,9 @@
       "cluster": "clinica",
       "palabras": [
         "demanda espontánea",
-        "urgencia",
-        "guardia"
+        "atención sin turno",
+        "urgencia leve",
+        "consulta de guardia"
       ],
       "consultorio": "Consultorio 1",
       "horario": "Lunes a viernes de 8 a 16 h"
@@ -148,6 +163,8 @@
       "top": 5,
       "top_label": "Demanda espontánea",
       "nombre": "Demanda espontánea",
+      "grupo": "Medicina general",
+      "variante": "Demanda espontánea",
       "centro": "lakeview-clinic",
       "modo": "walkin",
       "descripcion": "Se atiende sin turno, por llegada, en Lakeview Clinic.",
@@ -161,8 +178,9 @@
       "cluster": "clinica",
       "palabras": [
         "demanda espontánea",
-        "urgencia",
-        "guardia"
+        "atención sin turno",
+        "urgencia leve",
+        "consulta de guardia"
       ],
       "consultorio": "Consultorio 1",
       "horario": "Lunes a viernes de 8 a 14 h"
@@ -439,13 +457,32 @@
       "categoria": "especialidades",
       "edad": {
         "min": null,
-        "max": null
+        "max": 15
       },
       "pami": null,
       "cluster": "pediatria",
       "palabras": [
         "guardia pediátrica",
-        "urgencia pediátrica"
+        "urgencia pediátrica",
+        "fiebre",
+        "niño con fiebre",
+        "fiebre en niños",
+        "bebé con fiebre",
+        "niño golpeado",
+        "dolor después de un golpe",
+        "se cayó",
+        "se golpeó",
+        "golpe",
+        "muñeca hinchada",
+        "tobillo hinchado",
+        "no levanta el brazo",
+        "levantar el brazo",
+        "se lastimó",
+        "quemadura",
+        "se quemó",
+        "quemado",
+        "agua hirviendo",
+        "ampollas"
       ],
       "consultorio": "Guardia",
       "horario": "Las 24 horas, todos los días"
@@ -833,7 +870,9 @@
       "palabras": [
         "ginecología",
         "obstetricia",
-        "embarazo"
+        "embarazo",
+        "embarazada",
+        "estoy embarazada"
       ],
       "consultorio": "Consultorio 3",
       "agenda": {
@@ -882,7 +921,11 @@
       "palabras": [
         "control prenatal",
         "embarazo",
-        "obstetricia"
+        "obstetricia",
+        "embarazada",
+        "estoy embarazada",
+        "quedé embarazada",
+        "primer control de embarazo"
       ],
       "consultorio": "Consultorio 3",
       "agenda": {
@@ -954,7 +997,14 @@
       "palabras": [
         "planificación familiar",
         "anticoncepción",
-        "métodos anticonceptivos"
+        "métodos anticonceptivos",
+        "anticonceptivo",
+        "diu",
+        "implante",
+        "implante subdérmico",
+        "chip anticonceptivo",
+        "pastillas anticonceptivas",
+        "inyectable"
       ],
       "consultorio": "Consultorio 4",
       "agenda": {
@@ -1021,7 +1071,31 @@
       "palabras": [
         "traumatología",
         "fractura",
-        "esguince"
+        "esguince",
+        "traumatólogo",
+        "huesos",
+        "dolor de hombro",
+        "dolor de muñeca",
+        "dolor de rodilla",
+        "dolor de tobillo",
+        "dolor de espalda",
+        "rodilla",
+        "dolor de brazo",
+        "dolor al levantar el brazo",
+        "lesión deportiva",
+        "golpe",
+        "me golpeé",
+        "se golpeó",
+        "muñeca hinchada",
+        "tobillo hinchado",
+        "hinchazón",
+        "codo",
+        "dolor de codo",
+        "tobillo",
+        "se me dobló",
+        "torcedura",
+        "no puede levantar el brazo",
+        "no levanta el brazo"
       ],
       "consultorio": "Consultorio 5",
       "agenda": {
@@ -1069,7 +1143,9 @@
       "cluster": "trauma-kine",
       "palabras": [
         "yeso",
-        "control de fractura"
+        "control de fractura",
+        "fractura",
+        "hueso roto"
       ],
       "consultorio": "Yesería",
       "horario": "Lunes a viernes de 8 a 18 h"
@@ -1150,6 +1226,7 @@
       "top": 36,
       "top_label": "Odontología general",
       "nombre": "Odontología general",
+      "grupo": "Odontología",
       "centro": "riverside-clinic",
       "modo": "solicitud",
       "descripcion": "Pedí el turno desde la web y Riverside Clinic te lo confirma.",
@@ -1187,6 +1264,7 @@
       "top": 37,
       "top_label": "Odontología general",
       "nombre": "Odontología general",
+      "grupo": "Odontología",
       "centro": "lakeview-clinic",
       "modo": "solicitud",
       "descripcion": "Pedí el turno desde la web y Lakeview Clinic te lo confirma.",
@@ -1256,6 +1334,8 @@
       "top": 39,
       "top_label": "Urgencias odontológicas",
       "nombre": "Urgencias odontológicas",
+      "grupo": "Odontología",
+      "variante": "Urgencias",
       "centro": "riverside-clinic",
       "modo": "walkin_con_orden",
       "descripcion": "Se atiende sin turno pero con orden médica, por llegada, en Riverside Clinic.",
@@ -1280,6 +1360,8 @@
       "top": 40,
       "top_label": "Urgencias odontológicas",
       "nombre": "Urgencias odontológicas",
+      "grupo": "Odontología",
+      "variante": "Urgencias",
       "centro": "lakeview-clinic",
       "modo": "walkin",
       "descripcion": "Se atiende sin turno, por llegada, en Lakeview Clinic.",
@@ -1349,7 +1431,14 @@
       "palabras": [
         "fonoaudiología",
         "lenguaje",
-        "audición"
+        "audición",
+        "habla",
+        "voz",
+        "ronquera",
+        "disfonía",
+        "afonía",
+        "afónica",
+        "afónico"
       ],
       "consultorio": "Consultorio 5",
       "agenda": {
@@ -1382,7 +1471,12 @@
       "cluster": "otorrino-fono",
       "palabras": [
         "fonoaudiología infantil",
-        "trastorno del lenguaje"
+        "trastorno del lenguaje",
+        "habla",
+        "no habla",
+        "pronuncia",
+        "tartamudea",
+        "tartamudez"
       ],
       "consultorio": "Consultorio 5",
       "agenda": {
@@ -1441,7 +1535,15 @@
       "palabras": [
         "otoemisiones",
         "pesquisa auditiva neonatal",
-        "oea"
+        "oea",
+        "audición",
+        "audición del bebé",
+        "oído del bebé",
+        "recién nacido",
+        "bebé",
+        "prueba de audición",
+        "oye",
+        "escucha"
       ],
       "consultorio": "Consultorio 5",
       "agenda": {
@@ -1976,7 +2078,11 @@
       "palabras": [
         "memoria",
         "estimulación cognitiva",
-        "adultos mayores"
+        "adultos mayores",
+        "ejercitar la memoria",
+        "grupo de memoria",
+        "gente de mi edad",
+        "olvidos"
       ],
       "consultorio": "SUM",
       "horario": "Miércoles de 14 a 15 h",
@@ -2026,7 +2132,12 @@
       "palabras": [
         "curso de embarazo",
         "preparto",
-        "acompañamiento del embarazo"
+        "acompañamiento del embarazo",
+        "parto",
+        "preparación para el parto",
+        "prepararse para el parto",
+        "curso de parto",
+        "clases de parto"
       ],
       "consultorio": "SUM",
       "horario": "Miércoles de 8 a 10 h",
@@ -2103,7 +2214,19 @@
         "vacuna",
         "vacunatorio",
         "vacunación",
-        "calendario de vacunación"
+        "calendario de vacunación",
+        "antitetánica",
+        "tétanos",
+        "doble adultos",
+        "triple viral",
+        "hepatitis b",
+        "antigripal",
+        "vacuna de la gripe",
+        "carnet de vacunas",
+        "carnet de vacunación",
+        "libreta de vacunas",
+        "libreta de vacunación",
+        "calendario de vacunas"
       ],
       "consultorio": "Vacunatorio",
       "horario": "Lunes a viernes de 8 a 16 h"
@@ -2127,7 +2250,19 @@
       "palabras": [
         "vacuna",
         "vacunatorio",
-        "vacunación"
+        "vacunación",
+        "antitetánica",
+        "tétanos",
+        "doble adultos",
+        "triple viral",
+        "hepatitis b",
+        "antigripal",
+        "vacuna de la gripe",
+        "carnet de vacunas",
+        "carnet de vacunación",
+        "libreta de vacunas",
+        "libreta de vacunación",
+        "calendario de vacunas"
       ],
       "consultorio": "Vacunatorio",
       "horario": "Lunes a viernes de 8 a 14 h"
@@ -2151,7 +2286,19 @@
       "palabras": [
         "vacuna",
         "vacunatorio",
-        "vacunación de bebés"
+        "vacunación de bebés",
+        "antitetánica",
+        "tétanos",
+        "doble adultos",
+        "triple viral",
+        "hepatitis b",
+        "antigripal",
+        "vacuna de la gripe",
+        "carnet de vacunas",
+        "carnet de vacunación",
+        "libreta de vacunas",
+        "libreta de vacunación",
+        "calendario de vacunas"
       ],
       "consultorio": "Vacunatorio",
       "horario": "Lunes a viernes de 8 a 13 h"
@@ -2391,10 +2538,222 @@
         "emergencias",
         "accidente",
         "dolor de pecho",
-        "falta de aire"
+        "falta de aire",
+        "fiebre",
+        "fiebre alta",
+        "dolor de panza",
+        "dolor de estómago",
+        "dolor abdominal",
+        "urgencia",
+        "emergencia",
+        "corte",
+        "me corté",
+        "corte profundo",
+        "herida que sangra",
+        "sangrado",
+        "no para de sangrar",
+        "sangra mucho",
+        "hemorragia",
+        "quemadura",
+        "me quemé",
+        "se quemó",
+        "quemado",
+        "agua hirviendo",
+        "ampollas"
       ],
       "consultorio": "Guardia",
       "horario": "Las 24 horas, todos los días"
+    },
+    {
+      "id": "ecografia-mamaria-maternity",
+      "top": 78,
+      "top_label": "Ecografía mamaria",
+      "nombre": "Ecografía mamaria",
+      "centro": "maternity-center",
+      "modo": "solicitud_con_orden",
+      "descripcion": "Subí tu orden de derivación desde la web y Maternity Center te confirma el turno.",
+      "cartel": "Necesitás una orden de derivación. Subí la orden acá y el centro te confirma el turno.",
+      "categoria": "estudios",
+      "edad": {
+        "min": null,
+        "max": null
+      },
+      "pami": null,
+      "cluster": "diagnostico",
+      "palabras": [
+        "ecografía mamaria",
+        "eco de mamas"
+      ],
+      "consultorio": "Servicio de imágenes",
+      "agenda": {
+        "dias": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "desde": "14:00",
+        "hasta": "18:00",
+        "cada_min": 20
+      },
+      "horario": "Lunes a viernes de 14 a 18 h"
+    },
+    {
+      "id": "monitoreo-fetal-maternity",
+      "top": 79,
+      "top_label": "Monitoreo fetal",
+      "nombre": "Monitoreo fetal",
+      "centro": "maternity-center",
+      "modo": "solicitud_con_orden",
+      "descripcion": "Subí tu orden de derivación desde la web y Maternity Center te confirma el turno.",
+      "cartel": "Necesitás una orden de derivación. Subí la orden acá y el centro te confirma el turno.",
+      "categoria": "estudios",
+      "edad": {
+        "min": null,
+        "max": null
+      },
+      "pami": null,
+      "cluster": "diagnostico",
+      "palabras": [
+        "monitoreo fetal",
+        "monitoreo del bebé"
+      ],
+      "consultorio": "Servicio de imágenes",
+      "agenda": {
+        "dias": [
+          3
+        ],
+        "desde": "09:00",
+        "hasta": "12:00",
+        "cada_min": 20
+      },
+      "horario": "Miércoles de 9 a 12 h"
+    },
+    {
+      "id": "castracion-perro-zoonosis",
+      "cluster": "zoonosis",
+      "castracion": true,
+      "especie": "perro",
+      "nombre": "Castración de perro",
+      "centro": "sampleton-zoonosis",
+      "modo": "solicitud",
+      "descripcion": "Turno en línea a nombre del dueño; elegís a tu animal al pedirlo.",
+      "cartel": "Pedí el turno en línea y elegí a tu animal.",
+      "categoria": "especialidades",
+      "edad": {
+        "min": null,
+        "max": null
+      },
+      "pami": null,
+      "palabras": [
+        "castración",
+        "perro",
+        "esterilización"
+      ],
+      "consultorio": "Zoonosis",
+      "agenda": {
+        "franjas": [
+          {
+            "dias": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "desde": "09:00",
+            "hasta": "13:00",
+            "cada_min": 30
+          }
+        ],
+        "excepciones": []
+      },
+      "horario": "Lunes a viernes de 9 a 13 h"
+    },
+    {
+      "id": "castracion-gato-zoonosis",
+      "cluster": "zoonosis",
+      "castracion": true,
+      "especie": "gato",
+      "nombre": "Castración de gato",
+      "centro": "sampleton-zoonosis",
+      "modo": "solicitud",
+      "descripcion": "Turno en línea a nombre del dueño; elegís a tu animal al pedirlo.",
+      "cartel": "Pedí el turno en línea y elegí a tu animal.",
+      "categoria": "especialidades",
+      "edad": {
+        "min": null,
+        "max": null
+      },
+      "pami": null,
+      "palabras": [
+        "castración",
+        "gato",
+        "esterilización"
+      ],
+      "consultorio": "Zoonosis",
+      "agenda": {
+        "franjas": [
+          {
+            "dias": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "desde": "09:00",
+            "hasta": "13:00",
+            "cada_min": 30
+          }
+        ],
+        "excepciones": []
+      },
+      "horario": "Lunes a viernes de 9 a 13 h"
+    },
+    {
+      "id": "antirrabica-zoonosis",
+      "cluster": "zoonosis",
+      "nombre": "Vacuna antirrábica",
+      "centro": "sampleton-zoonosis",
+      "modo": "solicitud",
+      "descripcion": "Turno en línea a nombre del dueño; elegís a tu animal al pedirlo.",
+      "cartel": "Pedí el turno en línea y elegí a tu animal.",
+      "categoria": "especialidades",
+      "edad": {
+        "min": null,
+        "max": null
+      },
+      "pami": null,
+      "palabras": [
+        "antirrábica",
+        "rabia",
+        "vacuna",
+        "vacunar",
+        "perro",
+        "gato",
+        "mascota"
+      ],
+      "consultorio": "Zoonosis",
+      "agenda": {
+        "franjas": [
+          {
+            "dias": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "desde": "09:00",
+            "hasta": "12:00",
+            "cada_min": 15
+          }
+        ],
+        "excepciones": []
+      },
+      "horario": "Lunes a viernes de 9 a 12 h"
     }
   ]
 }

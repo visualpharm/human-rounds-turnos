@@ -11,6 +11,7 @@ from starlette.responses import Response
 from app.core import api_body
 from app.core import deps
 from app.core import site_identity
+from app.core import terminal_response
 from app.cuentas import account_deps
 from app.modules.chat import api_models, mcp_api
 
@@ -46,9 +47,9 @@ async def mcp_endpoint(request: Request):
     if await run_in_threadpool(mcp_api.connection_closed):
         # Closed installation (salud): the path answers what a path that does not exist
         # answers, byte for byte, for every method — before the body is read or a token is
-        # looked at, so a token issued before the closure calls nothing either.
-        from app.routers import native_terminal
-        return await native_terminal.terminal(request.url.path.lstrip("/"), request)
+        # looked at, so a token issued before the closure calls nothing either. The
+        # composition root renders it with the catch-all itself (terminal_response.AbsentPath).
+        raise terminal_response.AbsentPath()
     raw = b""
     if request.method == "POST":
         raw = await _bounded_body(request)

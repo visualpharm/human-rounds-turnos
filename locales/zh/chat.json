@@ -43,11 +43,15 @@
   "chat.send_label": "发送消息",
   "chat.sign_in": "登录",
   "chat.slot_aria": "预约 {fecha} {hora}",
+  "chat.slot_aria_change": "把预约改到{fecha} {hora}",
+  "chat.slot_aria_change_when": "把预约改到{when}",
+  "chat.slot_aria_when": "预约{when}的挂号",
   "chat.slot_center_times": "{centro} {horas}",
   "chat.slot_join_and": " 和 ",
   "chat.sources": "查看来源",
   "chat.title": "AI 对话",
   "chat.typing": "正在输入…",
   "chat.whatsapp_switch": "转到 WhatsApp",
-  "chat.whatsapp_tooltip": "将此对话转到 WhatsApp"
+  "chat.whatsapp_tooltip": "将此对话转到 WhatsApp",
+  "chat.animal_book_on_web": "此预约需在网站上申请并选择动物：请使用服务页面上的“预约”按钮"
 }

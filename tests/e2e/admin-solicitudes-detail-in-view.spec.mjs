@@ -14,14 +14,7 @@ test("a request picked far down the list opens its detail in view at 1280", asyn
   await page.goto("/admin/solicitudes", { waitUntil: "load", timeout: 20000 });
   const rows = page.locator("#list .sol-row");
   await expect(rows.first()).toBeVisible({ timeout: 15000 });
-  // A long group shows its first five; the rest is one click away inside the group.
-  // The desk opens the groups until the list is long enough to scroll the page.
-  const more = page.locator("#list [data-sol-grp-mas]");
-  for (let i = 0; i < 12 && (await rows.count()) < 20 && (await more.count()) > 0; i += 1) {
-    const before = await rows.count();
-    await more.first().click();
-    await expect.poll(() => rows.count()).toBeGreaterThan(before);
-  }
+  // Every pending request is on the page at once (accessibility notes, 2026-11-18).
   await expect(rows.nth(19)).toBeVisible({ timeout: 15000 });
   const row = rows.nth(19);
   await row.scrollIntoViewIfNeeded();
@@ -74,7 +67,9 @@ test("date and time of every request read on one line at phone, laptop and deskt
           pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         };
       });
-      expect(m.text, `${estado} at ${width}px`).toMatch(/\d{1,2}:\d{2}/);
+      // A request that has just arrived reads «recién» / «hace N min» (the seed is made seconds
+      // before); older ones and the approved turno read the clock time.
+      expect(m.text, `${estado} at ${width}px`).toMatch(estado === "pendiente" ? /\d{1,2}:\d{2}|recién|hace \d+/ : /\d{1,2}:\d{2}/);
       expect(m.clipped, `${estado} at ${width}px: «${m.text}» is cut`).toBe(false);
       expect(m.lines, `${estado} at ${width}px: «${m.text}» on one line`).toBeLessThanOrEqual(1);
       expect(m.insideList, `${estado} at ${width}px: «${m.text}» sits inside the list`).toBe(true);

@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mountMyAppointments } from '../static/platform/admin-my-appointments.mjs';
+
+// The state badge and the triage chip are the real ones (format.mjs), which needs the data pack's phone rules.
+globalThis.SANA_COUNTRY_PHONE = JSON.parse(readFileSync(new URL('../packs/ar/country.json', import.meta.url), 'utf8')).phone;
+const RealFormat = await import('../static/platform/format.mjs');
 
 // Execute the complete shipped native controller, doubling only external
 // boundaries (deps, fetch, DOM). The module is imported whole and unchanged;
@@ -47,9 +52,10 @@ function run(t, turnos = []) {
   const window = {
     document, SANA_STATIC: {},
     sanaImportStatic(name) {
-      if (name === 'platform/format.mjs') return Promise.resolve({ nombre: v => v, dni: v => v, dniHtml: v => String(v), edadTexto: () => '', contactoHtml: () => '' });
+      if (name === 'platform/format.mjs') return Promise.resolve({ nombre: v => v, dni: v => v, dniHtml: v => String(v), edadTexto: () => '', contactoHtml: () => '', estadoHtml: RealFormat.estadoHtml, triajeHtml: RealFormat.triajeHtml });
       if (name === 'platform/i18n.mjs') return Promise.resolve({ t: (key, vars, fallback) => fallback });
       if (name === 'platform/admin-session.mjs') return Promise.resolve({ confirmar: async () => false });
+      if (name === 'platform/attendance-forecast.mjs') return Promise.resolve({ level: () => 0, cellHtml: () => '', bandLabel: () => '', headerHtml: () => '', bind: () => () => {} });
       if (name === 'platform/admin-table.mjs') return Promise.resolve({
         crear: () => ({ programarFit() {}, dispose() {} }),
         columnas: config => {
@@ -57,6 +63,8 @@ function run(t, turnos = []) {
           return { activas: () => config.cols, gearHtml: () => '', dispose() {} };
         },
       });
+      if (name === 'platform/admin-title.mjs') return import('../static/platform/admin-title.mjs');
+      if (name === 'platform/admin-filter-controls.mjs') return import('../static/platform/admin-filter-controls.mjs');
       throw new Error('Unexpected dependency ' + name);
     },
   };

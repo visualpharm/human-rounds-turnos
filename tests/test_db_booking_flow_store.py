@@ -545,6 +545,7 @@ class TestMarkAttendance(DbCase):
 
     def test_writes_the_state_the_audit_the_event_and_the_queue_invalidation(self):
         sid = self._today_approved()
+        before = db_slots.day_queue_event_high_water()
         row = db_booking.mark_attendance(sid, "presente", "medico:luis")
         self.assertEqual((row["estado"], row["asistencia"], row["asistencia_actualizada_por"]),
                          ("aprobada", "presente", "medico:luis"))
@@ -557,14 +558,16 @@ class TestMarkAttendance(DbCase):
         self.assertEqual((event["kind"], event["actor"], event["attendance_from"], event["attendance_to"],
                           event["status_from"], event["status_to"]),
                          ("asistencia", "medico:luis", None, "presente", "aprobada", "aprobada"))
-        queue = _sql("SELECT * FROM day_queue_events")
+        # Written by the trigger on booking_requests (Alembic 0048), the local day derived by the feed.
+        queue = db_slots.day_queue_events_after(before)
         self.assertEqual(len(queue), 1)
-        self.assertEqual((queue[0]["appointment_day"], queue[0]["center_slug"],
+        self.assertEqual((queue[0]["appointment_at"].astimezone(db_values._ART).date(), queue[0]["center_slug"],
                           queue[0]["assigned_doctor_id"], queue[0]["assigned_doctor"]),
                          (row["turno_dt"].astimezone(db_values._ART).date(), "c9", "d1", "Dr. Luis"))
 
     def test_a_correction_is_audited_even_when_it_repeats_the_value(self):
         sid = self._today_approved()
+        before = db_slots.day_queue_event_high_water()
         db_booking.mark_attendance(sid, "presente", "mesa:ana")
         db_booking.mark_attendance(sid, "presente", "mesa:luis")
         db_booking.mark_attendance(sid, "ausente", "mesa:luis")
@@ -572,14 +575,15 @@ class TestMarkAttendance(DbCase):
                      "ORDER BY id", (sid,))
         self.assertEqual([(a["attendance_from"], a["attendance_to"]) for a in audit],
                          [(None, "presente"), ("presente", "presente"), ("presente", "ausente")])
-        self.assertEqual(_sql("SELECT count(*) AS n FROM day_queue_events"), [{"n": 3}])
+        self.assertEqual(len(db_slots.day_queue_events_after(before)), 3)
 
     def test_a_repeated_hsi_value_is_not_an_event(self):
         sid = self._today_approved(attendance="ausente")
+        before = db_slots.day_queue_event_high_water()
         row = db_booking.mark_attendance(sid, "ausente", "poll", origen="hsi")
         self.assertEqual(row["asistencia"], "ausente")
         self.assertEqual(_sql("SELECT count(*) AS n FROM attendance_events"), [{"n": 0}])
-        self.assertEqual(_sql("SELECT count(*) AS n FROM day_queue_events"), [{"n": 0}])
+        self.assertEqual(db_slots.day_queue_events_after(before), [])
         self.assertEqual(_kinds(sid), [])
         db_booking.mark_attendance(sid, "presente", "poll", origen="hsi")
         event = db_booking.appointment_events(sid)[-1]
@@ -620,8 +624,8 @@ class TestMarkAttendance(DbCase):
             notes = list(listener.notifies(timeout=2, stop_after=1))
         finally:
             listener.close()
-        event_id = _sql("SELECT id FROM day_queue_events")[0]["id"]
-        self.assertEqual([n.payload for n in notes], [str(event_id)])
+        # The rows carry the routing; the NOTIFY only wakes the feeds, one empty payload for all.
+        self.assertEqual([n.payload for n in notes], [""])
 
     def test_waits_for_the_row_lock(self):
         sid = self._today_approved()
@@ -631,11 +635,11 @@ class TestMarkAttendance(DbCase):
 
     def test_queue_events_are_replayable_by_id(self):
         sid = self._today_approved()
-        self.assertEqual(db_slots.day_queue_event_high_water(), 0)
+        before = db_slots.day_queue_event_high_water()
         db_booking.mark_attendance(sid, "presente", "op")
         db_booking.mark_attendance(sid, "ausente", "op")
-        self.assertEqual(db_slots.day_queue_event_high_water(), 2)
-        self.assertEqual([e["id"] for e in db_slots.day_queue_events_after(1)], [2])
+        self.assertEqual(db_slots.day_queue_event_high_water(), before + 2)
+        self.assertEqual([e["id"] for e in db_slots.day_queue_events_after(before + 1)], [before + 2])
 
 
 # ---- audit trail ----------------------------------------------------------------------------------------

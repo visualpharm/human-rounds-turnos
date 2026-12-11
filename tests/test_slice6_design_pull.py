@@ -60,9 +60,13 @@ class TestBookingPolicyProjection(unittest.TestCase):
             {'id': 'ana', 'nombre': 'Ana Gómez', 'cluster': 'general', 'centro': 'hospital'},
             {'id': 'luis', 'nombre': 'Luis Paz', 'cluster': 'general', 'centro': 'other'},
             {'id': 'borrado', 'nombre': 'Borrada', 'cluster': 'general', 'centro': 'hospital', '_borrado': True},
+            {'id': 'eva', 'nombre': 'Eva Ríos', 'cluster': 'general', 'centro': 'hospital',
+             'agenda': {'dias': [1], 'desde': '08:00', 'hasta': '12:00'}},
         ]
         projected = admin_content._booking_policy_projection('servicios', service, doctors=doctors)
-        self.assertEqual(projected['_medicos'], [{'id': 'ana', 'nombre': 'Ana Gómez'}])
+        # `con_horario` (staff round 6 K3): «Cierres» offers to close only who has hours there.
+        self.assertEqual(projected['_medicos'], [{'id': 'ana', 'nombre': 'Ana Gómez', 'con_horario': False},
+                                                 {'id': 'eva', 'nombre': 'Eva Ríos', 'con_horario': True}])
         projected = admin_content._booking_policy_projection('servicios', service, doctors=[])
         self.assertEqual(projected['_medicos'], [])
 
@@ -104,7 +108,7 @@ class TestRealWorkspaceTemplate(unittest.TestCase):
         self.assertIn('dw-center dw-card', html)
         # The sentence names the days; no second row of button-looking chips.
         self.assertNotIn('dw-days-readonly', html)
-        self.assertIn('08:00 a 14:00', html)
+        self.assertIn('de 8 a 14 h', html)
         self.assertIn('turnos de 20 min', html)
         # The product owner, 2026-10-27: «Editar horarios» is the screen's main button.
         self.assertIn('<a class="btn btn-accent" href="/admin/doctors?item=doctor">Editar horarios</a>', html)

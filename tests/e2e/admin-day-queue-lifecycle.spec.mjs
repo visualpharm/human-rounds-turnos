@@ -47,6 +47,10 @@ test.use({ appOptions: { dbName: "sana_turnos_test_e2e_day_queue_native", queue:
 test.describe.configure({ mode: "serial" });
 
 const WIDTHS = [360, 390, 768, 1024, 1280];
+// The controller has mounted: its render() redraws the live region without the
+// server's marker. The server draws the controls row too (2026-11-16), so the row
+// alone no longer tells the two apart.
+const MOUNTED = "#sec-cola #cola-live:not([data-queue-server-rendered])";
 const ENTRY = /\/static\/platform\/admin-queue\.[a-f0-9]+\.mjs(?=$|[?'\"])|\/static\/platform\/admin-queue\.[a-f0-9]+\.mjs\?/;
 const IDS = ["Q01", ...WIDTHS.map((width) => `Q02-${width}`), ...WIDTHS.map((width) => `Q03-${width}`), "Q04", "Q05", "Q06", "Q07", "Q08"];
 const REQUIRED_PHASES = Object.fromEntries([
@@ -131,7 +135,7 @@ async function openUnassignedOnCurrentPage(page, pendingName) {
 }
 async function openQueue(page, pendingName) {
   await page.goto("/admin/cola", { waitUntil: "load", timeout: 15000 });
-  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12000 });
+  await expect(page.locator(MOUNTED)).toBeAttached({ timeout: 12000 });
   await waitForQueueReconciled(page);
   await openUnassignedOnCurrentPage(page, pendingName);
 }
@@ -159,8 +163,8 @@ async function geometry(page, width) {
     // to the viewport — so the page-level checks above stay green while headers
     // and cells are cut at the pane boundary. Measure inside each such wrapper:
     // every rendered th/td (dropped optional columns are display:none and stay
-    // exempt) must fit its host, including the plain SSR recovery table.
-    const containment = hosts.flatMap((host) => [...host.querySelectorAll(".cnt-table-wrap,.queue-server-initial")])
+    // exempt) must fit its host, the server-rendered first table included.
+    const containment = hosts.flatMap((host) => [...host.querySelectorAll(".cnt-table-wrap")])
       .filter(visible)
       .map((wrap) => {
         const box = wrap.getBoundingClientRect();
@@ -242,7 +246,7 @@ async function recordGeometry(page, record, phase, width, { recovery = false } =
     `${phase} queue table content is clipped inside its own scroll container at ${width}px `
     + `(documentElement overflow stays ${measured.overflow}px while the pane cuts visible cells): `
     + JSON.stringify(clippedPanes)).toEqual([]);
-  expect(measured.cls, `observed CLS ${measured.cls} during ${phase}`).toBeLessThanOrEqual(0.1);
+  expect(measured.cls, `observed CLS ${measured.cls} during ${phase}: ${JSON.stringify(measured.shifts)}`).toBeLessThanOrEqual(0.1);
   if (recovery) {
     expect(measured.retry, "recovery must expose its retry action inside the measured content").toBeTruthy();
     expect(measured.retry.firstViewport, "recovery retry must be in the first viewport").toBe(true);
@@ -304,7 +308,7 @@ for (const width of WIDTHS) {
     await capture(testInfo, page, record, "-recovery");
     await recordGeometry(page, record, "recovery", width, { recovery: true });
     await page.locator("#queue-load-status [data-retry]").click();
-    await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12000 });
+    await expect(page.locator(MOUNTED)).toBeAttached({ timeout: 12000 });
     expect(rejected).toBe(true);
     expect(await page.locator("#queue-load-status [data-retry]").count(), "reload must clear recovery status").toBe(0);
     // The reloaded document is a fresh SSR page with its own reconciliation.
@@ -331,11 +335,13 @@ test("Q04 a real module held past the deadline shows the late copy, then mounts 
   await page.goto("/admin/cola", { waitUntil: "commit", timeout: 15000 });
   await expect(page.locator("#queue-load-status [data-retry]")).toBeVisible({ timeout: 12000 });
   expect(await page.locator("#sec-cola").innerText()).toMatch(new RegExp(app.fixture.queue_pendiente));
-  expect(await page.locator("#sec-cola .queue-controls").count(), "nothing mounted before the release").toBe(0);
+  expect(await page.locator(MOUNTED).count(), "nothing mounted before the release").toBe(0);
+  // the server already drew the controls row, so the list does not move when the module lands
+  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible();
   await recordGeometry(page, record, "recovery", 390, { recovery: true });
   gate.release();
   await gate.arrived;
-  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12000 });
+  await expect(page.locator(MOUNTED)).toBeAttached({ timeout: 12000 });
   await expect(page.locator("#queue-load-status [data-retry]"), "the late answer clears the copy").toHaveCount(0);
   await capture(testInfo, page, record); pass(record);
 });
@@ -362,7 +368,7 @@ test("Q05 persisted page lifecycle disposes the owner and pageshow refetches cur
   const fresh = page.waitForResponse((response) => /\/api\/admin\/day-queue(?:\?|$)/.test(response.url()), { timeout: 12000 });
   await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   expect((await fresh).status()).toBe(200);
-  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12000 });
+  await expect(page.locator(MOUNTED)).toBeAttached({ timeout: 12000 });
   await openUnassignedOnCurrentPage(page, app.fixture.queue_pendiente);
   const posted = page.waitForResponse((response) => /\/api\/admin\/requests\/[^/]+\/attendance$/.test(response.url()), { timeout: 12000 });
   await page.locator("tr.cnt-tr", { hasText: app.fixture.queue_pendiente }).first().locator(".queue-pat-link").click();
@@ -400,7 +406,7 @@ test("Q06 first client fetch failure rejects readiness, preserves SSR, and recov
   await capture(testInfo, page, record, "-failure");
   await recordGeometry(page, record, "failure", 390, { recovery: true });
   await page.locator("#queue-load-status [data-retry]").click();
-  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12000 });
+  await expect(page.locator(MOUNTED)).toBeAttached({ timeout: 12000 });
   expect(await page.locator("#queue-load-status [data-retry]").count(), "reload must clear first-fetch recovery").toBe(0);
   await openUnassignedOnCurrentPage(page, app.fixture.queue_pendiente);
   await capture(testInfo, page, record, "-recovered");
@@ -445,7 +451,7 @@ test("Q07 a persisted restart survives an aborted first fetch when a typed day t
   await firstAborted;
   gate.release();
   expect((await nextResponse).status(), "typed current day must receive a real successful response").toBe(200);
-  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12000 });
+  await expect(page.locator(MOUNTED)).toBeAttached({ timeout: 12000 });
   expect(await page.locator("#queue-load-status [data-retry]").count(), "superseded AbortError must not enter recovery").toBe(0);
   expect(await page.locator("#sec-cola").getAttribute("aria-busy"), "current queue must become usable after takeover").toBeNull();
   // Tomorrow has unbooked agendas only: free hours are hidden until «Mostrar

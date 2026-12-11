@@ -43,6 +43,7 @@
   "admin.hsi.sync_dni_copiado": "Ми скопіювали DNI {dni}: встав його в HSI.",
   "admin.hsi.sync_dni": "DNI {dni}: внеси його в HSI.",
   "admin.hsi.sync_instalar": "Встанови HSI Humanizador, щоб завантажувати дані одним дотиком",
+  "admin.hsi.sync_activar": "Вже встановив? Натисни на її іконку в Chrome і вибери «Activar en {sitio}» (лише один раз).",
   "admin.hsi.sync_recientes": "Щойно схвалені",
   "admin.hsi.sync_aprobada": "Схвалено",
   "admin.hsi.instalar_tienda": "Встанови HSI Humanizador у Chrome",
@@ -56,5 +57,6 @@
   "admin.hsi.col_center": "Центр",
   "admin.hsi.col_institution": "Установа в HSI",
   "admin.hsi.no_number": "Без номера",
-  "admin.hsi.centers_heading": "Установи в HSI"
+  "admin.hsi.centers_heading": "Установи в HSI",
+  "admin.hsi.add_number": "Додати номер"
 }

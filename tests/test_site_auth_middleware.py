@@ -471,12 +471,18 @@ class TestMiddlewareWiredAsCommonBoundary(unittest.TestCase):
         # still ahead of i18n.
         # The security-headers wrapper is outside both on purpose: it never
         # answers a request, it only adds headers to whatever the gate or the
-        # redirect answers (test_security_headers.py).
+        # redirect answers (test_security_headers.py); so is the Server-Timing
+        # one, which only times what the layers inside it do.
         names = [str(m) for m in self.app.user_middleware]
         self.assertEqual(names[0], "Middleware(SecurityHeadersMiddleware)")
-        self.assertEqual(names[1], "Middleware(HostRedirectMiddleware)")
-        self.assertEqual(names[2], "Middleware(SiteAuthMiddleware)")
-        self.assertIn("Middleware(I18nMiddleware)", names[3:])
+        self.assertEqual(names[1], "Middleware(ServerTimingMiddleware)")
+        self.assertEqual(names[2], "Middleware(HostRedirectMiddleware)")
+        # The demo's tab-role layer (a no-op off the demo) sits just outside
+        # the gate, which must see the tab role's cookie, and just inside the
+        # host redirect.
+        self.assertEqual(names[3], "Middleware(DemoTabRoleMiddleware)")
+        self.assertEqual(names[4], "Middleware(SiteAuthMiddleware)")
+        self.assertIn("Middleware(I18nMiddleware)", names[5:])
 
 
 class TestRealAppNativeRoute(_GateEnvMixin):

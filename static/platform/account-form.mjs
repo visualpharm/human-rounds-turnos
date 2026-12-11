@@ -54,6 +54,23 @@
   // Spanish this call site replaced, so with no catalog loaded — a
   // single-language installation, a Storybook story, a node test — every
   // one of these renders exactly what it rendered before.
+  // The shared big-button choice (platform/choice-tiles.mjs): «Sexo» is a tap
+  // on one of three tiles, the same control as «Personas a cargo». Fetched
+  // alongside i18n, not after it; no module = the old segmented control.
+  var TilesLoad = ((typeof window !== "undefined")
+    ? importStatic("platform/choice-tiles.mjs")
+    : import(new URL("./choice-tiles.mjs", import.meta.url))
+  ).catch(function () { return null; });
+  // The shared formatter (platform/format.mjs) shows a saved phone grouped,
+  // «+54 2254 00-0001», never the stored digits (usability round 56, J9). It
+  // is optional and quiet: a page without SANA_COUNTRY_PHONE or without the
+  // module in its manifest keeps the digits as typed.
+  var FormatLoad = ((typeof window !== "undefined")
+    ? ((window.SANA_STATIC && window.SANA_STATIC["platform/format.mjs"] && window.SANA_COUNTRY_PHONE)
+      ? import(window.SANA_STATIC["platform/format.mjs"])
+      : Promise.resolve(null))
+    : (globalThis.SANA_COUNTRY_PHONE ? import(new URL("./format.mjs", import.meta.url)) : Promise.resolve(null))
+  ).then(function (m) { return m && (m.default || m); }).catch(function () { return null; });
   var I18n = await (
     (typeof window !== "undefined")
       ? ((window.SANA_STATIC && window.SANA_STATIC["platform/i18n.mjs"])
@@ -63,6 +80,15 @@
   );
   function T(key, vars, fallback) {
     return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
+  }
+  var Tiles = await TilesLoad;
+  var Format = await FormatLoad;
+  // A phone as the person reads it: grouped by the shared formatter, or the
+  // bare digits when the formatter is not on this page.
+  function telVisible(v) {
+    var s = String(v == null ? "" : v).trim();
+    if (!s) return "";
+    return (Format && typeof Format.telTexto === "function") ? Format.telTexto(normTel(s)) : normTel(s);
   }
 
   // Visitor's language, resolved ONCE per request by the server and exposed
@@ -247,6 +273,7 @@
   var _cfgPromise = null;
   function fetchConfig() {
     if (!_cfgPromise) {
+      if (typeof fetch !== "function") return Promise.resolve({});
       _cfgPromise = fetch("/api/account/config", { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : {}; })
         .catch(function () { return {}; });
@@ -257,7 +284,8 @@
   // «Ingresar» where patients come in through the municipal portal: our entry
   // (/account/portal-login) sends the person to the portal with THIS page as
   // the way back — the bare portal URL left them on the portal's home page
-  // (the product owner, 26.10). The same href lives in nav.mjs.
+  // (the product owner, 26.10). nav.mjs builds the same href, except from
+  // the home page, where the way back is /account.
   function portalEntryHref() {
     return "/account/portal-login?next=" + encodeURIComponent(location.pathname + location.search);
   }
@@ -278,6 +306,7 @@
     }
   }
   function injectStyles() {
+    if (Tiles && Tiles.injectStyle) Tiles.injectStyle(document);
     if (document.getElementById("sana-cuenta-styles")) return;
     var css =
       // .sc-authform = SÓLO las pantallas pre-cuenta (registro/login/recuperar/
@@ -288,24 +317,23 @@
       // descendant selector ".sc-auth h2" (specificity 0,1,1) le ganaba a
       // ".sc-card-h" (0,1,0) y le pisaba tipografía a los títulos de tarjeta.
       ".sc-authform{max-width:480px;margin-top:16px;}" +
-      ".sc-authform h2{font-size:20px;font-weight:680;letter-spacing:-.01em;margin:0 0 4px;color:var(--text,#1f1f1f);}" +
-      ".sc-authform .sc-sub{font-size:14px;color:var(--text-2,#5a625b);margin:0 0 18px;}" +
-      ".sc-provider-intro{font-size:15px;line-height:1.5;color:var(--text-2,#5a625b);margin:0 0 15px;}" +
-      ".sc-portal-p{max-width:420px;margin:0 0 16px;font-size:16px;line-height:1.5;color:var(--text,#1f1f1f);}" +
+      ".sc-authform h2{font-size:var(--fs-block);font-weight:680;letter-spacing:-.01em;margin:0 0 4px;color:var(--text,#1f1f1f);}" +
+      ".sc-authform .sc-sub{font-size:var(--fs-body);color:var(--text-2,#5a625b);margin:0 0 18px;}" +
+      ".sc-provider-intro{font-size:var(--fs-body);line-height:1.5;color:var(--text-2,#5a625b);margin:0 0 15px;}" +
+      ".sc-portal-p{max-width:420px;margin:0 0 16px;font-size:var(--fs-body);line-height:1.5;color:var(--text,#1f1f1f);}" +
       ".sc-portal-p .sc-nowrap{white-space:nowrap;}" +
       ".sc-provider-list{display:flex;flex-direction:column;gap:10px;max-width:360px;}" +
-      ".sc-provider{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;border:1.5px solid var(--border-strong,#d6dad6);border-radius:10px;background:var(--panel,#fff);color:var(--text,#1f1f1f);font:650 15px var(--font);padding:11px 16px;cursor:pointer;}" +
-      ".sc-provider:hover{border-color:var(--hover-bd-strong);background:var(--hover-bg-soft);}" +
+      ".sc-provider{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;font-size:var(--fs-body);padding:11px 16px;}" +
       ".sc-provider--primary{background:var(--accent,#0e8b50);border-color:var(--accent,#0e8b50);color:#fff;}" +
       ".sc-provider--primary:hover{background:var(--accent-hover,#0b6e33);border-color:var(--accent-hover,#0b6e33);color:#fff;}" +
-      ".sc-provider-note{max-width:360px;margin:14px 0 0;padding:11px 13px;border:1px solid var(--accent-bd,#cde7d5);border-radius:9px;background:var(--accent-soft,#eaf4ec);color:var(--text-2,#5a625b);font-size:13px;line-height:1.45;}" +
+      ".sc-provider-note{max-width:360px;margin:14px 0 0;padding:11px 13px;border:1px solid var(--accent-bd,#cde7d5);border-radius:9px;background:var(--accent-soft,#eaf4ec);color:var(--text-2,#5a625b);font-size:var(--fs-body);line-height:1.45;}" +
       ".sc-provider-overlay{position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;background:var(--bg,#f6f7f5);}" +
-      ".sc-provider-overlay-bar{height:48px;flex:0 0 48px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;border-bottom:1px solid var(--border-strong,#d6dad6);background:var(--panel,#fff);color:var(--text-2,#5a625b);font-size:13px;}" +
-      ".sc-provider-close{border:0;background:none;color:var(--accent,#0e8b50);font:650 13px var(--font);padding:8px 0;cursor:pointer;}" +
+      ".sc-provider-overlay-bar{height:48px;flex:0 0 48px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;border-bottom:1px solid var(--border-strong,#d6dad6);background:var(--panel,#fff);color:var(--text-2,#5a625b);font-size:var(--fs-body);}" +
+      ".sc-provider-close{border:0;background:none;color:var(--accent,#0e8b50);font:650 var(--fs-body) var(--font);padding:8px 0;cursor:pointer;}" +
       ".sc-provider-close:hover{color:var(--accent-hover);}" +
       ".sc-provider-frame{width:100%;min-height:0;flex:1 1 auto;border:0;background:var(--bg,#f6f7f5);}" +
       ".sc-row{display:grid;grid-template-columns:130px minmax(0,1fr);gap:6px 14px;align-items:baseline;margin-bottom:15px;}" +
-      ".sc-row>label,.sc-row>.sc-label{text-align:right;font-size:13px;font-weight:500;color:var(--text-2,#5a625b);padding-top:9px;}" +
+      ".sc-row>label,.sc-row>.sc-label{text-align:right;font-size:var(--fs-body);font-weight:500;color:var(--text-2,#5a625b);padding-top:9px;}" +
       ".sc-row .sc-field{display:flex;flex-direction:column;gap:5px;min-width:0;}" +
       /* Tarjetas del dashboard logueado (Datos/Cobertura/Contacto): grilla de
          2 columnas con el label ARRIBA del input (mockup Claude Design
@@ -315,10 +343,10 @@
       ".sc-card-body{display:flex;flex-direction:column;gap:18px;}" +
       ".sc-grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px 20px;}" +
       ".sc-field2{display:flex;flex-direction:column;gap:7px;min-width:0;}" +
-      ".sc-field2>label,.sc-field2>.sc-label{font-size:13px;font-weight:500;color:var(--text-2,#5a625b);}" +
+      ".sc-field2>label,.sc-field2>.sc-label{font-size:var(--fs-body);font-weight:500;color:var(--text-2,#5a625b);}" +
       ".sc-field2 .sc-in{width:100%;}" +
       ".sc-field2 .sc-dob-wrap .sc-in,.sc-combo-row .sc-in{width:auto;flex:1 1 auto;min-width:0;}" +
-      "@media(max-width:480px){.sc-grid2{grid-template-columns:1fr;gap:14px;}}" +
+      "@media(max-width:480px){.sc-grid2{grid-template-columns:1fr;gap:14px;}.sc-card{padding:20px 16px;}}" +
       /* Combobox de Obra social/Prepaga (responsable del producto 2026-07-16): chevron a la derecha
          del input abre una lista de las coberturas más comunes; el texto libre
          sigue valiendo siempre (la lista sugiere, no restringe). */
@@ -326,13 +354,14 @@
       ".sc-combo-row{display:flex;gap:8px;align-items:stretch;}" +
       ".sc-combo-btn{display:inline-flex;align-items:center;justify-content:center;width:46px;flex-shrink:0;border:1.5px solid var(--border-strong,#d6dad6);border-radius:10px;background:var(--panel,#fff);color:var(--text-2,#5a625b);cursor:pointer;}" +
       ".sc-combo-btn:hover{border-color:var(--hover-bd-strong);color:var(--hover-ink);}" +
-      ".sc-combo-list{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:30;background:var(--panel,#fff);border:1px solid var(--border-strong,#d6dad6);border-radius:12px;box-shadow:0 18px 44px -22px rgba(14,26,18,.4);max-height:264px;overflow-y:auto;padding:6px;}" +
+      ".sc-combo-list{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:30;background:var(--panel,#fff);border:1px solid var(--border-strong,#d6dad6);border-radius:12px;box-shadow:0 18px 44px -22px rgba(14,26,18,.4);box-sizing:border-box;max-height:250px;overflow-y:auto;padding:6px;}" +
       ".sc-combo-list[hidden]{display:none;}" +
-      ".sc-combo-opt{display:block;width:100%;text-align:left;border:0;background:none;font:400 15px var(--font);color:var(--text,#1f1f1f);padding:11px 12px;border-radius:8px;cursor:pointer;min-height:44px;}" +
+      ".sc-combo-list.sc-combo-list--entera{max-height:none;}" +
+      ".sc-combo-opt{display:block;width:100%;text-align:left;border:0;background:none;font:400 var(--fs-body) var(--font);color:var(--text,#1f1f1f);padding:11px 12px;border-radius:8px;cursor:pointer;min-height:44px;}" +
       ".sc-combo-opt:hover{background:var(--hover-bg);color:var(--hover-ink);}" +
       /* affordance real de input: fondo blanco + borde visible (responsable del producto 2026-07-08:
          "this doesn't look like an input") */
-      ".sc-in{font-size:16px;padding:10px 12px;border:1.5px solid var(--border-strong,#d6dad6);border-radius:9px;background:var(--panel,#fff);color:var(--text,#1f1f1f);font-family:inherit;}" +
+      ".sc-in{font-size:var(--fs-body);padding:10px 12px;border:1.5px solid var(--border-strong,#d6dad6);border-radius:9px;background:var(--panel,#fff);color:var(--text,#1f1f1f);font-family:inherit;}" +
       ".sc-in:focus{outline:none;border-color:var(--focus-border,#0e8b50);box-shadow:0 0 0 3px var(--focus-ring,rgba(201,99,66,.14));}" +
       /* Placeholder = hint, no valor (responsable del producto 2026-08-05: "30.123.456" parecía un
          DNI ya cargado): el token más claro que sigue AA de cada tema
@@ -342,7 +371,7 @@
       /* 13ch, no 11: el valor formateado "30.123.456" son 10 caracteres y el ancho
          debe cubrir contenido + padding (24px) — con 11ch el último dígito quedaba
          cortado (responsable del producto 2026-07-19, screenshot recuperar contraseña). */
-      ".sc-dni{width:13ch;font:700 23px/1.15 var(--font-mono);letter-spacing:.03em;}" +
+      ".sc-dni{width:13ch;font:700 var(--fs-title)/1.15 var(--font-mono);letter-spacing:.03em;}" +
       /* En las tarjetas de la cuenta (field2 estira .sc-in a 100%): el DNI vuelve
          a ancho por contenido — 8 dígitos no piden un campo full-width (responsable del producto
          2026-07-18, form-design r1). Editable, mismo mono que el registro. */
@@ -365,7 +394,7 @@
       ".sc-seg{display:flex;width:100%;border:1.5px solid var(--border-strong,#d6dad6);border-radius:10px;overflow:hidden;background:var(--panel,#fff);}" +
       ".sc-seg label{position:relative;cursor:pointer;flex:1 1 0;min-width:0;}" +
       ".sc-seg input{position:absolute;opacity:0;pointer-events:none;}" +
-      ".sc-seg span{display:flex;align-items:center;justify-content:center;padding:11px 8px;font-size:15px;color:var(--text-2,#5a625b);border-left:1.5px solid var(--border-strong,#d6dad6);text-align:center;}" +
+      ".sc-seg span{display:flex;align-items:center;justify-content:center;padding:11px 8px;font-size:var(--fs-body);color:var(--text-2,#5a625b);border-left:1.5px solid var(--border-strong,#d6dad6);text-align:center;}" +
       ".sc-seg label:first-child span{border-left:0;}" +
       ".sc-seg input:checked+span{background:var(--accent-soft,#eaf4ec);color:var(--accent-hover,#0b6e33);font-weight:500;}" +
       ".sc-seg input:focus-visible+span{box-shadow:inset 0 0 0 2px var(--focus-border,#0e8b50);}" +
@@ -378,10 +407,10 @@
       ".sc-pass-wrap .sc-in{flex:1 1 auto;min-width:0;}" +
       ".sc-eyebtn{display:inline-flex;align-items:center;justify-content:center;width:44px;flex-shrink:0;border:1.5px solid var(--border-strong,#d6dad6);border-radius:9px;background:var(--panel,#fff);color:var(--text-2,#5a625b);cursor:pointer;}" +
       ".sc-eyebtn:hover{border-color:var(--hover-bd-strong);color:var(--hover-ink);}" +
-      ".sc-genbtn{align-self:flex-start;min-height:44px;margin-top:8px;border:1.5px solid var(--border-strong,#d6dad6);background:var(--panel,#fff);color:var(--text-2,#5a625b);font:600 13px var(--font);padding:8px 13px;border-radius:8px;cursor:pointer;}" +
+      ".sc-genbtn{align-self:flex-start;min-height:44px;margin-top:8px;border:1.5px solid var(--border-strong,#d6dad6);background:var(--panel,#fff);color:var(--text,#1c1f1c);font:600 var(--fs-body) var(--font);padding:8px 14px;border-radius:8px;cursor:pointer;}" +
       ".sc-genbtn:hover{border-color:var(--hover-bd-strong);color:var(--hover-ink);}" +
       ".sc-cal{margin-top:8px;border:1.5px solid var(--border-strong,#d6dad6);border-radius:12px;background:var(--panel,#fff);padding:12px;max-width:320px;box-shadow:0 14px 34px -18px rgba(40,30,20,.3);}" +
-      ".sc-cal-head{display:flex;gap:6px;align-items:center;font-size:13.5px;color:var(--text-2,#5a625b);margin:0 2px 10px;}" +
+      ".sc-cal-head{display:flex;gap:6px;align-items:center;font-size:var(--fs-body);color:var(--text-2,#5a625b);margin:0 2px 10px;}" +
       ".sc-cal-head a{color:var(--accent,#0e8b50);cursor:pointer;font-weight:600;text-decoration:none;}" +
       ".sc-cal-head a:hover{color:var(--accent-hover);}" +
       ".sc-cal-grid{display:grid;gap:5px;}" +
@@ -389,13 +418,13 @@
       ".sc-cal-grid.m{grid-template-columns:repeat(3,1fr);}" +
       ".sc-cal-grid.d{grid-template-columns:repeat(7,1fr);}" +
       ".sc-cal-grid button{border:1px solid var(--border,#eaeaea);background:var(--bg,#f6f7f5);border-radius:8px;" +
-        "font:500 15px var(--font);color:var(--text,#1f1f1f);padding:10px 0;min-height:44px;cursor:pointer;}" +
-      ".sc-cal-grid.d button{padding:0;min-height:40px;font-size:14px;}" +
+        "font:500 var(--fs-body) var(--font);color:var(--text,#1f1f1f);padding:10px 0;min-height:44px;cursor:pointer;}" +
+      ".sc-cal-grid.d button{padding:0;min-height:40px;font-size:var(--fs-body);}" +
       ".sc-cal-grid button:hover{border-color:var(--hover-bd-strong);color:var(--hover-ink);background:var(--hover-bg);}" +
-      ".sc-echo{font-size:13px;color:var(--text-3,#7c847d);min-height:1em;}" +
+      ".sc-echo{font-size:var(--fs-body);color:var(--hint-ink,var(--text-2,#4a524c));min-height:1em;}" +
       /* obra social encontrada en el padrón (PUCO): valor como texto, no input */
       ".sc-os-box{display:flex;flex-direction:column;gap:5px;min-width:0;}" +
-      ".sc-os-val{display:block;padding:9px 0 0;font-size:16px;font-weight:650;color:var(--text,#1f1f1f);}" +
+      ".sc-os-val{display:block;padding:9px 0 0;font-size:var(--fs-body);font-weight:650;color:var(--text,#1f1f1f);}" +
       /* credencial: nº de afiliado/socio — los de Swiss son largos
          ("800006 3055008 01 0001", 22 caracteres con espacios) y alguno puede
          venir peor. Ancho por contenido con aire de sobra (28ch), no full-width.
@@ -408,36 +437,51 @@
       ".sc-combo-wrap .sc-in{flex:1 1 auto;min-width:0;}" +
       ".sc-combo-list{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:30;" +
         "background:var(--panel,#fff);border:1.5px solid var(--border-strong,#d6dad6);border-radius:12px;" +
-        "box-shadow:0 14px 34px -18px rgba(40,30,20,.3);max-height:264px;overflow-y:auto;padding:6px;}" +
+        "box-shadow:0 14px 34px -18px rgba(40,30,20,.3);box-sizing:border-box;max-height:251px;overflow-y:auto;padding:6px;}" +
+      // Up to COMBO_ENTERA choices the list opens whole; a longer one stops its
+      // window through the middle of the sixth 44px row, so the half row says
+      // there is more. The old 264px ended on an almost whole row and 8 towns
+      // read as 6 (usability round 55, J2). The box model is the list's own
+      // (border-box, as the site's `*` rule): 251px = 3px of border + 6px of
+      // padding above + five rows and a half (review of round 55, R1: sized
+      // as content-box, the site's border-box showed 16% of the sixth row).
+      ".sc-combo-list.sc-combo-list--entera{max-height:none;}" +
       ".sc-combo-list button{display:block;width:100%;text-align:left;border:0;background:none;" +
-        "font:500 15px var(--font);color:var(--text,#1f1f1f);padding:11px 12px;" +
+        "font:500 var(--fs-body) var(--font);color:var(--text,#1f1f1f);padding:11px 12px;" +
         "border-radius:8px;cursor:pointer;min-height:44px;}" +
       ".sc-combo-list button:hover{background:var(--hover-bg);color:var(--hover-ink);}" +
       ".sc-combo-list button.on{background:var(--accent-soft,#eaf4ec);color:var(--accent-hover,#0b6e33);}" +
       /* Secondary action aligned with the shared coverage picker. */
-      ".sc-os-add{font:inherit;font-size:16px;min-height:44px;padding:0;border:0;background:none;text-align:left;color:var(--accent,#0e8b50);cursor:pointer;}" +
+      ".sc-os-add{font:inherit;font-size:var(--fs-body);min-height:44px;padding:0;border:0;background:none;text-align:left;color:var(--accent,#0e8b50);cursor:pointer;}" +
       ".sc-os-add:hover{color:var(--accent-hover);}" +
-      ".sc-os-item .sc-combo-list button{font-size:16px;overflow-wrap:anywhere;}" +
+      ".sc-os-item .sc-combo-list button{font-size:var(--fs-body);overflow-wrap:anywhere;}" +
       ".sc-os-item .sc-combo-list button:disabled{color:var(--text-3,#7c847d);cursor:default;}" +
       ".sc-os-del{display:inline-flex;align-items:center;justify-content:center;width:44px;min-height:44px;flex-shrink:0;border:0;border-radius:9px;background:none;color:var(--text-2,#5a625b);cursor:pointer;}" +
       ".sc-os-del[hidden],.sc-combo-btn[hidden]{display:none;}" +
       ".sc-os-del:hover{color:var(--hover-ink);}" +
       ".sc-echo.ok{color:var(--done,#0e8b50);}" +
       ".sc-echo.bad{color:var(--danger,#a3352f);}" +
-      ".sc-hint{display:block;font-size:13px;color:var(--text-3,#7c847d);margin:-6px 0 14px;}" +
+      // Room for a message only while there is one: an empty echo or a closed
+      // calendar host left ~50 px under «Nacimiento» (hr-patient r2 #5).
+      ".sc-field2>.sc-echo:empty,.sc-field2>#sc-cal-host:empty{display:none;}" +
+      // A field's save error stays in the layout while empty (a live region
+      // that appears with its text is often not announced); the negative
+      // margin cancels the column gap, so the empty one takes no room.
+      ".sc-field2>.sc-ferr:empty{display:block;min-height:0;margin-top:-7px;}" +
+      ".sc-hint{display:block;font-size:var(--fs-body);line-height:1.45;color:var(--hint-ink,var(--text-2,#4a524c));margin:-6px 0 14px;}" +
       /* One content-width code field accepts typing and paste; it is safer
          and easier to use than six tiny focus-trapping inputs. */
-      ".sc-otp-code{width:10ch;max-width:100%;font:700 24px/1.15 var(--font-mono);letter-spacing:.18em;text-align:center;font-variant-numeric:tabular-nums;}" +
-      ".sc-otp-copy{font-size:15px;line-height:1.5;color:var(--text-2,#5a625b);margin:0 0 18px;}" +
-      ".sc-otp-resend{display:inline-flex;align-items:center;min-height:44px;margin-top:10px;padding:8px 0;border:0;background:none;color:var(--accent,#0e8b50);font:600 13.5px var(--font);cursor:pointer;}" +
+      ".sc-otp-code{width:10ch;max-width:100%;font:700 var(--fs-title)/1.15 var(--font-mono);letter-spacing:.18em;text-align:center;font-variant-numeric:tabular-nums;}" +
+      ".sc-otp-copy{font-size:var(--fs-body);line-height:1.5;color:var(--text-2,#5a625b);margin:0 0 18px;}" +
+      ".sc-otp-resend{display:inline-flex;align-items:center;min-height:44px;margin-top:10px;padding:8px 0;border:0;background:none;color:var(--accent,#0e8b50);font:600 var(--fs-body) var(--font);cursor:pointer;}" +
       ".sc-otp-resend:hover{color:var(--accent-hover,#0b6e33);}.sc-otp-resend:disabled{color:var(--text-3,#7c847d);cursor:default;}" +
       /* Escaneo del DNI por foto (frente + dorso) — acelerador opcional del
          registro; lee nombre/DNI/nacimiento del frente y domicilio del dorso. */
       ".sc-scan{margin:0 0 22px;padding:16px 17px 12px;border:1.5px solid var(--border,#eaeaea);border-radius:13px;background:var(--panel-2,#faf9f6);}" +
-      ".sc-scan-title{font:600 15.5px var(--font);color:var(--text,#1f1f1f);margin:0 0 4px;}" +
-      ".sc-scan-sub{font-size:13px;color:var(--text-2,#5a625b);margin:0 0 13px;line-height:1.45;}" +
+      ".sc-scan-title{font:600 var(--fs-body) var(--font);color:var(--text,#1f1f1f);margin:0 0 4px;}" +
+      ".sc-scan-sub{font-size:var(--fs-body);color:var(--text-2,#5a625b);margin:0 0 13px;line-height:1.45;}" +
       ".sc-scan-btns{display:flex;flex-wrap:wrap;gap:9px;}" +
-      ".sc-scan-btn{display:inline-flex;align-items:center;gap:7px;border:1.5px solid var(--border-strong,#d6dad6);background:var(--panel,#fff);color:var(--text,#1f1f1f);font:600 14px var(--font);padding:11px 15px;border-radius:10px;cursor:pointer;}" +
+      ".sc-scan-btn{display:inline-flex;align-items:center;gap:7px;border:1.5px solid var(--border-strong,#d6dad6);background:var(--panel,#fff);color:var(--text,#1f1f1f);font:600 var(--fs-body) var(--font);padding:11px 15px;border-radius:10px;cursor:pointer;}" +
       ".sc-scan-btn:hover{border-color:var(--hover-bd-strong);background:var(--hover-bg-soft);}" +
       ".sc-scan-btn.done{border-color:var(--done,#0e8b50);color:var(--done,#0e8b50);background:var(--accent-soft,#eaf4ec);}" +
       // Icons8 sf-regular camera as a mask: it takes the button's ink, so a
@@ -445,10 +489,10 @@
       ".sc-scan-ico{width:20px;height:20px;flex:none;background:currentColor;" +
       "-webkit-mask:url(/static/icons/camera-sf-regular.png) center/contain no-repeat;" +
       "mask:url(/static/icons/camera-sf-regular.png) center/contain no-repeat;}" +
-      ".sc-scan-status{font-size:13px;margin-top:11px;color:var(--text-2,#5a625b);line-height:1.45;}" +
+      ".sc-scan-status{font-size:var(--fs-body);margin-top:11px;color:var(--text-2,#5a625b);line-height:1.45;}" +
       ".sc-scan-status:empty{display:none;}" +
       ".sc-scan-status.err,.sc-scan-status .fail{color:var(--danger,#a3352f);}.sc-scan-status.ok,.sc-scan-status .ok{color:var(--done,#0e8b50);}" +
-      ".sc-foto-prev{display:flex;align-items:center;gap:10px;margin-top:11px;font-size:13px;color:var(--text-2,#5a625b);}" +
+      ".sc-foto-prev{display:flex;align-items:center;gap:10px;margin-top:11px;font-size:var(--fs-body);color:var(--text-2,#5a625b);}" +
       ".sc-foto-prev[hidden]{display:none;}" +
       ".sc-foto-prev img{width:44px;height:44px;border-radius:50%;object-fit:cover;border:1px solid var(--border-strong,#d6dad6);}" +
       ".sc-foto-prev a{color:var(--accent,#0e8b50);cursor:pointer;}.sc-foto-prev a:hover{color:var(--accent-hover);}" +
@@ -468,67 +512,65 @@
       /* Default = sin subtítulo abajo (mockup: 20px de aire, p.ej. "Datos
          personales"); .sc-card-h--sub achica a 4px cuando SÍ hay un <p
          class="sc-card-p"> justo debajo (p.ej. "Cobertura"). */
-      ".sc-card-h{font-size:19px;font-weight:700;color:var(--text);letter-spacing:-.01em;margin:0 0 20px;}" +
+      ".sc-card-h{font-size:var(--fs-block);font-weight:700;color:var(--text);letter-spacing:-.01em;margin:0 0 20px;}" +
       ".sc-card-h--sub{margin-bottom:4px;}" +
-      ".sc-card-p{font-size:15px;color:var(--text-2);margin:0 0 18px;}" +
+      ".sc-card-p{font-size:var(--fs-body);color:var(--text-2);margin:0 0 18px;}" +
       ".sc-postcoverage{margin-top:24px;min-width:0;}" +
       // One field and one button (the product owner 26.10, 28.10): rows stack at every width, the
       // arrow that opens the list is gone (typing already suggests), and the first
       // label is read by screen readers only — the card title and the hint say it.
       ".sc-postcoverage .sc-row{grid-template-columns:minmax(0,1fr);gap:6px;}" +
-      ".sc-postcoverage .sc-row>label{font-size:16px;text-align:left;padding-top:0;}" +
+      ".sc-postcoverage .sc-row>label{font-size:var(--fs-body);text-align:left;padding-top:0;}" +
       ".sc-postcoverage .sc-row:not(.sc-cob-det)>label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}" +
       ".sc-postcoverage .sc-combo-btn{display:none;}" +
       ".sc-postcoverage .sc-combo{width:100%;max-width:none;}" +
       ".sc-postcoverage .sc-combo-wrap .sc-in{flex:1;min-width:0;max-width:none;}" +
-      ".sc-postcoverage p{font-size:16px;line-height:1.5;overflow-wrap:anywhere;}" +
+      ".sc-postcoverage p{font-size:var(--fs-body);line-height:1.5;overflow-wrap:anywhere;}" +
       ".sc-postcoverage [data-coverage-status]:empty{display:none;}" +
       ".sc-postcoverage-actions{margin-top:16px;}" +
-      ".sc-postcoverage-actions .sc-cta{font-size:16px;font-weight:600;min-height:48px;}" +
+      ".sc-postcoverage-actions .sc-cta{font-size:var(--fs-body);min-height:48px;}" +
       "@media(max-width:479px){.sc-postcoverage{padding:20px 16px;}}" +
       ".sc-actions{display:flex;align-items:center;gap:16px;margin-top:6px;}" +
       ".sc-actions .sc-cta{width:auto;margin-top:0;}.sc-actions .sc-save{margin-top:0;}" +
-      ".sc-static{display:inline-block;padding:9px 0;font:700 20px/1.15 var(--font-mono);letter-spacing:.02em;color:var(--text,#1f1f1f);}" +
-      ".sc-save{font-size:13px;min-height:1em;margin-top:2px;}" +
+      ".sc-static{display:inline-block;padding:9px 0;font:700 var(--fs-block)/1.15 var(--font-mono);letter-spacing:.02em;color:var(--text,#1f1f1f);}" +
+      ".sc-save{font-size:var(--fs-body);min-height:1em;margin-top:2px;}" +
       ".sc-save.ok{color:var(--done,#0e8b50);}.sc-save.err{color:var(--danger,#a3352f);}" +
-      ".sc-cta{width:100%;display:inline-flex;align-items:center;justify-content:center;border:0;cursor:pointer;" +
-        "background:var(--accent,#0e8b50);color:#fff;font:500 15px var(--font);letter-spacing:-.01em;padding:13px 20px;border-radius:11px;transition:filter .12s,transform .1s;margin-top:4px;}" +
-      ".sc-cta:hover{background-image:var(--hover-fill);}.sc-cta:active{transform:translateY(1px);}" +
-      ".sc-msg{margin-top:12px;font-size:16px;line-height:1.5;display:none;}" +
+      ".sc-cta{width:100%;display:inline-flex;align-items:center;justify-content:center;font-size:var(--fs-body);padding:13px 20px;margin-top:4px;}" +
+      ".sc-msg{margin-top:12px;font-size:var(--fs-body);line-height:1.5;display:none;}" +
       ".sc-msg.show{display:block;}.sc-msg.err{color:var(--danger,#a3352f);}.sc-msg.ok{color:var(--text-2,#5a625b);}" +
       /* El cambio de modo vive arriba del formulario. El bloque de foto ya
          tiene borde propio: no se agrega un divisor inmediatamente encima. */
-      ".sc-toggle{margin-bottom:16px;font-size:14px;color:var(--text-2,#5a625b);}" +
+      ".sc-toggle{margin-bottom:16px;font-size:var(--fs-body);color:var(--hint-ink,var(--text-2,#5a625b));}" +
       ".sc-toggle a{color:var(--accent,#0e8b50);text-decoration:none;font-weight:600;cursor:pointer;}" +
       ".sc-toggle a:hover{color:var(--accent-hover);}" +
       ".sc-toggle+.sc-toggle{margin-top:-8px;}" +
       /* alinear con el inicio del campo (no con el label): mismo offset que la
          columna de label del sc-row (130px + 14px de gap) — el responsable del producto 2026-07-11. */
       ".sc-indent{margin-left:144px;}" +
-      ".sc-forgot{font-size:13px;color:var(--accent,#0e8b50);text-decoration:none;font-weight:600;cursor:pointer;}" +
+      ".sc-forgot{font-size:var(--fs-body);color:var(--accent,#0e8b50);text-decoration:none;font-weight:600;cursor:pointer;}" +
       ".sc-forgot:hover{color:var(--accent-hover);}" +
       /* Cobertura: credencial anidada bajo el campo (Nº de afiliado / socio+plan),
          pozo mint con borde-izquierdo — igual que el mockup. Se muestra sólo
          cuando el campo de arriba tiene un valor. */
       ".sc-cred{max-width:440px;margin:10px 0 0 16px;border-left:2px solid var(--accent-bd);background:var(--accent-soft);border-radius:0 12px 12px 0;padding:13px 16px;}" +
       ".sc-cred[hidden]{display:none;}" +
-      ".sc-cred-h{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3);font-weight:500;margin-bottom:12px;}" +
-      ".sc-cred-lbl{display:block;font-size:13px;font-weight:500;color:var(--text-2);margin-bottom:6px;}" +
+      ".sc-cred-h{font-size:var(--fs-body);letter-spacing:.04em;text-transform:uppercase;color:var(--text-3);font-weight:500;margin-bottom:12px;}" +
+      ".sc-cred-lbl{display:block;font-size:var(--fs-body);font-weight:500;color:var(--text-2);margin-bottom:6px;}" +
       ".sc-cred-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px;}" +
-      ".sc-cred input{font-family:inherit;font-size:16px;padding:9px 12px;border:1.5px solid var(--border-strong);border-radius:9px;background:var(--panel);color:var(--text);width:100%;font-variant-numeric:tabular-nums;}" +
+      ".sc-cred input{font-family:inherit;font-size:var(--fs-body);padding:9px 12px;border:1.5px solid var(--border-strong);border-radius:9px;background:var(--panel);color:var(--text);width:100%;font-variant-numeric:tabular-nums;}" +
       ".sc-cred input:focus{outline:none;border-color:var(--focus-border);box-shadow:0 0 0 3px var(--focus-ring);}" +
       /* Cómo te avisamos: filas icono + nombre + toggle */
-      ".sc-avisos{margin-top:22px;padding-top:20px;border-top:1px solid var(--border-soft);}" +
-      ".sc-av-h{font-size:14px;font-weight:700;color:var(--text);margin-bottom:3px;}" +
-      ".sc-av-p{font-size:14px;color:var(--text-2);margin:0 0 10px;}" +
+      ".sc-avisos{margin-top:22px;padding-top:20px;}" +
+      ".sc-av-h{font-size:var(--fs-body);font-weight:700;color:var(--text);margin-bottom:3px;}" +
+      ".sc-av-p{font-size:var(--fs-body);color:var(--text-2);margin:0 0 10px;}" +
       ".sc-av-list{max-width:520px;}" +
       ".sc-av{display:flex;align-items:center;gap:14px;padding:12px 2px;}" +
       ".sc-av+.sc-av{border-top:1px solid var(--border-soft);}" +
       ".sc-av-ic{width:40px;height:40px;border-radius:11px;display:flex;align-items:center;justify-content:center;flex-shrink:0;}" +
       ".sc-av-tx{flex:1;min-width:0;}" +
-      ".sc-av-name{font-size:15px;font-weight:500;color:var(--text);}" +
-      ".sc-av-sub{font-size:13px;color:var(--text-3);}" +
-      ".sc-av-tag{font-size:13px;font-weight:600;color:var(--accent-hover);background:var(--accent-soft);border-radius:5px;padding:1px 7px;margin-left:6px;letter-spacing:.02em;}" +
+      ".sc-av-name{font-size:var(--fs-body);font-weight:500;color:var(--text);}" +
+      ".sc-av-sub{font-size:var(--fs-body);color:var(--text-3);}" +
+      ".sc-av-tag{font-size:var(--fs-body);font-weight:600;color:var(--accent-hover);background:var(--accent-soft);border-radius:5px;padding:1px 7px;margin-left:6px;letter-spacing:.02em;}" +
       ".sc-sw{position:relative;width:44px;height:26px;border:0;border-radius:999px;background:var(--border-strong);cursor:pointer;flex-shrink:0;padding:0;transition:background .15s;}" +
       ".sc-sw.on{background:var(--accent);}" +
       ".sc-sw i{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:left .15s;}" +
@@ -538,15 +580,37 @@
          at a readable size; DNI and birth date in the body font without spacing;
          the postal code as wide as its four digits. */
       ".sc-card .sc-row{grid-template-columns:minmax(0,1fr);gap:7px;}" +
-      ".sc-card .sc-row>label,.sc-card .sc-row>.sc-label,.sc-card .sc-field2>label,.sc-card .sc-field2>.sc-label{text-align:left;padding-top:0;font-size:15px;font-weight:500;color:var(--text);}" +
+      ".sc-card .sc-row>label,.sc-card .sc-row>.sc-label,.sc-card .sc-field2>label,.sc-card .sc-field2>.sc-label{text-align:left;padding-top:0;font-size:var(--fs-body);font-weight:500;color:var(--text);}" +
       ".sc-card .sc-row>.sc-label:empty{display:none;}" +
-      ".sc-card .sc-dni,.sc-card .sc-static{font:600 18px/1.3 var(--font);letter-spacing:0;font-variant-numeric:normal;}" +
+      ".sc-card .sc-dni,.sc-card .sc-static{font:600 var(--fs-block)/1.3 var(--font);letter-spacing:0;font-variant-numeric:normal;}" +
       ".sc-card .sc-dob{font-variant-numeric:normal;letter-spacing:0;}" +
       ".sc-field2 .sc-cp{width:8ch;}" +
-      ".sc-card .sc-save,.sc-card .sc-echo,.sc-card .sc-card-p,.sc-card .sc-av-sub,.sc-card .sc-cred-lbl{font-size:15px;}" +
-      ".sc-card .sc-av-h{font-size:16px;}.sc-card .sc-av-p{font-size:15px;}" +
-      ".sc-card .sc-cred-h{font-size:15px;letter-spacing:0;text-transform:none;color:var(--text-2);font-weight:600;}" +
-      "@media(max-width:480px){.sc-row{grid-template-columns:1fr;gap:6px;}.sc-row>label,.sc-row>.sc-label{text-align:left;padding-top:0;}.sc-indent{margin-left:0;}.sc-cred{margin-left:0;}.sc-cred-grid{grid-template-columns:1fr;}.sc-otp-code{font-size:22px;}}";
+      ".sc-card .sc-save,.sc-card .sc-echo,.sc-card .sc-card-p,.sc-card .sc-av-sub,.sc-card .sc-cred-lbl{font-size:var(--fs-body);}" +
+      ".sc-card .sc-av-h{font-size:var(--fs-body);}.sc-card .sc-av-p{font-size:var(--fs-body);}" +
+      ".sc-card .sc-cred-h{font-size:var(--fs-body);letter-spacing:0;text-transform:none;color:var(--text-2);font-weight:600;}" +
+      /* Sign-up in steps: labels above, a step at a time, a finished step folds
+         into its summary line and «Cambiar». */
+      ".sc-steps .sc-row{grid-template-columns:1fr;gap:7px;margin-bottom:18px;}" +
+      ".sc-steps .sc-row>label,.sc-steps .sc-row>.sc-label{text-align:left;padding-top:0;font-size:var(--fs-body);font-weight:600;color:var(--text);}" +
+      ".sc-steps .sc-indent{margin-left:0;}" +
+      /* «Nombre» and «Apellido» share one row, on a phone too (usability round 26, J9). */
+      ".sc-steps .sc-grid2{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 12px;}" +
+      ".sc-steps .sc-grid2 .sc-wide{max-width:none;}" +
+      ".sc-step{border-top:1px solid var(--border,#e3e5e2);padding:18px 0;}" +
+      ".sc-step:first-child{border-top:0;padding-top:6px;}" +
+      ".sc-step-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;}" +
+      ".sc-step-t{margin:0;font:650 var(--fs-block)/1.3 var(--font);color:var(--text);}" +
+      ".sc-step:not(.is-open):not(.is-done) .sc-step-t{color:var(--hint-ink,var(--text-2,#5a625b));}" +
+      ".sc-step-sum{order:3;flex:1 1 100%;font-size:var(--fs-body);line-height:1.45;color:var(--text);}" +
+      ".sc-step:not(.is-done) .sc-step-sum,.sc-step-sum:empty{display:none;}" +
+      ".sc-step-edit{margin-left:auto;border:0;background:none;padding:6px 0;color:var(--accent);font:600 var(--fs-body) var(--font);cursor:pointer;}" +
+      ".sc-step:not(.is-done) .sc-step-edit{display:none;}" +
+      ".sc-step-body{margin-top:18px;}" +
+      ".sc-step:not(.is-open) .sc-step-body{display:none;}" +
+      ".sc-step-next{margin-top:6px;}" +
+      ".sc-pair{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:0 12px;}" +
+      ".sc-pair .sc-cp{width:100%;}" +
+      "@media(max-width:480px){.sc-row{grid-template-columns:1fr;gap:6px;}.sc-row>label,.sc-row>.sc-label{text-align:left;padding-top:0;}.sc-indent{margin-left:0;}.sc-cred{margin-left:0;}.sc-cred-grid{grid-template-columns:1fr;}.sc-otp-code{font-size:var(--fs-title);}}";
     var st = document.createElement("style");
     st.id = "sana-cuenta-styles";
     st.textContent = css;
@@ -775,7 +839,13 @@
       : opts.labelId
         ? '<span class="sc-label" id="' + esc(opts.labelId) + '">' + label + '</span>'
         : '<span class="sc-label">' + label + '</span>';
-    return '<div class="sc-field2">' + labelHtml + inner + "</div>";
+    return '<div class="sc-field2">' + labelHtml + inner + (opts.errId ? fieldErrHtml(opts.errId) : "") + "</div>";
+  }
+  // The save error of ONE field, written under that field (usability round
+  // 56, J4): a polite live region drawn empty with the field, so a screen
+  // reader hears the sentence when it arrives.
+  function fieldErrHtml(id) {
+    return '<span class="sc-echo bad sc-ferr" id="' + esc(id) + '" aria-live="polite"></span>';
   }
   // título de tarjeta + subtítulo opcional: sin subtítulo el título deja 20px
   // de aire abajo; con subtítulo, 4px (el propio <p> ya trae el aire).
@@ -804,24 +874,53 @@
       : T("account.form.coverage.registry_note_one", null, "Figura a tu nombre en el padrón nacional.");
   }
 
-  // Localidades del Partido de Pinamar (+ vecinas que atiende el hospital) con
-  // su código postal. La combobox sugiere estas; elegir una autocompleta el CP.
-  // Texto libre igual vale (form-design: la lista sugiere, no restringe).
-  var LOCALIDADES = [
-    { n: "Pinamar", cp: "7167" }, { n: "Cariló", cp: "7167" },
-    { n: "Ostende", cp: "7167" }, { n: "Valeria del Mar", cp: "7167" },
-    { n: "Montecarlo", cp: "7167" }, { n: "General Madariaga", cp: "7163" },
-    { n: "Villa Gesell", cp: "7165" }, { n: "Mar de las Pampas", cp: "7165" }
-  ];
-  var LOCALIDAD_NOMBRES = LOCALIDADES.map(function (l) { return l.n; });
+  // The towns the combobox suggests, each with its postal code: the
+  // installation's own data, from GET /api/account/config (`localidades`,
+  // site_identity.localities()). Choosing one fills the code. Free text is
+  // always valid (form-design: the list suggests, never restricts), and an
+  // installation naming no town gets a plain field with no hint. The list
+  // used to be written here, and the demo offered Pinamar's towns and code
+  // (usability round 54, J2). Both arrays are filled in place, so a combobox
+  // already wired sees them.
+  var LOCALIDADES = [];
+  var LOCALIDAD_NOMBRES = [];
+  function adoptarLocalidades(cfg) {
+    var lista = cfg && Array.isArray(cfg.localidades) ? cfg.localidades : [];
+    LOCALIDADES.length = 0;
+    LOCALIDAD_NOMBRES.length = 0;
+    lista.forEach(function (l) {
+      var n = l && String(l.nombre || "").trim();
+      if (!n) return;
+      LOCALIDADES.push({ n: n, cp: String(l.cp || "").trim() });
+      LOCALIDAD_NOMBRES.push(n);
+    });
+    // The phone field's hint comes with them: an example number in the
+    // installation's own area code (`telefono_pista`, site_identity.phone_hint),
+    // "" with none. It used to be Pinamar's «2254 550000» everywhere, the demo
+    // too (code review of usability round 54).
+    TEL_PISTA = cfg && typeof cfg.telefono_pista === "string" ? cfg.telefono_pista.trim() : "";
+  }
+  var TEL_PISTA = "";
+  // «Sampleton, Riverside…»: the first two towns as the field's hint, "" with none.
+  function localidadPista() {
+    if (!LOCALIDAD_NOMBRES.length) return "";
+    return LOCALIDAD_NOMBRES.slice(0, 2).join(", ") + (LOCALIDAD_NOMBRES.length > 2 ? "…" : "");
+  }
+  // The first known code as the postal field's hint, "" with none.
+  function cpPista() {
+    for (var i = 0; i < LOCALIDADES.length; i++) if (LOCALIDADES[i].cp) return LOCALIDADES[i].cp;
+    return "";
+  }
   function _sinAcento(s) { return String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim(); }
   // CP de una localidad tipeada/elegida: match exacto o "contiene" (el dorso del
-  // DNI a veces trae "CARILÓ - PINAMAR" en una línea).
+  // DNI a veces trae "CARILÓ - PINAMAR" en una línea). A town with no code
+  // never answers: a later one that matches and has a code fills it (code
+  // review of usability round 54, R3).
   function cpDeLocalidad(v) {
     var q = _sinAcento(v);
     if (!q) return "";
-    for (var i = 0; i < LOCALIDADES.length; i++) if (_sinAcento(LOCALIDADES[i].n) === q) return LOCALIDADES[i].cp;
-    for (var j = 0; j < LOCALIDADES.length; j++) if (q.indexOf(_sinAcento(LOCALIDADES[j].n)) !== -1) return LOCALIDADES[j].cp;
+    for (var i = 0; i < LOCALIDADES.length; i++) if (LOCALIDADES[i].cp && _sinAcento(LOCALIDADES[i].n) === q) return LOCALIDADES[i].cp;
+    for (var j = 0; j < LOCALIDADES.length; j++) if (LOCALIDADES[j].cp && q.indexOf(_sinAcento(LOCALIDADES[j].n)) !== -1) return LOCALIDADES[j].cp;
     return "";
   }
   // combobox de localidad + autocompletar el CP. Elegir de la lista fuerza el
@@ -838,24 +937,44 @@
     };
     wireCombo(host, "sc-dom-loc", LOCALIDAD_NOMBRES, function () { setCp(true); });
     loc.addEventListener("blur", function () { setCp(false); });
+    // A form drawn before the configuration arrived («Datos personales»)
+    // takes the hints and the list's arrow once it is known.
+    fetchConfig().then(function (cfg) {
+      adoptarLocalidades(cfg);
+      var cpEl = host.querySelector("#sc-dom-cp");
+      var btn = host.querySelector("#sc-dom-loc-btn");
+      var telEl = host.querySelector("#sc-contacto");
+      loc.setAttribute("placeholder", localidadPista());
+      if (cpEl) cpEl.setAttribute("placeholder", cpPista());
+      if (telEl) telEl.setAttribute("placeholder", TEL_PISTA);
+      // (.sc-combo-btn sets its own display, which `hidden` would not beat)
+      if (btn) btn.style.display = LOCALIDAD_NOMBRES.length ? "" : "none";
+    });
   }
 
   // ---- combobox: input + flecha que abre la lista, filtra al tipear --------
   // (form-design: acepta cualquier texto — la lista sugiere, no restringe)
   var CHEV_ICON = scIco("expand-arrow-sf-regular.svg", 16);
 
-  function comboHtml(id, placeholder, valor, ariaLabel, trailingControl) {
+  // sinLista: the list is empty for now, so its arrow is drawn hidden (code
+  // review of usability round 54, R2); whoever fills the list shows it.
+  function comboHtml(id, placeholder, valor, ariaLabel, trailingControl, sinLista) {
     return '<div class="sc-combo" id="' + id + '-combo">' +
       '<div class="sc-combo-wrap">' +
       '<input class="sc-in sc-wide" id="' + id + '" placeholder="' + placeholder + '" value="' + esc(valor || "") + '" autocomplete="off"' + (ariaLabel ? ' aria-label="' + esc(ariaLabel) + '"' : "") + '>' +
       // The x right after its own field, before the list arrow (review 2026-11-15).
       (trailingControl || "") +
-      '<button type="button" class="sc-calbtn sc-combo-btn" id="' + id + '-btn" tabindex="-1" aria-label="' + T("account.form.combo.choose_from_list", null, "Elegir de la lista") + '">' + CHEV_ICON + "</button>" +
+      // (.sc-combo-btn sets its own display, which `hidden` would not beat)
+      '<button type="button" class="sc-calbtn sc-combo-btn" id="' + id + '-btn"' + (sinLista ? ' style="display:none"' : "") + ' tabindex="-1" aria-label="' + T("account.form.combo.choose_from_list", null, "Elegir de la lista") + '">' + CHEV_ICON + "</button>" +
       "</div>" +
       '<div class="sc-combo-list" id="' + id + '-list" hidden></div>' +
       "</div>";
   }
 
+  // A suggestion list of up to this many choices opens whole, with no inner
+  // scroll; a longer one keeps its window and a half row as the cue (usability
+  // round 55, J2: 8 towns opened as 6, the other two hidden behind a scroll).
+  var COMBO_ENTERA = 10;
   function wireCombo(host, id, opciones, onPick, config) {
     config = config || {};
     var input = host.querySelector("#" + id);
@@ -894,6 +1013,50 @@
         if (i === idx) input.setAttribute("aria-activedescendant", b.id);
       });
     }
+    /* On a phone the list opened below the fold, so the field looked dead (usability round 1, J8):
+       a list that does not fit under its field brings the field up, and both are in view. */
+    // The visible part of the window: the on-screen keyboard takes its share.
+    function vista() {
+      var vv = window.visualViewport;
+      return vv ? (vv.offsetTop || 0) + vv.height : (window.innerHeight || 0);
+    }
+    function revelar() {
+      if (typeof window === "undefined" || typeof list.getBoundingClientRect !== "function") return;
+      var alto = vista();
+      if (!alto || list.getBoundingClientRect().bottom <= alto) return;
+      var campo = (typeof input.closest === "function" && input.closest(".sc-field")) || input;
+      if (typeof campo.scrollIntoView === "function") campo.scrollIntoView({ block: "start" });
+    }
+    /* The list opens on focus, and focus brings the keyboard up: a whole list of
+       ten rows is taller than what a phone shows above it (review of round 55,
+       R2). Whatever the field has under it in view is the list's window, cut
+       through the middle of a row so the half row says there is more. */
+    function encajar() {
+      if (!list.style) return;
+      list.style.maxHeight = "";
+      if (typeof window === "undefined" || typeof window.getComputedStyle !== "function" || typeof list.getBoundingClientRect !== "function") return;
+      var alto = vista();
+      var caja = list.getBoundingClientRect();
+      if (!alto || caja.bottom <= alto) return;
+      var cs = window.getComputedStyle(list);
+      var bordes = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+      var arriba = parseFloat(cs.paddingTop) || 0;
+      var primera = list.querySelector("button");
+      var fila = (primera && primera.offsetHeight) || 44;
+      var libre = alto - caja.top - 8 - bordes - arriba;
+      var filas = Math.max(1, Math.floor(libre / fila - 0.5));
+      var ventana = arriba + (filas + 0.5) * fila; // the list's clientHeight
+      list.style.maxHeight = (cs.boxSizing === "border-box" ? ventana + bordes : ventana - arriba - (parseFloat(cs.paddingBottom) || 0)) + "px";
+    }
+    // The keyboard comes up (or goes down) after the focus that opened the list: look again then.
+    if (typeof window !== "undefined" && window.visualViewport && typeof window.visualViewport.addEventListener === "function") {
+      on(window.visualViewport, "resize", function () {
+        if (list.hidden) return;
+        if (list.style) list.style.maxHeight = "";
+        revelar();
+        encajar();
+      });
+    }
     var eligiendo = false; // el dispatch de "input" de elegir() no debe reabrir la lista
     function elegir(v) {
       input.value = typeof v === "string" ? v : v.nombre;
@@ -914,8 +1077,14 @@
       list.innerHTML = ops.map(function (o, i) {
         return '<button type="button" tabindex="-1" role="option" aria-selected="false" id="' + id + '-opt-' + i + '" data-option="' + i + '"' + (o.disabled ? ' disabled aria-disabled="true"' : "") + '>' + esc(label(o)) + "</button>";
       }).join("");
+      list.classList.toggle("sc-combo-list--entera", ops.length <= COMBO_ENTERA);
+      var cerrada = list.hidden;
       list.hidden = false;
       input.setAttribute("aria-expanded", "true");
+      // Once per opening: typing in an open list never moves the page.
+      if (list.style) list.style.maxHeight = "";
+      if (cerrada) revelar();
+      encajar();
       list.querySelectorAll("button").forEach(function (b) {
         // mousedown (no click): gana antes que el blur del input
         on(b, "mousedown", function (e) {
@@ -1275,7 +1444,7 @@
         if (!data.supported) {
           dispose();
           host.innerHTML = data.reason === "dependent" ? '<p>' + T("account.form.coverage.dependent", null,
-            "La cobertura de una persona a cargo se completa en admisión. Tu solicitud ya quedó enviada.") + '</p>' : "";
+            "La cobertura de una persona a cargo se completa en admisión.") + '</p>' : "";
           if (!host.textContent) host.hidden = true;
           return;
         }
@@ -1324,7 +1493,7 @@
               var review = document.createElement("button"); review.type = "button"; review.className = "sc-os-add";
               review.textContent = T("account.form.coverage.review", null, "Revisar cobertura guardada"); review.onclick = load;
               host.querySelector("[data-coverage-status]").append(document.createElement("br"), review);
-            } else { busy(false); say(T("account.form.coverage.invalid", null, "Revisá la cobertura elegida. Tu solicitud ya quedó enviada.")); }
+            } else { busy(false); say(T("account.form.coverage.invalid", null, "Revisá la cobertura elegida.")); }
           }).catch(function () { clearTimeout(timeout); if (live() && mine === operation) retry(); });
       }
       function retry() {
@@ -1340,6 +1509,58 @@
   function segOpt(val, label, current) {
     return '<label><input type="radio" name="sexo" value="' + val + '"' +
       (current === val ? " checked" : "") + '><span>' + label + "</span></label>";
+  }
+  // «Sexo» as three tiles (id sc-sexo-seg, radios name=sexo: what the submit,
+  // the swap capture and wireSexoDelNombre already read). Without the tiles
+  // module it stays the segmented control.
+  function sexoChoiceHtml(current, label, labelId) {
+    var opts = [
+      { value: "F", label: T("account.form.field.sex_female", null, "Femenino") },
+      { value: "M", label: T("account.form.field.sex_male", null, "Masculino") },
+      { value: "X", label: T("account.form.field.sex_other", null, "Otro") }];
+    if (Tiles) return Tiles.tilesHtml({ name: "sexo", id: "sc-sexo-seg", label: label, labelledBy: labelId, value: current || "", options: opts });
+    return '<div class="sc-seg" id="sc-sexo-seg" role="radiogroup" aria-labelledby="' + labelId + '">' +
+      opts.map(function (o) { return segOpt(o.value, o.label, current); }).join("") + "</div>";
+  }
+
+  // A sign-up or login that succeeds inside a page (the booking wizard, the
+  // order upload) starts a session without a navigation. The site header hears
+  // this and reads the session again, so it stops offering «Ingresar» to the
+  // person who has just signed in (usability round 1, 2026-11-28).
+  function sessionStarted(onDone) {
+    return function (usuario) {
+      try {
+        if (typeof window !== "undefined" && window.dispatchEvent && typeof CustomEvent === "function") {
+          window.dispatchEvent(new CustomEvent("stz:session-started"));
+        }
+      } catch (e) {}
+      if (typeof onDone === "function") return onDone(usuario);
+    };
+  }
+
+  // «Sexo» follows «Nombre» (RENAPER given-names dictionary, platform/given-names.mjs): ticked only while
+  // nothing is chosen or the choice is still the one the name made; a value that came with the form, from a
+  // document or by hand is never replaced. Unknown/ambiguous names leave it empty. Fail-open: no module, no help.
+  // The dependent's form (platform/dependents.mjs) passes its own field ids:
+  // one behaviour for both «Sexo según DNI» controls.
+  function wireSexoDelNombre(host, nombreSel, segSel) {
+    var nEl = host.querySelector(nombreSel || "#sc-nombre"), seg = host.querySelector(segSel || "#sc-sexo-seg");
+    if (!nEl || !seg || seg._gnWired) return;
+    seg._gnWired = true;
+    importStatic("platform/given-names.mjs").then(function (g) {
+      var st = { auto: "", manual: !!seg.querySelector("input:checked") };
+      nEl.addEventListener("input", function () {
+        if (st.manual) return;
+        var cur = seg.querySelector("input:checked");
+        if (cur && cur.value !== st.auto) { st.manual = true; return; }
+        var guess = g.sexFor(nEl.value);
+        seg.querySelectorAll("input").forEach(function (r) { r.checked = r.value === guess; });
+        st.auto = guess;
+        // A tick made here fires no «change»: say so, and a field error about the empty choice goes away.
+        if (guess && typeof CustomEvent === "function" && typeof seg.dispatchEvent === "function") seg.dispatchEvent(new CustomEvent("stz:sexo-auto"));
+      });
+      seg.addEventListener("change", function () { st.manual = true; });
+    }).catch(function () {});
   }
 
   // Abreviaturas del catálogo compartido date.month.* (mismo que listing.js) —
@@ -1455,8 +1676,11 @@
       identityProvider: "real",
       prefill: Object.assign({}, opts.prefill || {}),
       heading: opts.heading !== false,
+      // An animal's booking (a centre that sees animals) asks no coverage:
+      // the animal has none (usability round 35, F10).
+      sinCobertura: !!opts.sinCobertura,
       fotoPerfil: null,  // dataURL del retrato recortado del DNI (se sube al crear la cuenta)
-      onDone: typeof opts.onDone === "function" ? opts.onDone : function () {},
+      onDone: sessionStarted(opts.onDone),
       // The page that hosts the form with heading:false owns the title: it
       // hears every mode change («Ingresar» from the registration form) so the
       // title never names the other form (anon-16, 10.11).
@@ -1614,6 +1838,7 @@
     }
 
     function armPuco(dniEl, alTiro) {
+      if (state.sinCobertura) return;  // no coverage asked, none looked up
       var d = normDni(dniEl.value);
       if (d.length < 7 || d.length > 9) return;
       if (pucoTimer) clearTimeout(pucoTimer);
@@ -1644,7 +1869,7 @@
       return (
         '<div class="sc-scan">' +
         '<p class="sc-scan-title">' + T("account.form.scan.title", null, "Opcional: completá tus datos con una foto del DNI") + '</p>' +
-        '<p style="font-size:16px;color:var(--text);">' + T("ai.notice.dni", null, "La inteligencia artificial lee la foto completa del DNI en un proveedor externo. Revisá los datos antes de registrarte.") + '</p>' +
+        '<p style="font-size:var(--fs-body);color:var(--text);">' + T("ai.notice.dni", null, "La inteligencia artificial lee la foto completa del DNI en un proveedor externo. Revisá los datos antes de registrarte.") + '</p>' +
         '<div class="sc-scan-btns">' +
         '<button type="button" class="sc-scan-btn" id="sc-scan-f"><span class="sc-scan-ico" aria-hidden="true"></span>' + T("account.form.scan.front_button", null, "Foto del frente") + '</button>' +
         '<button type="button" class="sc-scan-btn" id="sc-scan-d"><span class="sc-scan-ico" aria-hidden="true"></span>' + T("account.form.scan.back_button", null, "Foto del dorso") + '</button>' +
@@ -1661,13 +1886,30 @@
       );
     }
 
-    function domFields(p) {
+    // paired: Localidad and Código postal share one row (the sign-up steps).
+    function domFields(p, paired) {
       var d = p.domicilio || {};
+      var loc = field(T("account.form.address.city_label", null, "Localidad"), comboHtml("sc-dom-loc", esc(localidadPista()), d.localidad || "", "", "", !LOCALIDAD_NOMBRES.length), { forId: "sc-dom-loc" });
+      var cp = field(T("account.form.address.postal_label", null, "Código postal"), '<input class="sc-in sc-cp" id="sc-dom-cp" inputmode="numeric" autocomplete="postal-code" placeholder="' + esc(cpPista()) + '" value="' + esc(d.cp || "") + '">', { forId: "sc-dom-cp" });
       return (
         field(T("account.form.address.label", null, "Domicilio"), '<input class="sc-in sc-wide" id="sc-dom-calle" name="domicilio" autocomplete="street-address" placeholder="' + T("account.form.address.placeholder", null, "Calle y número") + '" value="' + esc(domLine(d)) + '">', { forId: "sc-dom-calle" }) +
-        field(T("account.form.address.city_label", null, "Localidad"), comboHtml("sc-dom-loc", "Pinamar, Cariló…", d.localidad || ""), { forId: "sc-dom-loc" }) +
-        field(T("account.form.address.postal_label", null, "Código postal"), '<input class="sc-in sc-cp" id="sc-dom-cp" inputmode="numeric" autocomplete="postal-code" placeholder="7167" value="' + esc(d.cp || "") + '">', { forId: "sc-dom-cp" })
+        (paired ? '<div class="sc-pair">' + loc + cp + "</div>" : loc + cp)
       );
+    }
+
+    // One step of the sign-up (Ivan, 2026-11-28: nobody likes a wall of
+    // inputs). Every field stays in the one form and goes in the one POST;
+    // a step only shows or hides its fields. A finished step folds into its
+    // title, a summary of what was typed and «Cambiar».
+    function stepHtml(n, title, body, last) {
+      return '<section class="sc-step' + (n === 1 ? " is-open" : "") + '" data-step="' + n + '">' +
+        '<div class="sc-step-head"><h2 class="sc-step-t">' + title + '</h2>' +
+        '<span class="sc-step-sum"></span>' +
+        '<button type="button" class="sc-step-edit">' + T("account.form.step.change", null, "Cambiar") + "</button></div>" +
+        '<div class="sc-step-body">' + body +
+        (last ? "" : '<div class="sc-msg sc-step-msg" aria-live="polite"></div>' +
+          '<button type="button" class="sc-cta sc-step-next">' + T("account.form.step.next", null, "Seguir") + "</button>") +
+        "</div></section>";
     }
 
     // El campo DNI de las pantallas pre-cuenta, en UN solo lugar (registro,
@@ -1705,11 +1947,14 @@
         '<div class="sc-authform">' +
         heading(T("account.form.register.heading", null, "Crear cuenta"), T("account.form.register.lede", null, "Necesitás una cuenta para sacar turno. Ver los centros y servicios es libre.")) +
         '<div class="sc-toggle">' + T("account.form.register.have_account", null, "¿Ya tenés cuenta?") + ' <a href="#" id="sc-swap">' + T("account.form.action.sign_in", null, "Ingresar") + '</a></div>' +
+        '<form id="sc-form" class="sc-steps" autocomplete="on" novalidate>' +
+        stepHtml(1, T("account.form.step.who", null, "Quién sos"),
         (sinDni ? "" : scanHtml()) +
-        '<form id="sc-form" autocomplete="on" novalidate>' +
         (sinDni ? "" : dniFieldHtml(p)) +
+        '<div class="sc-grid2">' +
         field(T("account.form.field.first_name", null, "Nombre"), '<input class="sc-in sc-wide" id="sc-nombre" name="nombre" autocomplete="given-name" value="' + esc(p.nombre || "") + '">', { forId: "sc-nombre" }) +
         field(T("account.form.field.last_name", null, "Apellido"), '<input class="sc-in sc-wide" id="sc-apellido" name="apellido" autocomplete="family-name" value="' + esc(p.apellido || "") + '">', { forId: "sc-apellido" }) +
+        "</div>" +
         field(T("account.form.field.dob", null, "Nacimiento"),
           '<div class="sc-dob-wrap">' +
           '<input class="sc-in sc-dob" id="sc-nac" name="nacimiento" inputmode="numeric" autocomplete="bday" placeholder="' + T("account.form.field.dob_placeholder", null, "DD/MM/AAAA") + '" value="' + esc(p.nacimiento ? isoToArg(p.nacimiento) || p.nacimiento : "") + '">' +
@@ -1718,12 +1963,12 @@
           '<div id="sc-cal-host"></div>' +
           '<span class="sc-echo" id="sc-nac-echo"></span>', { forId: "sc-nac" }) +
         field(sinDni ? T("account.form.field.sex_plain", null, "Sexo") : T("account.form.field.sex", null, "Sexo <span style=\"font-weight:400\">(según tu DNI)</span>"),
-          '<div class="sc-seg" id="sc-sexo-seg" role="radiogroup" aria-labelledby="sc-sexo-label">' +
-          segOpt("F", T("account.form.field.sex_female", null, "Femenino"), p.sexo) + segOpt("M", T("account.form.field.sex_male", null, "Masculino"), p.sexo) + segOpt("X", T("account.form.field.sex_other", null, "Otro"), p.sexo) +
-          "</div>", { labelId: "sc-sexo-label" }) +
-        domFields(p) +
-        (sinDni ? "" : '<div id="sc-os-sec"></div>') +
-        field(T("account.form.field.phone", null, "Teléfono"), '<input class="sc-in sc-tel" id="sc-contacto" name="contacto" inputmode="tel" autocomplete="tel" placeholder="2254 550000" value="' + esc(p.contacto || "") + '">', { forId: "sc-contacto" }) +
+          sexoChoiceHtml(p.sexo, T("account.form.field.sex_plain", null, "Sexo"), "sc-sexo-label"), { labelId: "sc-sexo-label" })) +
+        stepHtml(2, sinDni || state.sinCobertura ? T("account.form.step.where_plain", null, "Dónde vivís") : T("account.form.step.where", null, "Domicilio y cobertura"),
+        domFields(p, true) +
+        (sinDni || state.sinCobertura ? "" : '<div id="sc-os-sec"></div>')) +
+        stepHtml(3, T("account.form.step.contact", null, "Cómo te avisamos"),
+        field(T("account.form.field.phone", null, "Teléfono"), '<input class="sc-in sc-tel" id="sc-contacto" name="contacto" inputmode="tel" autocomplete="tel" placeholder="' + esc(TEL_PISTA) + '" value="' + esc(p.contacto || "") + '">', { forId: "sc-contacto" }) +
         (sinDni
           ? field(T("account.form.field.email", null, "Email"), '<input class="sc-in sc-wide" id="sc-email" name="email" type="email" autocomplete="email" placeholder="' + T("account.form.field.email_placeholder", null, "vos@ejemplo.com") + '" value="' + esc(p.email || "") + '" required>', { forId: "sc-email" })
           : field(T("account.form.field.email", null, "Email"), '<input class="sc-in sc-wide" id="sc-email" name="email" type="email" autocomplete="email" placeholder="' + T("account.form.field.email_placeholder", null, "vos@ejemplo.com") + '" value="' + esc(p.email || "") + '">', { forId: "sc-email" })) +
@@ -1732,7 +1977,7 @@
           : T("account.form.hint.contact_required", null, "Dejá al menos un teléfono o un email: los necesitamos para avisarte de tus turnos.")) + '</span>' +
         passField({ generate: true }) +
         '<button class="sc-cta" id="sc-submit" type="submit">' + T("account.form.register.heading", null, "Crear cuenta") + '</button>' +
-        '<div class="sc-msg" id="sc-msg"></div>' +
+        '<div class="sc-msg" id="sc-msg"></div>', true) +
         "</form>" +
         "</div>"
       );
@@ -1759,15 +2004,16 @@
     }
 
     function loginHtml(p) {
-      var sinDni = sinDniVisitante();
+      // One sign-in form in every language: the field takes a DNI or an
+      // email, and the lede says so (2026-11-29: the English form asked for
+      // an email under «Use your ID number», and refused the DNI).
       return (
         '<div class="sc-authform">' +
-        heading(T("account.form.action.sign_in", null, "Ingresar"), sinDni
-          ? T("account.form.login.lede_email", null, "Entrá con tu email y contraseña para ver y sacar turnos.")
-          : T("account.form.login.lede", null, "Entrá con tu DNI y contraseña para ver y sacar turnos.")) +
+        heading(T("account.form.action.sign_in", null, "Ingresar"),
+          T("account.form.login.lede", null, "Entrá con tu DNI o email y contraseña para ver y sacar turnos.")) +
         '<div class="sc-toggle">' + T("account.form.login.have_no_account", null, "¿No tenés cuenta?") + ' <a href="#" id="sc-swap">' + T("account.form.action.create_one", null, "Crear una") + '</a></div>' +
         '<form id="sc-form" autocomplete="on" novalidate>' +
-        (sinDni ? emailFieldHtml(p) : identifierFieldHtml(p)) +
+        identifierFieldHtml(p) +
         passField({ autocomplete: "current-password" }) +
         '<div class="sc-indent" style="margin-top:-8px;margin-bottom:20px;"><a href="#" id="sc-forgot" class="sc-forgot">' + T("account.form.login.forgot_password", null, "¿Olvidaste tu contraseña?") + '</a></div>' +
         '<div id="sc-turnstile" class="sc-indent" style="margin-bottom:12px;display:none;"></div>' +
@@ -1802,14 +2048,12 @@
     // Av. Shaw 255 · 2254 60-2222», its name linking to its page.
     function centerPlaceHtml(c, withContact) {
       var parts = ['<a href="' + esc(c.url) + '">' + esc(c.nombre) + "</a>"];
-      if (c.direccion) {
-        parts.push(c.maps_url
-          ? '<a href="' + esc(c.maps_url) + '" target="_blank" rel="noopener noreferrer">' + esc(c.direccion) + "</a>"
-          : esc(c.direccion));
-      }
+      // the address as text: the name already opens the center's page, which
+      // has the route (the product owner, 2026-11-19)
+      if (c.direccion) parts.push(esc(c.direccion));
       var place = parts.join(", ");
       if (withContact && c.telefono && c.telefono_href) {
-        place += ' <span class="sc-nowrap">·&nbsp;<a href="' + esc(c.telefono_href) + '">' + esc(c.telefono) + "</a></span>";
+        place += ', <span class="sc-nowrap"><a href="' + esc(c.telefono_href) + '">' + esc(c.telefono) + "</a></span>";
       }
       return place;
     }
@@ -1958,13 +2202,15 @@
       else state.prefill.dni = state.prefill.identifier;
       state.mode = "registro";
       render(); // A fresh password input; never carry the rejected password.
+      var stepForm = host.querySelector("#sc-form");
+      if (stepForm && stepForm._openStep) stepForm._openStep(99); // the message sits in the last step
       var message = host.querySelector("#sc-msg");
       if (!message) return;
       message.className = "sc-msg show err";
       message.innerHTML = esc(T("account.form.error.registration_exists", null,
         "Ya tenés una cuenta: no creamos otra y la contraseña que escribiste no se guardó.")) +
         ' <a href="#" id="sc-conflict-login">' + esc(T("account.form.action.sign_in", null, "Ingresar")) + "</a>" +
-        ' · <a href="#" id="sc-conflict-forgot">' + esc(T("account.form.login.forgot_password", null, "¿Olvidaste tu contraseña?")) + "</a>";
+        ', <a href="#" id="sc-conflict-forgot">' + esc(T("account.form.login.forgot_password", null, "¿Olvidaste tu contraseña?")) + "</a>";
       [["#sc-conflict-login", "login"], ["#sc-conflict-forgot", "recuperar"]].forEach(function (pair) {
         var link = message.querySelector(pair[0]);
         if (link) link.addEventListener("click", function (e) {
@@ -2147,6 +2393,77 @@
       });
     }
 
+    // The sign-up steps (stepHtml). «Seguir» runs, one step earlier, the
+    // same two checks the submit runs (DNI length, a birth date it can read)
+    // with the same words; nothing else is checked. Enter inside an earlier
+    // step moves to the next step instead of sending the form.
+    function wireSteps(form) {
+      if (!form || !form.classList.contains("sc-steps")) return;
+      var steps = Array.prototype.slice.call(form.querySelectorAll(".sc-step"));
+      function v(sel) { var e = form.querySelector(sel); return e && e.value ? e.value.trim() : ""; }
+      function summary(n) {
+        if (n === 1) {
+          var who = [v("#sc-nombre"), v("#sc-apellido")].filter(Boolean).join(" ");
+          return [who, v("#sc-dni") ? T("account.form.field.dni", null, "DNI") + " " + v("#sc-dni") : ""].filter(Boolean).join(", ");
+        }
+        if (n === 2) {
+          var where = [v("#sc-dom-calle"), v("#sc-dom-loc")].filter(Boolean).join(", ");
+          var cov = Array.prototype.map.call(form.querySelectorAll("#sc-os-sec .sc-combo input"), function (e) { return e.value.trim(); }).filter(Boolean).join(", ");
+          // two lists of their own («street, town» and the coverages): a
+          // semicolon keeps them apart
+          return [where, cov].filter(Boolean).join("; ");
+        }
+        return "";
+      }
+      function current() {
+        for (var i = 0; i < steps.length; i++) if (steps[i].classList.contains("is-open")) return i + 1;
+        return steps.length;
+      }
+      function open(n, focus) {
+        steps.forEach(function (s, i) {
+          var k = i + 1;
+          s.classList.toggle("is-open", k === n);
+          s.classList.toggle("is-done", k < n);
+          var sum = s.querySelector(".sc-step-sum");
+          if (sum) sum.textContent = k < n ? summary(k) : "";
+        });
+        var cur = steps[n - 1];
+        if (!focus || !cur) return;
+        var first = cur.querySelector(".sc-step-body input:not([type=hidden]):not([hidden]):not([type=file])");
+        if (first && first.type !== "radio") first.focus({ preventScroll: true });
+        if (cur.scrollIntoView) cur.scrollIntoView({ block: "start", behavior: "smooth" });
+      }
+      function problem(n) {
+        if (n !== 1) return "";
+        var dniEl = form.querySelector("#sc-dni");
+        if (dniEl) {
+          var d = normDni(dniEl.value);
+          if (d.length < 7 || d.length > 9) return T("account.form.error.dni_length", null, "El DNI tiene que tener 7 a 9 dígitos.");
+        }
+        var nac = form.querySelector("#sc-nac");
+        if (nac && nac.value.trim() && !(nac.dataset.iso || parseFlexibleDate(nac.value))) {
+          return T("account.form.error.dob_invalid", null, "Revisá la fecha de nacimiento (DD/MM/AAAA).");
+        }
+        return "";
+      }
+      function next(n) {
+        var m = steps[n - 1].querySelector(".sc-step-msg");
+        var err = problem(n);
+        if (m) { m.className = "sc-msg sc-step-msg" + (err ? " show err" : ""); m.textContent = err; }
+        if (!err) open(n + 1, true);
+      }
+      steps.forEach(function (s, i) {
+        var nb = s.querySelector(".sc-step-next"); if (nb) nb.addEventListener("click", function () { next(i + 1); });
+        var eb = s.querySelector(".sc-step-edit"); if (eb) eb.addEventListener("click", function () { open(i + 1, true); });
+      });
+      // Registered before the form's own submit handler: it runs first.
+      form.addEventListener("submit", function (e) {
+        var n = current();
+        if (n < steps.length) { e.preventDefault(); e.stopImmediatePropagation(); next(n); }
+      });
+      form._openStep = function (n) { open(Math.min(n, steps.length), false); };
+    }
+
     function readDom() {
       var g = function (id) { var e = host.querySelector(id); return e && e.value ? e.value.trim() : ""; };
       var calle = g("#sc-dom-calle"), loc = g("#sc-dom-loc"), cp = g("#sc-dom-cp");
@@ -2228,6 +2545,16 @@
       setS("", T("account.form.scan.reading", null, "Leyendo la foto…"));
       if (btn) btn.disabled = true;
       var done = function () { if (btn) btn.disabled = false; };
+      // Donde el servidor lee la foto en segundo plano contesta «leyendo»: la misma
+      // espera «Leyendo la foto…», preguntando por la lectura (dni-scan.mjs).
+      var lectura = function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (!(j && j.estado === "leyendo")) return j;
+          return importStatic("platform/dni-scan.mjs").then(function (m) {
+            return m.esperarLecturaDni({ ok: r.ok, j: j }, "/api/ocr-dni");
+          }).then(function (x) { return x.j; }, function () { return { ok: false, motivo: "ia_no_disponible" }; });
+        });
+      };
 
       var tier1 = lado === "frente"
         ? importStatic("platform/dni-barcode.mjs").then(function (m) { return m.readDni(file); }).catch(function () { return null; })
@@ -2244,7 +2571,7 @@
               method: "POST", credentials: "same-origin",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ lado: "foto", imageDataUrl: du })
-            }).then(function (r) { return r.json(); })
+            }).then(lectura)
               .then(function (j) { return j && j.ok ? j.bbox : null; });
           }));
           return;
@@ -2258,7 +2585,7 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ lado: lado, imageDataUrl: dataUrl })
           });
-        }).then(function (r) { return r.json().catch(function () { return {}; }); })
+        }).then(lectura)
           .then(function (j) {
             if (lado === "frente" && j && j.ok && j.patient) {
               prefillFront(j.patient); ok();
@@ -2322,7 +2649,7 @@
       if (dni) {
         var raw = String(dni.value || "").trim();
         state.prefill.identifier = raw;
-        if (raw.includes("@") || sinDniVisitante()) state.prefill.email = raw;
+        if (raw.includes("@")) state.prefill.email = raw;
         else state.prefill.dni = raw;
       }
       var n = host.querySelector("#sc-nombre"); if (n) state.prefill.nombre = n.value;
@@ -2330,7 +2657,9 @@
       var em = host.querySelector("#sc-email");
       if (em) {
         state.prefill.email = em.value.trim();
-        if (state.mode === "login") state.prefill.identifier = state.prefill.email;
+        // sign-up without a DNI field: the email is what sign-in will offer
+        // (an empty email never erases a DNI typed on the sign-in form)
+        if (!dni && state.prefill.email) state.prefill.identifier = state.prefill.email;
       }
       // The rest of the sign-up survives a swap too (TASK-50): phone and
       // birth date were lost on every round trip through login.
@@ -2341,7 +2670,41 @@
       if (state.osItems) captureObras(host, state.osItems); // sobreviven al swap login/registro
     }
 
+    // The public demo has no password form: whatever leads to the sign-in
+    // form here («Ingresar» inside sign-up, a remembered DNI, the wizard's or
+    // the chat's account step) opens the demo patient in place — no reload,
+    // so the slot or the conversation the visitor was in stays — and finishes
+    // like a sign-in. Tried once per form: if the session does not open, the
+    // form is drawn (never a loop). `?password=1` and an explicit sign-out
+    // (`opts.demoEntry === false`) keep the form for another account.
+    function demoOpens() {
+      if (state.demoTried || opts.demoEntry === false) return false;
+      if (typeof document === "undefined" || !document.querySelector) return false;
+      if (!document.querySelector('a[data-demo-destination="patient"]')) return false;
+      var loc = typeof location !== "undefined" ? location : null;
+      return !!loc && !/(^|[?&])password=1(&|$)/.test(String(loc.search || ""));
+    }
+    function demoSignIn() {
+      return fetch("/account/demo-access", { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? fetch("/api/account/me", { credentials: "same-origin" }) : null; })
+        .then(function (r) { return r && r.ok ? r.json() : null; })
+        .then(function (j) { return (j && j.usuario) || null; })
+        .catch(function () { return null; });
+    }
+
     function render() {
+      if (state.mode === "login" && demoOpens()) {
+        state.demoTried = true;
+        // The form on screen stays drawn but dead while the session opens:
+        // a click or Enter there would post it in the wrong mode.
+        host.inert = true;
+        demoSignIn().then(function (usuario) {
+          host.inert = false;
+          if (usuario) { mirror(usuario); state.onDone(usuario); }
+          else render();
+        });
+        return;
+      }
       host.innerHTML =
         state.mode === "otp" ? otpHtml() :
         state.mode === "login" ? loginHtml(state.prefill) :
@@ -2355,7 +2718,9 @@
     }
 
     function wire() {
+      wireSexoDelNombre(host);
       var form = host.querySelector("#sc-form");
+      wireSteps(form);
       var dniEl = host.querySelector("#sc-dni");
       var telEl = host.querySelector("#sc-contacto");
       var nacEl = host.querySelector("#sc-nac");
@@ -2473,17 +2838,24 @@
         // Identidad por idioma (responsable del producto, 2026-09-11): el visitante sin DNI se
         // identifica con el email; el español sigue el flujo de siempre.
         var loginEmail = state.mode === "login" && dniEl && String(dniEl.value).includes("@");
-        var sinDni = sinDniVisitante() || loginEmail;
+        // Signing in takes what the field holds — an email when it has an @,
+        // a DNI otherwise — whatever the language; only sign-up goes by it.
+        var esLogin = state.mode === "login";
+        var sinDni = esLogin ? loginEmail : sinDniVisitante();
         var dni = loginEmail ? "" : normDni(dniEl ? dniEl.value : "");
         var email = "";
+        var malLogin = T("account.form.error.bad_credentials", null, "DNI, email o contraseña incorrectos.");
         if (sinDni) {
           email = String(loginEmail ? dniEl.value : (host.querySelector("#sc-email") || {}).value || "").trim();
           if (!emailValida(email)) {
-            say(T("account.form.error.email_required", null, "Dejá tu email para crear la cuenta."), "err");
+            say(esLogin ? malLogin : T("account.form.error.email_required", null, "Dejá tu email para crear la cuenta."), "err");
             return;
           }
         }
-        else if (dni.length < 7 || dni.length > 9) { say(T("account.form.error.dni_length", null, "El DNI tiene que tener 7 a 9 dígitos."), "err"); return; }
+        else if (dni.length < 7 || dni.length > 9) {
+          say(esLogin ? malLogin : T("account.form.error.dni_length", null, "El DNI tiene que tener 7 a 9 dígitos."), "err");
+          return;
+        }
 
         var pass = (passEl || {}).value || "";
         if (state.mode === "registro" && pass.length < 8) { say(T("account.form.password.min_length_error", null, "La contraseña tiene que tener al menos 8 caracteres."), "err"); return; }
@@ -2584,7 +2956,7 @@
             showRegistrationConflict(submittedIdentifier);
             return;
           }
-          if (res.status === 401) { say(T("account.form.error.bad_credentials", null, "DNI o contraseña incorrectos."), "err"); return; }
+          if (res.status === 401) { say(malLogin, "err"); return; }
           if (res.j && res.j.error === "contacto_o_email_requerido") {
             say(T("account.form.hint.contact_required", null, "Dejá al menos un teléfono o un email: los necesitamos para avisarte de tus turnos."), "err");
             return;
@@ -2617,6 +2989,7 @@
     }
 
     fetchConfig().then(function (cfg) {
+      adoptarLocalidades(cfg);
       state.tsSitekey = (cfg && cfg.turnstile_sitekey) || null;
       state.otpRequired = !!(cfg && cfg.otp_registro_requerido);
       state.authMode = cfg && cfg.auth_mode === "renaper" ? "renaper" : "password";
@@ -2732,10 +3105,10 @@
         // 2026-07-18). El server cambia la clave y arrastra sesión, turnos y
         // personas a cargo al DNI nuevo. Oculto para la clave sintética y
         // para el visitante sin DNI (ver sinDni arriba).
-        (sinDni ? "" : field2(T("account.form.field.dni", null, "DNI"), '<input class="sc-in sc-dni" id="sc-dni" name="dni" inputmode="numeric" autocomplete="off" value="' + esc(fmtDni(usuario.dni)) + '">', { forId: "sc-dni" })) +
+        (sinDni ? "" : field2(T("account.form.field.dni", null, "DNI"), '<input class="sc-in sc-dni" id="sc-dni" name="dni" inputmode="numeric" autocomplete="off" value="' + esc(fmtDni(usuario.dni)) + '">', { forId: "sc-dni", errId: "sc-dni-err" })) +
         '<div class="sc-grid2">' +
-          field2(T("account.form.field.first_name", null, "Nombre"), '<input class="sc-in" id="sc-nombre" name="nombre" autocomplete="given-name" value="' + esc(usuario.nombre || "") + '">', { forId: "sc-nombre" }) +
-          field2(T("account.form.field.last_name", null, "Apellido"), '<input class="sc-in" id="sc-apellido" name="apellido" autocomplete="family-name" value="' + esc(usuario.apellido || "") + '">', { forId: "sc-apellido" }) +
+          field2(T("account.form.field.first_name", null, "Nombre"), '<input class="sc-in" id="sc-nombre" name="nombre" autocomplete="given-name" value="' + esc(usuario.nombre || "") + '">', { forId: "sc-nombre", errId: "sc-nombre-err" }) +
+          field2(T("account.form.field.last_name", null, "Apellido"), '<input class="sc-in" id="sc-apellido" name="apellido" autocomplete="family-name" value="' + esc(usuario.apellido || "") + '">', { forId: "sc-apellido", errId: "sc-apellido-err" }) +
         "</div>" +
         '<div class="sc-grid2">' +
           field2(T("account.form.field.dob", null, "Nacimiento"),
@@ -2744,18 +3117,14 @@
             '<button type="button" class="sc-calbtn" id="sc-calbtn" aria-label="' + T("account.form.field.dob_choose_calendar", null, "Elegir en el calendario") + '">' + CAL_ICON + "</button>" +
             "</div>" +
             '<div id="sc-cal-host"></div>' +
-            '<span class="sc-echo" id="sc-nac-echo"></span>', { forId: "sc-nac" }) +
+            '<span class="sc-echo" id="sc-nac-echo"></span>', { forId: "sc-nac", errId: "sc-nac-err" }) +
           field2(T("account.form.field.sex", null, "Sexo <span style=\"font-weight:400\">(según tu DNI)</span>"),
-            '<div class="sc-seg" id="sc-sexo-seg" role="radiogroup" aria-labelledby="sc-sexo-label">' +
-            segOpt("F", T("account.form.field.sex_female", null, "Femenino"), usuario.sexo) +
-            segOpt("M", T("account.form.field.sex_male", null, "Masculino"), usuario.sexo) +
-            segOpt("X", T("account.form.field.sex_other", null, "Otro"), usuario.sexo) +
-            "</div>", { labelId: "sc-sexo-label" }) +
+            sexoChoiceHtml(usuario.sexo, T("account.form.field.sex_plain", null, "Sexo"), "sc-sexo-label"), { labelId: "sc-sexo-label", errId: "sc-sexo-err" }) +
         "</div>" +
-        field2(T("account.form.address.label", null, "Domicilio"), '<input class="sc-in sc-wide" id="sc-dom-calle" name="domicilio" autocomplete="street-address" placeholder="' + T("account.form.address.placeholder", null, "Calle y número") + '" value="' + esc(domLine(usuario.domicilio)) + '">', { forId: "sc-dom-calle" }) +
+        field2(T("account.form.address.label", null, "Domicilio"), '<input class="sc-in sc-wide" id="sc-dom-calle" name="domicilio" autocomplete="street-address" placeholder="' + T("account.form.address.placeholder", null, "Calle y número") + '" value="' + esc(domLine(usuario.domicilio)) + '">', { forId: "sc-dom-calle", errId: "sc-dom-calle-err" }) +
         '<div class="sc-grid2">' +
-          field2(T("account.form.address.city_label", null, "Localidad"), comboHtml("sc-dom-loc", "Pinamar, Cariló…", (usuario.domicilio || {}).localidad || ""), { forId: "sc-dom-loc" }) +
-          field2(T("account.form.address.postal_label", null, "Código postal"), '<input class="sc-in sc-cp" id="sc-dom-cp" inputmode="numeric" autocomplete="postal-code" placeholder="7167" value="' + esc((usuario.domicilio || {}).cp || "") + '">', { forId: "sc-dom-cp" }) +
+          field2(T("account.form.address.city_label", null, "Localidad"), comboHtml("sc-dom-loc", esc(localidadPista()), (usuario.domicilio || {}).localidad || "", "", "", !LOCALIDAD_NOMBRES.length), { forId: "sc-dom-loc", errId: "sc-dom-loc-err" }) +
+          field2(T("account.form.address.postal_label", null, "Código postal"), '<input class="sc-in sc-cp" id="sc-dom-cp" inputmode="numeric" autocomplete="postal-code" placeholder="' + esc(cpPista()) + '" value="' + esc((usuario.domicilio || {}).cp || "") + '">', { forId: "sc-dom-cp", errId: "sc-dom-cp-err" }) +
         "</div>" +
         actionsRow() +
         "</div>" +
@@ -2771,8 +3140,8 @@
         cardHead(T("account.form.editor.card.contact_title", null, "Contacto y avisos"), T("account.form.editor.card.contact_sub", null, "Dejá al menos un WhatsApp o un email: los necesitamos para avisarte de tus turnos. Se guarda solo, al salir de cada campo.")) +
         '<div class="sc-card-body">' +
         '<div class="sc-grid2">' +
-          field2(T("account.form.field.whatsapp", null, "WhatsApp"), '<input class="sc-in sc-tel" id="sc-contacto" name="contacto" inputmode="tel" autocomplete="tel" placeholder="2254 550000" value="' + esc(usuario.contacto || "") + '">', { forId: "sc-contacto" }) +
-          field2(T("account.form.field.email", null, "Email"), '<input class="sc-in sc-wide" id="sc-email" name="email" type="email" autocomplete="email" placeholder="' + T("account.form.field.email_placeholder", null, "vos@ejemplo.com") + '" value="' + esc(usuario.email || "") + '">', { forId: "sc-email" }) +
+          field2(T("account.form.field.whatsapp", null, "WhatsApp"), '<input class="sc-in sc-tel" id="sc-contacto" name="contacto" inputmode="tel" autocomplete="tel" placeholder="' + esc(TEL_PISTA) + '" value="' + esc(telVisible(usuario.contacto)) + '">', { forId: "sc-contacto", errId: "sc-contacto-err" }) +
+          field2(T("account.form.field.email", null, "Email"), '<input class="sc-in sc-wide" id="sc-email" name="email" type="email" autocomplete="email" placeholder="' + T("account.form.field.email_placeholder", null, "vos@ejemplo.com") + '" value="' + esc(usuario.email || "") + '">', { forId: "sc-email", errId: "sc-email-err" }) +
         "</div>" +
         '<div class="sc-avisos">' +
           '<div class="sc-av-h">' + T("account.form.editor.notify_heading", null, "Cómo querés que te avisemos") + '</div>' +
@@ -2804,11 +3173,52 @@
     var calBtn = host.querySelector("#sc-calbtn");
     var calHost = host.querySelector("#sc-cal-host");
     if (calBtn && calHost && nacEl) {
-      var cal = attachCalendar(calHost, nacEl, calBtn, function () { dob.commit(); guardar(); });
+      var cal = attachCalendar(calHost, nacEl, calBtn, function () { dob.commit(); guardar(false, false, nacEl); });
       calBtn.addEventListener("click", function () { cal.toggle(); });
     }
 
-    if (telEl) telEl.addEventListener("blur", function () { if (telEl.value) telEl.value = normTel(telEl.value); guardar(); });
+    // Leaving the phone shows it grouped, as it is saved (usability round 56, J9).
+    if (telEl) telEl.addEventListener("blur", function () { if (telEl.value) telEl.value = telVisible(telEl.value); guardar(false, false, telEl); });
+
+    // A save error belongs under the field it is about (usability round 56,
+    // J4): the server names it in `campo`; with no name (the network, an
+    // unexpected answer) it goes under the field whose leaving started the
+    // save. The sentence beside «Guardar cambios» stays as well.
+    var CAMPO_FIELD = { dni: "#sc-dni", nacimiento: "#sc-nac", sexo: "#sc-sexo-seg", contacto: "#sc-contacto", email: "#sc-email" };
+    var lastLeft = null;
+    host.addEventListener("focusout", function (e) { if (e.target && e.target.id) lastLeft = e.target; });
+    function fieldOf(el) {
+      if (!el || !el.closest) return null;
+      var radios = el.closest("#sc-sexo-seg");
+      return radios || el;
+    }
+    function errSlot(el) {
+      var box = el && el.closest && el.closest(".sc-field2");
+      return box ? box.querySelector(".sc-ferr") : null;
+    }
+    function clearFieldErrors() {
+      host.querySelectorAll(".sc-ferr").forEach(function (s) { s.textContent = ""; });
+      host.querySelectorAll('[aria-invalid="true"]').forEach(function (el) { el.removeAttribute("aria-invalid"); });
+    }
+    function sayUnder(el, t) {
+      clearFieldErrors();
+      var slot = errSlot(el);
+      if (!slot) return;
+      slot.textContent = t;
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", slot.id);
+    }
+    // One sentence per refusal, the same one under the field and beside the button.
+    function errorText(j) {
+      var e = j && j.error;
+      if (e === "contacto_o_email_requerido") return T("account.form.editor.contact_required", null, "Dejá al menos un teléfono o un email para poder avisarte de tus turnos.");
+      if (e === "dni_en_uso") return T("account.form.editor.dni_in_use", null, "Ese DNI ya está registrado en otra cuenta. Revisalo.");
+      if (e === "dni_invalido" || e === "DNI inválido (7 a 9 dígitos)") return T("account.form.error.dni_length", null, "El DNI tiene que tener 7 a 9 dígitos.");
+      if (j && j.campo === "email") return T("account.form.error.invalid_email", null, "Email inválido.");
+      if (j && j.campo === "nacimiento") return T("account.form.error.dob_invalid", null, "Revisá la fecha de nacimiento (DD/MM/AAAA).");
+      if (j && j.campo === "sexo") return T("account.form.error.invalid_gender", null, "Sexo inválido (M, F o X).");
+      return e || T("account.form.editor.save_failed", null, "No pudimos guardar. Probá de nuevo.");
+    }
 
     // El estado se refleja en las tres tarjetas a la vez (sólo se ve la activa),
     // así el botón de cada panel confirma "Guardado" donde el usuario mira.
@@ -2875,7 +3285,7 @@
     // pantalla porque tocó otro campo (responsable del producto 2026-07-11).
     // forceMsg:true (click en "Guardar cambios") confirma "Todo guardado" aunque
     // no haya nada nuevo — el botón siempre da feedback, no un silencio raro.
-    function guardar(redirect, forceMsg) {
+    function guardar(redirect, forceMsg, fuente) {
       var p = payload();
       if (!p) {
         // payload() returned null (likely invalid date) — clear the success message
@@ -2897,26 +3307,20 @@
         if (res.ok && res.j && res.j.usuario) {
           usuario.coverage_revision = res.j.usuario.coverage_revision;
           lastSaved = key;
+          clearFieldErrors();
           sayGuardado(T("account.form.editor.saved", null, "Guardado"), "ok");
           onSave(res.j.usuario);
           if (redirect) afterGuardar();
           return;
         }
-        if (res.j && res.j.error === "contacto_o_email_requerido") {
-          sayGuardado(T("account.form.editor.contact_required", null, "Dejá al menos un teléfono o un email para poder avisarte de tus turnos."), "err");
-          return;
-        }
-        if (res.j && res.j.error === "dni_en_uso") {
-          sayGuardado(T("account.form.editor.dni_in_use", null, "Ese DNI ya está registrado en otra cuenta. Revisalo."), "err");
-          return;
-        }
-        if (res.j && (res.j.error === "dni_invalido" || res.j.error === "DNI inválido (7 a 9 dígitos)")) {
-          sayGuardado(T("account.form.error.dni_length", null, "El DNI tiene que tener 7 a 9 dígitos."), "err");
-          return;
-        }
-        sayGuardado((res.j && res.j.error) || T("account.form.editor.save_failed", null, "No pudimos guardar. Probá de nuevo."), "err");
+        var t = errorText(res.j);
+        var named = res.j && CAMPO_FIELD[res.j.campo] && host.querySelector(CAMPO_FIELD[res.j.campo]);
+        sayUnder(named || fieldOf(fuente || lastLeft), t);
+        sayGuardado(t, "err");
       }).catch(function () {
-        sayGuardado(T("account.form.error.network", null, "Error de red. Probá de nuevo."), "err");
+        var t = T("account.form.error.network", null, "Error de red. Probá de nuevo.");
+        sayUnder(fieldOf(fuente || lastLeft), t);
+        sayGuardado(t, "err");
       });
     }
 
@@ -2932,19 +3336,20 @@
     renderOsSec();
 
     host.querySelectorAll("#sc-nombre,#sc-apellido,#sc-email,#sc-dom-calle,#sc-dom-loc,#sc-dom-cp").forEach(function (el) {
-      el.addEventListener("blur", function () { guardar(false); });
+      el.addEventListener("blur", function () { guardar(false, false, el); });
     });
     host.addEventListener("input", function () { syncCoberturaRows(host); });
+    wireSexoDelNombre(host);
     wireLocalidad(host, function () { guardar(false); });
     host.querySelectorAll("#sc-sexo-seg input").forEach(function (el) {
-      el.addEventListener("change", function () { guardar(false); });
+      el.addEventListener("change", function () { guardar(false, false, el); });
     });
-    if (nacEl) nacEl.addEventListener("blur", function () { guardar(false); });
+    if (nacEl) nacEl.addEventListener("blur", function () { guardar(false, false, nacEl); });
 
     // DNI: acepta puntos, espacios o guiones; se normaliza al guardar y se
     // vuelve a mostrar con puntos al salir del campo.
     if (dniEl) {
-      dniEl.addEventListener("blur", function () { dniEl.value=fmtDni(dniEl.value); guardar(false); });
+      dniEl.addEventListener("blur", function () { dniEl.value=fmtDni(dniEl.value); guardar(false, false, dniEl); });
     }
 
     // "Guardar cambios" de cada tarjeta: flush explícito + confirmación, sin
@@ -2989,7 +3394,7 @@
     var token = opts.token;
     var next = safeNext(opts.next);
     var pedirNuevo = "/account" + (next ? "?mode=login&next=" + encodeURIComponent(next) : "");
-    var onDone = typeof opts.onDone === "function" ? opts.onDone : function () {};
+    var onDone = sessionStarted(opts.onDone);
 
     host.innerHTML =
       '<div class="sc-authform">' +
@@ -3034,7 +3439,7 @@
         if (res.ok && res.j && res.j.usuario) { onDone(res.j.usuario); return; }
         if (btn) btn.disabled = false;
         if (res.j && res.j.error === "token_invalido") {
-          host.innerHTML = '<p style="font-size:16px;color:var(--danger,#a3352f);">' + T("account.form.reset.link_expired", null, "Este link venció o ya se usó. ") +
+          host.innerHTML = '<p style="font-size:var(--fs-body);color:var(--danger,#a3352f);">' + T("account.form.reset.link_expired", null, "Este link venció o ya se usó. ") +
             '<a href="' + esc(pedirNuevo) + '" style="color:var(--accent,#0e8b50);font-weight:600;">' + T("account.form.reset.request_new", null, "Pedí uno nuevo") + '</a>.</p>';
           return;
         }
@@ -3078,5 +3483,6 @@ export {
   photoFileFromEvent,
   eventCarriesFiles,
   isHeicFile,
-  fileAsDataUrl
+  fileAsDataUrl,
+  wireSexoDelNombre
 };

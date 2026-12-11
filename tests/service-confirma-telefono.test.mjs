@@ -17,7 +17,7 @@ const ESCRITO = '2254 40-1234';
 
 const NOMBRES = ['normPhone', 'onlyDigits', 'esc', 'mismoTelefono', 'telefonoDelTurno', 'ofreceGuardarTelefono',
   'telefonoParaCuenta', 'cuentaAActualizar', 'guardarTelefonoHtml', 'contactField', 'contactValue',
-  'contactoSection', 'saveIdent', 'loadIdent', 'casoChatListo', 'submit', 'successContactHtml'];
+  'contactoSection', 'saveIdent', 'loadIdent', 'casoChatListo', 'centroAnimales', 'submit', 'misTurnosHref', 'successContactHtml'];
 
 // El T de producción interpola {variables}; el de runtime.mjs sólo devuelve el castellano.
 const T = (_key, vars, fallback) => fallback.replace(/\{(\w+)\}/g,
@@ -27,7 +27,7 @@ function wizard({wiz = {}, posts = []} = {}) {
   const button = {}, message = {style: {}};
   return runtime('app/modules/turnos/service.mjs', NOMBRES, {
     T, Format, IDENT_KEY: 'st_identity', localStorage: storage({}), AUTH_MODE: 'native',
-    host: {}, $: selector => selector === '#wz-send' ? button : message,
+    data: {}, host: {}, $: selector => selector === '#wz-send' ? button : message,
     servicio: {id: 'svc', centro: 'center'}, wiz, saveHoldToken() {}, olvidarOrdenHandoff() {}, renderSuccess() {}, evStep() {},
     fetch: async (url, options) => {
       assert.equal(url, '/api/requests');

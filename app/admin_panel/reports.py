@@ -200,8 +200,9 @@ realizadas — a window over turno_dt, not over created: this is a report of
 "consultations attended", not "requests created"), joined against
 usuarios.cobertura by dni (tolerates both jsonb shapes, see _insurers_of).
   kpis: {"consultas_totales", "consultas_con_cobertura", "pct_del_total",
-  "pacientes_con_cobertura", "presentes", "ausentes"} — only for rows WITH
-  at least one declared health-insurance provider.
+  "pacientes_con_cobertura", "presentes", "ausentes", "sin_marca"} — only for
+  rows WITH at least one declared health-insurance provider; presentes +
+  ausentes + sin_marca = consultas_con_cobertura.
   por_obra_social: [{"nombre", "consultas", "presentes", "pacientes"}, ...]
   sorted by consultas desc. A consultation for a patient with two insurance
   providers counts for BOTH (real cost recovery: either one can bill it) —
@@ -370,6 +371,19 @@ def _cluster_label(cid, lang=None):
     if c and c.get("nombre"):
         return c["nombre"]
     return i18n.t_or("admin.srv.reports.cluster.sin_especialidad", "Sin especialidad", lang or i18n.active()) if not cid else cid
+
+
+def _cluster_labeler(lang=None):
+    """`_cluster_label` for a whole file: each cluster is looked up once, not once per row (a 90-day CSV of a
+    large installation spent most of a minute composing and localizing the catalog's clusters again for every
+    row, heavy-jobs plan P9)."""
+    seen = {}
+
+    def label(cid):
+        if cid not in seen:
+            seen[cid] = _cluster_label(cid, lang=lang)
+        return seen[cid]
+    return label
 
 
 def _service_map():
@@ -695,6 +709,9 @@ def _hero_investment(oferta_demanda):
                 "una hora más del equipo rinde más.",
                 lang, nombre=top["nombre"]),
             "tono": "critico",
+            # The specialty the sentence names: the advice list under the chart
+            # does not say it a second time (critical review 2026-11-08, E6).
+            "cluster": top["nombre"],
         }
     equilibrio = oferta_demanda.get("equilibrio")
     extra = top.get("sugerencia_horas")
@@ -713,6 +730,7 @@ def _hero_investment(oferta_demanda):
                     lang, nombre=top["nombre"], ratio=_num_es(top["solicitudes_por_hora"], 2),
                     equilibrio=_num_es(equilibrio, 2)),
                 "tono": "atencion",
+                "cluster": top["nombre"],
             }
         return {
             "texto": i18n.t_or(
@@ -721,6 +739,7 @@ def _hero_investment(oferta_demanda):
                 "sostiene {ratio} solicitudes por hora ofrecida.",
                 lang, extra=_num_es(extra), nombre=top["nombre"], ratio=_num_es(top["solicitudes_por_hora"], 2)),
             "tono": "atencion",
+            "cluster": top["nombre"],
         }
     return None
 
@@ -866,10 +885,11 @@ def _supply_grid():
         for c in (m.get("centros") or []):
             for fr in (c.get("franjas") or []):
                 fuentes.append({"franjas": [fr]})
+    from app.modules.turnos import schedule_policy
     for ag in fuentes:
         if not isinstance(ag, dict):
             continue
-        franjas = ag.get("franjas") or ([ag] if ag.get("dias") else [])
+        franjas = schedule_policy.current(ag.get("franjas")) or ([ag] if ag.get("dias") else [])
         for fr in franjas:
             try:
                 dh = int(str(fr.get("desde") or "0:00").split(":")[0])
@@ -1267,6 +1287,8 @@ def _requests_csv_rows(dias):
     cmap = _center_map()
     out = []
     nombres = doctor_appointments.resolver_names(r.get("resuelta_por") for r in rows)
+    cluster_label = _cluster_labeler(lang="es")
+    lang = i18n.active()  # once per file: it reads the locale folders on every call
     for r in rows:
         sid = r.get("servicio_id")
         info = smap.get(sid) or {}
@@ -1274,11 +1296,11 @@ def _requests_csv_rows(dias):
             _fmt_dt(r.get("created")),
             _initials(r.get("nombre"), r.get("apellido")),
             info.get("nombre") or sid or "",
-            _cluster_label(info.get("cluster"), lang="es") if info.get("cluster") else "",
+            cluster_label(info.get("cluster")) if info.get("cluster") else "",
             cmap.get(r.get("centro_slug"), r.get("centro_slug") or ""),
             r.get("estado") or "",
             r.get("motivo_rechazo") or "",
-            resolved_by_text(r.get("resuelta_por"), nombres.get(r.get("resuelta_por")), short=True),
+            resolved_by_text(r.get("resuelta_por"), nombres.get(r.get("resuelta_por")), short=True, lang=lang),
             _fmt_dt(r.get("resuelta_en")),
             _fmt_dt(r.get("turno_dt")),
         ])
@@ -1567,13 +1589,17 @@ def _cost_recovery_payload(dias):
     total = len(filas)
     con_cobertura = [f for f in filas if _insurers_of(f.get("cobertura"))]
     n_con_cobertura = len(con_cobertura)
+    presentes = sum(1 for f in con_cobertura if f.get("asistencia") == "presente")
+    ausentes = sum(1 for f in con_cobertura if f.get("asistencia") == "ausente")
     kpis = {
         "consultas_totales": total,
         "consultas_con_cobertura": n_con_cobertura,
         "pct_del_total": round(100.0 * n_con_cobertura / total, 1) if total else None,
         "pacientes_con_cobertura": len({f["dni"] for f in con_cobertura if f.get("dni")}),
-        "presentes": sum(1 for f in con_cobertura if f.get("asistencia") == "presente"),
-        "ausentes": sum(1 for f in con_cobertura if f.get("asistencia") == "ausente"),
+        "presentes": presentes,
+        "ausentes": ausentes,
+        # The third addend: without it the tiles read 19 + 23 under «55».
+        "sin_marca": n_con_cobertura - presentes - ausentes,
     }
     por_obra_social = _by_insurer(filas)
     return {
@@ -1621,6 +1647,7 @@ def _cost_recovery_csv_rows(dias):
     smap = _service_map()
     cmap = _center_map()
     out = []
+    cluster_label = _cluster_labeler(lang="es")
     for f in filas:
         sid = f.get("servicio_id")
         info = smap.get(sid) or {}
@@ -1632,7 +1659,7 @@ def _cost_recovery_csv_rows(dias):
             "; ".join(n for n, _a in pares),
             "; ".join(a for _n, a in pares if a),
             info.get("nombre") or sid or "",
-            _cluster_label(info.get("cluster"), lang="es") if info.get("cluster") else "",
+            cluster_label(info.get("cluster")) if info.get("cluster") else "",
             cmap.get(f.get("centro_slug"), f.get("centro_slug") or ""),
             _fmt_dt(f.get("turno_dt")),
             f.get("asistencia") or "",
@@ -1773,6 +1800,7 @@ def _sumar_csv_rows(dias):
     poblacion = [f for f in filas if _is_public_only(f.get("cobertura"))]
     etiquetas_trazadora_es = _tracer_labels("es")
     out = []
+    cluster_label = _cluster_labeler(lang="es")
     for f in poblacion:
         sid = f.get("servicio_id")
         info = smap.get(sid) or {}
@@ -1781,7 +1809,7 @@ def _sumar_csv_rows(dias):
             f.get("dni") or "",
             _full_name(f.get("nombre"), f.get("apellido")),
             info.get("nombre") or sid or "",
-            _cluster_label(info.get("cluster"), lang="es") if info.get("cluster") else "",
+            cluster_label(info.get("cluster")) if info.get("cluster") else "",
             cmap.get(f.get("centro_slug"), f.get("centro_slug") or ""),
             _fmt_dt(f.get("turno_dt")),
             f.get("asistencia") or "",
@@ -1968,6 +1996,67 @@ def _statistics_csv_rows(year, month):
          r["consultas_por_hora"] if r["consultas_por_hora"] is not None else ""]
         for r in por_especialidad
     ]
+
+
+# ------------------------------------------------------- turnos del año (desk count)
+
+
+def _year_param(raw):
+    """The value of ?anio=YYYY (the route's typed parameter); invalid or absent is the current year (ART)."""
+    raw = (raw or "").strip()
+    try:
+        if len(raw) == 4 and 2000 <= int(raw) <= 2100:
+            return int(raw)
+    except ValueError:
+        pass
+    return _dt.datetime.now(_ART).date().year
+
+
+def _desk_count_payload(year, centros=None):
+    """Approved turnos of a calendar year, per service and per month, with the
+    year's total. `centros` = the slugs the account may see (None = all): the
+    operator of one center counts that center only. No dni, no name: a count."""
+    # Only turnos that already took place: an open year stops at today.
+    hoy = _dt.datetime.now(_ART).date()
+    hasta = f"{year + 1:04d}-01-01" if year < hoy.year else (hoy + _dt.timedelta(days=1)).isoformat()
+    filas = store.reports_year_rows(f"{year:04d}-01-01", hasta)
+    if centros is not None:
+        filas = [f for f in filas if f[1] in centros]
+    smap = _service_map()
+    por_servicio = {}
+    for sid, _centro, mes in filas:
+        row = por_servicio.setdefault(sid, [0] * 12)
+        row[mes - 1] += 1
+    servicios = [{"id": sid, "nombre": (smap.get(sid) or {}).get("nombre") or sid, "meses": meses,
+                  "total": sum(meses)} for sid, meses in por_servicio.items()]
+    servicios.sort(key=lambda r: (-r["total"], r["nombre"]))
+    meses_total = [sum(r["meses"][i] for r in servicios) for i in range(12)]
+    total = sum(meses_total)
+    hoy = _dt.datetime.now(_ART).date()
+    cerrado = year < hoy.year
+    lang = i18n.active()
+    if not total:
+        texto = i18n.t_or("admin.srv.reports.hero.desk_none",
+                          "Todavía no hay turnos registrados en {anio}.", lang, anio=year)
+    else:
+        turno = _plural(total, "admin.srv.reports.noun.turno", "turno", "turnos")
+        clave, base = (("admin.srv.reports.hero.desk_closed", "En {anio} se dieron {n} {turno}: el año está cerrado")
+                       if cerrado else
+                       ("admin.srv.reports.hero.desk_open", "En lo que va de {anio} se dieron {n} {turno}"))
+        texto = i18n.t_or(clave, base, lang, anio=year, n=_num_es(total, 0), turno=turno) + "."
+    return {"anio": year, "cerrado": cerrado, "hero": [{"texto": texto, "tono": "ok"}],
+            "total": total, "meses": meses_total, "servicios": servicios}
+
+
+_DESK_COUNT_MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+_DESK_COUNT_CSV_HEADER = ["servicio"] + _DESK_COUNT_MONTHS + ["total"]
+
+
+def _desk_count_csv_rows(year, centros=None):
+    p = _desk_count_payload(year, centros)
+    rows = [[r["nombre"]] + r["meses"] + [r["total"]] for r in p["servicios"]]
+    rows.append(["Total"] + p["meses"] + [p["total"]])
+    return rows
 
 
 # ----------------------------------------------------------- seasonal capacity

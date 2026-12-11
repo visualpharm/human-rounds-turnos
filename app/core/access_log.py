@@ -110,6 +110,12 @@ def dni_hash(dni):
     return hmac.new(_key(), digits.encode("ascii"), hashlib.sha256).hexdigest()
 
 
+def keyed_hash(text):
+    """HMAC of any `text` under the same key: a name for something that must not be written in clear
+    (a WhatsApp sender in the lock of a background job)."""
+    return hmac.new(_key(), str(text).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
 def _actor(identity):
     identity = identity or {}
     return str(identity.get("usuario") or ""), str(identity.get("rol") or "")

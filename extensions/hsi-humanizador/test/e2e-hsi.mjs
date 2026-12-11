@@ -87,6 +87,7 @@ const COLA = {
 // without it loads anyway and the alta asks for it.
 for (const g of COLA.grupos) for (const t of g.turnos) if (t.id !== 104 && !t.nacimiento) t.nacimiento = "1975-03-12";
 const guardadosEnTurnos = [];
+let colaGrupo = null; // the day queue of the group-load case, once it starts
 
 const perfil = fs.mkdtempSync(path.join(os.tmpdir(), "turnos-hsi-perfil-"));
 const ctx = await chromium.launchPersistentContext(perfil, {
@@ -135,7 +136,7 @@ try {
       guardadosEnTurnos.push({ ruta: u.pathname, cuerpo: route.request().postDataJSON() });
       return route.fulfill({ json: { ok: true } });
     }
-    if (u.pathname === "/api/admin/day-queue") return route.fulfill({ json: COLA });
+    if (u.pathname === "/api/admin/day-queue") return route.fulfill({ json: colaGrupo || COLA });
     if (u.pathname === "/admin/cola") return route.fulfill({ contentType: "text/html", body: fs.readFileSync(path.join(aqui, "pacientes-de-hoy.fixture.html"), "utf8") });
     return route.fulfill({ status: 204, body: "" });
   });
@@ -530,7 +531,11 @@ try {
   comprobar("popup: la más reciente primero", primerLi.includes("Omar P. · …104") && primerLi.includes("DNI copiado"), primerLi.replace(/\n/g, " | "));
   const cuerpo = await pop.locator("body").innerText();
   comprobar("popup: la guardada y la no guardada a la vista", cuerpo.includes("Marta P. · …101") && cuerpo.includes("Guardado") && cuerpo.includes("No se guardó"));
-  comprobar("popup: nada que identifique a nadie", !/Pruebauno|Pruebados|Pruebatres|Pruebacuatro|Inexistente|Prueba Nuevo|Prueba Segunda|Prueba Tercera|90100101|90100104|90999999|9\d{7}|example\.com/.test(cuerpo));
+  // Only a load that did not save shows the whole name and DNI (from session
+  // memory), so the operator can find that turno by hand; every other row
+  // stays in the reduced form.
+  const cuerpoSinFallas = (await pop.locator("#cargas li").allInnerTexts()).filter((t) => !t.includes("No se guardó")).join("\n");
+  comprobar("popup: nada que identifique a nadie fuera de la carga que falló", !/Pruebauno|Pruebados|Pruebatres|Pruebacuatro|Inexistente|Prueba Nuevo|Prueba Segunda|Prueba Tercera|90100101|90100104|90999999|9\d{7}|example\.com/.test(cuerpoSinFallas));
   await pop.screenshot({ path: path.join(OUT, "13-popup.png") });
   // With loads on screen the tutorial stays one touch away: the video link
   // is there, and the steps unfold on demand.
@@ -555,9 +560,132 @@ try {
   comprobar("popup: sin el DNI en memoria lo dice y no lo inventa", true);
   await pop.close();
 
+  // 12 — «Cargar todos en HSI (N)»: three fresh rows, the middle one for a
+  // professional HSI does not know (the operator's call). The group loads the
+  // first, waits for the operator on the second, and goes on with the third.
+  const antesDelGrupo = (await leer()).guardados;
+  await ajustes({ modo: "boton" });
+  colaGrupo = {
+    dia: habil(16), hoy: false, total: 3,
+    grupos: [
+      { medico_id: "generdemo", medico: "Raúl Generdemo", especialidad: "Medicina general", centro: "Hospital", turnos: [
+        { id: 201, dia_iso: habil(16), hora: hora(11), paciente: "Marta Pruebauno", dni: "90100101", sexo: "F", contacto: "2254 15-401234", cobertura: null, nacimiento: "1975-03-12", servicio: "Medicina general", demanda: false },
+      ] },
+      { medico_id: "nadie", medico: "Dra. Zulema Inexistente", especialidad: "Clínica médica", centro: "Hospital", turnos: [
+        { id: 202, dia_iso: habil(16), hora: hora(12), paciente: "Héctor Pruebados", dni: "90100102", sexo: "M", contacto: "02254 402345", cobertura: null, nacimiento: "1975-03-12", servicio: "Clínica médica", demanda: true },
+      ] },
+      { medico_id: "dermademo", medico: "Hugo Dermademo", especialidad: "Dermatología", centro: "Hospital", turnos: [
+        { id: 203, dia_iso: habil(17), hora: hora(13), paciente: "Lucía Pruebatres", dni: "90100103", sexo: "F", contacto: "lucia.prueba@example.com", cobertura: null, nacimiento: "1975-03-12", servicio: "Dermatología", demanda: false },
+      ] },
+    ],
+  };
+  await turnos.bringToFront();
+  await turnos.reload();
+  await boton(201).waitFor();
+  const todos = turnos.locator('[data-hr-hsi-grupo="todos"]');
+  await turnos.waitForFunction(() => { const b = document.querySelector('[data-hr-hsi-grupo="todos"]'); return b && /\(3\)/.test(b.textContent); });
+  comprobar("grupo: «Cargar todos en HSI (3)» cuenta las filas sin guardar", (await todos.textContent()).trim() === "Cargar todos en HSI (3)");
+  comprobar("grupo: «Solo demanda espontánea (1)» aparece porque una fila lo es",
+    (await turnos.locator('[data-hr-hsi-grupo="demanda"]').textContent()).trim() === "Solo demanda espontánea (1)");
+  await turnos.screenshot({ path: path.join(OUT, "14-grupo-boton.png") });
+  await todos.click();
+  const barra = turnos.locator(".hr-hsi-grupo-texto");
+  // First row: filled by the same job; the operator confirms unless «guardar solo» does.
+  const confirmarSiPide = async (id) => {
+    const fin = Date.now() + 180000;
+    for (;;) {
+      if (await texto(id) === "Guardado en HSI") return;
+      const h = ctx.pages().find((pg) => pg.url().startsWith(HSI));
+      const c = h && h.locator("app-new-appointment button:visible", { hasText: /^\s*Confirmar\s*$/i });
+      if (c && await c.count()) await c.first().click().catch(() => {});
+      if (Date.now() > fin) throw new Error("la fila " + id + " no llegó a «Guardado en HSI»");
+      await new Promise((ok) => setTimeout(ok, 400));
+    }
+  };
+  await confirmarSiPide(201);
+  comprobar("grupo: la primera fila se carga y guarda por el trabajo de siempre", true);
+  // Second row: HSI does not know the professional — the group waits for the operator.
+  await turnos.waitForFunction(() => /Te espera: .*Héctor/.test((document.querySelector(".hr-hsi-grupo-texto") || {}).textContent || ""), null, { timeout: 180000 });
+  comprobar("grupo: la fila ambigua queda a mano del operador y el avance lo dice", /Cargando \d de 3\. Te espera: /.test(await barra.textContent()), await barra.textContent());
+  const hsiG = ctx.pages().find((pg) => pg.url().startsWith(HSI));
+  await hsiG.screenshot({ path: path.join(OUT, "15-grupo-espera-al-operador.png") });
+  await turnos.screenshot({ path: path.join(OUT, "16-grupo-en-curso.png") });
+  comprobar("grupo: la tercera fila sigue en cola mientras tanto", await texto(203) === "En cola para HSI");
+  // The operator gives that row up (the panel's Cancelar): the group goes on.
+  await hsiG.locator(".hr-hsi-cancelar").click();
+  await confirmarSiPide(203);
+  comprobar("grupo: tras la fila ambigua sigue con la siguiente", true);
+  await turnos.locator(".hr-hsi-grupo-texto", { hasText: "Listo: 2 de 3" }).waitFor({ timeout: 60000 });
+  comprobar("grupo: termina diciendo cuántas quedaron guardadas", true);
+  await turnos.screenshot({ path: path.join(OUT, "17-grupo-terminado.png") });
+  comprobar("grupo: la fila que no se cargó vuelve a su botón", await texto(202) === "Cargar en HSI");
+  // Run again: the saved rows are skipped, only the one left counts.
+  await turnos.locator(".hr-hsi-grupo .hr-hsi-boton", { hasText: "Cerrar" }).click();
+  comprobar("grupo: al repetir solo cuenta lo que falta", (await todos.textContent()).trim() === "Cargar todos en HSI (1)");
+
   const final = await leer();
-  comprobar("contador local de guardados = 9", final.guardados === 9, "guardados=" + final.guardados);
-  const guardado = JSON.stringify(final);
+  comprobar("contador local de guardados = 9 + los 2 del grupo", final.guardados === antesDelGrupo + 2, "guardados=" + final.guardados);
+  let guardado = JSON.stringify(final);
+
+  // 13 — pausing a group does not stop rows loaded one by one. Row 301 is
+  // busy with the operator, row 302 is clicked by hand and waits behind it,
+  // then a group of two starts and is paused: when 301 is confirmed, 302
+  // still goes while the group's rows stay queued.
+  const fila = (id, dia, h, nombre, dni, extra) => ({ id, dia_iso: habil(dia), hora: hora(h), paciente: nombre, dni, sexo: "M", contacto: "2254 402345", cobertura: null, nacimiento: "1975-03-12", servicio: "Medicina general", demanda: false, ...extra });
+  colaGrupo = {
+    dia: habil(18), hoy: false, total: 5,
+    grupos: [
+      { medico_id: "generdemo", medico: "Raúl Generdemo", especialidad: "Medicina general", centro: "Hospital", turnos: [
+        fila(301, 18, 14, "Héctor Pruebados", "90100102"),
+        fila(302, 19, 15, "Omar Pruebacuatro", "90100104"),
+        fila(303, 20, 16, "Héctor Pruebados", "90100102"),
+        fila(304, 21, 17, "Omar Pruebacuatro", "90100104"),
+      ] },
+    ],
+  };
+  await ajustes({ modo: "boton", cargarAlAprobar: true });
+  await turnos.bringToFront();
+  await turnos.reload();
+  await boton(301).waitFor();
+  await boton(301).click();
+  await turnos.waitForFunction(() => { const b = document.querySelector('[data-hr-hsi="301"]'); return b && !/Cargar en HSI/.test(b.textContent); });
+  // 302 is a row just approved at the desk: the panel marks it and the
+  // extension queues it behind the busy one (the one-by-one queue).
+  await turnos.evaluate(() => document.querySelector('[data-hr-hsi="302"]').setAttribute("data-hr-hsi-auto", "1"));
+  await turnos.waitForFunction(() => { const b = document.querySelector('[data-hr-hsi="302"]'); return b && /Envío automático/.test(b.textContent); });
+  // The group takes the two rows still untouched.
+  await turnos.waitForFunction(() => { const b = document.querySelector('[data-hr-hsi-grupo="todos"]'); return b && /\(2\)/.test(b.textContent); });
+  await turnos.locator('[data-hr-hsi-grupo="todos"]').click();
+  await turnos.locator(".hr-hsi-grupo .hr-hsi-boton", { hasText: "Pausar" }).click();
+  await turnos.locator(".hr-hsi-grupo-texto", { hasText: "En pausa" }).waitFor();
+  await confirmarSiPide(301);
+  await confirmarSiPide(302);
+  comprobar("pausa del grupo: la fila suelta de la cola igual se carga y guarda", true);
+  comprobar("pausa del grupo: las filas del grupo siguen en cola", await texto(303) === "En cola para HSI" && await texto(304) === "En cola para HSI");
+  comprobar("pausa del grupo: la barra sigue diciendo «En pausa»", /En pausa/.test(await turnos.locator(".hr-hsi-grupo-texto").textContent()));
+  await turnos.locator(".hr-hsi-grupo .hr-hsi-boton", { hasText: "Detener" }).click();
+  comprobar("pausa del grupo: Detener las devuelve a su botón", await texto(303) === "Cargar en HSI" && await texto(304) === "Cargar en HSI");
+  await ajustes({ cargarAlAprobar: false });
+
+  // 14 — a sex guessed from the name: HSI has the patient under the other sex,
+  // the search retries once with it and finds the patient (no alta).
+  colaGrupo = {
+    dia: habil(22), hoy: false, total: 1,
+    grupos: [
+      { medico_id: "generdemo", medico: "Raúl Generdemo", especialidad: "Medicina general", centro: "Hospital", turnos: [
+        fila(305, 22, 18, "Héctor Pruebados", "90100102", { sexo: null, sexo_probable: "F" }),
+      ] },
+    ],
+  };
+  await turnos.reload();
+  await boton(305).waitFor();
+  await boton(305).click();
+  await confirmarSiPide(305);
+  comprobar("sexo adivinado mal: reintenta con el otro y encuentra al paciente", true);
+  const hsiS = ctx.pages().find((pg) => pg.url().startsWith(HSI));
+  comprobar("sexo adivinado mal: no pasó por el alta de paciente nuevo", !hsiS || !/app-new-patient|Alta de paciente/i.test(await hsiS.content().catch(() => "")));
+
+  guardado = JSON.stringify(await leer());
   comprobar("nada que identifique a nadie en el almacenamiento del perfil", !/Pruebauno|Pruebados|Pruebatres|Pruebacuatro|Inexistente|Prueba Nuevo|Prueba Segunda|Prueba Tercera|90100101|90100102|90100103|90100104|90999999|example\.com|401234|402345|403456|409901|409902/.test(guardado) && !guardado.includes(dniNuevo) && !guardado.includes(dniSegunda) && !guardado.includes(dniTercera));
 } catch (e) {
   comprobar("la corrida terminó sin excepción", false, String(e && e.message || e).split("\n")[0]);

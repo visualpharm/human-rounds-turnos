@@ -1,4 +1,6 @@
 {
+  "admin.settings.doctors_may_book": "Лікарі можуть записувати на прийом",
+  "admin.settings.doctors_edit_schedule": "Лікарі редагують свій розклад",
   "admin.settings.horizon_days": "Глибина запису (днів)",
   "admin.settings.opening_time": "Час відкриття запису",
   "admin.settings.horizon_range": "Кількість днів для запису має бути від 1 до 365.",
@@ -19,5 +21,7 @@
   "admin.settings.holidays.bad_date": "Для кожного свята потрібна коректна дата.",
   "admin.settings.holidays.no_name": "Кожне свято повинно мати назву.",
   "admin.settings.holidays.long_name": "Назва свята може містити до {max} символів.",
-  "admin.settings.holidays.too_many": "Можна додати не більше {max} святкових днів."
+  "admin.settings.holidays.too_many": "Можна додати не більше {max} святкових днів.",
+  "admin.settings.doctors_book_invalid": "Некоректне налаштування запису для лікарів.",
+  "admin.settings.doctors_schedule_invalid": "Некоректне налаштування розкладів лікарів."
 }

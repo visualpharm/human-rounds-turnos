@@ -50,6 +50,7 @@ from sqlalchemy import (
     Column,
     Date,
     DateTime,
+    Double,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -57,6 +58,7 @@ from sqlalchemy import (
     MetaData,
     Numeric,
     PrimaryKeyConstraint,
+    SmallInteger,
     String,
     Table,
     Text,
@@ -182,10 +184,12 @@ ai_costs = Table(
     Column("user_dni", Text),
     Column("model", Text),
     Column("recognized", Boolean),
+    Column("window_key", Text),
     PrimaryKeyConstraint("id", name="ai_costs_pkey"),
 )
 Index("ai_costs_ip_idx", ai_costs.c.ip, ai_costs.c.ts.desc())
 Index("ai_costs_ts_idx", ai_costs.c.ts.desc())
+Index("ai_costs_window_idx", ai_costs.c.window_key, ai_costs.c.ts.desc())
 
 ai_prompts = Table(
     "ai_prompts",
@@ -517,6 +521,12 @@ booking_requests = Table(
     Column("requested_at", TIMESTAMPTZ),
     Column("case_chat", JSONB),
     Column("reminder_skipped", Boolean, nullable=False, server_default=text("false")),
+    Column("animal", JSONB),
+    # The key of the order file in core/file_store (`ordenes/<id>.<ext>`, revision 0065); NULL = none, or a
+    # row from before the store (`referral_path` then names the file on disk).
+    Column("referral_key", Text),
+    # The patient took any doctor of the service («Cualquiera», revision 0086): a change keeps every doctor open.
+    Column("any_doctor", Boolean, nullable=False, server_default=text("false")),
     PrimaryKeyConstraint("id", name="booking_requests_pkey"),
     CheckConstraint(
         "attendance = ANY (ARRAY['presente'::text, 'ausente'::text])",
@@ -804,14 +814,28 @@ day_queue_events = Table(
     "day_queue_events",
     metadata,
     Column("id", BigInteger, autoincrement=True),
-    Column("appointment_day", Date, nullable=False),
+    Column("appointment_day", Date),
     Column("center_slug", Text),
     Column("assigned_doctor_id", Text),
     Column("assigned_doctor", Text),
     Column("created", TIMESTAMPTZ, nullable=False, server_default=text("now()")),
+    # Written by the deferred trigger of 0047/0048 on booking_requests: the appointment
+    # instant (the feed derives the local day).
+    Column("appointment_at", TIMESTAMPTZ),
     PrimaryKeyConstraint("id", name="day_queue_events_pkey"),
 )
 Index("day_queue_events_replay_idx", day_queue_events.c.id)
+
+# Bumped at commit by the deferred constraint trigger of revision 0047 on
+# booking_requests, one row per UTC date an appointment time falls on
+# (db_slots.day_revision).
+day_queue_revisions = Table(
+    "day_queue_revisions",
+    metadata,
+    Column("utc_day", Date, nullable=False),
+    Column("revision", BigInteger, nullable=False),
+    PrimaryKeyConstraint("utc_day", name="day_queue_revisions_pkey"),
+)
 
 demo_refresh_completion = Table(
     "demo_refresh_completion",
@@ -855,6 +879,43 @@ dependents = Table(
     ),
 )
 Index("dependents_dni_idx", dependents.c.dni)
+
+patient_animals = Table(
+    "patient_animals",
+    metadata,
+    Column("id", Integer, autoincrement=True),
+    Column("owner_dni", Text, nullable=False),
+    Column("species", Text, nullable=False, server_default=text("'perro'::text")),
+    Column("name", Text, nullable=False),
+    Column("breed", Text, nullable=False, server_default=text("''::text")),
+    Column("sex", Text),
+    Column("birth_year", SmallInteger),
+    Column("weight_kg", Numeric(5, 1)),
+    Column("height_cm", SmallInteger),
+    Column("neutered", Boolean, nullable=False, server_default=text("false")),
+    Column("neutered_on", Date),
+    Column("active", Boolean, nullable=False, server_default=text("true")),
+    Column("created", TIMESTAMPTZ, server_default=text("now()")),
+    Column("updated", TIMESTAMPTZ, server_default=text("now()")),
+    Column("birth_month", SmallInteger),
+    PrimaryKeyConstraint("id", name="patient_animals_pkey"),
+    CheckConstraint(
+        "species = ANY (ARRAY['perro'::text, 'gato'::text, 'otro'::text])",
+        name="patient_animals_species_check",
+    ),
+    CheckConstraint(
+        "sex IS NULL OR sex = ANY (ARRAY['M'::text, 'F'::text])",
+        name="patient_animals_sex_check",
+    ),
+    ForeignKeyConstraint(
+        ["owner_dni"],
+        ["users.dni"],
+        name="fk_patient_animals_owner_dni",
+        ondelete="RESTRICT",
+        onupdate="CASCADE",
+    ),
+)
+Index("patient_animals_owner_dni_idx", patient_animals.c.owner_dni)
 
 hsi_appointments = Table(
     "hsi_appointments",
@@ -1001,6 +1062,7 @@ interviews = Table(
     Column("alert_seen_at", TIMESTAMPTZ),
     Column("alert_seen_by", Text),
     Column("reopened_at", TIMESTAMPTZ),
+    Column("summary_keys", JSONB),
     PrimaryKeyConstraint("id", name="interviews_pkey"),
     UniqueConstraint("patient_token", name="interviews_patient_token_key"),
     UniqueConstraint("session_key", name="interviews_session_key_key"),
@@ -1263,6 +1325,83 @@ patient_health_profile = Table(
 )
 Index("patient_health_profile_interview_idx", patient_health_profile.c.source_interview_id)
 
+# The state of the on-demand background jobs (core/jobs.py, revision 0068): procrastinate keeps no result,
+# so the web reads a job's state and result here. `kind` is a closed list; at most one live row
+# (queued or running) per kind and subject.
+job_results = Table(
+    "job_results",
+    metadata,
+    Column("id", BigInteger, autoincrement=True),
+    Column("public_id", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("subject", Text, nullable=False),
+    Column("state", Text, nullable=False, server_default=text("'queued'::text")),
+    Column("attempts", Integer, nullable=False, server_default=text("0")),
+    Column("result_json", JSONB),
+    Column("error_code", Text),
+    Column("request_id", BigInteger),
+    Column("procrastinate_job_id", BigInteger),
+    Column("created_at", TIMESTAMPTZ, nullable=False, server_default=text("now()")),
+    Column("started_at", TIMESTAMPTZ),
+    Column("finished_at", TIMESTAMPTZ),
+    Column("expires_at", TIMESTAMPTZ, nullable=False, server_default=text("(now() + '2 days'::interval)")),
+    PrimaryKeyConstraint("id", name="job_results_pkey"),
+    UniqueConstraint("public_id", name="job_results_public_id_key"),
+    CheckConstraint("(state = ANY (ARRAY['queued'::text, 'running'::text, 'done'::text, 'failed'::text]))",
+                    name="job_results_state_check"),
+    CheckConstraint("(kind = ANY (ARRAY['referral.read'::text, 'referral.mask'::text, 'lab.read'::text, 'lab.analyze'::text, 'dni.read'::text, 'interview.close'::text, 'case.finish'::text, 'voice.transcribe'::text, 'whatsapp.message'::text, 'summary.generate'::text, 'notice.send'::text, 'otp.send'::text, 'account.recover'::text, 'prompt.translate'::text, 'prompt.save'::text, 'knowledge.properties'::text, 'settings.probe'::text, 'hsi.attempt'::text, 'hsi.retry'::text, 'resched.apply'::text, 'invites.send'::text, 'doctors.import'::text, 'hsi.resolve'::text, 'export.zip'::text, 'door.pdf'::text, 'photo.normalize'::text, 'gravatar.fetch'::text, 'photo.portrait'::text, 'avatar.assets'::text]))", name="job_results_kind_check"),
+)
+Index("job_results_live_idx", job_results.c.kind, job_results.c.subject, unique=True,
+      postgresql_where=text("(state = ANY (ARRAY['queued'::text, 'running'::text]))"))
+Index("job_results_request_idx", job_results.c.request_id)
+Index("job_results_expires_idx", job_results.c.expires_at)
+
+notice_outbox = Table(
+    "notice_outbox",
+    metadata,
+    Column("id", BigInteger, autoincrement=True),
+    Column("request_id", BigInteger),
+    Column("seq", Integer, nullable=False, server_default=text("1")),
+    Column("channel", Text, nullable=False),
+    Column("payload", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("state", Text, nullable=False, server_default=text("'queued'::text")),
+    Column("attempts", Integer, nullable=False, server_default=text("0")),
+    Column("error_code", Text),
+    Column("next_at", TIMESTAMPTZ, nullable=False, server_default=text("now()")),
+    Column("created_at", TIMESTAMPTZ, nullable=False, server_default=text("now()")),
+    Column("sent_at", TIMESTAMPTZ),
+    PrimaryKeyConstraint("id", name="notice_outbox_pkey"),
+    CheckConstraint("(channel = ANY (ARRAY['email'::text, 'whatsapp'::text]))", name="notice_outbox_channel_check"),
+    CheckConstraint("(state = ANY (ARRAY['queued'::text, 'sent'::text, 'skipped'::text, 'failed'::text]))",
+                    name="notice_outbox_state_check"),
+)
+Index("notice_outbox_request_idx", notice_outbox.c.request_id, notice_outbox.c.seq)
+Index("notice_outbox_due_idx", notice_outbox.c.next_at, postgresql_where=text("(state = 'queued'::text)"))
+Index("notice_outbox_created_idx", notice_outbox.c.created_at)
+
+shared_state = Table(
+    "shared_state",
+    metadata,
+    Column("key", Text, nullable=False),
+    Column("value", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("updated_at", TIMESTAMPTZ, nullable=False, server_default=text("now()")),
+    PrimaryKeyConstraint("key", name="shared_state_pkey"),
+)
+
+order_pairings = Table(
+    "order_pairings",
+    metadata,
+    Column("code", Text, nullable=False),
+    Column("desk_hash", Text, nullable=False),
+    Column("servicio_id", Text, nullable=False, server_default=text("''::text")),
+    Column("created", Double, nullable=False),
+    Column("expires", Double, nullable=False),
+    Column("order_token", Text),
+    Column("order_confirmed", Boolean, nullable=False, server_default=text("false")),
+    PrimaryKeyConstraint("code", name="order_pairings_pkey"),
+)
+Index("order_pairings_expires_idx", order_pairings.c.expires)
+
 patient_lab_uploads = Table(
     "patient_lab_uploads",
     metadata,
@@ -1277,6 +1416,9 @@ patient_lab_uploads = Table(
     Column("sin_lectura", Boolean, nullable=False, server_default=text("false")),
     Column("created", TIMESTAMPTZ, nullable=False, server_default=text("now()")),
     Column("deleted", TIMESTAMPTZ),
+    # The key of the file in core/file_store (`lab/<id>.<ext>`, revision 0067): the file is never kept in
+    # the database (owner, 2026-11-30); `archivo` keeps the bytes of a row from before, until they move.
+    Column("archivo_key", Text),
     PrimaryKeyConstraint("id", name="patient_lab_uploads_pkey"),
     ForeignKeyConstraint(
         ["uploaded_by_dni"],
@@ -1308,6 +1450,40 @@ patient_summaries = Table(
     UniqueConstraint("dni", "doctor_id", name="patient_summaries_dni_doctor_id_key"),
 )
 Index("patient_summaries_dni_idx", patient_summaries.c.dni)
+
+portal_binding_events = Table(
+    "portal_binding_events",
+    metadata,
+    Column("id", BigInteger, autoincrement=True),
+    Column("ts", TIMESTAMPTZ, nullable=False, server_default=text("now()")),
+    Column("side", Text, nullable=False),
+    Column("event", Text, nullable=False),
+    Column("username", Text),
+    Column("subject_hash", Text, nullable=False, server_default=text("''::text")),
+    Column("portal_hash", Text, nullable=False, server_default=text("''::text")),
+    Column("cuit_hash", Text, nullable=False, server_default=text("''::text")),
+    Column("previous_hash", Text, nullable=False, server_default=text("''::text")),
+    PrimaryKeyConstraint("id", name="portal_binding_events_pkey"),
+    CheckConstraint(
+        "side = ANY (ARRAY['staff'::text, 'patient'::text])",
+        name="portal_binding_events_side_check",
+    ),
+    CheckConstraint(
+        "event = ANY (ARRAY['bound'::text, 'cuit_changed'::text, 'cuit_released'::text, "
+        "'unbound'::text, 'rebound'::text])",
+        name="portal_binding_events_event_check",
+    ),
+)
+Index(
+    "portal_binding_events_subject_idx",
+    portal_binding_events.c.subject_hash,
+    portal_binding_events.c.ts,
+)
+Index(
+    "portal_binding_events_username_idx",
+    portal_binding_events.c.username,
+    portal_binding_events.c.ts,
+)
 
 purged_files = Table(
     "purged_files",
@@ -1372,6 +1548,55 @@ Index(
     unique=True,
     postgresql_where=text("status IN ('unverified', 'pending')"),
 )
+
+# The desk's edits of a patient's data (alembic 0050): one row per field changed, in the same transaction
+# as the edit; `restores_id` names the row a restore undid. Not a foreign key (claves-foraneas.md).
+patient_data_changes = Table(
+    "patient_data_changes",
+    metadata,
+    Column("id", BigInteger, autoincrement=True),
+    Column("dni", Text, nullable=False),
+    Column("request_id", Integer),
+    Column("target", Text, nullable=False),
+    Column("field", Text, nullable=False),
+    Column("old_value", Text, nullable=False, server_default=text("''::text")),
+    Column("new_value", Text, nullable=False, server_default=text("''::text")),
+    Column("operator", Text, nullable=False),
+    Column("changed_at", TIMESTAMPTZ, nullable=False, server_default=text("now()")),
+    Column("restores_id", BigInteger),
+    PrimaryKeyConstraint("id", name="patient_data_changes_pkey"),
+    CheckConstraint("target IN ('cuenta', 'turno')", name="patient_data_changes_target_check"),
+    CheckConstraint(
+        "field IN ('nombre', 'apellido', 'nacimiento', 'sexo', 'contacto', 'email')",
+        name="patient_data_changes_field_check"),
+)
+Index("patient_data_changes_dni_idx", patient_data_changes.c.dni, patient_data_changes.c.changed_at)
+Index("patient_data_changes_request_idx", patient_data_changes.c.request_id)
+
+# What hospital staff write in the panel's «Tu opinión» form (alembic 0052, 0053): `author`/`role`/`center`
+# filled by the server from the signed-in account, `page` = the screen they wrote from. `dni`/`contact`
+# only on the rows of the retired patient form; `status` and `note` are ours.
+feedback_messages = Table(
+    "feedback_messages",
+    metadata,
+    Column("id", BigInteger, autoincrement=True),
+    Column("created_at", TIMESTAMPTZ, nullable=False, server_default=text("now()")),
+    Column("message", Text, nullable=False),
+    Column("dni", Text),
+    Column("contact", Text, nullable=False, server_default=text("''::text")),
+    Column("lang", Text, nullable=False, server_default=text("''::text")),
+    Column("page", Text, nullable=False, server_default=text("''::text")),
+    Column("status", Text, nullable=False, server_default=text("'nuevo'::text")),
+    Column("note", Text, nullable=False, server_default=text("''::text")),
+    Column("forwarded", Boolean, nullable=False, server_default=text("false")),
+    Column("author", Text, nullable=False, server_default=text("''::text")),
+    Column("role", Text, nullable=False, server_default=text("''::text")),
+    Column("center", Text, nullable=False, server_default=text("''::text")),
+    Column("screenshot", Text, nullable=False, server_default=text("''::text")),
+    PrimaryKeyConstraint("id", name="feedback_messages_pkey"),
+    CheckConstraint("status IN ('nuevo', 'hecho', 'descartado')", name="feedback_messages_status_check"),
+)
+Index("feedback_messages_created_idx", feedback_messages.c.created_at.desc())
 
 roles = Table(
     "roles",
@@ -1672,3 +1897,12 @@ Index(
     postgresql_where=text("active"),
 )
 Index("waitlist_request_idx", waitlist.c.request_id)
+
+whatsapp_seen = Table(
+    "whatsapp_seen",
+    metadata,
+    Column("message_id", Text, nullable=False),
+    Column("seen_at", TIMESTAMPTZ, nullable=False, server_default=text("now()")),
+    PrimaryKeyConstraint("message_id", name="whatsapp_seen_pkey"),
+)
+Index("whatsapp_seen_seen_at_idx", whatsapp_seen.c.seen_at)

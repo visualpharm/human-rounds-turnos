@@ -66,15 +66,22 @@ chat itself never breaks over this. See docs/architecture/chat-y-whatsapp.md
 (2026-08-03 entry) for the full design.
 """
 
+import contextvars
 import re
 import sys
 import json
 import threading
-from datetime import datetime, timedelta, timezone
+import unicodedata
+from datetime import date, datetime, timedelta, timezone
 
 from app.modules.chat import chat_tools
+from app.modules.chat import chat_facts
 from app.modules.chat import chat_language
+from app.modules.chat import chat_opening
+from app.modules.chat import chat_page
+from app.modules.chat import chat_slot_state
 from app.modules.chat import chat_store
+from app.modules.chat import chat_walkin
 from app.ai import prompts
 from app.core import config
 from app.ai import ai_client
@@ -84,7 +91,9 @@ from app.core import log_pii
 from app.core import pii
 from app.core import site_identity
 from app.core import text_fold
+from app.core import clock as core_clock
 from app.core import theme
+from app.core import tz
 from app.core import ids as _ids
 
 # The deployment's own locality name (Phase 2c, 2026-07-30, see
@@ -296,16 +305,97 @@ def _section_names_context(lang=None):
     Portuguese answer said "Mis solicitudes" out loud."""
     try:
         pares = []
-        for etiqueta, _href in chat_tools._secciones_localizadas(lang):
+        # Only the conversation language's spelling: handed both, the model
+        # wrote the Spanish one in an English answer.
+        for etiqueta, _href in chat_tools._secciones_localizadas(
+                lang, solo_localizadas=True):
             if etiqueta not in pares:
                 pares.append(etiqueta)
         if not pares:
             return ""
+        cierre = ("" if chat_tools._es_activo(lang) else
+                  " Write a section, specialty or service name only in the "
+                  "conversation's language, never in the pack's original spelling.")
         return ("\n\nSection names in the conversation's language, exactly as "
-                "the person sees them on screen: " + ", ".join(pares) + ".")
+                "the person sees them on screen: " + ", ".join(pares) + "."
+                + cierre)
     except Exception as e:  # noqa: BLE001 — the chat still works without it
         _log(f"no se pudieron resolver los nombres de sección: {log_pii.exc(e)}")
         return ""
+
+
+def _centers_context(lang=None):
+    """The installation's centers by name and street address (round 4 J50).
+
+    Asked «which center is closest to X», the model had only the centers its
+    last search happened to return and answered «ese centro» over four of
+    them. The list is the catalog's own; the model compares places with it.
+    Names in the visitor's language, like `chat_tools._centros_nombre`."""
+    try:
+        from app.patient_web import catalog
+        centros = catalog.centers() or []
+        if not chat_tools._es_activo(lang):
+            from app.core import pack_l10n
+            centros = pack_l10n.localize("centros", centros, lang) or centros
+        filas = []
+        for c in centros:
+            nombre = str((c or {}).get("name") or "").strip()
+            if not nombre:
+                continue
+            direccion = str(c.get("address") or "").strip()
+            filas.append(f"{nombre} ({direccion})" if direccion else nombre)
+        if not filas:
+            return ""
+        return ("\n\nThe centers of this installation, with their street address: "
+                + "; ".join(filas[:40]) + ". When the person asks which center is "
+                "closest to a place, answer from this list: name ONE center and its "
+                "address in the first reply, give only that center's times, and say "
+                "plainly when the list alone cannot tell. When a "
+                "reply covers more than one center, name each one; never write "
+                "\"that center\" or \"ese centro\" over several.")
+    except Exception as e:  # noqa: BLE001 — the chat still works without it
+        _log(f"no se pudieron leer los centros: {log_pii.exc(e)}")
+        return ""
+
+
+# How to read the fields the tools hand over, and when to book (round 25). Code,
+# not editable prose: `prompts.text` gives an installation whose staff rewrote the
+# instructions its own text in place of the shipped one, and a rule about a tool
+# field written there would never reach it.
+_TOOL_DATA_RULES = (
+    "\n\nThe hours of an offered day come from that slot's own `horario_del_dia`, "
+    "never from the weekly sentence: `horario` is the hours the service's page "
+    "prints (its weekly hours, then any dated opening), "
+    "`horario_de_turnos` the weekly hours the appointments are really given in, and "
+    "`fechas_extra` the dated openings outside them. A slot with `fecha_extra` is "
+    "one of those dates: say so and give that day's hours (\"ese martes se atiende "
+    "también de 08:00 a 12:00\"), and never put a weekly sentence that contradicts "
+    "an offered time next to it. Tell a service's hours as `horario` gives them, "
+    "never reworded from memory."
+    "\nA service with `aviso` has a notice at the top of its page (`titulo`, "
+    "`texto`): tell it FIRST, in its own words, then its hours. The notice is the "
+    "only thing that says whether the service is being given: never add that it "
+    "is, or is not, attending beyond what the notice and the hours say."
+    "\nWhen the person asks something in the same message in which they pick a slot "
+    "(what time it is, why that hour, where, whether an order is needed), ANSWER it "
+    "first from the tool data and ask them to confirm the slot in that same reply; "
+    "call request_appointment only on a message that leaves nothing unanswered."
+    # Usability round 27 (J1, J2).
+    "\nA search returns the services that match the words searched, never the "
+    "whole list of a center. `variantes_en_este_centro` on a result names the "
+    "other services of the same group given at that same center, and "
+    "`mas_resultados` the matches that did not fit in the answer: every one of "
+    "them exists and can be searched by its name. `mas_resultados_sin_nombrar` is "
+    "how many more matched and are not named: the search was too wide, search "
+    "again with more of the person's words. Never say a center does not give a "
+    "service, or that one result is the only thing given there, because one "
+    "search did not return it: search again with the person's own words and the "
+    "center's name before saying so."
+    "\nThe sentence that introduces a list of slots names the service and the center those slots carry "
+    "(their `nombre` and `centro`), never another one; when the person asked for "
+    "one center, tell that center's slots first. Hours in which the person says "
+    "they work, study or are busy are hours they cannot come: never call a slot "
+    "or a schedule inside them convenient, offer what falls outside them.")
 
 
 def _system_prompt(usuario, lang=None):
@@ -313,7 +403,16 @@ def _system_prompt(usuario, lang=None):
                          localidad=_LOCALIDAD,
                          emergencia=site_identity.get("emergency_number"),
                          brand=theme.brand_name())
+    base += _TOOL_DATA_RULES
     base += _section_names_context(lang)
+    base += _centers_context(lang)
+    if not chat_tools._upload_order_offered():
+        # The editable prompt names «Subí tu orden»; with the reading switched off
+        # (TURNOS_AI_REFERRAL_READING=0) the section is gone from every surface.
+        base += ("\n\nThis installation does not read orders automatically: there is no "
+                 "\"Subí tu orden\" section and /upload-order is not a destination. The order is "
+                 "attached in the appointment request's own upload step and the hospital staff "
+                 "review it; never point the person to \"Subí tu orden\".")
     if usuario:
         return base
     return base + "\n\n" + prompts.text("chat_anonimo")
@@ -421,17 +520,20 @@ _evident_language = chat_language.evident
 
 
 def _initial_text(historial, texto, primero_guardado=""):
-    primero = str(primero_guardado or "").strip()
-    for message in historial or []:
-        if primero:
-            break
-        if message.get("role") == "user":
-            primero = str(message.get("content") or "").strip()
-            if primero:
-                break
-    if not primero:
-        primero = str(texto or "").strip()
-    return primero
+    """The message that sets the conversation's language: the first one of
+    the patient's whose language is evident (`chat_language.evident`), else
+    the first one. A first message too short or too mixed to tell («Oi»)
+    no longer locks the conversation to the page's language when the next one
+    says it plainly (usability round 30, J4)."""
+    candidatos = [str(primero_guardado or "").strip()]
+    candidatos += [str(m.get("content") or "").strip() for m in historial or []
+                   if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    candidatos.append(str(texto or "").strip())
+    candidatos = [c for c in candidatos if c]
+    for candidato in candidatos:
+        if chat_language.evident(candidato):
+            return candidato
+    return candidatos[0] if candidatos else ""
 
 
 def _requested_language(historial, texto):
@@ -439,15 +541,50 @@ def _requested_language(historial, texto):
     español»), this message first, then earlier ones — "" if never."""
     previos = [m.get("content") for m in historial or []
                if m.get("role") == "user" and isinstance(m.get("content"), str)]
-    return chat_language.conversation("", previos + [texto])
+    for mensaje in reversed(previos + [texto]):
+        codigo = chat_language.requested(mensaje)
+        if codigo:
+            return codigo
+    return ""
 
 
-def _language_rule(historial, texto, primero_guardado=""):
-    """Lock the conversation to the language of its first user message —
-    or to the one the patient explicitly asked to switch to."""
+def _language_anchor(historial, texto, primero_guardado=""):
+    """(text, code, name) of the message that sets the conversation's language,
+    or ("", "", "") while none has: the first message when its language is
+    evident, else the first later one that is a real sentence
+    (`chat_language.is_sentence`). Until then the page's language holds — a
+    surname («Di Stefano») or a two-word reply («ok thanks») after a greeting
+    no longer sets it (code review of round 30, 8). Computed ONCE per turn by
+    `_run_turn_tools` and handed to everything that needs it."""
+    candidatos = [str(primero_guardado or "").strip()]
+    candidatos += [str(m.get("content") or "").strip() for m in historial or []
+                   if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    candidatos.append(str(texto or "").strip())
+    candidatos = [c for c in candidatos if c]
+    for i, candidato in enumerate(candidatos):
+        if not chat_language.is_sentence(candidato, primero=i == 0):
+            continue
+        codigo = chat_language.detect(candidato)
+        nombre = _evident_language(candidato)
+        if codigo or nombre:
+            return candidato, codigo, nombre or i18n.language_name(codigo)
+    return "", "", ""
+
+
+def _language_rule(historial, texto, primero_guardado="", ancla=None, pedido=None):
+    """Lock the conversation to the language of its anchor message — or to the
+    one the patient explicitly asked to switch to."""
+    if ancla is None:
+        ancla = _language_anchor(historial, texto, primero_guardado)
+    if pedido is None:
+        pedido = _requested_language(historial, texto)
+    muestra, codigo, nombre = ancla
     return chat_language.rule(
-        _initial_text(historial, texto, primero_guardado),
-        pedido=_requested_language(historial, texto))
+        muestra or _initial_text(historial, texto, primero_guardado),
+        pedido=pedido,
+        pagina=str(i18n.active() or ""),
+        # a script with no catalog (Korean) keeps its descriptive phrase
+        codigo=None if (nombre and not codigo) else codigo)
 
 
 # The Spanish the catalogue hands the model, and the `date.*` catalog keys the
@@ -685,7 +822,8 @@ _SLOT_INTENT_RE = re.compile(
 # scheduling detail, it gets the safe action. ES/EN only until 2026-09-11, so
 # "dor no peito" and the Ukrainian and Russian chest-pain phrases walked straight past it.
 _EMERGENCY_RE = re.compile(
-    r"\b(dolor de pecho|dolor en el pecho|duele el pecho|opresion en el pecho|"
+    r"\b(dolor de pecho|dolor en el pecho|"
+    r"duele (?:mucho |muchisimo |bastante |fuerte )?el pecho|opresion en el pecho|"
     r"chest\s+pain|falta de aire|trouble breathing|shortness of breath|"
     r"can[’']?t breathe|cannot breathe|no puedo respirar|"
     r"dificultad para respirar|desmay\w*|faint(?:ing|ed)?|sangrado (?:sever|abundante)\w*|"
@@ -824,7 +962,8 @@ def _routing_response(result, language, add_title=False):
     if not times:
         for item in walkins:
             center = str(item.get("centro") or "").strip()
-            schedule = str(item.get("horario") or "").strip()
+            # the hours its page prints, or the notice it opens with
+            schedule = chat_tools.linea_de_horario(item)
             lines.append(f"- {center}: {schedule}".strip())
     if no_order:
         lines.extend(["", no_order])
@@ -1397,6 +1536,66 @@ def _normalizar_mensajes(mensajes):
     return salida, problemas
 
 
+_SHOWN_SLOT_KEYS = ("dia", "hora", "fecha_etiqueta", "etiqueta", "horario_del_dia", "href",
+                    "nombre", "centro", "servicio_href", "servicio_id")
+
+
+def _save_shown(canal, clave, texto, lista=(), turnos=None, horario=None, slots=None):
+    """Stores what the patient was shown for the reply just saved: the final
+    text after every code step (the hours, the own turnos, the remedy, the
+    WhatsApp numbering) and the slots and options in the order listed
+    (review of round 30, finding 4). `_with_shown` puts it in place of the
+    model's raw reply on every later read. `turnos`: the request ids of the
+    own-turnos list printed, in its order — «the second one» of a later turn
+    (round 31, J3), never the source of a new list; `horario`: the services
+    whose weekly hours were printed (J6), empty when none were — the
+    elliptical follow-up refers to the answer just before it only. `slots`:
+    the slot cards shown, as shown — what a later «¿a qué hora eran?» and a
+    model question naming one of them refer to (round 32, J4/J10)."""
+    fila = {"role": "shown", "content": str(texto or ""),
+            "lista": [str(o) for o in lista or () if str(o or "").strip()],
+            "horario": list(horario or []),
+            "slots": [{k: c.get(k) for k in _SHOWN_SLOT_KEYS if c.get(k) is not None}
+                      for c in slots or [] if isinstance(c, dict)],
+            # when they were shown: «otros» leaves out a fresh answer only
+            # (code review of round 33, finding 8)
+            "at": chat_tools.clock_time()}
+    if turnos is not None:
+        fila["turnos"] = list(turnos)
+    if chat_page.service():
+        # the service page they were shown on: a service chosen there stays
+        # chosen with its cards, however old (code review of round 40, 1)
+        fila["pagina"] = chat_page.service()
+    _save(canal, clave, fila)
+
+
+def _with_shown(filas, con_lista=False):
+    """The rows with each `shown` row's text in place of the reply it
+    belongs to — the nearest earlier assistant answer with no tool call,
+    never across a patient message — and the `shown` rows themselves gone.
+    `con_lista`: the model reads the numbered list too («1. jueves 09:00 —
+    CAPS Ostende»), so «el segundo» on the next turn is the second it saw."""
+    salida = []
+    for fila in filas or []:
+        contenido = (fila.get("contenido") if hasattr(fila, "get") else None) or {}
+        if contenido.get("role") != "shown":
+            salida.append(fila)
+            continue
+        texto = str(contenido.get("content") or "")
+        lista = [str(o) for o in contenido.get("lista") or [] if str(o or "").strip()]
+        if con_lista and lista:
+            texto = (texto + "\n\n" + "\n".join(f"{i + 1}. {o}" for i, o in enumerate(lista))).strip()
+        for i in range(len(salida) - 1, -1, -1):
+            previo = salida[i].get("contenido") or {}
+            if previo.get("role") == "user":
+                break
+            if previo.get("role") == "assistant" and not previo.get("tool_calls"):
+                if texto.strip():
+                    salida[i] = dict(salida[i], contenido=dict(previo, content=texto))
+                break
+    return salida
+
+
 def _load_history(usuario, canal, clave):
     """Loads the CURRENT session's history — merged across surfaces once
     linked (_conversation_pairs), cut at the most recent session-rollover
@@ -1404,26 +1603,53 @@ def _load_history(usuario, canal, clave):
     summarized best-effort (_maybe_summarize_closed_session) before being
     dropped from context; its memory survives as a chat_summaries row, not
     as raw transcript. Same degrade-to-[] contract as before on any DB
-    failure."""
+    failure. Each reply reads as the patient saw it (`_with_shown`)."""
     try:
         pares = _conversation_pairs(usuario, canal, clave)
-        filas = chat_store.chat_history_multi(pares, MAX_MULTI_FETCH) or []
+        filas = _with_shown(chat_store.chat_history_multi(pares, MAX_MULTI_FETCH) or [], con_lista=True)
     except Exception as e:  # noqa: BLE001
         _log(f"no se pudo leer historial ({canal}/{log_pii.key(clave)}): {log_pii.exc(e)}")
         return []
     actuales, cerrados, hasta = _split_session(filas, _session_gap_hours())
     if cerrados:
         _maybe_summarize_closed_session(usuario, cerrados, hasta)
+    # Where the segment the model reads begins: the language anchor reads its
+    # first patient message from the same point (`_history_and_anchor`).
+    cortes = [hasta] if hasta is not None else []
+    if canal == "web":
+        # What the panel shows is what the model reads: the panel opens empty
+        # after `WIDGET_PAUSE_HOURS` (`thread_for_widget`), and the model's
+        # first answer there spoke of «ese control y PAP» of the earlier visit
+        # (usability round 29, J7). The same cut, the same reading; the
+        # patient's appointments still reach it from the database
+        # (`_appointments_now_block`).
+        try:
+            actuales, _cerrados_web, hasta_web = _split_session(actuales, WIDGET_PAUSE_HOURS)
+            if hasta_web is not None:
+                cortes.append(hasta_web)
+        except Exception:  # noqa: BLE001 — an unreadable time keeps the session as it is
+            pass
+    try:
+        _SEGMENTO_DESDE.set(max(cortes) if cortes else None)
+    except Exception:  # noqa: BLE001 — times that do not compare leave no anchor cut
+        _SEGMENTO_DESDE.set(None)
     # La sesión que sigue abierta pero se hizo larga se compacta en vez de
     # perder los mensajes más viejos por el recorte de abajo (2026-08-03).
     prefijo, actuales = _autocompactar(usuario, actuales)
     history = [fila["contenido"] for fila in actuales]
+    # «Por ahora no podemos responderte» at the end of the thread was the
+    # app's line, not an answer: the model does not read it back. The message
+    # it left unanswered stays, it is the patient's own.
+    _desde, caidas = _caida_final(history)
+    history = [m for i, m in enumerate(history) if i not in caidas]
     bounded = []
     used = 0
     for original in reversed(history):
         if len(bounded) >= MAX_CONTEXT_TURNS:
             break
         msg = dict(original)
+        # Our own mark on a stored message, never a field of the provider's.
+        msg.pop("outage", None)
         if isinstance(msg.get("content"), str):
             msg["content"] = msg["content"][:MAX_CONTEXT_MESSAGE_CHARS]
         size = len(json.dumps(msg, ensure_ascii=False))
@@ -1447,6 +1673,12 @@ def _load_history(usuario, canal, clave):
     return historial
 
 
+# The pause after which the site widget starts a new conversation — the same
+# number as `AUTO_SPLIT_MS` in static/platform/chat-widget.mjs
+# (tests/test_usability_round28_chat.py holds the two together).
+WIDGET_PAUSE_HOURS = 4
+
+
 def thread_for_widget(usuario, canal, clave):
     """Plain {"rol","texto","canal"} turns of the CURRENT session (post
     rollover-cut, cross-surface merged) — hydrates a UI panel that just
@@ -1458,13 +1690,42 @@ def thread_for_widget(usuario, canal, clave):
     independent best-effort layer)."""
     try:
         pares = _conversation_pairs(usuario, canal, clave)
-        filas = chat_store.chat_history_multi(pares, MAX_MULTI_FETCH) or []
+        # each reply as the patient saw it (review of round 30, finding 4)
+        filas = _with_shown(chat_store.chat_history_multi(pares, MAX_MULTI_FETCH) or [])
     except Exception as e:  # noqa: BLE001
         _log(f"no se pudo leer el historial fusionado ({canal}/{log_pii.key(clave)}): {log_pii.exc(e)}")
         return []
     actuales, _cerrados, _hasta = _split_session(filas, _session_gap_hours())
+    # A thread paused past the widget's own pause is an earlier visit: the tab
+    # that held it starts a new conversation (`separarTrasPausa`), and a panel
+    # opened anywhere else opens empty too, not on that thread (usability
+    # round 28, J3). The view is cut at the LAST such pause between two rows
+    # (or between the last row and now), with the reading the session uses
+    # (`_split_session`): one message written after the pause does not bring
+    # the earlier visit back above it (code review of round 28). On the web the
+    # model reads the same cut (`_load_history`, round 29), and the language
+    # anchor starts there too (`_history_and_anchor`).
+    try:
+        actuales = _split_session(actuales, WIDGET_PAUSE_HOURS)[0]
+    except Exception:  # noqa: BLE001 — an unreadable time never hides a conversation
+        pass
+    # «Por ahora no podemos responderte por chat» at the end of a conversation
+    # is not what the chat opens on once the assistant answers again
+    # (usability round 27, J5): that reply and the message it left unanswered
+    # go, what was said before them stays. Read over what the panel shows, so
+    # the tool rows of an interrupted turn do not keep the unanswered message.
+    habladas = [f for f in actuales
+                if (f.get("contenido") or {}).get("role") in ("user", "assistant")
+                and isinstance((f.get("contenido") or {}).get("content"), str)
+                and (f.get("contenido") or {}).get("content").strip()]
+    try:
+        desde, caidas = _caida_final([f["contenido"] for f in habladas])
+        if caidas and ai_client.available() and ai_health.available():
+            habladas = habladas[:desde]
+    except Exception:  # noqa: BLE001
+        pass
     salida = []
-    for fila in actuales:
+    for fila in habladas:
         contenido = fila.get("contenido") or {}
         rol = contenido.get("role")
         texto = contenido.get("content")
@@ -1503,19 +1764,42 @@ def _nueva_sesion_desde(canal, clave):
     return max(marcas) if marcas else None
 
 
-def _first_user_message(canal, clave):
+def _first_user_message(canal, clave, desde=None):
     """The first thing the patient said in the CURRENT conversation — the
     language lock's anchor. «Nuevo chat» (chat_api.new_session_payload) is a
     hard boundary here too: without it the button reset the visible transcript
     and the model's context but NOT the language, so a fresh Portuguese chat
     kept answering in the Spanish of the conversation before it (leak 1 of the
-    2026-09-11 multilingual simulation)."""
+    2026-09-11 multilingual simulation). `desde` is where the segment the
+    model reads begins (`_load_history`); the newer of the two cuts wins."""
     try:
+        marca = _nueva_sesion_desde(canal, clave)
+        cortes = [c for c in (marca, desde) if c is not None]
         return chat_store.chat_first_user_message(
-            canal, clave, _nueva_sesion_desde(canal, clave))
+            canal, clave, max(cortes) if cortes else None)
     except Exception as e:  # noqa: BLE001
         _log(f"no se pudo leer el idioma inicial ({canal}/{log_pii.key(clave)}): {log_pii.exc(e)}")
         return ""
+
+
+# Where the segment `_load_history` returned begins (None: no cut).
+_SEGMENTO_DESDE = contextvars.ContextVar("chat_segmento_desde", default=None)
+
+
+def _history_and_anchor(usuario, canal, clave):
+    """The history the model reads and the language anchor, from the SAME
+    segment: after the widget's pause the earlier visit's first message
+    («Hola», in Spanish) no longer fixes the language of a conversation the
+    model no longer sees (code review of round 29, finding 10)."""
+    token = _SEGMENTO_DESDE.set(None)
+    try:
+        historial = _load_history(usuario, canal, clave)
+        desde = _SEGMENTO_DESDE.get()
+    finally:
+        _SEGMENTO_DESDE.reset(token)
+    if desde is None:
+        return historial, _first_user_message(canal, clave)
+    return historial, _first_user_message(canal, clave, desde)
 
 
 # ---- scope and spend guardrails --------------------------------------------
@@ -1542,10 +1826,18 @@ _SCOPE_RE = re.compile(
 
 
 def _out_of_scope(texto):
+    """True for a question about the model, or an off-topic word with nothing
+    of the catalog in the message. What is in scope is read from the catalog
+    itself (`chat_tools.names_the_catalog`: a centre or a service it names),
+    not only from a list of words: «un medico clinico en la salita de ostende
+    … que me renueve la receta» got the off-topic refusal for «receta»
+    (usability round 36, J1)."""
     texto = str(texto or "")
     if _META_RE.search(texto):
         return True
-    return bool(_OFFTOPIC_RE.search(texto) and not _SCOPE_RE.search(texto))
+    if not _OFFTOPIC_RE.search(texto) or _SCOPE_RE.search(texto):
+        return False
+    return not chat_tools.names_the_catalog(texto)
 
 
 def _max_turns_per_day():
@@ -1565,9 +1857,22 @@ def _turns_used(canal, clave):
 
 # ---- markers [opciones:...] / [login] ---------------------------------------
 
-_RE_OPTIONS = re.compile(r"\[\s*opciones\s*:\s*([^\]]+)\]", re.IGNORECASE)
-_RE_LOGIN = re.compile(r"\[\s*login\s*\]", re.IGNORECASE)
-_RE_TITLE = re.compile(r"\[\s*titulo\s*:\s*([^\]\n]+)\]", re.IGNORECASE)
+# The model translates its own markers in a conversation in another language:
+# «[options: …]» reached a Portuguese bubble raw (usability round 30, J8). The
+# label is read in every shipped language; Russian and Ukrainian as escapes
+# (\u0432\u0430\u0440\u0438\u0430\u043d\u0442\u044b «options», \u0432\u0430\u0440\u0456\u0430\u043d\u0442\u0438, \u043e\u043f\u0446\u0438\u0438, \u0437\u0430\u0433\u043e\u043b\u043e\u0432\u043e\u043a «title»).
+_OPTIONS_LABELS = (r"opciones|options?|op[cç][oõ]es|optionen|opzioni|选项|選択肢"
+                   r"|\u0432\u0430\u0440\u0438\u0430\u043d\u0442\u044b|\u0432\u0430\u0440\u0456\u0430\u043d\u0442\u0438"
+                   r"|\u043e\u043f\u0446\u0438\u0438|\u043e\u043f\u0446\u0456\u0457")
+_LOGIN_LABELS = r"login|iniciar sesi[oó]n"
+_TITLE_LABELS = (r"t[ií]tulo|title|titre|titel|titolo|标题|タイトル"
+                 r"|\u0437\u0430\u0433\u043e\u043b\u043e\u0432\u043e\u043a|\u043d\u0430\u0437\u0432\u0430")
+# every label of the marker grammar: the one source `chat_facts.strip_markers`
+# reads to remove a leftover marker the parser did not take (review of round 30)
+MARKER_LABELS = "|".join((_OPTIONS_LABELS, _LOGIN_LABELS, _TITLE_LABELS))
+_RE_OPTIONS = re.compile(r"\[\s*(?:" + _OPTIONS_LABELS + r")\s*[:：]\s*([^\]]+)\]", re.IGNORECASE)
+_RE_LOGIN = re.compile(r"\[\s*(?:" + _LOGIN_LABELS + r")\s*\]", re.IGNORECASE)
+_RE_TITLE = re.compile(r"\[\s*(?:" + _TITLE_LABELS + r")\s*[:：]\s*([^\]\n]+)\]", re.IGNORECASE)
 
 
 def _parse_markers(texto):
@@ -1608,6 +1913,7 @@ def _parse_markers(texto):
 
 _RE_CLOCK = re.compile(r"\b([01]?\d|2[0-3])[:.]([0-5]\d)\b")
 _RE_LIST_ITEM = re.compile(r"^\s*(?:[*\-•]|\d+[.)])\s+")
+_RE_EMPTY_ITEM = re.compile(r"^\s*(?:[*\-•]|\d+[.)])\s*$")
 
 
 def _clocks(texto):
@@ -1623,51 +1929,290 @@ def _plain_item(linea):
     return _norm_text(texto.strip(" .:;,-—"))
 
 
-def _strip_slot_restatements(texto, turnos, opciones):
+# The clock-position reading of a text of hours (code review of usability
+# round 29): a number is an hour only where a clock stands — «8:00», «8 h» /
+# «8 hs» / «9 horas», «a las 8», or an end of a range «de 8 a 12» / «8 to 12»
+# / «8 bis 12» / the Russian «8 \u0434\u043e 12» / «8 y 14 h». A list marker «1)», a room
+# «consultorio 3», a duration «cada 20 minutos» or an age «de 3 a 5 años» is
+# none; a day of the month (a month word next to it, or a weekday before it
+# with nothing hour-like after it) neither. Read over the folded text.
+_RE_NUMBER = re.compile(r"(?<![\d/:.,])(\d{1,2})(?:[:.]([0-5]\d))?(?![\d/:]|[.,]\d)")
+# Russian and Ukrainian words as escapes (no Cyrillic outside locales/):
+# \u0447 «hour», \u0434\u043e «to», \u0438 / \u0456 «and»
+_HOUR_SUFFIX = r"(?:h|hs|hrs|hr|horas?|hours?|heures?|uhr|ore|\u0447)\b\.?"
+_RANGE_WORDS = r"(?:a|al|hasta|to|till|until|bis|as|ate|alle|\u0434\u043e|-|–|—)"
+_RE_AFTER_SUFFIX = re.compile(r"\s*" + _HOUR_SUFFIX)
+_RE_AFTER_UNIT = re.compile(
+    r"\s*(?:min|mins|minutos?|minutes?|minuti|minuten|segundos?|seconds?|anos?|meses|mes|semanas?|dias?"
+    r"|days?|weeks?|months?|years?|ans|mois|jours?|semaines?|jahren?|jahre|monaten?|monate|tagen?|wochen?"
+    r"|anni|mesi|giorni|settimane|personas?|pacientes?|cuadras?|km|metros?)\b")
+_RE_BEFORE_CLOCK_WORD = re.compile(r"\b(?:las|at|um|alle|as|ore)\s*$")
+_RE_RANGE_GAP = re.compile(r"\s*(?:" + _HOUR_SUFFIX + r")?\s*" + _RANGE_WORDS + r"\s*(?:las\s+|les\s+)?$")
+_RE_AND_GAP = re.compile(r"\s*(?:" + _HOUR_SUFFIX + r")?\s*,?\s*(?:y|e|et|and|und|ed|i|\u0438|\u0456)\s+"
+                         r"(?:a\s+las\s+|las\s+|a\s+|at\s+|um\s+|alle\s+)?$")
+_RE_MONTH_AFTER = re.compile(r"\.?,?\s*(?:de\s+|of\s+)?([^\W\d_]+)")
+_RE_WORD_BEFORE = re.compile(r"([^\W\d_]+)\.?,?\s+$")
+_RE_MONTH_BEFORE = re.compile(r"([^\W\d_]+)\.?\s+$")
+_MONTHS = set()
+
+
+def _month_words():
+    """Folded month names of every shipped language (`date.month_full.*`,
+    `date.month.*`), plus Spanish and English."""
+    if _MONTHS:
+        return _MONTHS
+    nombres = set(_MONTH_WORDS)
+    try:
+        for lang in i18n.available_locales():
+            for n in range(1, 13):
+                for clave in (f"date.month_full.{n}", f"date.month.{n}"):
+                    nombre = _norm_text(i18n.t_or(clave, "", lang)).strip(".")
+                    if nombre and _RE_WORD.fullmatch(nombre):
+                        nombres.add(nombre)
+    except Exception:  # noqa: BLE001 — Spanish and English still read
+        pass
+    _MONTHS.update(nombres)
+    return _MONTHS
+
+
+_MONTH_NUMBERS = {}
+
+
+def _month_number():
+    """{folded month name: 1..12} of every shipped language (the same
+    catalogs as `_month_words`), plus Spanish and English."""
+    if _MONTH_NUMBERS:
+        return _MONTH_NUMBERS
+    numeros = {"setiembre": 9}
+    for tabla in (_MONTHS_ES, _MONTHS_EN):
+        for n, nombre in enumerate(tabla, 1):
+            numeros[nombre] = n
+    try:
+        for lang in i18n.available_locales():
+            for n in range(1, 13):
+                for clave in (f"date.month_full.{n}", f"date.month.{n}"):
+                    nombre = _norm_text(i18n.t_or(clave, "", lang)).strip(".")
+                    if nombre and _RE_WORD.fullmatch(nombre):
+                        numeros.setdefault(nombre, n)
+    except Exception:  # noqa: BLE001 — Spanish and English still read
+        pass
+    _MONTH_NUMBERS.update(numeros)
+    return _MONTH_NUMBERS
+
+
+def _read_dates(texto):
+    """[(day, month 1..12 or None, weekday 0..6 or None)] for every day of
+    the month `_read_numbers` reads in `texto`, with the month next to it and
+    the weekday before it when the text names them: «el 4 de enero» is
+    (4, 1, None), «el martes 15» (15, None, 1). A date is the whole date,
+    never its day number alone (code review of round 36, finding 6)."""
+    original = str(texto or "")
+    plano = text_fold.strip_accents(original).lower()
+    if len(plano) != len(original):
+        plano = original.lower()
+    meses, dias = _month_number(), _day_words()
+    fechas = []
+    for ini, fin, _hora, es_dia in _read_numbers(original):
+        if not es_dia or not original[ini:fin].isdigit():
+            continue
+        antes, despues = plano[:ini], plano[fin:]
+        sigue = _RE_MONTH_AFTER.match(despues)
+        mes_antes = _RE_MONTH_BEFORE.search(antes)
+        mes = (meses.get(sigue.group(1)) if sigue else None) \
+            or (meses.get(mes_antes.group(1)) if mes_antes else None)
+        previa = _RE_WORD_BEFORE.search(antes)
+        fechas.append((int(original[ini:fin]), mes, dias.get(previa.group(1)) if previa else None))
+    return fechas
+
+
+def _read_numbers(texto):
+    """[(start, end, "HH:MM" or None, is_day)] for every number of `texto` (the
+    list marker skipped): the hour it is in clock position, or None; `is_day`
+    for a day of the month. Positions are the original text's."""
+    original = str(texto or "")
+    plano = text_fold.strip_accents(original).lower()
+    if len(plano) != len(original):
+        plano = original.lower()
+    marca = _RE_LIST_ITEM.match(plano)
+    desde = marca.end() if marca else 0
+    dias, meses = _day_words(), _month_words()
+    fichas = []
+    for m in _RE_NUMBER.finditer(plano, desde):
+        hh, mm = int(m.group(1)), m.group(2)
+        antes, despues = plano[desde:m.start()], plano[m.end():]
+        sigue = _RE_MONTH_AFTER.match(despues)
+        previa = _RE_WORD_BEFORE.search(antes)
+        # «December 21» but not «Dezember, 8 bis 12»: a comma ends the date
+        mes_antes = _RE_MONTH_BEFORE.search(antes)
+        es_dia = bool(mm is None and ((sigue and sigue.group(1) in meses)
+                                      or (mes_antes and mes_antes.group(1) in meses)))
+        hora = None
+        if not es_dia and hh <= 23 and not _RE_AFTER_UNIT.match(despues):
+            if mm is not None or _RE_AFTER_SUFFIX.match(despues) or _RE_BEFORE_CLOCK_WORD.search(antes):
+                hora = f"{hh:02d}:{mm or '00'}"
+        fichas.append({"ini": m.start(), "fin": m.end(), "hh": hh, "mm": mm, "hora": hora, "dia": es_dia,
+                       "tras_dia_semana": bool(previa and previa.group(1) in dias),
+                       "unidad": bool(_RE_AFTER_UNIT.match(despues))})
+    # the two ends of a range are hours together; «8 y 14 h» is two hours
+    for a, b in zip(fichas, fichas[1:]):
+        hueco = plano[a["fin"]:b["ini"]]
+        if a["dia"] or b["dia"] or a["hh"] > 23 or b["hh"] > 23 or b["unidad"]:
+            continue
+        if _RE_RANGE_GAP.fullmatch(hueco):
+            a["hora"] = a["hora"] or f"{a['hh']:02d}:{a['mm'] or '00'}"
+            b["hora"] = b["hora"] or f"{b['hh']:02d}:{b['mm'] or '00'}"
+    for a, b in reversed(list(zip(fichas, fichas[1:]))):
+        if a["hora"] is None and b["hora"] and not a["dia"] and not a["unidad"] and a["hh"] <= 23 \
+                and _RE_AND_GAP.fullmatch(plano[a["fin"]:b["ini"]]):
+            a["hora"] = f"{a['hh']:02d}:{a['mm'] or '00'}"
+    for f in fichas:
+        # «Lunes 21, 08:00»: after a weekday, a number that is no clock is its day
+        if f["hora"] is None and f["tras_dia_semana"] and f["mm"] is None:
+            f["dia"] = True
+    return [(f["ini"], f["fin"], f["hora"], f["dia"]) for f in fichas]
+
+
+def _clock_position_hours(texto):
+    """The hours a text names in clock position, as HH:MM, in the order written."""
+    return [hora for _i, _f, hora, _d in _read_numbers(texto) if hora]
+
+
+_DAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_DAYS_ES = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
+_RE_WORD = re.compile(r"[^\W\d_]+")
+_DAY_WORDS = {}
+
+
+def _day_words():
+    """{folded weekday name: 0..6} in Spanish and in every shipped language
+    (`date.day.*`), singular and with a plural «s»."""
+    if _DAY_WORDS:
+        return _DAY_WORDS
+    nombres = {}
+    for pos, es in enumerate(_DAYS_ES):
+        nombres[es] = pos
+    try:
+        for lang in i18n.available_locales():
+            for pos, clave in enumerate(_DAY_KEYS):
+                nombre = _norm_text(i18n.t_or(f"date.day.{clave}", "", lang))
+                if nombre and " " not in nombre:
+                    nombres.setdefault(nombre, pos)
+    except Exception:  # noqa: BLE001 — the Spanish names alone still read the pack's hours
+        pass
+    for nombre, pos in list(nombres.items()):
+        nombres.setdefault(nombre + "s", pos)
+    _DAY_WORDS.update(nombres)
+    return _DAY_WORDS
+
+
+def _days_named(texto):
+    """The weekdays a text names, as positions 0..6."""
+    dias = _day_words()
+    return frozenset(dias[w] for w in _RE_WORD.findall(_norm_text(texto)) if w in dias)
+
+
+_DAY_WORDS_RE = []
+
+
+def weekdays_in_order(plano):
+    """The weekdays (0..6) a folded text names, in the order written. A
+    catalog name is found whole wherever it stands: «segunda-feira» with its
+    hyphen, «月曜日» / «星期一» inside a run of CJK with no spaces (code review
+    of round 34, finding 2: «Segunda-feira também não», «月曜日もだめです»
+    named no day)."""
+    if not _DAY_WORDS_RE:
+        dias = _day_words()
+        partes = []
+        for nombre in sorted(dias, key=len, reverse=True):
+            if any(ord(c) >= 0x3000 for c in nombre):
+                partes.append(re.escape(nombre))  # a script without spaces
+            else:
+                partes.append(r"(?<![\w-])" + re.escape(nombre) + r"(?![\w-])")
+        _DAY_WORDS_RE.append((re.compile("|".join(partes)), dias))
+    patron, dias = _DAY_WORDS_RE[0]
+    vistos = []
+    for m in patron.finditer(str(plano or "")):
+        pos = dias.get(m.group(0))
+        if pos is not None and pos not in vistos:
+            vistos.append(pos)
+    return vistos
+
+
+_MONTHS_ES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+              "septiembre", "octubre", "noviembre", "diciembre")
+_MONTHS_EN = ("january", "february", "march", "april", "may", "june", "july", "august",
+              "september", "october", "november", "december")
+_MONTH_WORDS = frozenset(_MONTHS_ES + _MONTHS_EN + ("setiembre",))
+def _sin_dias_del_mes(texto):
+    """The text without the day numbers of its dates — «lunes 21», «21 de
+    diciembre», «December 21», «Montag 21. Dezember» — so that only hours are
+    read as hours: «el lunes 21 de diciembre, de 8 a 12» is 08:00 to 12:00,
+    and «- Lunes 21, 08:00» is one clock, a slot (usability round 29, J2). A
+    number after a weekday is its day only with a month next to it or nothing
+    hour-like after it (`_read_numbers`): «Monday 8 to 12», «Lunes 9 horas»
+    and «Lunes 8 y 14 h» keep their hours (code review of round 29)."""
+    texto = str(texto or "")
+    salida, desde = [], 0
+    for ini, fin, _hora, es_dia in _read_numbers(texto):
+        if es_dia:
+            salida.append(texto[desde:ini])
+            desde = fin
+    salida.append(texto[desde:])
+    return "".join(salida)
+
+
+def _strip_slot_restatements(texto, turnos, opciones=None):
     """Drops the model's re-listing of what the app already renders, AND any
     clock time it wrote that the app cannot verify against a real slot.
 
-    Two lists used to reach the patient twice: the times ("Lunes 25 a las
-    08:00") and the centres that have them, both written out in the prose AND
-    painted by the app underneath it. A list item carrying a clock time (or a
-    line that literally repeats a slot's own label) always goes — whether it
-    restates a REAL `turnos` row (redundant with the app's own render,
-    2026-08-06) or is one the model invented outright (never verified against
-    any tool result — the product owner, 2026-08-07: reproduced live, a "tengo tos y
-    fiebre... quiero un turno" turn answered with a fabricated February date
-    and zero tool calls made this turn, so `turnos` was empty and the OLD
-    subset check — a clock only counted if it was already among the app's
-    OWN real times — let it through untouched). Dropping unconditionally,
-    never comparing against a supposed "real" set first, is deliberate: the
-    model's own text is never the authority on whether a time is real, only
-    the tools are, and `turnos` is built straight from tool results
-    (`_slots_de_las_tools`), never from prose. A real schedule sentence that
-    is NOT formatted as a list item ("de 08:00 a 14:00, sin turno") keeps its
-    own times — that's informational prose, not an offered slot — and a
-    centre that is NOT among the ones we render keeps its line. A heading
-    left hanging over the removed list ("Próximos turnos:") goes with it.
-    `opciones` is accepted for call-site/back-compat but no longer drives the
-    decision: every clock-bearing `[opciones: ...]` entry is already dropped
-    upstream in `chat_full`, unconditionally, before this ever runs.
-    """
+    A list item carrying a clock time (or a line that literally repeats a
+    slot's own label) always goes — whether it restates a REAL `turnos` row
+    (redundant with the app's own cards, 2026-08-06) or is one the model
+    invented outright (2026-08-07: a fabricated February date with zero tool
+    calls). The model's own text is never the authority on whether a time is
+    real; `turnos` is built straight from tool results. A list item that is
+    only the name of a centre the cards show goes too, and a heading left
+    hanging over the removed list goes with it.
+
+    Since usability round 30 the service's weekly hours and the patient's own
+    appointments are no longer kept out of this cut: the application prints
+    both itself under the answer (`chat_facts.hours_block`,
+    `chat_facts.own_turnos_block`), so a model-written list of either goes
+    like any other clock list. `opciones` is accepted for call-site
+    compatibility; clock options are dropped upstream in `chat_full`."""
     etiquetas = [e for e in (
         _norm_text(str((t or {}).get("etiqueta") or "")) for t in turnos or []) if e]
     centros = {c for c in (
         _norm_text(str((t or {}).get("centro") or "")) for t in turnos or []) if c}
-    lineas = str(texto or "").split("\n")
-    quedan = []
-    for linea in lineas:
+    quedan, cortado = [], False
+    for linea in str(texto or "").split("\n"):
         reloj = _clocks(linea)
         es_item = bool(_RE_LIST_ITEM.match(linea))
         plano = _norm_text(linea)
         repite = any(etiqueta and etiqueta in plano for etiqueta in etiquetas)
         solo_un_centro = es_item and _plain_item(linea) in centros
-        if solo_un_centro or (reloj and (es_item or repite)):
+        # a list marker with nothing after it («1.»): never an item of its
+        # own (usability round 41, J1)
+        vacio = bool(_RE_EMPTY_ITEM.match(linea))
+        if vacio or solo_un_centro or (reloj and (es_item or repite)):
             while quedan and not quedan[-1].strip():
                 quedan.pop()
             if quedan and quedan[-1].rstrip().endswith(":"):
                 quedan.pop()
+            # only a restated SLOT — a card's label, or one time with its day
+            # and no state of a turno held — leaves a choice over nothing;
+            # weekly hours (two times) and the own turnos keep their question
+            # (code review of round 41, 7)
+            cortado = cortado or repite or (
+                len(reloj) == 1 and bool(weekdays_in_order(plano) or chat_tools.date_asked(linea))
+                and not chat_facts._states_own(chat_facts._norm(linea)))
             continue
+        if cortado and not turnos and linea.rstrip().endswith("?"):
+            # the choice offered over the slots just removed, with no card
+            # left to choose from («¿Querés alguno de los dos?», round 41, J1)
+            continue
+        if linea.strip():
+            cortado = False
         quedan.append(linea)
     limpio = "\n".join(quedan)
     limpio = re.sub(r"[ \t]+\n", "\n", limpio)
@@ -1710,17 +2255,48 @@ def _slots_de_las_tools(tools):
     servicios = set()
     mas_href = ""
 
+    try:
+        origen = chat_tools._base_url().rstrip("/")
+    except Exception:  # noqa: BLE001 — a card still needs only a path
+        origen = ""
+
     def agregar(fila, servicio_clave):
         href = str(fila.get("href") or "")
+        # `chat_tools._tool_slots` stamps each time with the site's full
+        # address (the model and WhatsApp need it whole); a card takes the
+        # path. Left as it came, no time of `available_appointments` ever
+        # became a card and the answer announced times with none under it
+        # (usability round 28b, J3). Another site's address is never a card.
+        if origen and href.startswith(origen + "/"):
+            href = href[len(origen):]
+            fila["href"] = href
         if not (fila.get("dia") and fila.get("hora") and href.startswith("/")):
             return
         clave = (fila.get("dia"), fila.get("hora"), href)
         if clave in vistos:
             return
         vistos.add(clave)
+        # The widget heads each day with this label; the gateway's rows came
+        # without one and the patient read «2026-11-28» (round 4 J50).
+        if not fila.get("fecha_etiqueta"):
+            try:
+                from app.patient_web import site_schedule
+                fila["fecha_etiqueta"] = site_schedule._friendly_date(fila.get("dia"))
+            except Exception:  # noqa: BLE001 - the ISO day still renders
+                pass
         turnos.append(fila)
         servicios.add(str(servicio_clave or href))
 
+    # an availability answer of this turn is THE list of ITS service: the
+    # search's own cards of that service came unfiltered beside it, and the
+    # sentence over them read only the availability answer («No hay horarios
+    # libres la semana que viene» over next week's cards; usability round 35,
+    # F1). Only those go: another service's search cards are an answer of
+    # their own and stay (code review of round 35, finding 10). The «start
+    # with Medicina general» gateway is another path and stays (round 4 J50).
+    contestados = {str(r.get("servicio_id")) for n, r in tools or []
+                   if n == "available_appointments" and isinstance(r, dict)
+                   and r.get("turnos") and r.get("servicio_id")}
     for nombre, resultado in tools or []:
         if not isinstance(resultado, dict):
             continue
@@ -1746,6 +2322,10 @@ def _slots_de_las_tools(tools):
                 agregar(fila, resultado.get("servicio_id") or resultado.get("href"))
             candidato = str(resultado.get("turno_href") or "")
             if candidato.startswith("/"):
+                # «Otros horarios» opens the wizard's calendar, never the
+                # referral step first (2026-11-18, as «Más horarios»).
+                if not re.search(r"[?&]slots=1(?:&|#|$)", candidato):
+                    candidato += ("&" if "?" in candidato else "?") + "slots=1"
                 mas_href = candidato
         elif nombre == "search_services":
             entry = resultado.get("puerta_de_entrada") or {}
@@ -1778,6 +2358,8 @@ def _slots_de_las_tools(tools):
                 if not isinstance(item, dict):
                     continue
                 sid = str(item.get("servicio_id") or "")
+                if sid and sid in contestados:
+                    continue
                 servicio_href = str(item.get("href") or "")
                 for turno in item.get("proximos_turnos") or []:
                     if not isinstance(turno, dict):
@@ -1793,6 +2375,361 @@ def _slots_de_las_tools(tools):
     # "Otros horarios" can only point somewhere honest when every slot shown
     # belongs to the same service.
     return turnos, (mas_href if len(servicios) == 1 else "")
+
+
+def _turnos_del_servicio_nombrado(turnos, respuesta, tools):
+    """Only the slots of a service the reply itself names (round 4 J50).
+
+    The «start with Medicina general» gateway rides on every search whose
+    services all need an order, so a reply about the ecografía the person
+    already holds an order for showed «Para la ecografía, estos son los
+    primeros turnos: Medicina general». When the reply names a service the
+    tools returned and does NOT name a slot's service, that slot goes; a
+    reply that names no service at all keeps every slot, as before."""
+    if not turnos:
+        return turnos
+    texto = chat_tools._norm_i18n(respuesta or "")
+    if not texto:
+        return turnos
+    nombres = set()
+    for nombre, resultado in tools or []:
+        if not isinstance(resultado, dict):
+            continue
+        if nombre == "search_services":
+            for item in resultado.get("resultados") or []:
+                if isinstance(item, dict) and item.get("nombre"):
+                    nombres.add(chat_tools._norm_i18n(item["nombre"]))
+        elif nombre == "available_appointments" and resultado.get("nombre"):
+            nombres.add(chat_tools._norm_i18n(resultado["nombre"]))
+    for t in turnos:
+        if t.get("nombre"):
+            nombres.add(chat_tools._norm_i18n(t["nombre"]))
+    # The reply may shorten a name: «Fonoaudiología infantil (lenguaje)» is
+    # named by «fonoaudiología infantil», and naming «fonoaudiología» names
+    # every service whose name contains it.
+    def corto(n):
+        return re.sub(r"\s*\([^)]*\)", "", n).strip()
+
+    nombrados = {n for n in nombres if n and (n in texto or (corto(n) and corto(n) in texto))}
+    # «fonoaudiología infantil» in the reply is not also a mention of
+    # «fonoaudiología» — unless the reply also says it on its own, outside
+    # every longer name: «Medicina general» named beside «Medicina general -
+    # Salud de la mujer» lost its own times and the answer announced none
+    # (usability round 30, J5/J6).
+    nombrados = {n for n in nombrados
+                 if _nombrado_aparte(n, [m for m in nombrados if m != n and corto(n) in corto(m)
+                                         and corto(n) != corto(m)], texto, corto)}
+    nombrados |= {otro for otro in nombres for n in nombrados if otro != n and corto(n) in otro}
+    if not nombrados:
+        return turnos
+    # A slot with no service name cannot be judged against the reply: it stays.
+    return [t for t in turnos
+            if not t.get("nombre") or chat_tools._norm_i18n(t["nombre"]) in nombrados]
+
+
+def _nombrado_aparte(nombre, mas_largos, texto, corto=lambda n: n):
+    """True when `texto` says `nombre` outside every occurrence of the longer
+    names that contain it (all folded alike)."""
+    if not mas_largos:
+        return True
+    resto = texto
+    for largo in sorted(mas_largos, key=len, reverse=True):
+        for forma in sorted({largo, corto(largo)}, key=len, reverse=True):
+            if forma:
+                resto = resto.replace(forma, " | ")
+    return nombre in resto or bool(corto(nombre) and corto(nombre) in resto)
+
+
+def _servicio_pedido_primero(turnos, pedido, respuesta=""):
+    """The slots of the service the patient named EXACTLY first, before the
+    services whose name merely contains it (usability round 30, J6): asked
+    for «medicina general», the chat listed «Medicina general - Salud de la
+    mujer» above it because its day came first. The patient's message decides;
+    naming none, the answer does. Each group keeps its order; in doubt (no
+    such name, or every service named) nothing moves."""
+    def plegar(texto):
+        # words only: «Medicina general - Salud de la mujer» typed without the dash is that service
+        return " " + " ".join(re.findall(r"\w+", chat_tools._norm_i18n(texto or ""))) + " "
+
+    nombres = []
+    for t in turnos or ():
+        n = plegar(t.get("nombre"))
+        if n.strip() and n not in nombres:
+            nombres.append(n)
+    if len(nombres) < 2:
+        return turnos
+    for texto in (pedido, respuesta):
+        plano = plegar(texto)
+        exactos = {n for n in nombres if n in plano
+                   and _nombrado_aparte(n, [m for m in nombres if m != n and n.strip() in m], plano)}
+        if exactos and len(exactos) < len(nombres):
+            return ([t for t in turnos if plegar(t.get("nombre")) in exactos]
+                    + [t for t in turnos if plegar(t.get("nombre")) not in exactos])
+    return turnos
+
+
+def _without_unasked_variants(turnos, pedido, respuesta=""):
+    """The slot cards without those of a variant nobody asked for: a card
+    service whose name holds another card service's name and more
+    («Ginecología - Pre y postoperatorio» beside «Ginecología») goes unless
+    the patient's message or the answer names it (usability round 35, F1:
+    asked for a gynaecologist, the chat listed the pre-surgery variant's
+    times). The service asked keeps its cards; naming the variant keeps it.
+
+    By whole words (code review of round 35, finding 4): a name is a variant
+    only when another name's words stand whole inside it («Desnutrición
+    infantil» is no variant of «Nutrición»), and it stays when the message or
+    the answer holds one of its OWN extra words, read by the catalog stem
+    («una urgencia odontológica» names «Odontología - Urgencias»)."""
+    def plegar(texto):
+        return " " + " ".join(re.findall(r"\w+", chat_tools._norm_i18n(texto or ""))) + " "
+
+    def raices(texto):
+        return {chat_tools._catalog_stem(p) for p in plegar(texto).split() if len(p) >= 4}
+
+    nombres = {plegar(t.get("nombre")) for t in turnos or () if str(t.get("nombre") or "").strip()}
+    dichos = plegar(pedido) + " | " + plegar(respuesta)
+    dichas = raices(pedido) | raices(respuesta)
+
+    def nombrada(n, base):
+        if n in dichos:
+            return True
+        propias = raices(n) - raices(base)
+        return any(chat_tools._stems_compatibles([p], dichas) for p in propias)
+
+    fuera = set()
+    for n in nombres:
+        bases = [m for m in nombres if m != n and m in n]
+        if bases and not nombrada(n, max(bases, key=len)):
+            fuera.add(n)
+    if not fuera:
+        return turnos
+    return [t for t in turnos if plegar(t.get("nombre")) not in fuera]
+
+
+def _cards_in_language(turnos, idioma):
+    """The slot cards with their day label in the turn's language: a row
+    labelled by the tool in the page's language read «Martes 8 de diciembre»
+    under a Portuguese answer (usability round 30, J8)."""
+    if not idioma:
+        return turnos
+    from app.patient_web import site_schedule
+    salida = []
+    try:
+        _lang, token = i18n.bind_lang(idioma)
+    except Exception:  # noqa: BLE001 — the labels stay as the tool wrote them
+        return turnos
+    try:
+        for t in turnos:
+            fila = dict(t)
+            if fila.get("dia"):
+                try:
+                    fila["fecha_etiqueta"] = site_schedule._friendly_date(fila["dia"])
+                except Exception:  # noqa: BLE001 — the tool's label stays
+                    pass
+                if fila.get("hora"):
+                    # the link's accessible name, one whole phrase of the one
+                    # date formatter: «Sacar turno mañana, viernes 4, 08:00»,
+                    # never the template over the label, «el Mañana» (round 34, J9)
+                    try:
+                        # a card that moves the turno held says so (round 38, J1)
+                        clave, defecto = ("chat.slot_aria_change_when", "Cambiar el turno para {when}") \
+                            if "change=" in str(fila.get("href") or "") \
+                            else ("chat.slot_aria_when", "Sacar turno {when}")
+                        fila["aria"] = i18n.t_or(
+                            clave, defecto, idioma,
+                            when=site_schedule._friendly_date_with_article(fila["dia"], fila["hora"]))
+                    except Exception:  # noqa: BLE001 — the widget's template stays
+                        pass
+            salida.append(fila)
+    finally:
+        i18n.unbind(token)
+    return salida
+
+
+def _card_texts(idioma):
+    """The words the widget writes around the slot cards, in the turn's
+    language (the widget's own catalog is the page's): raw templates, the
+    widget fills `{centro}`, `{horas}`, `{fecha}`, `{hora}` itself."""
+    claves = (("centro_horas", "chat.slot_center_times", "{centro} a las {horas}"),
+              ("y", "chat.slot_join_and", " y "),
+              ("mas", "chat.more_times", "Otros horarios"),
+              ("aria", "chat.slot_aria", "Sacar turno el {fecha} a las {hora}"))
+    salida = {}
+    for nombre, clave, defecto in claves:
+        try:
+            salida[nombre] = i18n.t_or(clave, defecto, idioma)
+        except Exception:  # noqa: BLE001 — the widget keeps its own words
+            pass
+    return salida
+
+
+def _turnos_del_centro_nombrado(turnos, respuesta):
+    """Only the slots of the center(s) the reply names (usability round 5, J69).
+
+    Asked «the closest center to Valeria del Mar», the chat answered with the
+    first times of Medicina general at every center, and the person had to
+    ask again which one was hers. When the slots span several centers and the
+    reply names some of them by their full name, the others go; a reply that
+    names none of them keeps every slot, as before."""
+    if not turnos:
+        return turnos
+    texto = chat_tools._norm_i18n(respuesta or "")
+    centros = {chat_tools._norm_i18n(t.get("centro") or "") for t in turnos}
+    centros.discard("")
+    if not texto or len(centros) < 2:
+        return turnos
+    nombrados = {c for c in centros if c in texto}
+    # «CAPS Pinamar» inside «Hospital de Pinamar»-like overlaps: a center whose
+    # name sits inside another named one is not named on its own.
+    nombrados = {c for c in nombrados
+                 if not any(o != c and c in o and texto.count(c) <= texto.count(o) for o in nombrados)}
+    if not nombrados or nombrados == centros:
+        return turnos
+    return [t for t in turnos
+            if not t.get("centro") or chat_tools._norm_i18n(t["centro"]) in nombrados]
+
+
+def _palabras_de_la_ciudad():
+    """The words of the installation's own town: every center is in it, so it
+    names none of them."""
+    return set(re.findall(r"\w+", chat_tools._norm_i18n(site_identity.get("city") or "")))
+
+
+# A part of a sentence that carries one of these says where the person does
+# NOT want to go, or may: the order by day and hour stays. Folded as
+# `_norm_i18n` folds a message and split in words: «can't» is «can», «t».
+_NIEGA = frozenset((
+    "no", "ni", "sin", "menos", "salvo", "excepto", "tampoco", "nunca",
+    "not", "t", "except", "without", "cannot", "never",
+    "nao", "sem", "exceto", "non", "senza", "tranne", "pas", "sans", "sauf",
+    "nicht", "kein", "keine", "ohne", "ausser",
+    "\u043d\u0435", "\u043d\u0456", "\u043d\u0435\u0442", "\u043a\u0440\u043e\u043c\u0435",
+    "\u043a\u0440\u0456\u043c", "\u0431\u0435\u0437"))
+
+
+# What every place of a health network is called: «el centro de salud» is any
+# of them, even where one name alone carries the word.
+_LUGAR_CUALQUIERA = frozenset((
+    "centro", "centros", "center", "centre", "salud", "health", "atencion",
+    "primaria", "municipal", "comunitario", "sanitario"))
+
+
+def _centro_pedido_primero(turnos, pedido, lang=None):
+    """The slots of the center the patient's own message names, first
+    (usability round 27, J2).
+
+    Asked for «la salita de Ostende», the chat listed the hospital's slots
+    above that center's: the list is ordered by day and hour, and the hospital
+    had the earlier day. A center is named by its whole name, or by a word of
+    its name that no other center of the installation has and that is neither
+    the town's nor what any such place is called (`_LUGAR_CUALQUIERA`):
+    «centro», «salud», the town every name ends in and «caps» among several
+    name nobody, and «hospital» names the hospital only where there is one.
+    Each group keeps the order it had. In doubt nothing moves: a message
+    that names no center or all of them, and a part of a sentence that names
+    one and says no («no puedo ir a…», «que no sea…», «menos…»)."""
+    centros = []
+    for t in turnos or ():
+        c = t.get("centro") or ""
+        if c not in centros:
+            centros.append(c)
+    if len(centros) < 2:
+        return turnos
+
+    def palabras(texto):
+        return re.findall(r"\w+", chat_tools._norm_i18n(texto or ""))
+
+    # One entry per center of the installation, under every spelling of its
+    # name (the pack's and the conversation's language); a listed center the
+    # catalog does not know is an entry of its own.
+    de_cada_uno = {}
+    for nombres in (chat_tools._centros_nombre(), chat_tools._centros_nombre(lang) if lang else {}):
+        for slug, nombre in (nombres or {}).items():
+            if nombre:
+                de_cada_uno.setdefault(slug, set()).add(" ".join(palabras(nombre)))
+    entrada = {}
+    for c in centros:
+        entero = " ".join(palabras(c))
+        entrada[c] = next((slug for slug, formas in de_cada_uno.items() if entero in formas), None)
+        if entrada[c] is None:
+            entrada[c] = ("", c)
+            de_cada_uno[entrada[c]] = {entero}
+    veces = {}
+    for formas in de_cada_uno.values():
+        for w in {w for forma in formas for w in forma.split()}:
+            veces[w] = veces.get(w, 0) + 1
+    ciudad = _palabras_de_la_ciudad() | _LUGAR_CUALQUIERA
+    propias = {c: {w for forma in de_cada_uno[entrada[c]] for w in forma.split()
+                   if len(w) >= 4 and veces[w] == 1 and w not in ciudad}
+               for c in centros}
+    nombrados = set()
+    for tramo in re.split(r"[.,;:!?()\n]+", str(pedido or "")):
+        dichas = palabras(tramo)
+        frase = " " + " ".join(dichas) + " "
+        aqui = {c for c in centros
+                if propias[c] & set(dichas)
+                or any(f" {forma} " in frase for forma in de_cada_uno[entrada[c]] if forma)}
+        if aqui and _NIEGA & set(dichas):
+            return turnos
+        nombrados |= aqui
+    if not nombrados or len(nombrados) == len(centros):
+        return turnos
+    return ([t for t in turnos if (t.get("centro") or "") in nombrados]
+            + [t for t in turnos if (t.get("centro") or "") not in nombrados])
+
+
+def _es_la_caida(contenido):
+    """True when a stored assistant message is the «not available» reply
+    (`_outage`): marked as one since usability round 27, and before that
+    recognised by the sentence itself, in any language of the installation."""
+    if (contenido or {}).get("role") != "assistant":
+        return False
+    if contenido.get("outage"):
+        return True
+    texto = contenido.get("content")
+    if not isinstance(texto, str) or not texto:
+        return False
+    try:
+        idiomas = list(i18n.enabled_languages()) or ["es"]
+    except Exception:  # noqa: BLE001
+        idiomas = ["es"]
+    servicios, centros = "\x00s\x00", "\x00c\x00"
+    for idioma in idiomas:
+        frase = i18n.t_or(
+            "assistant.unavailable",
+            "Por ahora no podemos responderte por chat. Mirá los horarios y sacá "
+            "tu turno en {services}; los datos de cada sede están en {centers}.",
+            idioma, services=servicios, centers=centros)
+        # The part before the first name of a section: the names change with
+        # the installation, the sentence does not.
+        cabeza = frase.split(servicios)[0].split(centros)[0].strip()
+        if len(cabeza) >= 12 and cabeza in texto:
+            return True
+    return False
+
+
+def _caida_final(contenidos):
+    """`(desde, caidas)` for the outage exchange a thread ends with: the index
+    its first message has (the messages the outage replies left unanswered
+    included) and the indexes of those replies. One reading for the panel,
+    which drops everything from `desde`, and for the model's history, which
+    drops the replies alone. Several outages in a row are one tail; an outage
+    that something was said after is part of the conversation.
+    `(len(contenidos), set())` when the thread does not end in one."""
+    desde, caidas = len(contenidos), set()
+    while True:
+        i = desde
+        while i > 0 and _es_la_caida(contenidos[i - 1]):
+            i -= 1
+            caidas.add(i)
+        if i == desde:
+            return desde, caidas
+        desde = i
+        while desde > 0 and (contenidos[desde - 1] or {}).get("role") == "user":
+            desde -= 1
+        if desde == i:
+            return desde, caidas
 
 
 def _opcion_es_turno(opcion, turnos):
@@ -1907,11 +2844,17 @@ def _outage(idioma, textos, urgente):
     filas = chat_tools.published_hours(textos, idioma)
     if not filas:
         return respuesta, enlaces, []
-    lineas = [i18n.t_or("assistant.unavailable_hours",
-                        "Horarios publicados en la web:", idioma)]
+    lineas = []
     for fila in filas:
         lugar = " — ".join(filter(None, (fila.get("nombre"), fila.get("centro"))))
-        lineas.append(f"{lugar}: {fila['horario']}")
+        # the hours its page prints, or the title of the notice it opens with
+        dicho = chat_tools.linea_de_horario(fila)
+        if dicho:
+            lineas.append(f"{lugar}: {dicho}")
+    if not lineas:
+        return respuesta, enlaces, []
+    lineas.insert(0, i18n.t_or("assistant.unavailable_hours",
+                               "Horarios publicados en la web:", idioma))
     return (respuesta + "\n\n" + "\n".join(lineas), enlaces,
             [("search_services", {"resultados": filas})])
 
@@ -1978,7 +2921,6 @@ _COVERAGE_CLAIM_RE = re.compile(
     r"couvre|couvert|couverte|garantit|deckt|abgedeckt|ubernimmt|garantiert)\b|"
     r"(\u043f\u043e\u043a\u0440\u044b\u0432\u0430|\u043f\u043e\u043a\u0440\u0438\u0432\u0430|\u0433\u0430\u0440\u0430\u043d\u0442\u0438\u0440|\u0433\u0430\u0440\u0430\u043d\u0442\u0443\u0454|カバー|適用され|保障|覆盖|涵盖)",
     re.IGNORECASE)
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？])\s+")
 _GENERIC_TITLE_WORDS = {"salud", "cobertura", "derechos", "programa", "nacional",
                         "provincial", "municipal", "acceso", "accesos", "paciente"}
 
@@ -1994,7 +2936,8 @@ def _strip_unsourced_coverage(texto, respuesta, fuentes, idioma):
     lineas = []
     for linea in str(respuesta or "").split("\n"):
         frases = []
-        for frase in _SENTENCE_SPLIT_RE.split(linea):
+        # whole sentences, by the one splitter (usability round 33, J9)
+        for frase in chat_facts.sentences(linea):
             if (_busca(_COVERAGE_CLAIM_RE, frase)
                     and not set(re.findall(r"\w{5,}", text_fold.plain(frase))) & respaldo):
                 quitadas += 1
@@ -2043,7 +2986,9 @@ def _reply_without_model(texto, canal, clave, idioma_turno, urgente):
             "{network}. Podés buscar una especialidad o un centro.",
             idioma_turno, network=site_identity.get("network"))
         respuesta = _canned_reply(canal, clave, respuesta, urgente, idioma_turno)
-        return {"texto": respuesta, "tools": []}
+        # `sin_modelo`: the code wrote this turn; `_booking_truth` never
+        # replaces it (code review of round 32, finding 2)
+        return {"texto": respuesta, "tools": [], "sin_modelo": True}
 
     if _turns_used(canal, clave) > _max_turns_per_day():
         respuesta = i18n.t_or(
@@ -2052,18 +2997,142 @@ def _reply_without_model(texto, canal, clave, idioma_turno, urgente):
             "seguir desde las páginas de servicios y centros de {brand}.",
             idioma_turno, brand=theme.brand_name())
         respuesta = _canned_reply(canal, clave, respuesta, urgente, idioma_turno)
-        return {"texto": respuesta, "tools": [], "idioma": idioma_turno}
+        return {"texto": respuesta, "tools": [], "idioma": idioma_turno, "sin_modelo": True}
     return None
 
 
+MAX_APPOINTMENTS_NOW = 20
+
+# Still ahead of the patient: pending, or approved with its time not passed.
+# One comparison, shared with the code-built own-turnos block (round 30).
+_is_open_request = chat_facts.is_open_request
+
+
+def _appointments_now_rows(filas, ahora=None):
+    """`(rows, left_out)`: the rows the block shows, in the order it shows
+    them, and how many it leaves out. What is still ahead goes first — every
+    pending request and every approved one whose time has not passed — and the
+    closed ones (cancelled, rejected, attended) fill what is left of
+    `MAX_APPOINTMENTS_NOW`, the most recent first: the first rows of every
+    state together left a live appointment out behind a dozen old ones (code
+    review of usability round 28)."""
+    ahora = ahora or core_clock.now()
+    abiertas = [f for f in filas if _is_open_request(f, ahora)]
+    cerradas = [f for f in filas if not _is_open_request(f, ahora)]
+    cerradas.sort(key=lambda f: str(f.get("turno_dt") or f.get("turno_pedido") or f.get("created") or ""),
+                  reverse=True)
+    muestra = (abiertas + cerradas)[:MAX_APPOINTMENTS_NOW]
+    return muestra, len(filas) - len(muestra)
+
+
+def _now_phrase(ahora, idioma=None):
+    """«Wednesday 2 December 2026, 17:05»: today and the time now, in the
+    installation's timezone, with the pages' long date with its year."""
+    from app.patient_web import site_schedule
+    local = ahora.astimezone(tz.tzinfo())
+    lang, token = i18n.bind_lang(idioma or i18n.active())
+    try:
+        fecha = i18n.t_or("date.long_year", "{day} {n} de {month} de {year}", lang,
+                          day=site_schedule._day_name(local.weekday()), n=local.day,
+                          month=i18n.t_or(f"date.month_full.{local.month}", "", lang), year=local.year)
+    finally:
+        i18n.unbind(token)
+    return f"{fecha}, {local:%H:%M}"
+
+
+def _appointments_now_block(usuario, idioma=None):
+    """The signed-in patient's requests as the database has them at this turn,
+    for the system prompt. The history the model reads is hours old: «ya tenés
+    un turno aprobado» was said of an appointment the patient had cancelled
+    since (usability round 28b, J1). The same reading as the `my_requests`
+    tool; "" for an anonymous chat or when it cannot be read — the model then
+    has the tool, as before. Each row names its patient (the holder or a
+    person in their care); a list that leaves rows out says how many and is
+    not called the whole truth (`_appointments_now_rows`).
+
+    The rows read in the conversation's language `idioma` (the turn's, as the
+    model must repeat them). The block says today's date and time (the
+    installation's timezone) and puts the rows under «Upcoming» and «Past or
+    closed», split by `chat_facts.is_open_request` — the comparison with now the tool's
+    «Confirmado» makes too; a row of another year says its year (round 31,
+    J8): an approved turno of 12 March read as the coming one, a 09:00 turno of today was still
+    «Confirmado» at 17:00 (code review of round 29)."""
+    if not _patient_key(usuario):
+        return ""
+    try:
+        leido = chat_tools.TOOL_FNS["my_requests"](
+            usuario, {}, chat_tools.ToolInvocation(language=idioma)) or {}
+        filas = leido.get("solicitudes") or []
+    except Exception as e:  # noqa: BLE001 — the block is extra; the tool stays
+        _log(f"no se pudieron leer los turnos actuales: {log_pii.exc(e)}")
+        return ""
+    ahora = core_clock.now()
+    muestra, afuera = _appointments_now_rows(filas, ahora)
+
+    def renglon(fila):
+        # the day and time as the pages print them (`chat_tools._cuando_del_turno`),
+        # never the stored ISO string the model rewrote as «15/12» (round 29, J11)
+        cuando = (fila.get("cuando") or fila.get("turno_dt") or fila.get("turno_pedido")
+                  or fila.get("preferencia_horario") or "no date yet")
+        paciente = str(fila.get("paciente_nombre") or "").strip()
+        return (f"- request #{fila.get('id')}: {fila.get('servicio') or fila.get('servicio_id')}; "
+                f"{cuando}; state: {fila.get('estado')} ({fila.get('estado_texto')})"
+                + (f"; patient: {paciente}" if paciente else ""))
+
+    proximas = [renglon(f) for f in muestra if _is_open_request(f, ahora)]
+    pasadas = [renglon(f) for f in muestra if not _is_open_request(f, ahora)]
+    lineas = []
+    if muestra:
+        try:
+            lineas.append(f"Now: {_now_phrase(ahora, idioma)} (installation time).")
+        except Exception:  # noqa: BLE001 — the rows still say their days
+            pass
+        lineas.append("Upcoming (pending, or approved with the time still ahead):")
+        lineas.extend(proximas or ["none."])
+        lineas.append("Past or closed (cancelled, rejected, or the time has passed):")
+        lineas.extend(pasadas or ["none."])
+    cortada = afuera > 0 or bool(leido.get("truncated"))
+    if cortada:
+        lineas.append(
+            (f"(there are {afuera} more, older or closed, not listed here" if afuera > 0
+             else "(there are more, older, not listed here")
+            + "; call my_requests before saying anything about a request that is not in this list)")
+    cierre = (
+        "The rows of this list are true as of this turn, and the list is not complete: "
+        "say nothing about a request it does not show without calling my_requests. "
+        if cortada else
+        "This list is the only truth about the patient's appointments. ")
+    return (
+        "\n\n[THE PATIENT'S APPOINTMENTS NOW — read from the database for THIS turn]\n"
+        + ("\n".join(lineas) if lineas else "none: the patient has no appointment or request.")
+        + "\n[/THE PATIENT'S APPOINTMENTS NOW]\n"
+        + cierre +
+        "Whatever "
+        "an earlier message of this conversation said about them (approved, "
+        "pending, cancelled) may be out of date: never repeat it against this "
+        "list, and say a state only as this list has it. "
+        "A row under «Past or closed» is never an appointment still to come. "
+        "Never list these rows yourself: to answer anything about the patient's "
+        "own appointments call my_requests; the application prints the list under "
+        "your answer. A question about the free appointments there are («¿qué "
+        "turnos hay?») is a slot search (available_appointments), not this list.")
+
+
 def _turn_messages(usuario, texto, historial, user_msg, idioma_turno,
-                   idioma_pedido, primero_guardado):
+                   idioma_pedido, primero_guardado, ancla=None):
     """What the model is sent: the system prompt (with this turn's knowledge),
     the history, the language constraint and the new message. Also returns the
-    references the prompt was grounded on."""
+    references the prompt was grounded on. `ancla` is the turn's language
+    anchor (`_language_anchor`), computed once by the caller."""
+    if ancla is None:
+        ancla = _language_anchor(historial, texto, primero_guardado)
     system, fuentes = _prompt_with_knowledge(usuario, texto, idioma_turno)
-    system += _language_rule(historial, texto, primero_guardado)
+    system += _language_rule(historial, texto, primero_guardado, ancla=ancla,
+                             pedido=idioma_pedido)
     system += _memory_block(usuario)
+    system += _appointments_now_block(usuario, idioma=idioma_turno)
+    # the service page the message was written on (usability round 39, D1)
+    system += chat_page.prompt_block(usuario)
     if not any(msg.get("role") == "user" for msg in historial):
         system += (
             "\n\nThis is the first user message of a new chat. After your "
@@ -2073,7 +3142,7 @@ def _turn_messages(usuario, texto, historial, user_msg, idioma_turno,
             "Do not mention this marker or make a title on later messages.")
     messages = [{"role": "system", "content": system}] + historial
     nombre_idioma = (i18n.language_name(idioma_pedido) if idioma_pedido else
-                     _evident_language(_initial_text(historial, texto, primero_guardado)))
+                     ancla[2] or i18n.language_name(i18n.active()))
     if nombre_idioma:
         messages.append({
             "role": "system",
@@ -2092,9 +3161,11 @@ def _degraded_turn(canal, clave, idioma_turno, textos, urgente, fuentes,
                    tools_previas=()):
     """The honest «not available» turn (`_outage`), persisted."""
     respuesta, enlaces, tools_catalogo = _outage(idioma_turno, textos, urgente)
-    _save(canal, clave, {"role": "assistant", "content": respuesta})
+    # Marked as the outage reply: the chat does not open on a conversation that
+    # ended with it (`thread_for_widget`, usability round 27).
+    _save(canal, clave, {"role": "assistant", "content": respuesta, "outage": True})
     return {"texto": respuesta, "tools": list(tools_previas) + tools_catalogo,
-            "fuentes": fuentes, "idioma": idioma_turno, "enlaces": enlaces}
+            "fuentes": fuentes, "idioma": idioma_turno, "enlaces": enlaces, "sin_modelo": True}
 
 
 def _forced_tool_choice(iteration, must_route, must_list_doctors, must_ground):
@@ -2172,12 +3243,41 @@ def _run_tool_call(usuario, canal, clave, tc, nombres, idioma=None):
             result = {"error": "tool desconocida"}
         else:
             try:
-                result = impl(usuario, args, chat_tools.ToolInvocation(
-                    channel=canal, conversation_key=clave, language=idioma))
+                # a time this person holds is still theirs to take; inside a
+                # turn the block is already open and the holds are read once
+                with chat_tools.lo_propio_libre(usuario):
+                    chat_tools.lo_propio_releer(name)
+                    try:
+                        result = impl(usuario, args, chat_tools.ToolInvocation(
+                            channel=canal, conversation_key=clave, language=idioma))
+                    finally:
+                        chat_tools.lo_propio_releer(name)
             except Exception as e:  # noqa: BLE001
                 _log(f"tool {name} falló: {log_pii.exc(e)}")
-                result = {"error": "error interno ejecutando la herramienta"}
+                result = {"error": "error interno ejecutando la herramienta",
+                          TOOL_FAILED: True}
     return name, result
+
+
+# Our mark on the result of a tool that crashed: the answer of that turn is
+# stored as an outage reply (`_run_turn`).
+TOOL_FAILED = "fallo_interno"
+
+
+def _a_tool_failed(tool_results):
+    return any(isinstance(r, dict) and r.get(TOOL_FAILED) for _n, r in tool_results or [])
+
+
+def _answer_over_failure_only(tool_results):
+    """True when a tool of this turn crashed and no other gave the answer
+    anything to stand on: every result is a crash or a refusal (`error`). An
+    answer written over the times one tool returned, beside another tool that
+    crashed, is a real answer — it stays in the history and in the panel (code
+    review of usability round 28)."""
+    if not _a_tool_failed(tool_results):
+        return False
+    return not any(isinstance(r, dict) and not r.get(TOOL_FAILED) and not r.get("error")
+                   for _n, r in tool_results or [])
 
 
 def _answer_tool_call(usuario, canal, clave, tc, nombres, messages, tool_results,
@@ -2211,6 +3311,13 @@ def _tool_ending(name, result, canal, clave, tool_results, fuentes, idioma_turno
         _save(canal, clave, {"role": "assistant", "content": respuesta})
         return {"texto": respuesta, "tools": tool_results, "fuentes": fuentes,
                 "idioma": idioma_turno, "human_confirmation": result["href"]}
+    if name == "request_appointment" and isinstance(result, dict) and result.get("habilita"):
+        # no turnos yet: the calendar's date, written by the code — never
+        # the model's «ya lo pedí» over a request nobody filed (round 44, E)
+        respuesta = str(result["habilita"])
+        _save(canal, clave, {"role": "assistant", "content": respuesta})
+        return {"texto": respuesta, "tools": tool_results, "fuentes": fuentes,
+                "idioma": idioma_turno}
 
     if (route_now and name == "search_services" and
             isinstance(result, dict) and result.get("resultados")):
@@ -2225,24 +3332,259 @@ def _tool_ending(name, result, canal, clave, tool_results, fuentes, idioma_turno
     return None
 
 
-def _turn_language(historial, texto, primero_guardado):
+def _turn_language(historial, texto, primero_guardado, *, ancla=None, pedido=None):
     """(requested, turn): the language the patient explicitly asked for, and
     the one every line the CODE writes into this conversation goes out in."""
     # Every line the CODE writes into this conversation goes out in the
-    # conversation's own language — the one locked by the first user message,
-    # not the browser's page language and never plain Spanish.
+    # conversation's own language — the one its anchor message set
+    # (`_language_anchor`), else the page's, never plain Spanish.
     # An explicit «Ahora en español» moves it, labels included (QA P04).
-    idioma_pedido = _requested_language(historial, texto)
-    idioma_turno = idioma_pedido or chat_language.detect(
-        _initial_text(historial, texto, primero_guardado)) or i18n.active()
+    idioma_pedido = _requested_language(historial, texto) if pedido is None else pedido
+    if ancla is None:
+        ancla = _language_anchor(historial, texto, primero_guardado)
+    idioma_turno = idioma_pedido or ancla[1] or i18n.active()
     return idioma_pedido, idioma_turno
 
 
-def _confirmed_turn(confirmed, canal, clave, idioma_turno):
+def _confirmed_turn(confirmed, canal, clave, idioma_turno, usuario=None):
     """The turn a transport-confirmed booking reply ends in: no model call."""
-    reply = confirmed.get('nota') or confirmed.get('error') or 'Solicitud enviada.'
+    tools = [('request_appointment', confirmed)]
+    if confirmed.get('horario_no_disponible'):
+        # The time went between the proposal and the «confirm»: the patient
+        # reads the remedy the code writes — the friendly date, that it is
+        # gone, the next free times of the same service and centre — never the
+        # tool's own refusal (usability round 28b, J2).
+        reply, libres = chat_tools.slot_gone_remedy(
+            usuario, confirmed['horario_no_disponible'], idioma_turno)
+        if libres:
+            tools.append(('available_appointments', libres))
+    else:
+        reply = confirmed.get('nota') or confirmed.get('error') or 'Solicitud enviada.'
     _save(canal, clave, {'role':'assistant','content':reply})
-    return {'texto':reply,'tools':[('request_appointment',confirmed)],'idioma':idioma_turno}
+    return {'texto':reply,'tools':tools,'idioma':idioma_turno}
+
+
+def _page_day_turn(usuario, texto, canal, clave, idioma_turno):
+    """The first message written on a service page after a conversation about
+    another service (`chat_page.switched`) that names a day or a date —
+    «¿hay algo para el miércoles 9?» on the Traumatología page after the
+    nutrition hours on the home page: the page service's times of that day,
+    answered by the code as `_another_day_turn` answers a weekday, never the
+    model. The model repeated the nutrition cards it had shown, the date
+    ignored (usability round 40, J1). A proposal of the other service waiting
+    is retired: a later «sí» must not book it. None when the turn is not
+    that, the message does not ask for slots (no question names the day and
+    no slot request, code review of round 40, 3), asks something else of
+    that day (its hours, a phone), names a place or the first slot, or is
+    about a turno held (a weekday or a date of one, review finding 2).
+
+    Round 41 (J1): a DATE asked on a service page is the code's too when the
+    page did not switch — the conversation already on that service: the
+    model answered «¿Hay algo el miércoles 16?» with no search, restating
+    times that matched the patient's cancelled turnos of that date. The
+    service is the turn's subject (`chat_page.subject`: the page, or the one
+    the patient chose on it); a bare weekday there stays with the
+    conversation's search (`_another_day_turn`). Only a plain request for
+    that date's free slots (`_asks_free_slots`, or a slot request), with no
+    clock (a time asked is the model's to book) and no turno held that day of
+    any service — «¿Puedo cancelar el turno del 16?», «¿El 16 es feriado?»
+    are the model's (code review of round 41, 2/4). Every proposal waiting is
+    retired under the code's cards: a later «sí» chooses no card (finding 3)."""
+    pagina = chat_page.switched(canal, clave, texto)
+    fecha = chat_tools.date_asked(texto)
+    if not pagina and fecha is not None:
+        if (_clocks(texto) or chat_tools.about_a_held_turno(usuario, texto)
+                or not (_busca(_SLOT_INTENT_RE, texto) or _asks_free_slots(texto))):
+            return None
+        pagina = chat_page.subject("", canal, clave, texto)
+    if not pagina:
+        return None
+    pedidos, _fuera = chat_slot_state.weekdays_of(texto)
+    if not pedidos and fecha is None:
+        return None
+    # only a message that asks for slots: a statement naming a day («El lunes
+    # me caí…») is the model's (code review of round 40, 3)
+    if _day_statement(texto):
+        return None
+    base = {'args': {'service_id': pagina}}
+    if (chat_tools._names_another_place(texto, base)
+            or chat_tools.asks_something_else_that_day(texto)
+            or chat_slot_state.first_asked(texto, idioma_turno)
+            or chat_tools.about_a_held_turno(usuario, texto, pagina)):
+        return None
+    if _proposal_waiting(canal, clave):
+        try:
+            chat_tools.chat_store.chat_take_booking_proposal(canal, clave)
+        except Exception:  # noqa: BLE001 — an unknown store answers through the model
+            return None
+    return _code_day_answer(usuario, canal, clave, base, pedidos[0] if pedidos else None, idioma_turno)
+
+
+def _page_free_turnos(usuario, texto, canal, clave):
+    """The service whose free slots a question on a service page asks for
+    when the model read it as the patient's own turnos (`my_requests`):
+    «¿qué turnos hay?» on the Diabetología page was answered «No tenés turnos
+    activos.» (usability round 41, J3). Only a plain question for the free
+    slots (`_asks_free_slots`) that names the slot nouns
+    (`chat_tools._RE_SLOT_NOUNS`) and no other place. The held list stays the
+    held list when the page carries a request of the patient's
+    (`solicitud_id`) or the patient holds an open turno of that service —
+    and «¿Qué turnos tengo?», «¿Cuándo es el turno?» ask nothing of the
+    agenda (code review of round 41, 1). The service is the turn's subject
+    (`chat_page.subject`: the page, or the one the patient chose on it). ""
+    otherwise — no page (WhatsApp, the home page) keeps the held list."""
+    sid = chat_page.subject("", canal, clave, texto)
+    if not sid or not _asks_free_slots(texto):
+        return ""
+    if not chat_tools._RE_SLOT_NOUNS.search(chat_slot_state._fold(texto)):
+        return ""
+    if chat_tools._names_another_place(texto, {'args': {'service_id': sid}}):
+        return ""
+    rid = (chat_page._PAGE.get() or {}).get("solicitud_id")
+    if rid and chat_page._own_request(usuario, rid):
+        return ""
+    try:
+        filas = chat_store.list_by_dni(_ids.dni((usuario or {}).get("dni"))) or []
+    except Exception:  # noqa: BLE001 — an unknown account: its held list stays
+        return ""
+    if any(f.get("servicio_id") == sid and chat_facts.is_open_request(f) for f in filas):
+        return ""
+    return sid
+
+
+# the words that say what the agenda HAS, out of the slot followers the first
+# slot is read with (`chat_slot_state._SLOT_FOLLOWERS`): «hay», «tenés»,
+# «libre», «available» — never the patient's own «tengo»
+_AGENDA_HAS = tuple(f[1:] if f[0] == "que" else f for f in chat_slot_state._SLOT_FOLLOWERS)
+
+
+def _asks_free_slots(texto):
+    """True when the message is a question for the free slots there are:
+    a question mark, a word of what the agenda has (`_AGENDA_HAS`: «¿qué
+    turnos hay?», «¿Hay algo el miércoles 16?», «¿tenés turnos libres?»), no
+    first-person possessive (`chat_tools._re_possessive`, the closed class
+    «mis turnos», «my appointments» are told by), nothing else asked of the
+    day (hours, phone, price). «¿Qué turnos tengo?», «¿Cuándo es el turno?»,
+    «¿El 16 es feriado?» ask nothing of the agenda, nor does an obligation
+    («¿hay que llevar algo?», the word followed by «que») (code review of
+    round 41, 1/2). A plural «libres», «disponibles» counts."""
+    plano = chat_slot_state._fold(texto)
+    if not re.search(r"[?¿？]", plano) or chat_tools._re_possessive().search(plano):
+        return False
+    if chat_tools.asks_something_else_that_day(texto):
+        return False
+    palabras = re.findall(r"\w+", plano) + [""]
+    for f in _AGENDA_HAS:
+        for i in range(len(palabras) - len(f)):
+            if (all(p in (q, q + "s") for p, q in zip(palabras[i:i + len(f)], f))
+                    and palabras[i + len(f)] != "que"):
+                return True
+    return False
+
+
+def _day_statement(texto):
+    """True when the message names a weekday or a date only in a statement:
+    no clause naming the day is a question (`chat_slot_state.day_in_a_question`)
+    and there is no slot request (`_SLOT_INTENT_RE`) — «El miércoles me tomé
+    la presión y la tenía alta.» tells what happened that day (code review of
+    round 40, 3; usability round 41, J2). Such a message is the model's to
+    answer, and its answer carries no slot cards: the weekday it names is no
+    day asked for. A message that turns a day down («Am Freitag kann ich
+    nicht.», «el viernes no puedo, el lunes sí») is no statement of this
+    kind: it speaks of the slots, and the conversation's search answers it."""
+    pedidos, fuera = chat_slot_state.weekdays_of(texto)
+    if fuera or (not pedidos and chat_tools.date_asked(texto) is None):
+        return False
+    return not (chat_slot_state.day_in_a_question(texto) or _busca(_SLOT_INTENT_RE, texto))
+
+
+def _code_day_answer(usuario, canal, clave, base, dia_semana, idioma_turno):
+    """The code's availability answer of service `base` for the day the
+    message asks (`chat_tools.other_day_answer`), kept as the assistant's
+    turn: the cards and the code's own sentence, and at the booking limit the
+    offer to move the turno held (usability round 38, J1)."""
+    reply, libres = chat_tools.other_day_answer(usuario, base, dia_semana, idioma_turno)
+    tools = [('available_appointments', libres)] if libres else []
+    # the sentence is the code's, from the result: no lead of `chat_full` over it
+    turno = {'texto': reply, 'tools': tools, 'idioma': idioma_turno, 'linea_del_codigo': True}
+    if libres and libres.get('cambio'):
+        # at the limit the other day's answer offers the move too (usability round 38, J1)
+        oferta = _first_as_proposal(usuario, canal, clave, turno, idioma_turno, None)
+        if oferta:
+            reply = reply + "\n\n" + oferta["texto"]
+            turno = dict(oferta, texto=reply, linea_del_codigo=True)
+    _save(canal, clave, {'role': 'assistant', 'content': reply})
+    return turno
+
+
+def _another_day_turn(usuario, texto, canal, clave, propuesta, idioma_turno):
+    """A reply that names another weekday while a proposal waits («Yes, but
+    Friday would be better»): a new availability question for the same
+    service and centre with that day as the period, answered by the code, no
+    model call (usability round 33, J5). The waiting proposal is retired: the
+    answer offers other times, and a later «yes» must not book the old one
+    (J7: never two). None when the reply names no other weekday.
+
+    Only while the proposal lives (600 s, as its «yes» does), and only for
+    the same service and centre: a reply naming another service or centre,
+    or asking that day's hours, phone or price goes the normal way (code
+    review of round 33, finding 5).
+
+    Round 34 (J3/J5): the same holds with no proposal, over the
+    conversation's fresh slot search (`chat_slot_state`, kept by the last
+    availability answer): «¿y el lunes?», «Can I have the earliest one on
+    Thursday?», «Am Freitag kann ich nicht.» are answered from that search —
+    its period, its part of the day, the days ruled out — and a day ruled
+    out stays out of every later answer. A reply with a number (a date, a
+    clock) still goes to the model, which reads it."""
+    pedidos, fuera = chat_slot_state.weekdays_of(texto)
+    viva = False
+    if propuesta:
+        try:
+            creada = float(propuesta.get('created') or 0)
+        except (TypeError, ValueError):
+            creada = 0
+        viva = bool(creada) and chat_tools.clock_time() - creada <= chat_tools.PROPOSAL_TTL_S
+    if viva:
+        base = propuesta
+        dia_semana = chat_tools.day_named_instead(texto, propuesta)
+        fecha = chat_tools._proposal_date(propuesta)
+        if dia_semana is None and not (fecha and fecha.weekday() in fuera):
+            return None
+        if chat_slot_state.first_asked(texto, idioma_turno):
+            # «el primero de la tarde del sábado» is the model's `primero`
+            # call with a proposal waiting too, as without one (usability
+            # round 38, J1: the change offer of the limit now waits)
+            return None
+    else:
+        if not (pedidos or fuera) or re.search(r'\d', str(texto or '')):
+            return None
+        if pedidos and chat_slot_state.first_asked(texto, idioma_turno):
+            # «¿el primero del jueves?»: the FIRST slot of that day is the
+            # model's `primero` call and the code's proposal (usability round
+            # 35, F3: the code re-listed the Thursday instead). Only that
+            # changes the answer; any other word («¿Tenés turnos el jueves?»,
+            # «quiero el lunes») is that day's times (code review of round
+            # 35, finding 1)
+            return None
+        sid = chat_slot_state.load(canal, clave).get('servicio_id')
+        if not sid:
+            return None
+        base = {'args': {'service_id': sid}}
+        dia_semana = pedidos[0] if pedidos else None
+    if (chat_tools.names_another_service(texto, base)
+            or chat_tools._names_another_place(texto, base)
+            or chat_tools.asks_something_else_that_day(texto)
+            # «Cancelá mi turno del lunes»: a turno held, not a slot search
+            # (code review of round 34, finding 3)
+            or chat_tools.about_a_held_turno(usuario, texto, (base.get('args') or {}).get('service_id'))):
+        return None
+    if viva:
+        try:
+            chat_tools.chat_store.chat_take_booking_proposal(canal, clave)
+        except Exception:  # noqa: BLE001 — an unknown store answers through the model
+            return None
+    return _code_day_answer(usuario, canal, clave, base, dia_semana, idioma_turno)
 
 
 def _first_call_gates(texto, tools):
@@ -2276,22 +3618,47 @@ def _run_turn(usuario, texto, clave, canal):
     failure degrades to an apology message, never raises. Every assistant
     message is persisted exactly as it came out of the model, markers
     included: the model needs to see its own past options in the history to
-    understand a reply like "1"."""
+    understand a reply like "1".
+
+    The whole turn runs with the patient's own holds free, read once: by the
+    first tool that looks at the grid, kept for the others of the turn
+    (`chat_tools.lo_propio_libre`), and with the turn's message and
+    conversation at hand for the slot search (`chat_slot_state.turn`)."""
+    with chat_tools.lo_propio_libre(usuario), \
+            chat_slot_state.turn(str(texto or "")[:MAX_INPUT_TEXT], canal, clave):
+        return _run_turn_tools(usuario, texto, clave, canal)
+
+
+def _run_turn_tools(usuario, texto, clave, canal):
+    """The turn itself (`_run_turn`)."""
     texto = str(texto or "")[:MAX_INPUT_TEXT]
-    historial = _load_history(usuario, canal, clave)
-    primero_guardado = _first_user_message(canal, clave)
-    idioma_pedido, idioma_turno = _turn_language(historial, texto, primero_guardado)
+    historial, primero_guardado = _history_and_anchor(usuario, canal, clave)
+    pedido = _requested_language(historial, texto)
+    ancla = _language_anchor(historial, texto, primero_guardado)
+    idioma_pedido, idioma_turno = _turn_language(historial, texto, primero_guardado,
+                                                 ancla=ancla, pedido=pedido)
 
     user_msg = {"role": "user", "content": texto}
     _save(canal, clave, user_msg)
 
+    propuesta = _proposal_waiting(canal, clave)
     confirmed = chat_tools.confirm_booking_reply(usuario, texto, canal, clave, idioma_turno)
     if confirmed is not None:
-        return _confirmed_turn(confirmed, canal, clave, idioma_turno)
+        return _confirmed_turn(confirmed, canal, clave, idioma_turno, usuario)
 
     # Decided before any model call and before every canned reply below: the
     # degraded paths are exactly the ones where no model can take this call.
     urgente = _urgent_conversation(historial, texto)
+
+    # the first message on a page after a conversation about another service
+    # is the page's (`_page_day_turn`) or the model's, never a day of the
+    # other service's search («El lunes me caí…», code review of round 40, 3)
+    otro_dia = None if urgente else (
+        _page_day_turn(usuario, texto, canal, clave, idioma_turno)
+        or (None if chat_page.switched(canal, clave, texto)
+            else _another_day_turn(usuario, texto, canal, clave, propuesta, idioma_turno)))
+    if otro_dia is not None:
+        return otro_dia
 
     canned = _reply_without_model(texto, canal, clave, idioma_turno, urgente)
     if canned is not None:
@@ -2299,7 +3666,7 @@ def _run_turn(usuario, texto, clave, canal):
 
     messages, fuentes = _turn_messages(
         usuario, texto, historial, user_msg, idioma_turno, idioma_pedido,
-        primero_guardado)
+        primero_guardado, ancla=ancla)
     nombres = _available_tools(usuario)
     tools = _tool_specs(nombres)
 
@@ -2308,6 +3675,8 @@ def _run_turn(usuario, texto, clave, canal):
     # de cada llamada y se devuelven al recibir la respuesta (pii.py). El
     # historial y lo que ve el paciente siguen teniendo los datos reales.
     anon = pii.for_account(usuario)
+    # a centre's phone and WhatsApp are on its page: never a placeholder (round 31, J4)
+    anon.allow(chat_tools.numeros_publicos())
 
     fake = _env("TURNOS_FAKE_CHAT_AI", _env("TURNOS_FAKE_AI")) == "1"
     # Same graceful path whether there's no key configured OR the shared
@@ -2355,6 +3724,12 @@ def _run_turn(usuario, texto, clave, canal):
             respuesta = _final_answer(usuario, texto, choice_msg, tool_results,
                                       fuentes, idioma_turno)
             asst_msg = {"role": "assistant", "content": respuesta}
+            if _answer_over_failure_only(tool_results):
+                # What the model says over a tool that crashed, with no other
+                # tool result under it, is the same dead end as the outage
+                # reply: the chat does not reopen on it (usability round 28b,
+                # J8).
+                asst_msg["outage"] = True
             _save(canal, clave, asst_msg)
             return {"texto": respuesta, "tools": tool_results,
                     "fuentes": fuentes, "idioma": idioma_turno}
@@ -2372,6 +3747,16 @@ def _run_turn(usuario, texto, clave, canal):
             if answered is None:
                 continue
             name, result = answered
+            libres_de = (_page_free_turnos(usuario, texto, canal, clave)
+                         if name == "my_requests" and not urgente else "")
+            if libres_de:
+                # «¿qué turnos hay?» on a service page asks for its free
+                # slots, not for the patient's own (usability round 41, J3);
+                # never in an urgent conversation, whose answer is the
+                # model's (code review of round 41, 8)
+                pedidos, _fuera = chat_slot_state.weekdays_of(texto)
+                return _code_day_answer(usuario, canal, clave, {'args': {'service_id': libres_de}},
+                                        pedidos[0] if pedidos else None, idioma_turno)
             ending = _tool_ending(
                 name, result, canal, clave, tool_results, fuentes, idioma_turno,
                 historial, must_route and iteration == 0)
@@ -2384,20 +3769,63 @@ def _run_turn(usuario, texto, clave, canal):
         "pedido, o seguí por la web.", idioma_turno)
     if urgente:
         return _degradado(tool_results)
-    _save(canal, clave, {"role": "assistant", "content": respuesta})
+    # No way forward in it: stored as an outage reply, the chat does not reopen
+    # on it (usability round 28b, J8).
+    _save(canal, clave, {"role": "assistant", "content": respuesta, "outage": True})
     return {"texto": respuesta, "tools": tool_results, "fuentes": fuentes,
-            "idioma": idioma_turno}
+            "idioma": idioma_turno, "sin_modelo": True}
 
-def chat_full(usuario, texto, clave, canal):
+def chat_full(usuario, texto, clave, canal, guardar=True, pagina=None):
     """Runs a turn and returns text, options, login and title — the full
     contract used by chat_api.py (the site widget knows how to render chips
     and a login button). `opciones` is always a list (empty if the model
     didn't offer any); `login` is bool. Never raises (delegates to
-    _run_turn)."""
+    _run_turn). `guardar`: store the final text as what the patient saw
+    (`_save_shown`); `chat()` stores its own numbered text instead.
+    `pagina`: the site page the message was written on (`chat_page`,
+    usability round 39, D1)."""
+    with chat_page.turn(pagina, canal, clave):
+        return _chat_full(usuario, texto, clave, canal, guardar)
+
+
+def _chat_full(usuario, texto, clave, canal, guardar):
+    """The turn of `chat_full`, inside its page."""
+    # the proposal waiting for this message's answer, read before the turn
+    propuesta = _proposal_waiting(canal, clave)
+    # the services whose hours the previous answer printed (round 31, J6),
+    # and the last ones printed at all (a weekday follow-up, round 31, J9)
+    previo = _shown_before(canal, clave, "horario")
+    recientes = _shown_before(canal, clave, "horario", lleno=True)
+    # the answer this message answers: its question, its list of the
+    # patient's turnos (review of round 42, finding 1)
+    anterior = _last_shown(canal, clave)
+    # the first message on a page after a conversation about another service,
+    # read before the turn: a search of this turn makes the page the
+    # conversation's (usability round 41, J2)
+    cambio = bool(chat_page.switched(canal, clave, texto))
     turno = _run_turn(usuario, texto, clave, canal)
+    idioma = turno.get("idioma")
+    # only a booking written this turn says booked (round 32, J1/J4)
+    turno = _booking_truth(usuario, canal, clave, propuesta, texto, turno)
+    tools = turno.get("tools") or []
+    # the proposal the code wrote again is no tool call of the turn; its links
+    # and sources read it beside them (code review of round 32, finding 6)
+    con_propuesta = list(tools) + ([("request_appointment", turno["propuesta_de_nuevo"])]
+                                   if turno.get("propuesta_de_nuevo") else [])
+    # which code-written blocks may print this turn (round 32, J2/J8)
+    bloques = _blocks_of_the_turn(texto, tools, recientes,
+                                  propuesta=bool(turno.get("propuesta_de_nuevo")),
+                                  idioma=idioma, anterior=anterior)
     parsed = _parse_markers(turno["texto"])
+    # A name the model wrote in Spanish inside a non-Spanish answer is the
+    # entity's name in the visitor's language, and so is its link.
+    parsed["texto"] = chat_tools.localizar_nombres(
+        parsed["texto"], turno.get("idioma"))
+    parsed["opciones"] = [
+        chat_tools.localizar_nombres(o, turno.get("idioma"))
+        for o in parsed.get("opciones") or []]
     enlaces = chat_tools.enlaces_para(
-        texto, parsed["texto"], turno.get("tools") or [],
+        texto, parsed["texto"], con_propuesta,
         lang=turno.get("idioma"))
     # A degraded reply names its own app-owned destinations (`_outage`).
     propios = [e for e in turno.get("enlaces") or []
@@ -2408,19 +3836,68 @@ def chat_full(usuario, texto, clave, canal):
     parsed["fuentes"] = turno.get("fuentes") or []
     if turno.get("human_confirmation"):
         parsed["human_confirmation"] = turno["human_confirmation"]
+    # The page of the turno a booking of this turn made (its receipt's link).
+    for nombre, hecho in turno.get("tools") or []:
+        if (nombre == "request_appointment" and isinstance(hecho, dict) and hecho.get("ok")
+                and hecho.get("solicitud_id") is not None
+                and str(hecho.get("href") or "").startswith("/request/")):
+            parsed["recibo_href"] = hecho["href"]
+    if chat_facts.turnos_changed(tools):
+        # the account page open beside the chat reads its list again (review
+        # of round 31, finding 7)
+        parsed["turnos_cambiados"] = True
     # Appointment choices are navigation destinations, not quick-reply
     # buttons.  Preserve the catalogue-owned deep links so the site can render
     # each date once with its times inline; WhatsApp keeps the plain-text
     # response/options contract below.
     turnos, mas = _slots_de_las_tools(turno.get("tools") or [])
-    if _steps_only(texto):
-        # Asked for the steps, not for a slot (QA P01): no slot cards, no
-        # slot deep links.
+    if not turnos and not parsed.get("human_confirmation"):
+        # times offered again in prose name the slots shown before: those
+        # cards again, never a «¿Te pido alguno de los dos?» over nothing
+        # (round 32, J10)
+        turnos = _shown_slots_named(canal, clave, parsed["texto"], tools)
+    filtrados =_turnos_del_servicio_nombrado(turnos, parsed["texto"], turno.get("tools") or [])
+    if len(filtrados) != len(turnos):
+        turnos = filtrados
+        # «Otros horarios» named one service; it may be the one just dropped.
+        mas = mas if len({t.get("nombre") for t in turnos}) == 1 else None
+        if not turnos:
+            mas = None
+    del_centro = _turnos_del_centro_nombrado(turnos, parsed["texto"])
+    if len(del_centro) != len(turnos):
+        # «Otros horarios» was honest only over one service, and the dropped
+        # rows may have been it.
+        turnos, mas = del_centro, None
+    # The service the patient named exactly leads its variants, and the
+    # center the patient asked for leads, whatever day the others have.
+    sin_variantes = _without_unasked_variants(turnos, texto, parsed["texto"])
+    if len(sin_variantes) != len(turnos):
+        turnos, mas = sin_variantes, (mas if len({t.get("nombre") for t in sin_variantes}) == 1 else None)
+    turnos = _servicio_pedido_primero(turnos, texto, parsed["texto"])
+    turnos = _centro_pedido_primero(turnos, texto, turno.get("idioma"))
+    # a statement and nothing else: no question clause at all, no service of
+    # the cards asked for («El lunes me caí, ¿hay traumatólogo?» keeps its
+    # cards, code review of round 41, 6)
+    contado = (cambio and turno.get("linea_del_codigo") is not True and _day_statement(texto)
+               and not re.search(r"[?¿？]", texto) and not _names_a_card_service(texto, turnos))
+    if _steps_only(texto) or not bloques["slot_cards"] or contado:
+        # Asked for the steps, not for a slot (QA P01), or for a centre's
+        # phone (round 32, J8): no slot cards, no slot deep links. Nor for a
+        # statement naming a day («El miércoles me tomé la presión…», the
+        # model searched it anyway: usability round 41, J2).
         turnos, mas = [], None
         parsed["enlaces"] = [e for e in parsed["enlaces"]
                              if "slot=" not in str(e.get("href") or "")]
     if turnos:
-        parsed["turnos"] = turnos
+        # the cards speak the turn's language: day labels and the words
+        # around the times (usability round 30, J8)
+        parsed["turnos"] = _cards_in_language(turnos, idioma)
+        parsed["turnos_textos"] = _card_texts(idioma)
+        if any("change=" in str(t.get("href") or "") for t in turnos):
+            # cards that move the turno held at the limit say so, never
+            # «Sacar turno» (usability round 38, J1)
+            parsed["turnos_textos"]["aria"] = i18n.t_or(
+                "chat.slot_aria_change", "Cambiar el turno al {fecha} a las {hora}", idioma)
         if mas:
             parsed["mas_horarios_href"] = mas
     # Every clock time in `[opciones: ...]` must correspond to a real slot
@@ -2437,15 +3914,889 @@ def chat_full(usuario, texto, clave, canal):
     # model's own options instead. A non-slot option ("Subí tu orden", "Mis
     # turnos", a bare centre name) is never touched.
     parsed["opciones"] = [o for o in parsed["opciones"] if not _clocks(o)]
+    # A sentence of the model about one of the patient's own turnos goes; the
+    # code writes that turno from the rows read this turn (round 31, J1).
+    prosa_propia = ""
+    if bloques["own_rows_in_prose"]:
+        parsed["texto"], prosa_propia = _own_rows_in_prose(usuario, parsed["texto"], tools, idioma,
+                                                           con_tarjetas=bool(turnos))
+        if not bloques["own_turnos"]:
+            # a statement: the model's sentence about a turno goes, and no
+            # list takes its place (usability round 42, F3) — whatever is left
+            # of the answer; nothing left is the chat's neutral reply (review
+            # of round 42, finding 2: an empty answer let the block print)
+            prosa_propia = ""
+            if not parsed["texto"].strip():
+                parsed["texto"] = i18n.t_or("assistant.rephrase", "¿Podés repetirlo de otra forma?", idioma)
     # The times are rendered once, by whoever renders them on this channel:
     # the prose copy goes too, and so does any clock time the model wrote
     # there that isn't grounded in `turnos` — see _strip_slot_restatements.
     # If neither `turnos` nor a verified option survives, the honest answer
     # has no concrete time in it at all; that is the correct degraded
     # outcome, never a guessed one.
-    parsed["texto"] = _strip_slot_restatements(
-        parsed["texto"], turnos, parsed["opciones"])
+    escrito = parsed["texto"]
+    # the code's own proposal is no sentence of the model: its «Jueves 17 de
+    # diciembre, 16:00.» went as naming the weekday asked, and the confirm
+    # question named no day and no time (usability round 36, J7/J11)
+    propuesta_nota = str((turno.get("propuesta_de_nuevo") or {}).get("nota") or "")
+    if propuesta_nota and propuesta_nota in escrito:
+        escrito = escrito.replace(propuesta_nota, "")
+    parsed["texto"] = _strip_slot_restatements(parsed["texto"], turnos, parsed["opciones"])
+    # The facts the code prints itself, from the source the pages print them
+    # from (usability round 30, J1/J2): the service's weekly hours, and the
+    # patient's own turnos read this turn.
+    # a phone turn prints the hours of the phone block's one centre only, and
+    # never the follow-up hours of another (usability round 33, J8)
+    centros = chat_facts.phone_centres(tools, texto, escrito) if bloques["telefono"] else None
+    horas = chat_facts.hours_parts(parsed["texto"], tools, texto, turnos, idioma, escrito,
+                                   previo=previo, centros=centros)
+    if not horas and not turnos and bloques["weekday"]:
+        # one weekday of hours printed earlier («el lunes que me dijiste»):
+        # that day's weekly hours, then its dated openings (round 31, J9),
+        # whatever the model wrote of it (round 32, J3)
+        dia = chat_facts.weekday_parts(parsed["texto"], tools, texto, recientes, idioma)
+        if dia:
+            parsed["texto"] = "\n\n".join(p for p in dia if p)
+            horas = (dia[0], dia[1], dia[2])
+    elif horas:
+        parsed["texto"] = "\n\n".join(p for p in horas if p)
+    # when to come to a walk-in the turn found: its page's reading, written by
+    # the code; the model's weekdays go (usability round 38, J4)
+    ventana = "" if turnos else chat_walkin.window_line(tools, texto, escrito, idioma)
+    if ventana and ventana not in parsed["texto"]:
+        parsed["texto"] = ("\n\n".join(p for p in (horas[0], horas[1], ventana, horas[2]) if p) if horas
+                           else chat_walkin.with_window(parsed["texto"], ventana, tools, texto, escrito))
+    # The patient's own turnos come from the rows read this turn, printed as
+    # a list only when this message asked for it (round 31, J3); each block
+    # replaces only its own part (review of round 30, finding 7).
+    antes = parsed["texto"]
+    if bloques["own_turnos"]:
+        parsed["texto"] = chat_facts.own_turnos_block(
+            parsed["texto"], tools, idioma, conservar=[horas[1]] if horas else [],
+            con_tarjetas=bool(turnos), mensaje=texto)
+    if prosa_propia and parsed["texto"] == antes:
+        parsed["texto"] = "\n\n".join(p for p in (prosa_propia, parsed["texto"]) if p.strip())
+    # a centre's phone and WhatsApp asked through a lookup are written by the
+    # code; no placeholder of pii.py reaches the patient (round 31, J4/J5)
+    parsed["texto"] = chat_facts.phone_block(parsed["texto"], tools, texto, idioma)
+    parsed["texto"] = pii.drop_unrestored(parsed["texto"])
+    nota = str((turno.get("propuesta_de_nuevo") or {}).get("nota") or "")
+    if nota and not set(_clocks(nota)) <= set(_clocks(parsed["texto"])):
+        # a block above wrote over the answer: the proposal the next «sí»
+        # answers stays on the screen, last (code review of round 32, finding 6)
+        parsed["texto"] = "\n\n".join(p for p in (parsed["texto"].strip(), nota) if p)
+    # the slot search's own line over its cards (round 34): the turno held at
+    # the limit, the weekday asked, never a sentence denying a card's day
+    del_codigo = turno.get("linea_del_codigo") is True
+    busqueda = None if del_codigo else chat_facts.search_lead(parsed["texto"], tools, turnos, idioma,
+                                                               escrito=escrito)
+    if busqueda:
+        parsed["texto"] = busqueda
+    elif not del_codigo and (turnos or chat_facts.asked_no_others(tools)):
+        # a period asked with nothing free in it is said first (round 31,
+        # J12), and so is «no other times» with no card at all (round 33, J6)
+        parsed["texto"] = (chat_facts.period_lead(parsed["texto"], texto, turnos, idioma, tools=tools,
+                                                  escrito=escrito)
+                           or parsed["texto"])
+    if turnos and not _RE_WORD.search(_RE_CLOCK.sub("", parsed["texto"] or "")):
+        # Nothing but «…» over the time cards (usability round 29, J5): the
+        # cards get a lead-in of the catalog, never an empty bubble.
+        parsed["texto"] = i18n.t_or(
+            "assistant.slots_lead", "Estos son los horarios libres:", idioma)
+    # an opening-date answer names its service and centre and ends with the
+    # page's next step, whatever the model wrote (usability round 45, J3),
+    # under the model's lines and over a pending proposal's question; its
+    # chips go with its text (review of round 45, R4-R7)
+    parsed["texto"], paso_apertura = chat_opening.with_the_next_step(
+        parsed["texto"], con_propuesta, turnos, ultima=nota)
+    parsed["enlaces"] = chat_tools.without_opening_links(parsed["enlaces"], con_propuesta, paso_apertura)
+    # The LAST step, over the final text and the final cards, on every
+    # channel (`chat()` reuses this): no bracket marker, and no sentence
+    # ending at a colon with nothing under it (usability round 30, J5/J8).
+    sigue = bool(turnos or parsed["opciones"]
+                 or parsed.get("login") or parsed.get("human_confirmation")
+                 or parsed.get("recibo_href"))
+    parsed["texto"], propio = chat_facts.final_check(
+        parsed["texto"], tools, idioma, sigue, bool(parsed["enlaces"]))
+    if propio:
+        # one chip per page: the remedy's own unless the page is one already
+        if not any(e.get("href") == propio["href"] for e in parsed["enlaces"]):
+            parsed["enlaces"] = parsed["enlaces"] + [propio]
+        # WhatsApp renders no link chips: `chat()` writes the address itself.
+        parsed["remedio_href"] = propio["href"]
+    if paso_apertura and not parsed.get("remedio_href"):
+        # WhatsApp: the «Contanos tu caso» address in the text (round 45, J3)
+        parsed["remedio_href"] = paso_apertura["accion"]["url"]
+    parsed["fuentes"] = _fuentes_nombradas(
+        parsed["fuentes"], parsed["texto"], parsed["enlaces"],
+        turno.get("idioma"), con_propuesta)
+    if turnos:
+        # the longer catalog names that hold a card's service name: the
+        # widget's heading reads them (review of round 30, finding 9)
+        parsed["turnos_otros_nombres"] = _otros_nombres(parsed["turnos"], idioma)
+    # the order of the own-turnos list printed and the services whose hours
+    # were printed: what «the second one» and «Und im …?» refer to (round 31)
+    orden = chat_facts.shown_order(tools) if bloques["own_turnos"] else None
+    if orden is None and turnos:
+        # slot cards push the list off the screen: «the second one» is no
+        # longer its second (code review of round 31, finding 8)
+        orden = []
+    horario = chat_facts.hours_shown(tools, horas[1], idioma) if horas else None
+    if guardar:
+        # what the patient sees is what the reload and the next turn read
+        # (review of round 30, finding 4); `chat()` stores its own numbered text
+        _save_shown(canal, clave, parsed["texto"],
+                    _opciones_de_turnos(parsed.get("turnos")) + list(parsed["opciones"] or []),
+                    turnos=orden, horario=horario, slots=parsed.get("turnos") or [])
+    else:
+        # `chat()` stores its own text, with these
+        parsed["_mostrado"] = {"turnos": orden, "horario": horario,
+                               "slots": parsed.get("turnos") or []}
     return parsed
+
+
+def _blocks_of_the_turn(mensaje, tools, recientes, propuesta=False, idioma=None, anterior=None):
+    """The ONE place that decides which code-written blocks may print on this
+    turn, from what this turn's tools were asked (their flags) and the
+    message's reference to hours printed before (usability round 32, J2/J8:
+    a phone question got slot cards and a cancelled turno, an hours
+    follow-up got the cancelled list). Each block still checks its own
+    data; this says whether it may print at all.
+
+    - `telefono`: a tool was asked for a centre's numbers (`pide_telefono`);
+    - `horario`: a tool was asked for weekly hours (`pide_horario`), or the
+      message names one weekday of hours printed before (`weekday`);
+    - `slot_cards`: never on a phone question;
+    - `own_rows_in_prose`: the model's sentence about one of the patient's
+      own turnos is rewritten from the rows — never on a phone or hours
+      question, nor on a turn that booked or cancelled (its receipt), nor
+      under the proposal the code wrote again (`propuesta`);
+    - `weekday`: the message asks about hours (`chat_facts.asks_hours`) and
+      names exactly one weekday, the chat printed some service's weekly hours
+      before, and this turn looked none up — «¿el lunes voy en ayunas?» is
+      no hours question (code review of round 32, finding 5);
+    - `own_turnos`: the patient's own turnos may be printed as a list — never
+      under a message that asks nothing and speaks of no turno
+      (`_a_statement`): «El lunes me pesé en la farmacia…» got the
+      account's cancelled turnos of another service (usability round 42, F3);
+      `idioma` and `anterior` (the previous answer as shown) tell it."""
+    resultados = [r for _n, r in tools or [] if isinstance(r, dict)]
+    telefono = any(r.get("pide_telefono") is True for r in resultados)
+    accion = any(n in chat_facts._ACTION_TOOLS for n, _r in tools or [])
+    semanal, pide_horario = chat_facts._rows_with_week(tools)
+    dias = _days_named(_sin_dias_del_mes(str(mensaje or "")))
+    weekday = (len(dias) == 1 and not semanal and not accion
+               and chat_facts.asks_hours(mensaje)
+               and any(isinstance(r, dict) and r.get("servicio_id") for r in recientes or []))
+    horario = weekday or pide_horario
+    return {"telefono": telefono, "horario": horario, "weekday": weekday,
+            "slot_cards": not telefono,
+            "own_rows_in_prose": not (telefono or horario or accion or propuesta),
+            "own_turnos": not _a_statement(mensaje, idioma, anterior)}
+
+
+def _a_statement(texto, idioma=None, anterior=None):
+    """True when the message asks nothing and speaks of no turno. «El lunes
+    me pesé en la farmacia y había subido cuatro kilos.» tells what happened
+    (usability round 42, F3). A missing «?» alone proves nothing (review of
+    round 42, finding 1: «cuando es mi cita», «mis citas», «el segundo» under
+    the list): every sign that points at the turnos keeps it a question — a
+    question mark, a slot request (`_SLOT_INTENT_RE`), a word for a turno or
+    a time (`chat_tools._RE_SLOT_NOUNS`), a first-person possessive
+    (`chat_tools._re_possessive`), an interrogative word of the language
+    (`chat_tools._INTERROGATIVES`), or an answer to the previous answer
+    (`anterior`, as shown): one that asked a question or printed the
+    patient's turnos."""
+    t = str(texto or "")
+    if re.search(r"[?¿？]", t) or _busca(_SLOT_INTENT_RE, t):
+        return False
+    plano = chat_slot_state._fold(t)
+    if chat_tools._RE_SLOT_NOUNS.search(plano) or chat_tools._re_possessive().search(plano):
+        return False
+    if _interrogative_word(t, idioma):
+        return False
+    if isinstance(anterior, dict):
+        lineas = [r.strip(" *_)»\"'") for r in str(anterior.get("content") or "").split("\n") if r.strip()]
+        if anterior.get("turnos") or (lineas and lineas[-1].endswith(("?", "？"))):
+            return False
+    return True
+
+
+def _interrogative_word(texto, idioma=None):
+    """True when the message holds an interrogative word of its language
+    (`chat_tools._INTERROGATIVES`, the CJK ones as substrings, Spanish «qué»
+    and «quién» only with their accent) — the same reading
+    `chat_tools._plain_acceptance` gives a reply."""
+    if any(w in str(texto or "") for w in chat_tools._INTERROGATIVES_CJK):
+        return True
+    lengua = i18n.primary_language(idioma) if idioma else "es"
+    lengua = lengua if lengua in chat_tools._INTERROGATIVES else "es"
+    preguntas = {chat_tools._confirm_fold(w) for w in chat_tools._INTERROGATIVES[lengua]}
+    if preguntas & set(chat_tools._confirm_tokens(chat_tools._confirm_fold(texto)) or ()):
+        return True
+    crudo = unicodedata.normalize("NFKC", str(texto or "")).casefold()
+    return lengua == "es" and bool(re.search(r"(?<!\w)(?:qué|quién|quiénes)(?!\w)", crudo))
+
+
+def _last_shown(canal, clave):
+    """The previous answer of this conversation as the patient saw it (the
+    `shown` row: its text, the own-turnos order it printed), or None."""
+    try:
+        fila = chat_tools.chat_store.chat_last_shown(canal, clave, "content")
+    except Exception:  # noqa: BLE001 — unknown counts as nothing shown
+        return None
+    return fila if isinstance(fila, dict) else None
+
+
+def _own_rows_in_prose(usuario, texto, tools, idioma, con_tarjetas=False):
+    """`(texto, bloque)` of `chat_facts.own_rows_in_prose` over the rows of
+    the signed-in patient read THIS turn — `my_requests`' own when it ran,
+    else read here the way the tool reads them, never the stored list nor the
+    prompt (round 31, J1; it replaces the review of round 30's full list,
+    which reprinted the list on every follow-up, J3, and skipped any turn
+    with slot cards, J1 c2). Nothing on a turn that booked or cancelled: the
+    receipt is that answer."""
+    if not _ids.dni((usuario or {}).get("dni")) or not _clocks(texto or ""):
+        return texto, ""
+    if any(n in chat_facts._ACTION_TOOLS for n, _r in tools or []):
+        return texto, ""
+    filas, _anteriores = chat_facts._requests_of_the_turn(tools)
+    if filas is None:
+        try:
+            leido = chat_tools.TOOL_FNS["my_requests"](
+                usuario, {}, chat_tools.ToolInvocation(language=idioma))
+        except Exception as e:  # noqa: BLE001 — the answer stays as the model wrote it
+            _log(f"no se pudieron leer los turnos propios: {log_pii.exc(e)}")
+            return texto, ""
+        if not isinstance(leido, dict) or leido.get("error"):
+            return texto, ""
+        filas = leido.get("solicitudes") or []
+    return chat_facts.own_rows_in_prose(texto, filas, idioma, con_tarjetas=con_tarjetas)
+
+
+def _shown_before(canal, clave, campo, lleno=False):
+    """`campo` of the last answer of this conversation that stored one (the
+    own-turnos order, the services whose hours it printed), or None; `lleno`:
+    the last one that stored a non-empty one."""
+    try:
+        fila = chat_tools.chat_store.chat_last_shown(canal, clave, campo, lleno=lleno)
+    except Exception:  # noqa: BLE001 — unknown counts as nothing shown
+        return None
+    return (fila or {}).get(campo) if isinstance(fila, dict) else None
+
+
+def _proposal_waiting(canal, clave):
+    """The booking proposal of this conversation waiting for an answer, or
+    None."""
+    try:
+        return chat_tools.chat_store.chat_metadata_get(canal, clave, "booking_proposal") or None
+    except Exception:  # noqa: BLE001 — unknown counts as none waiting
+        return None
+
+
+def _booking_truth(usuario, canal, clave, propuesta, mensaje, turno):
+    """The one step after the model that keeps what the chat says about a
+    booking true (usability round 32, J1/J4; it replaces round 31's
+    `_retire_unrestated`). Only a booking written this turn says booked: the
+    code's own receipt or proposal (`human_confirmation`) passes untouched.
+
+    Otherwise, on a turn where a proposal (`propuesta`, read before the turn)
+    was waiting:
+    - it survived the message (a question kept it, `confirm_booking_reply`):
+      it stays when the answer restated it and it has not expired; new slot
+      cards, a question of the model, or its expiry retire it (code review
+      of round 31, finding 1); a side answer keeps it and gets the proposal
+      written again under it, so the next «sí» answers the slot it names;
+    - the message dropped it without booking: the model's answer stays, unless
+      it claims a booking — then it becomes the proposal again with its day
+      and hour and the question (J1: «Listo, quedó confirmado…» with nothing
+      booked); a refusal keeps it even then, told as not done.
+    A turn the code wrote without the model (`sin_modelo`: the canned replies,
+    the outage) or an urgent one is never replaced; a proposal still waiting
+    is retired under it (code review of round 32, finding 2).
+    A claim that survives none of this is told as not done. With no proposal,
+    a question of the model naming one slot shown before becomes the code's
+    own proposal of it (J4, «¿Confirmo el turno del lunes 21 a las 12:30?»)."""
+    tools = turno.get("tools") or []
+    if turno.get("human_confirmation") or _did_an_action(tools):
+        return turno
+    escrito = str(turno.get("texto") or "")
+    idioma = turno.get("idioma")
+    visible = _parse_markers(escrito)["texto"]
+    pregunta = _ends_in_question(visible)
+    reclama = _busca(_DONE_CLAIM_RE, visible)
+    ahora = _proposal_waiting(canal, clave)
+    try:
+        if turno.get("sin_modelo") or _is_urgent(mensaje):
+            if propuesta and _same_proposal(ahora, propuesta):
+                chat_tools.chat_store.chat_take_booking_proposal(canal, clave)
+            return turno
+        primero = _first_as_proposal(usuario, canal, clave, turno, idioma, ahora)
+        if primero is not None:
+            return primero
+        if propuesta and _same_proposal(ahora, propuesta):
+            vencida = chat_tools.clock_time() - (ahora.get("created") or 0) > chat_tools.PROPOSAL_TTL_S
+            # a question offering another SLOT is no restatement, whatever
+            # else the answer repeats (round 33, J7: never two). Only a card
+            # of the proposal's service competes, and the question itself
+            # decides: the one it offers, or the proposal's own it restates
+            # (code review of round 33, finding 1)
+            cartas = _cards_of_the_service(canal, clave, ahora, tools) if pregunta else []
+            otros = _other_clocks(visible, ahora, cartas) if pregunta else set()
+            pide = _last_sentence(visible) if pregunta else ""
+            en_pregunta = _colon_clocks(pide)
+            propio = _own_clock(ahora)
+            if en_pregunta:
+                otros_pedidos = (en_pregunta - {propio}) & otros
+                if not otros_pedidos and propio in en_pregunta:
+                    otros = set()   # the question restates the proposal's own
+                elif otros_pedidos:
+                    otros = otros_pedidos | ({propio} if propio in en_pregunta else set())
+            # a time the question offers that is no slot at all: the
+            # original is written again, never lost (finding 2)
+            sin_carta = bool(pregunta and not otros and (en_pregunta - {propio}))
+            if not vencida and not reclama and not otros and not sin_carta and _restates(visible, ahora):
+                return turno
+            chat_tools.chat_store.chat_take_booking_proposal(canal, clave)
+            if any(n == "my_requests" for n, _r in tools):
+                return turno  # the code writes the patient's own rows over the prose
+            if sin_carta and not reclama and not vencida and not _slots_de_las_tools(tools)[0]:
+                return _proposal_again(usuario, canal, clave, ahora, turno, idioma, junto=True)
+            if otros and not reclama and not vencida:
+                # the slot the answer offers with its question becomes the
+                # proposal, or none waits (round 33, J7)
+                return _offered_as_proposal(usuario, canal, clave, visible, turno, idioma,
+                                            ahora, otros, cartas)
+            # new slot cards retire it — not those of a phone answer, which
+            # prints none (code review of round 32, finding 6)
+            tarjetas = _slots_de_las_tools(tools)[0] and not _asks_phone(tools)
+            if vencida or tarjetas or (pregunta and not reclama):
+                return _without_claim(usuario, turno, reclama, idioma)
+            return _proposal_again(usuario, canal, clave, ahora, turno, idioma, junto=not reclama)
+        if propuesta:
+            if chat_tools.refuses(mensaje) or not reclama:
+                return _without_claim(usuario, turno, reclama, idioma)
+            return _proposal_again(usuario, canal, clave, propuesta, turno, idioma, junto=False)
+        if pregunta and not tools:
+            return _slot_question_as_proposal(usuario, canal, clave, visible, turno, idioma)
+    except Exception as e:  # noqa: BLE001 — the confirmation still checks owner and expiry
+        _log(f"no se pudo revisar la propuesta: {log_pii.exc(e)}")
+    return turno
+
+
+def _first_as_proposal(usuario, canal, clave, turno, idioma, ahora):
+    """«el primero de la mañana», «¿el primero del jueves?»: an availability
+    answer of this turn asked for the FIRST slot (`primero`) with exactly one
+    card is the code's proposal of that slot, for the person the search is
+    for — the model's own hour, «08:20» while 08:00 was free, never reaches
+    the patient, and the next «sí» books exactly that card (usability round
+    35, F3). A proposal still waiting is superseded by the new one, never
+    retired before it: the newest proposal is the one a «sí» takes, and
+    taking it consumes every older one. When the new one cannot be made the
+    waiting one stays for the rest of the turn (code review of round 35,
+    finding 8: it was taken first and lost). None when the turn asked no
+    first slot, or that slot cannot be proposed (the turn goes on as
+    before)."""
+    unicos = [r for n, r in turno.get("tools") or []
+              if n == "available_appointments" and isinstance(r, dict) and r.get("turnos")
+              and ((r.get("primero") and len(r["turnos"]) == 1) or r.get("cambio"))]
+    if len(unicos) != 1:
+        return None
+    # at the booking limit with one turno holding it (`cambio`, usability
+    # round 38, J1) the FIRST slot of what was asked is the offer to move it
+    tarjeta = dict(min(unicos[0]["turnos"], key=lambda t: (str(t.get("dia")), str(t.get("hora")))))
+    tarjeta.setdefault("servicio_id", unicos[0].get("servicio_id"))
+    sid = _card_service(tarjeta) or unicos[0].get("servicio_id")
+    cambia = unicos[0].get("cambia") if unicos[0].get("cambio") else None
+    if unicos[0].get("cambio"):
+        # over cards that move a held turno the proposal moves THAT turno,
+        # for the person whose turno it is — never the conversation's last
+        # search's person, who may be under the limit and get a plain
+        # booking a «sí» makes (code review of round 38, finding 5)
+        persona = chat_tools.person_holding(usuario, sid, cambia)
+        if persona is None:
+            return None
+        titular = _ids.dni((usuario or {}).get("dni"))
+        base = {"service_id": sid} if persona == titular else {"service_id": sid, "patient_dni": persona}
+    else:
+        base = _person_of_the_service(usuario, sid, canal, clave)
+    if base is None:
+        return None
+    out = _propose(usuario, canal, clave, _moved_args(base, tarjeta), idioma)
+    if not out:
+        return None
+    if cambia and str(out.get("cambia") or "") != str(cambia):
+        # the held turno changed between the cards and the proposal: what was
+        # saved is not the change the cards offer, so it never waits for a «sí»
+        chat_tools.chat_store.chat_take_booking_proposal(canal, clave)
+        return None
+    if unicos[0].get("cambio") and out.get("cambia") and out.get("pregunta"):
+        # at the limit (usability round 38, J1): «¿Lo cambio al …?» under the
+        # limit's own sentence, which `chat_facts.search_lead` writes first
+        # and which already names the turno and whose it is
+        out = dict(out, nota=out["pregunta"])
+    return dict(turno, texto=out["nota"], human_confirmation=out["href"], propuesta_de_nuevo=out)
+
+
+def _did_an_action(tools):
+    """True when a tool of this turn booked or cancelled (its receipt)."""
+    return any(n in _ACTION_TOOLS and isinstance(r, dict) and r.get("ok") for n, r in tools or [])
+
+
+def _ends_in_question(texto):
+    """True when the last line of a text asks something."""
+    lineas = [l.strip() for l in str(texto or "").split("\n") if l.strip()]
+    return bool(lineas) and lineas[-1].rstrip("*_ )»\"'").endswith(("?", "？"))
+
+
+def _same_proposal(a, b):
+    return bool(a and b and a.get("created") == b.get("created") and a.get("args") == b.get("args"))
+
+
+def _without_claim(usuario, turno, reclama, idioma):
+    """The turn as the model wrote it, unless it claims a booking: then the
+    honest «nothing was booked»."""
+    if not reclama:
+        return turno
+    return dict(turno, texto=_action_not_done(usuario, idioma))
+
+
+def _proposal_again(usuario, canal, clave, propuesta, turno, idioma, junto):
+    """The proposal written again by the code — a fresh one, so its 10
+    minutes start now — under the model's answer (`junto`) or in its place."""
+    args = (propuesta or {}).get("args") or {}
+    out = _propose(usuario, canal, clave, args, (propuesta or {}).get("lang") or idioma)
+    if not out:
+        return _without_claim(usuario, turno, _busca(_DONE_CLAIM_RE, turno.get("texto")), idioma)
+    texto = (str(turno.get("texto") or "").rstrip() + "\n\n" + out["nota"]) if junto else out["nota"]
+    # its own key, never a tool call of the turn: the blocks that skip a turn
+    # that booked (the phone, the own rows) still print beside it (code
+    # review of round 32, finding 6)
+    return dict(turno, texto=texto, human_confirmation=out["href"], propuesta_de_nuevo=out)
+
+
+def _asks_phone(tools):
+    """True when a lookup of this turn was asked for a centre's numbers."""
+    return any(isinstance(r, dict) and r.get("pide_telefono") is True for _n, r in tools or [])
+
+
+def _propose(usuario, canal, clave, args, idioma):
+    """A proposal the code makes (`request_appointment` unconfirmed), or None
+    when the patient is not signed in or the time is not free: only a slot
+    the grid offers right now (`chat_tools._slots_de`, the patient's own
+    loose hold counting as free) is ever proposed (code review of round 33,
+    finding 2: «Más tarde hay 19:30» became a proposal of a time no agenda
+    has)."""
+    if not _ids.dni((usuario or {}).get("dni")) or not args:
+        return None
+    with chat_tools.lo_propio_libre(usuario):
+        if not _is_free_slot(args):
+            return None
+        out = chat_tools._tool_request(usuario, dict(args), chat_tools.ToolInvocation(
+            channel=canal, conversation_key=clave, language=idioma))
+    return out if isinstance(out, dict) and out.get("confirmation_required") else None
+
+
+def _is_free_slot(args):
+    """True when the service's grid offers `args`' day and time now."""
+    from app.patient_web import site_catalog
+    s = site_catalog._service_by_id(str(args.get("service_id") or ""))
+    if not s:
+        return False
+    m = re.match(r"\s*(\d{1,2})\D?(\d{2})", str(args.get("time") or ""))
+    if not m:
+        return False
+    hora = f"{int(m.group(1)):02d}:{m.group(2)}"
+    dia = str(args.get("date") or "")[:10]
+    return any(str(t.get("dia"))[:10] == dia and t.get("hora") == hora for t in chat_tools._slots_de(s))
+
+
+def _moved_args(base, card):
+    """A proposal's arguments moved to another slot card: the same person
+    (`patient_dni`), order (`orden_token`) and preference, the card's day and
+    time — the ONE way a proposal changes slot (code review of round 33,
+    finding 3: the child's proposal moved to 16:40 booked the parent). A card
+    of another service takes that service and leaves the order, which is
+    read for one service."""
+    out = dict(base or {})
+    out["date"], out["time"] = str(card.get("dia"))[:10], str(card.get("hora"))[:5]
+    servicio = _card_service(card)
+    if servicio and servicio != out.get("service_id"):
+        out["service_id"] = servicio
+        out.pop("orden_token", None)
+    return out
+
+
+# A clock written with a colon: «7.12» is a date, «15.00» an amount (code
+# review of round 33, finding 1); the slot cards always write the colon.
+_RE_COLON_CLOCK = re.compile(r"(?<![\d.:/])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])")
+
+
+def _colon_clocks(texto):
+    return {f"{int(m.group(1)):02d}:{m.group(2)}" for m in _RE_COLON_CLOCK.finditer(str(texto or ""))}
+
+
+def _own_clock(propuesta):
+    args = (propuesta or {}).get("args") or {}
+    m = re.match(r"\s*(\d{1,2})\D?(\d{2})", str(args.get("time") or args.get("hora") or ""))
+    return f"{int(m.group(1)):02d}:{m.group(2)}" if m else None
+
+
+def _cards_of_the_service(canal, clave, propuesta, tools):
+    """The slot cards of the proposal's service shown before or returned
+    this turn: the only times that may compete with the proposal."""
+    sid = str(((propuesta or {}).get("args") or {}).get("service_id") or "")
+    try:
+        filas = chat_tools.chat_store.chat_shown_slots(canal, clave) or []
+    except Exception:  # noqa: BLE001 — unknown counts as nothing shown
+        filas = []
+    cartas = [c for f in filas for c in f.get("slots") or []] + list(_slots_de_las_tools(tools)[0])
+    return [c for c in cartas if isinstance(c, dict) and c.get("hora") and _card_service(c) == sid]
+
+
+def _last_sentence(visible):
+    lineas = [l.strip() for l in str(visible or "").split("\n") if l.strip()]
+    frases = chat_facts.sentences(lineas[-1]) if lineas else []
+    return frases[-1] if frases else ""
+
+
+def _other_clocks(visible, propuesta, cartas=None):
+    """The clock times `visible` names other than the proposal's own that
+    are slots — a card of the proposal's service shown before or this turn
+    (`cartas`). The hours of a centre, a date «7.12», an amount «15.00» are
+    none: they never retire the proposal (code review of round 33, finding 1)."""
+    horas = {str(c.get("hora"))[:5] for c in cartas or []}
+    return (_colon_clocks(visible) - {_own_clock(propuesta)}) & horas
+
+
+def _offered_as_proposal(usuario, canal, clave, visible, turno, idioma, propuesta, otros, cartas):
+    """An answer that asks about ONE other time while a proposal waited
+    («más tarde hay 16:50, ¿te lo reservo?»): that time becomes the code's
+    proposal when it is ONE card of the proposal's service on the proposal's
+    day or on the day the answer names (`cartas`), moved by `_moved_args` so
+    the person and the order stay. Two times offered, or the proposal's own
+    asked beside it: none waits (usability round 33, J7). A time that is no
+    such card keeps the original, written again (code review of round 33,
+    finding 2). The waiting proposal is already retired by the caller."""
+    if len(otros) != 1:
+        return turno
+    reloj = next(iter(otros))
+    args = (propuesta or {}).get("args") or {}
+    fecha = str(args.get("date") or "")[:10]
+    elegidas = {(str(c.get("dia"))[:10], reloj): c for c in cartas
+                if str(c.get("hora"))[:5] == reloj
+                and (str(c.get("dia"))[:10] == fecha
+                     or _restates(visible, {"args": {"date": c.get("dia"), "time": reloj}}))}
+    if len(elegidas) > 1:
+        # the same hour on two days and no day named: which one is unclear
+        restatadas = [c for c in elegidas.values()
+                      if _restates(visible, {"args": {"date": c.get("dia"), "time": reloj}})]
+        elegidas = {(str(c.get("dia"))[:10], reloj): c for c in restatadas}
+    if len(elegidas) != 1:
+        return _proposal_again(usuario, canal, clave, propuesta, turno, idioma, junto=True)
+    out = _propose(usuario, canal, clave, _moved_args(args, next(iter(elegidas.values()))),
+                   (propuesta or {}).get("lang") or idioma)
+    if not out:
+        return _proposal_again(usuario, canal, clave, propuesta, turno, idioma, junto=True)
+    return dict(turno, texto=out["nota"], human_confirmation=out["href"], propuesta_de_nuevo=out)
+
+
+def _slot_question_as_proposal(usuario, canal, clave, visible, turno, idioma, reloj=None, tools=()):
+    """A question of the model naming exactly one clock (`reloj`, when the
+    caller already picked it) and one of the slots shown before or this turn
+    (its day number or weekday) is the code's proposal of it."""
+    if reloj is None:
+        relojes = set(_clocks(visible))
+        if len(relojes) != 1:
+            return turno
+        reloj = relojes.pop()
+    cartas = list(_shown_before(canal, clave, "slots") or []) + list(_slots_de_las_tools(tools)[0])
+    elegidas = [c for c in cartas if isinstance(c, dict) and c.get("hora") == reloj
+                and _restates(visible, {"args": {"date": c.get("dia"), "time": c.get("hora")}})]
+    servicios = {_card_service(c) for c in elegidas}
+    if len(elegidas) != 1 or None in servicios:
+        return turno
+    c = elegidas[0]
+    base = _person_of_the_service(usuario, _card_service(c), canal, clave)
+    if base is None:
+        return turno
+    out = _propose(usuario, canal, clave, _moved_args(base, c), idioma)
+    if not out:
+        return turno
+    return dict(turno, texto=out["nota"], human_confirmation=out["href"], propuesta_de_nuevo=out)
+
+
+def _person_of_the_service(usuario, sid, canal=None, clave=None):
+    """The arguments a code-made proposal of service `sid` starts from, with
+    the person it is for, or None when that person is not clear: the signed-in
+    patient when the service's age range takes them, else the ONE person in
+    their care it takes (`patient_dni`) — by the booking's own age rule
+    (`booking_create._out_of_range`), so the «yes» never books someone the
+    booking then refuses. «¿Te reservo el de mañana a las 08:00?» for «mi
+    hijo de 9 años» at Pediatría was proposed to the parent, and its «sí,
+    reservámelo» ended in a second «Confirmar» (usability round 34, J8).
+
+    The person is `chat_tools.person_of_the_search`, the rule the
+    availability answer's limit reads too: the one the message names, else
+    the one this conversation's search was for, else the age range — where
+    an UNKNOWN age fits, as the booking takes it, so a holder with no birth
+    date and a daughter in range is not clear (code review of round 34,
+    finding 7)."""
+    base = {"service_id": sid}
+    titular = _ids.dni((usuario or {}).get("dni"))
+    if not titular:
+        return base
+    estado = chat_slot_state.load(canal, clave, sid) if canal and clave else {}
+    persona = chat_tools.person_of_the_search(usuario, sid, None, chat_slot_state.message(),
+                                              estado.get("paciente"))
+    if persona is None:
+        return None
+    return base if persona == titular else dict(base, patient_dni=persona)
+
+
+def _shown_slots_named(canal, clave, texto, tools):
+    """The slot cards shown before that a toolless answer names again, as
+    copies, or []: a statement names a card's day AND hour, a question of
+    the model its hour (J10, «¿Te pido alguno de los dos?»); never a card of
+    a service other than the one the answer names («El laboratorio abre a
+    las 10:20» over a cardiology card; code review of round 32, finding 7)."""
+    if tools:
+        return []
+    relojes = set(_clocks(texto or ""))
+    if not relojes:
+        return []
+    pregunta = _ends_in_question(texto)
+    otros = _services_named(texto)
+    salida = []
+    for c in _shown_before(canal, clave, "slots") or []:
+        if not (isinstance(c, dict) and c.get("hora") in relojes and c.get("href")):
+            continue
+        if not pregunta and not _restates(texto, {"args": {"date": c.get("dia"), "time": c.get("hora")}}):
+            continue
+        propio = _norm_text(c.get("nombre"))
+        if any(n != propio and n not in propio and propio not in n for n in otros):
+            continue
+        salida.append(dict(c))
+    return salida
+
+
+def _services_named(texto):
+    """The catalog's service names (folded) that `texto` names, or []."""
+    try:
+        from app.patient_web import catalog
+        nombres = {_norm_text(s.get("nombre")) for s in catalog.services() or []}
+    except Exception:  # noqa: BLE001 — unknown names count as none
+        return []
+    plano = f" {_norm_text(texto)} "
+    return [n for n in nombres if n and len(n) > 3 and f" {n} " in plano]
+
+
+def _names_a_card_service(texto, turnos):
+    """True when `texto` names the service of one of the slot cards — a word
+    stem of its catalog name (`chat_tools._service_stems`, «traumatólogo» for
+    Traumatología): the message asks for that service (code review of round
+    41, 6)."""
+    ids = {s for s in (_card_service(t or {}) for t in turnos or []) if s}
+    if not ids:
+        return False
+    todas = chat_tools._service_stems()
+    raices = set().union(*(todas - chat_tools._service_stems(menos=s) for s in ids))
+    return any(len(p) >= 5 and p[:6] in raices
+               for p in re.findall(r"\w+", chat_tools._confirm_fold(texto)))
+
+
+def _card_service(card):
+    """The service id of a slot card: its own, else read off its link."""
+    if card.get("servicio_id"):
+        return str(card["servicio_id"])
+    m = re.match(r"/service/([^/?#]+)/book", str(card.get("href") or ""))
+    return m.group(1) if m else None
+
+
+def _restates(escrito, propuesta):
+    """True when `escrito` names the proposal's clock and its day (the day of
+    the month, or its weekday in any shipped language)."""
+    args = (propuesta or {}).get("args") or {}
+    reloj = re.match(r"\s*(\d{1,2})\D?(\d{2})", str(args.get("time") or args.get("hora") or ""))
+    try:
+        fecha = date.fromisoformat(str(args.get("date") or args.get("dia") or "")[:10])
+    except ValueError:
+        return False
+    if not reloj or f"{int(reloj.group(1)):02d}:{reloj.group(2)}" not in _clocks(escrito):
+        return False
+    # «el de la mañana a las 08:00» names the part of the day, not tomorrow:
+    # the shared morning guard blanks that «mañana» before any day is read
+    # (code review of round 34, finding 9)
+    plano = chat_facts.without_the_morning(_norm_text(_RE_CLOCK.sub(" ", str(escrito or ""))))
+    if re.search(rf"(?<!\d)0?{fecha.day}(?!\d)", plano):
+        return True
+    dias = _day_words()
+    palabras = re.findall(r"\w+", plano)
+    if any(dias.get(p) == fecha.weekday() for p in palabras):
+        return True
+    # «¿Te reservo el de mañana a las 08:00?» (usability round 34, J8): with
+    # no weekday and no day number written, a relative day of the catalogs
+    # (`date.today`, `date.tomorrow`, every shipped language) names the date
+    # it means from today in the installation
+    if any(p in dias for p in palabras) or re.search(r"\d", plano):
+        return False
+    relativos = _relative_day_words()
+    try:
+        hoy = chat_tools._hoy_local()
+    except Exception:  # noqa: BLE001 — no today, no relative day
+        return False
+    return any(relativos.get(p) == (fecha - hoy).days for p in palabras)
+
+
+_RELATIVE_DAY_WORDS = {}
+
+
+def _relative_day_words():
+    """{folded word: days from today}: the catalogs' «today» and «tomorrow»
+    (`date.today`, `date.tomorrow`) in every shipped language, one-word only."""
+    if _RELATIVE_DAY_WORDS:
+        return _RELATIVE_DAY_WORDS
+    nombres = {"hoy": 0, "manana": 1}
+    try:
+        for lang in i18n.available_locales():
+            for clave, desde_hoy in (("date.today", 0), ("date.tomorrow", 1)):
+                nombre = _norm_text(i18n.t_or(clave, "", lang))
+                if nombre and " " not in nombre:
+                    nombres.setdefault(nombre, desde_hoy)
+    except Exception:  # noqa: BLE001 — the Spanish words alone
+        pass
+    _RELATIVE_DAY_WORDS.update(nombres)
+    return _RELATIVE_DAY_WORDS
+
+
+def _otros_nombres(turnos, idioma):
+    """The catalog's service names (as stored and in the turn's language)
+    that hold a card's service name inside a longer one («Medicina general -
+    Salud de la mujer» over cards of «Medicina general»), or None when the
+    catalog cannot be read."""
+    try:
+        from app.patient_web import catalog
+        servicios = catalog.services() or []
+        nombres = [s.get("nombre") for s in servicios]
+        nombres += list(chat_tools._nombres_localizados(servicios, idioma).values())
+    except Exception:  # noqa: BLE001 — the widget then reads the last line only
+        return None
+    tarjetas = {_norm_text(t.get("nombre")) for t in turnos or [] if _norm_text(t.get("nombre"))}
+    salida = []
+    for nombre in nombres:
+        plano = _norm_text(nombre)
+        if (plano and nombre not in salida and plano not in tarjetas
+                and any(t in plano for t in tarjetas)):
+            salida.append(str(nombre))
+    return salida
+
+
+_RE_ANNOUNCES = re.compile(r"[:：]\s*(?:\*\*|__)?\s*$")
+
+
+def _servicio_del_turno(tools, texto):
+    """`(name, href)` of the ONE service this turn's tools returned — the one
+    the answer names when they returned several — else None."""
+    filas = {}
+
+    def andar(valor, hondo=0):
+        if hondo > 4:
+            return
+        if isinstance(valor, dict):
+            href = str(valor.get("href") or "")
+            if valor.get("servicio_id") and valor.get("nombre") and href.startswith("/service/"):
+                filas.setdefault(href, str(valor["nombre"]))
+            for v in valor.values():
+                if isinstance(v, (dict, list)):
+                    andar(v, hondo + 1)
+        elif isinstance(valor, list):
+            for v in valor:
+                andar(v, hondo + 1)
+
+    for _nombre, resultado in tools or []:
+        andar(resultado)
+    if len(filas) > 1:
+        dicho = _norm_text(texto)
+        filas = {h: n for h, n in filas.items() if _norm_text(n) and _norm_text(n) in dicho}
+    if len(filas) != 1:
+        return None
+    href, nombre = next(iter(filas.items()))
+    return nombre, href
+
+
+def _title_stems(titulo):
+    """The stems that carry a reference's title (the knowledge search's own
+    stemmer): four letters or more, without the words every title has.
+
+    The installation's own town is not a word of the title either: every
+    answer says «Pinamar», and «Servicios de salud de Pinamar» was listed under
+    a Medicina general answer for it (usability round 29, J6). A title left
+    with nothing but the town has no stem an answer can name; its address or
+    its link still does."""
+    from app.patient_web import knowledge
+    todos = {s for s in knowledge._stems(titulo) if len(s) >= 4}
+    propios = todos - {knowledge._stem(w) for w in knowledge._GENERIC | _GENERIC_TITLE_WORDS}
+    if not propios:
+        return todos
+    return propios - _town_stems()
+
+
+def _town_stems():
+    """The stems of the installation's town (`sitio.json` «city»)."""
+    from app.patient_web import knowledge
+    try:
+        return {s for s in knowledge._stems(site_identity.get("city", "")) if len(s) >= 4}
+    except Exception:  # noqa: BLE001 — without the town, titles read as before
+        return set()
+
+
+def _names_title(titulo, dichos):
+    """True when the stems `dichos` name the title: all of its stems when it
+    has one or two, two thirds of them (rounded up) when it has more — equal,
+    or one the prefix of the other, BOTH of four letters or more. The catalog
+    search's tolerance (`chat_tools._stems_compatibles`) lets a short word be
+    the prefix of a long stem: «te» of «Te recomiendo» named «Telemedicina
+    municipal» under a Medicina general answer (usability round 29, J6)."""
+    stems = _title_stems(titulo)
+    dichos = {d for d in dichos or () if len(d) >= 4}
+    if not stems or not dichos:
+        return False
+    hallados = sum(1 for s in stems if chat_tools._stems_compatibles([s], dichos))
+    return hallados >= (len(stems) if len(stems) <= 2 else -(-2 * len(stems) // 3))
+
+
+def _fuentes_nombradas(fuentes, texto, enlaces, idioma=None, tools=()):
+    """The references an answer shows under «Ver fuentes»: only the ones it
+    used. The search hands the model every article near the question, and one
+    the answer never used was listed under it (usability round 28b, J10).
+
+    A reference stays when the answer links its address, names its title by
+    stem («el calendario de vacunas» names «Calendario Nacional de
+    Vacunación»: a paraphrase is still the source), or a link under the
+    answer is named as it is. An answer in another language cannot name a
+    Spanish title: when no reference is left, the answer is not in Spanish
+    and no tool gave it anything this turn — the references are all it could
+    stand on — the first one, the nearest to the question, stays (code review
+    of usability round 28)."""
+    from app.patient_web import knowledge
+    dichos = knowledge._stems(texto)
+    hrefs = {str((e or {}).get("href") or "") for e in enlaces or []}
+    etiquetas = [knowledge._stems((e or {}).get("label")) for e in enlaces or []]
+    validas = [f for f in fuentes or [] if isinstance(f, dict)]
+    quedan = []
+    for fuente in validas:
+        url = str(fuente.get("url") or "")
+        titulo = fuente.get("titulo")
+        if ((url and (url in str(texto or "") or url in hrefs))
+                or _names_title(titulo, dichos)
+                or any(_names_title(titulo, e) for e in etiquetas)):
+            quedan.append(fuente)
+    if quedan or not validas or not str(texto or "").strip():
+        return quedan
+    otro_idioma = i18n.primary_language(idioma) not in ("", i18n.CANONICAL_LANG)
+    con_datos = any(isinstance(r, dict) and not r.get("error") and not r.get(TOOL_FAILED)
+                    for _n, r in tools or [])
+    return validas[:1] if otro_idioma and not con_datos else quedan
 
 
 def chat(usuario, texto, clave, canal):
@@ -2453,11 +4804,19 @@ def chat(usuario, texto, clave, canal):
     login on WhatsApp: identity there is the phone number). Extracts the same
     markers as chat_full(): options render as a numbered list at the bottom
     of the message ("1. ...", "2. ..."), and [login] is silently dropped."""
-    parsed = chat_full(usuario, texto, clave, canal)
+    parsed = chat_full(usuario, texto, clave, canal, guardar=False)
+    mostrado = parsed.pop("_mostrado", None) or {}
     salida = parsed["texto"]
     if parsed.get("human_confirmation"):
         href = parsed["human_confirmation"]
         salida += "\n\n" + (href if href.startswith('https://') else chat_tools._base_url().rstrip("/") + href)
+    if parsed.get("recibo_href"):
+        # No chips here: the receipt's link goes as the address itself.
+        salida += "\n\n" + chat_tools._base_url().rstrip("/") + parsed["recibo_href"]
+    if parsed.get("remedio_href"):
+        # «Los que hay están en la página de …» names a page: its address
+        # goes in the text, there is no chip to carry it here.
+        salida += "\n" + chat_tools._base_url().rstrip("/") + parsed["remedio_href"]
     # WhatsApp has no chips/links: `turnos` (if any) becomes its own numbered
     # text, times first, followed by whatever options are left — chat_full()
     # already dropped from `opciones` any label that restates a `turnos` row,
@@ -2466,9 +4825,17 @@ def chat(usuario, texto, clave, canal):
     # orden") are non-empty and would otherwise short-circuit the old
     # `opciones or _opciones_de_turnos(...)` fallback (the product owner, 2026-08-06).
     opciones = _opciones_de_turnos(parsed.get("turnos")) + (parsed["opciones"] or [])
+    # The list as it is numbered here is what a bare «1» answers
+    # (`whatsapp_chat._ultimas_opciones`): the stored reply carries the model's
+    # own marker, which has neither the slots nor their order. An empty list
+    # is written too, so the list of an earlier reply is not answered.
+    _save(canal, clave, {"role": "shown_options", "opciones": opciones})
     if opciones:
         numeradas = "\n".join(f"{i + 1}. {o}" for i, o in enumerate(opciones))
         salida = (salida + "\n\n" + numeradas).strip()
+    # the message as it went out, list included (review of round 30, finding 4)
+    _save_shown(canal, clave, salida, turnos=mostrado.get("turnos"), horario=mostrado.get("horario"),
+                slots=mostrado.get("slots"))
     return salida
 
 

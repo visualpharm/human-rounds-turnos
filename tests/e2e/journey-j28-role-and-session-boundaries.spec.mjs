@@ -80,7 +80,8 @@ const PUBLIC = new Set([
   "GET /api/admin/config", "POST /api/admin/login", "POST /api/admin/logout",
   "POST /api/admin/passkeys/login-options", "POST /api/admin/passkeys/login",
   "GET /admin", "GET /admin/login", "GET /admin/reset-password", "POST /api/admin/reset-password",
-  "GET /admin/demo-access", "GET /admin/demo-doctor-access", "GET /admin-tabla.js", "GET /admin-tabla.js/",
+  "GET /admin/demo-access", "GET /admin/demo-doctor-access",
+  "GET /admin/demo-zoonosis-access", "GET /admin/demo-vet-access", "GET /admin-tabla.js", "GET /admin-tabla.js/",
   // The old doctor-import address: a bare redirect to Médicos, which gates itself (2026-11-03).
   "GET /admin/users/import",
 ]);
@@ -104,7 +105,11 @@ const ANY_STAFF_UNMAPPED = new Set(["POST /api/admin/client-errors"]);          
 // handlers answer 403 solo_medico (admin_panel/doctor_workspace_screen.py, doctor_appointments_router.py).
 const DOCTOR_PERSONAL = ["/api/admin/my-appointments", "/admin/mis-turnos", "/admin/onboarding", "/api/admin/onboarding", "/api/admin/doctor-profile"];
 const isDoctorPersonal = (route) => DOCTOR_PERSONAL.some((p) => route.template === p || route.template.startsWith(p + "/"));
-const DESK_NOT_DOCTOR = (route) => route.template === "/api/admin/dni-claims" || route.template.startsWith("/api/admin/dni-claims/");
+// The desk's reading of a DNI photo too: the upload (POST /api/admin/dni-photo) and its poll by token
+// (GET /api/admin/dni-photo/{lectura}, the background job), refused to a médico by the same handler check.
+const DESK_NOT_DOCTOR = (route) => route.template === "/api/admin/dni-claims" || route.template.startsWith("/api/admin/dni-claims/")
+  || route.template === "/api/admin/dni-photo/{lectura}";
+const ANIMAL_DOOR = (route) => /^\/(api\/admin\/animal|admin\/animales)/.test(route.template);
 const GATE_ERRORS =["rol_no_autorizado", "solo_admin"];
 const key = (route) => `${route.method} ${route.template}`;
 const READ = new Set(["GET", "HEAD"]);
@@ -245,7 +250,7 @@ test("J28.2 — each staff role is refused by the server everywhere outside its 
     const unclassified = doors.filter((r) => r.needs.admin === null
       && !AI_REGISTER(r) && r.template !== EXTERNAL_HISTORY && !ANY_STAFF_UNMAPPED.has(key(r))).map(key);
     expect(unclassified, "an unmapped door nobody has classified").toEqual([]);
-    expect(Object.keys(perms).sort()).toEqual(["admin", "admisionista", "gestor_agendas", "medico", "reportes"]);
+    expect(Object.keys(perms).sort()).toEqual(["admin", "admisionista", "gestor_agendas", "medico", "reportes", "zoonosis_admin", "zoonosis_mesa"]);
     expect(perms.reportes, "reports staff hold only reports").toEqual(["reportes"]);
     expect(perms.gestor_agendas, "the schedule manager is the desk plus the doctors' schedules").toEqual([...new Set([...perms.admisionista, "medicos"])].sort());
   });
@@ -263,6 +268,9 @@ test("J28.2 — each staff role is refused by the server everywhere outside its 
         // The desk's claims on a document number: mapped to `crear_turnos`, which the médico preset also holds,
         // but the handler refuses a médico with rol_no_autorizado (TASK-68, admin_patients_router.native_dni_claims).
         if (rol === "medico" && DESK_NOT_DOCTOR(route)) allow = false;
+        // The hospital's world has no animals (admin_auth.animals_hidden): this world has a Zoonosis center, so the hospital
+        // admin holds `animales` on paper and every animal door answers 403 for it; the Zoonosis roles keep them.
+        if (rol === "admin" && ANIMAL_DOOR(route)) allow = false;
         const personal = rol === "admin" && isDoctorPersonal(route);
         if (allow && !personal && !READ.has(route.method)) continue; // a permitted mutation is not sent: it would really happen
         const res = await knock(people[rol].context, route);
@@ -301,6 +309,8 @@ test("J28.2 — each staff role is refused by the server everywhere outside its 
       for (const rol of section.roles) {
         if (!people[rol]) continue; // a role this journey does not log in as
         if (section.id === "usability") continue;
+        // The menu drops Animales for the hospital's accounts when a Zoonosis center exists (animals_hidden).
+        if (ANIMAL_DOOR(route) && !rol.startsWith("zoonosis")) continue;
         const res = await knock(people[rol].context, route);
         if (res.status !== 200) unopened.push(`${rol} ${section.path} -> ${res.status}`);
       }

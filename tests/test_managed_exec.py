@@ -59,7 +59,7 @@ class ManagedExecTest(unittest.TestCase):
         with patch.object(managed_exec, "resolve", return_value=(
             [sys.executable, "-c", "raise SystemExit(9)"], {"DATABASE_URL": marker},
         )), _env.patched_env({managed_exec.managed_secrets.BROKER_ENV_NAME: "injected"}), \
-             patch.object(managed_exec.os, "execve") as execve, \
+             patch.object(managed_exec, "run_broker") as execve, \
              patch("sys.stdout", new_callable=io.StringIO) as stdout, \
              patch("sys.stderr", new_callable=io.StringIO) as stderr:
             self.assertEqual(managed_exec.main(["--profile", "backend-full", "--check"]), 0)
@@ -73,18 +73,64 @@ class ManagedExecTest(unittest.TestCase):
                    "DATABASE_URL": "caller-value"}
         ambient.update({managed_exec.managed_secrets.BROKER_ENV_NAME: None, managed_exec._BROKER_HOP: None})
         with _env.patched_env(ambient), \
-             patch.object(managed_exec.os, "execve", side_effect=SystemExit(0)) as execve:
-            with self.assertRaises(SystemExit):
-                managed_exec.main(["--profile", "routes"])
-        path, argv, env = execve.call_args.args
-        self.assertEqual(path, argv[0])
+             patch.object(managed_exec, "run_broker", return_value=0) as hop:
+            self.assertEqual(managed_exec.main(["--profile", "routes"]), 0)
+        argv, env = hop.call_args.args
         self.assertEqual(argv[:4], [str(managed_exec._BROKER_PYTHON), "-P", "-m", "modules.secrets.onepassword"])
         self.assertEqual(argv[6:9], ["run", managed_exec.managed_secrets.BROKER_APPLICATION, "--"])
         self.assertEqual(argv[9:], [str(ROOT / "scripts" / "turnos_managed_exec.py"), "--profile", "routes"])
         self.assertEqual(set(env), {"PATH", "HOME", "PYTHONPATH", "PYTHONDONTWRITEBYTECODE", managed_exec._BROKER_HOP})
 
+    def _fake_broker(self, outcomes):
+        """A stand-in broker: one (stderr text, exit code) per run, counted in a file."""
+        counter = Path(self.dir.name, "runs")
+        counter.write_text("0", encoding="utf-8")
+        script = Path(self.dir.name, "fake_broker.py")
+        script.write_text(
+            "import json, sys\n"
+            f"counter = {str(counter)!r}\n"
+            f"outcomes = json.loads({json.dumps(outcomes)!r})\n"
+            "n = int(open(counter).read())\n"
+            "open(counter, 'w').write(str(n + 1))\n"
+            "text, code = outcomes[min(n, len(outcomes) - 1)]\n"
+            "sys.stderr.write(text)\n"
+            "raise SystemExit(code)\n", encoding="utf-8")
+        return [sys.executable, str(script)], counter
+
+    def test_a_rate_limited_broker_is_waited_for_and_retried_up_to_three_times(self):
+        limited = ["VAULT_RATE_LIMITED: retry after 7s\n", 75]
+        argv, counter = self._fake_broker([limited, ["", 0]])
+        waits = []
+        with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            self.assertEqual(managed_exec.run_broker(argv, {}, waits.append), 0)
+        self.assertEqual(waits, [7])
+        self.assertEqual(counter.read_text(), "2")
+        self.assertIn("vault rate limited, retry in 7 s", stderr.getvalue())
+        argv, counter = self._fake_broker([["VAULT_RATE_LIMITED: retry after 900s\n", 75]])
+        waits = []
+        with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            self.assertEqual(managed_exec.run_broker(argv, {}, waits.append), 75)
+        self.assertEqual(waits, [300, 300])  # ceiling 300 s, three attempts, the last one is final
+        self.assertEqual(counter.read_text(), "3")
+        self.assertIn("VAULT_RATE_LIMITED", stderr.getvalue())
+
+    def test_a_plain_75_or_another_failure_is_never_retried(self):
+        for outcome in (["night queue\n", 75], ["VAULT_CREDENTIAL_BLOCKED\n", 78], ["", 3]):
+            argv, counter = self._fake_broker([outcome])
+            waits = []
+            with patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(managed_exec.run_broker(argv, {}, waits.append), outcome[1])
+            self.assertEqual((waits, counter.read_text()), ([], "1"))
+
+    def test_only_the_last_stderr_line_counts_for_a_retry(self):
+        argv, counter = self._fake_broker([["VAULT_RATE_LIMITED: retry after 7s\nunrelated tail\n", 75]])
+        waits = []
+        with patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(managed_exec.run_broker(argv, {}, waits.append), 75)
+        self.assertEqual((waits, counter.read_text()), ([], "1"))
+
     def test_broker_hop_without_document_and_rejected_selectors_never_reach_the_broker(self):
-        with patch.object(managed_exec.os, "execve") as execve, \
+        with patch.object(managed_exec, "run_broker") as execve, \
              patch("sys.stderr", new_callable=io.StringIO):
             with _env.patched_env({managed_exec._BROKER_HOP: "1", managed_exec.managed_secrets.BROKER_ENV_NAME: None}):
                 self.assertEqual(managed_exec.main(["--profile", "routes"]), 2)
@@ -107,6 +153,17 @@ class ManagedExecTest(unittest.TestCase):
                     managed_exec.PROFILES["e2e-focused"].command(selector)
         with self.assertRaises(ValueError):
             managed_exec.PROFILES["backend-focused"].command("tests/e2e/account-delayed.spec.mjs")
+
+    def test_reference_pack_runs_its_runner_for_every_file_or_exactly_one(self):
+        profile = managed_exec.PROFILES["backend-reference-pack"]
+        runner = [managed_exec.sys.executable, "-W", "error::ResourceWarning", "scripts/run_reference_pack.py"]
+        self.assertEqual(profile.command(None), runner)
+        self.assertEqual(profile.command("tests/test_remedies.py"), [*runner, "test_remedies.py"])
+        for selector in ("", "tests/../.env", "tests/test_x.py x", "tests/managed_exec_child.py",
+                         "tests/e2e/account-delayed.spec.mjs", "-x", "test_remedies.py"):
+            with self.subTest(selector=selector):
+                with self.assertRaises(ValueError):
+                    profile.command(selector)
 
     def test_asgi_profile_admits_the_known_sacoturno_runtime_namespace(self):
         # The "app" profile (python3 server.py) retired with the legacy
@@ -250,6 +307,17 @@ class ManagedExecTest(unittest.TestCase):
         for profile in ("e2e-account-asgi", "e2e-account-delayed-asgi", "e2e-home-listing-asgi", "e2e-system-asgi", "e2e-settings-asgi", "e2e-plan-asgi", "e2e-alerts-asgi", "e2e-reports-asgi", "e2e-appearance-asgi", "e2e-hsi-asgi", "e2e-doctor-native-asgi", "e2e-patients-native-asgi", "e2e-preparations-native-asgi", "e2e-staff-account-asgi", "e2e-admin-auth-asgi", "e2e-consultation-asgi", "e2e-catalog-native-asgi"):
             with self.assertRaises(managed_exec.managed_secrets.SecretSourceError):
                 managed_exec.resolve(profile, None, f"file:{self.source}")
+
+    def test_visual_baseline_profiles_are_fixed_and_only_update_rewrites(self):
+        for profile, updates in (("e2e-visual-asgi", False), ("e2e-visual-update-asgi", True)):
+            with self.subTest(profile=profile), _env.patched_env({"VISUAL_UPDATE": "1" if not updates else "0"}):
+                command, env = managed_exec.resolve(profile, None, f"file:{self.source}")
+                self.assertEqual(command, ["/opt/homebrew/bin/npx", "playwright", "test", "--workers=1",
+                    "tests/e2e/visual-baseline-public.spec.mjs", "tests/e2e/visual-baseline-panel.spec.mjs"])
+                self.assertEqual(env.get("VISUAL_UPDATE") == "1", updates)
+                self.assertEqual(env.get("VISUAL_RUN"), "1")
+                with self.assertRaises(ValueError):
+                    managed_exec.resolve(profile, "tests/a.spec.mjs", f"file:{self.source}")
 
     def test_e2e_asgi_is_fixed_db_only_and_rejects_callers_command(self):
         with _env.patched_env({"TURNOS_ASGI": "0", "LEAKED_AMBIENT": "no", "PW_WORKERS": "18"}):

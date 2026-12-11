@@ -83,7 +83,11 @@ class TestAccountsRouterNative(unittest.TestCase):
             "turnstile_sitekey", "otp_registro_requerido", "auth_mode",
             "renaper_provider", "test_identity_provider",
             # Where to ask for help, in every mode (TASK-50).
-            "ayuda_whatsapp", "ayuda_whatsapp_texto", "centro_principal"})
+            "ayuda_whatsapp", "ayuda_whatsapp_texto", "centro_principal",
+            # The installation's own towns for «Localidad» (usability round 54, J2).
+            "localidades",
+            # The phone field's hint in the installation's own area code (review of round 54).
+            "telefono_pista"})
 
     def test_me_without_session_is_401(self):
         native = self.client.get("/api/account/me")

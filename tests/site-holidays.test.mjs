@@ -48,7 +48,11 @@ test("settings general view carries the Feriados card next to Turnos", () => {
   assert.match(settings, /data-feriados-nacionales/);
   assert.match(settings, /grupo: "feriados", valores: valores/);
   // The national list loads with what was typed, so no edit is lost.
-  assert.match(settings, /if \(nacionales\) valores\.nacionales = true;/);
+  assert.match(settings, /var valores = valoresFeriados\(\);\s*valores\.nacionales = true;/);
+  // That button saves on its own, so its answer reads in the card, next to it,
+  // not at the foot of the screen (code review 2026-11-22).
+  assert.match(settings, /<span class="set-msg" data-msg="feriados" role="status"/);
+  assert.match(settings, /guardarFeriados\(card, valores, nacionales, '\[data-msg="feriados"\]'\)/);
   // Appointments already given are shown per date, never cancelled.
   assert.match(settings, /admin\.settings\.holidays\.appointments/);
   assert.match(settings, /feriadoTurnosHtml\(item\.turnos\)/);

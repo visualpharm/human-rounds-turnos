@@ -9,6 +9,7 @@
   "nav.centers_tabs": "Centros y talleres",
   "nav.chat": "Chateá con IA",
   "nav.chat_short": "Chat",
+  "nav.whatsapp": "WhatsApp",
   "nav.doctors": "Médicos",
   "nav.groups": "Talleres",
   "nav.main": "Navegación principal",
@@ -18,6 +19,7 @@
   "nav.register": "Registrarse",
   "nav.sign_in": "Ingresar",
   "nav.sign_out": "Cerrar sesión",
+  "nav.skip_to_content": "Saltar al contenido",
   "nav.studies": "Estudios",
   "nav.upload_order": "Subí tu orden",
   "nav.whatsapp_title": "Escribirle por WhatsApp"

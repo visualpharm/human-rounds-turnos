@@ -1,0 +1,14 @@
+{
+  "sampleton-zoonosis": [
+    {
+      "src": "/webdata/centro-photos/gallery/sampleton-zoonosis-perro.jpg",
+      "alt": "Consulta de un perro",
+      "credit": "Imagen generada (localidad ficticia)"
+    },
+    {
+      "src": "/webdata/centro-photos/gallery/sampleton-zoonosis-gato.jpg",
+      "alt": "Consulta de un gato",
+      "credit": "Imagen generada (localidad ficticia)"
+    }
+  ]
+}

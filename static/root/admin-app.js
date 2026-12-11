@@ -27,6 +27,9 @@ const comboReady = window.sanaImportStatic('platform/admin-combo.mjs').then(modu
       + esc(T("admin.queue.solicitudes.rechaza_no_se_realiza", null, "Rechazá con «no se realiza en este centro».")) + `</div>`;
   }});
 });
+// The panel's one attendance bars; a failed load leaves the cell text only.
+let Forecast = null;
+const forecastReady = window.sanaImportStatic('platform/attendance-forecast.mjs').then(module => { Forecast = module; }, () => null);
 let Prefs = null;
 const prefsReady = window.sanaImportStatic('platform/admin-preferences.mjs').then(module => {
   Prefs = module;
@@ -35,11 +38,25 @@ const prefsReady = window.sanaImportStatic('platform/admin-preferences.mjs').the
 let Solicitudes = null;
 const solicitudesUrl = window.SANA_STATIC && window.SANA_STATIC['platform/admin-solicitudes.mjs'];
 const solicitudesReady = solicitudesUrl
-  ? import(solicitudesUrl).then(module => { Solicitudes = module; return module; })
-  : Promise.reject(new Error('[static] platform/admin-solicitudes.mjs is not in window.SANA_STATIC'));
-const sessionReady = window.sanaImportStatic('platform/admin-session.mjs');
+  ? import(solicitudesUrl).then(module => { Solicitudes = module; return module; }, error => {
+    error.sanaModuleLoad = true;
+    throw error;
+  })
+  : Promise.reject(Object.assign(new Error('[static] platform/admin-solicitudes.mjs is not in window.SANA_STATIC'), { sanaModuleLoad: true }));
+// admin-shell.js's side branch (a failed load is quiet, a code error is
+// reported); a page without the shell drops every rejection of these loads.
+const quietLoad = typeof window.sanaQuietLoad === 'function'
+  ? window.sanaQuietLoad
+  : function (ready) { ready.catch(function () {}); return ready; };
+// Awaited only by api() on a 401/403, which still sees the failure.
+const sessionReady = quietLoad(window.sanaImportStatic('platform/admin-session.mjs'));
 let Table = null;
 const tableReady = window.sanaImportStatic('platform/admin-table.mjs').then(module => { Table = module; return module; });
+// Modules loaded at start and awaited later (bootDirectScreen, a screen's
+// boot), which still get the failure: a failed load is not an unhandled
+// rejection meanwhile; an error in a callback above stays reported.
+[formatReady, filterControlsReady, comboReady, prefsReady, tableReady, solicitudesReady]
+  .forEach(function (ready) { quietLoad(ready); });
 // The one «¿está en HSI?» control (static/platform/hsi-sync.mjs). A failed
 // load only takes the HSI column away, never the screen.
 let HsiSync = null;
@@ -63,25 +80,19 @@ function clearCreateAppointmentLoadError() {
   document.querySelectorAll('[data-crear-turno-error]').forEach(function (node) { node.remove(); });
 }
 function showCreateAppointmentLoadError() {
-  const msg = T('admin.queue.create_appt.load_failed', null, 'No se pudo cargar. Reintentá.');
+  const msg = T('admin.queue.create_appt.load_failed', null, 'No se pudo cargar.');
   if (window.toast) window.toast(msg);
   let host = createAppointmentHost && createAppointmentHost.isConnected ? createAppointmentHost : null;
   const btn = $('#adm-crear-turno');
   if (!host) host = btn && btn.parentElement;
+  // The clicked button is often the host: the line goes next to it, never inside.
+  const inButton = host && host.closest && host.closest('button');
+  if (inButton) host = inButton.parentElement;
   if (!host) return;
   clearCreateAppointmentLoadError();
-  const p = document.createElement('p');
-  p.className = 'adm-empty';
-  p.setAttribute('role', 'alert');
-  p.setAttribute('data-crear-turno-error', '1');
-  p.appendChild(document.createTextNode(msg + ' '));
-  const retry = document.createElement('button');
-  retry.type = 'button';
-  retry.className = 'btn btn-quiet';
-  retry.setAttribute('data-crear-turno-retry', '1');
-  retry.textContent = T('admin.queue.create_appt.recargar', null, 'Recargar');
-  p.appendChild(retry);
-  host.appendChild(p);
+  host.insertAdjacentHTML('beforeend', window.sanaLoadRetry(msg,
+    T('admin.queue.create_appt.recargar', null, 'Recargar'),
+    { 'data-crear-turno-retry': '1' }, { 'data-crear-turno-error': '1' }));
 }
 function openCreateAppointment(pre, host) {
   const seq = ++createAppointmentSeq;
@@ -127,6 +138,18 @@ function errText(raw, fallback){ return I18n && I18n.apiError ? I18n.apiError(ra
 // api() ya avisó por su cuenta: la sesión (401) o la demo de solo lectura
 // (su propio toast). Repetir «Error de red.» encima era mentir dos veces.
 const yaAvisado = err => String(err && err.message) === '401' || String(err && err.message) === 'demo_solo_lectura';
+// Un botón apagado mientras corre su pedido pierde el foco (Chrome lo pasa a
+// la página): si el pedido falla, el foco vuelve al botón — con NVDA el
+// operador quedaba en la página sin saber dónde (2026-11-20). Si ya lo movió
+// a otro lado, se respeta. Si la cola se redibujó mientras tanto, `reemplazo()`
+// da el mismo botón en la tarjeta nueva.
+function soltarBoton(btn, reemplazo){
+  btn.disabled = false;
+  const a = document.activeElement;
+  if(a && a !== document.body) return;
+  const destino = btn.isConnected ? btn : (reemplazo && reemplazo());
+  if(destino) destino.focus();
+}
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // El formateo de personas vive en format.mjs (Format), compartido
 // con las pantallas server-routed que no cargan este archivo — ver
@@ -141,15 +164,16 @@ const patientName = (s, fallback='') => Format.nombre(`${s.nombre||''} ${s.apell
 // sobre sí mismo para siempre (RangeError, visto en el navegador real). Los
 // `toast(…)` resolves the provider that admin-shell.js installs first.
 
-function setFiltersOpen(open){
-  const tools=$('#tools'), btn=$('#adm-filter-toggle');
-  if(!tools || !btn) return;
-  tools.classList.toggle('filters-open', !!open);
-  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+// The phone funnel of the filters and its count are the shared ones: the row
+// is the panel's Toolbar and admin-control-fit.mjs plants and drives the
+// button in it, as on every other list. That module recounts on a `change`
+// inside the row; the controller also sets filters without one (saved
+// filters, «Limpiar», a link from Médicos), so it says so on the row itself —
+// no select is the target, no filter handler runs.
+function avisarFiltros(){
+  const row=$('#sec-solicitudes .cnt-toolbar-filters');
+  if(row && row.dispatchEvent && typeof Event==='function') row.dispatchEvent(new Event('change', {bubbles:true}));
 }
-
-const _filterToggle=$('#adm-filter-toggle');
-if(_filterToggle) _filterToggle.addEventListener('click', ()=>setFiltersOpen(!$('#tools').classList.contains('filters-open')));
 
 // «Turnos de hoy» dentro de Solicitudes (reunión hospital 2026-08-27): un
 // panorama del día, colapsado y con carga perezosa — no se pide hasta que
@@ -184,11 +208,13 @@ if(_solHoyToggle) _solHoyToggle.addEventListener('click', ()=>{
     : T("admin.queue.solicitudes.today_toggle", null, "Ver turnos de hoy");
   if(SOL_HOY_ABIERTO) cargarSolHoy(); else renderSolHoy();
 });
-document.addEventListener('keydown', e=>{
-  if(e.key!=='Escape') return;
-  setFiltersOpen(false);
+// The closing wizard moved turnos (admin-close-wizard.mjs MOVED_EVENT): the queue and today's
+// turnos are read again, so nothing on screen keeps the old day and hour until a reload.
+document.addEventListener('sana:turnos-movidos', ()=>{
+  SOL_HOY = null;
+  if(SOL_HOY_ABIERTO) cargarSolHoy();
+  load().catch(e=>console.error('[admin] cola:', e));
 });
-
 // Próximo día hábil a las 09:00 contado desde el HOY DE LA INSTALACIÓN (dates.mjs), no
 // el del navegador: cerca de medianoche una compu en otro huso ya estaba en otro día.
 function nextWeekday9(){
@@ -213,6 +239,9 @@ function fmtDt(iso){ if(!iso) return ''; const w=paredDe(iso); if(!w) return iso
 // Las fechas recibidas y los turnos pasan por el mismo módulo canónico.
 function fmtCreatedShort(iso){
   if(!iso) return '';
+  // «hace 2 horas» for a day, then the short date (dates.mjs hace()).
+  const rel = Dates && Dates.hace ? Dates.hace(iso) : '';
+  if(rel) return rel;
   const w=paredDe(iso); if(!w) return fmtDt(iso);
   const diaIso=w.dia;
   return Dates ? Dates.corta(diaIso, w.hora) : iso;
@@ -364,7 +393,7 @@ async function api(path, opts={}){
 async function load(){
   try{
     const res = await api('/api/admin/requests');
-    if(res.status===503){ $('#list').innerHTML='<p class="adm-empty">'+esc(T("admin.reports.reports.error_503", null, "La base de datos no está disponible."))+'</p>'; return; }
+    if(res.status===503){ $('#list').innerHTML=window.sanaEmptyState({kind:'error', title:T("admin.reports.reports.error_503", null, "La base de datos no está disponible.")}); return; }
     if(!res.ok) throw new Error('bad');
     const data = await res.json();
     ALL = data.solicitudes || [];
@@ -376,7 +405,7 @@ async function load(){
     if(hsiNav) hsiNav.style.display = EMR_SYNC_ACTIVE && CURRENT_ROLE === 'admin' ? '' : 'none';
     buildFilterOptions();
     render();
-  }catch(e){ if(String(e.message)!=='401') $('#list').innerHTML='<p class="adm-empty">'+esc(T("admin.queue.solicitudes.no_se_pudo_cargar_cola", null, "No se pudo cargar la cola."))+'</p>'; }
+  }catch(e){ if(String(e.message)!=='401') $('#list').innerHTML=window.sanaEmptyState({kind:'error', title:T("admin.queue.solicitudes.no_se_pudo_cargar_cola", null, "No se pudo cargar la cola.")}); }
 }
 
 // El botón "Crear turno" vive al lado del título compartido. Reunión
@@ -385,9 +414,8 @@ async function load(){
 // appointment creator that the queue uses.
 function syncCrearTurno(){
   const b=$('#adm-crear-turno');
-  const tools=$('#adm-sol-tools');
-  if(tools) tools.style.display = '';
   if(!b) return;
+  // «Los médicos pueden dar turnos» (Ajustes › Turnos) lo siembra el servidor.
   const agenda = CURRENT_ROLE === 'admin' || CURRENT_ROLE === 'admisionista';
   b.style.display = agenda ? '' : 'none';
 }
@@ -611,7 +639,10 @@ function camposTable(campos, sid, fr){
     const val = CAMPOS_EDITABLES.has(k)
       ? campoInputHtml(sid, k, shown, bad) + editTag
       : esc(shown!=null&&shown!==''?shown:'—');   // prepaga/afiliado: informativo, nunca editable
-    parts.push({par, lbl, noLabel, editado, cuerpo:`${val}${extra}${ck}`});
+    // La marca (coincide / vigente) va FUERA del valor, en su propia columna
+    // (`.campo-ck`): así todas arrancan en el mismo borde en vez de colgar del
+    // final de cada valor, que mide distinto.
+    parts.push({par, lbl, noLabel, editado, cuerpo:`${val}${extra}`, ck});
   }
   // Un par se lee como UN dato de dos renglones: «Médico → Ana Robledo» y
   // justo debajo, sin etiqueta propia, «MN 100482». Antes eran dos filas con
@@ -622,16 +653,20 @@ function camposTable(campos, sid, fr){
   // etiqueta de una fila con label (responsable del producto, 2026-09-15) — pero un valor editable
   // es un <input class="campo-edit"> con su propio padding-left:13px, así que
   // sin compensar queda ~11px más adentro que un valor informativo (texto
-  // plano). `.campo-row-nolbl` le resta ese padding sólo en estas filas.
+  // plano). El panel le resta ese padding al valor editable de la grilla.
   const fila = (p, sub) =>
-    `<div class="campo-row${p.noLabel ? ' campo-row-nolbl' : ''}">` + (p.noLabel ? '' : `<span class="k">${esc(p.lbl)}</span>`)
+    // Toda fila lleva su etiqueta: una columna de etiquetas y una de valores
+    // (antes prepaga, médico y diagnóstico iban sin etiqueta, al borde de la
+    // izquierda, y el resto de los valores 100px más adentro).
+    `<div class="campo-row"><span class="k">${esc(p.lbl)}</span>`
     + `<span class="v${p.editado?' v-editado':''}">${p.cuerpo}`
     + (sub ? `<span class="campo-sub${sub.editado?' v-editado':''}">${sub.cuerpo}</span>` : '')
-    + `</span></div>`;
+    + `</span>` + (p.ck ? `<span class="campo-ck">${p.ck}</span>` : '') + `</div>`;
   let rows='';
   for(let i=0;i<parts.length;i++){
     const p = parts[i], q = parts[i+1];
-    if(p.par && q && q.par===p.par){ rows += fila(p, q); i++; }
+    // el valor subordinado conserva su marca pegada (no tiene columna propia)
+    if(p.par && q && q.par===p.par){ rows += fila(p, {...q, cuerpo:q.cuerpo+(q.ck||'')}); i++; }
     else rows += fila(p, null);
   }
   return rows ? `<div class="campos" data-sid="${esc(sid)}">${rows}</div>` : '';
@@ -661,9 +696,9 @@ function refepsInline(sid, mat, data){
   const habilitada = /habilit/i.test(estado);
   // la nota "(N persona(s) más…)" vive en el tooltip — en la fila sólo el estado
   const nOtros = data.candidatos-1;
-  const otros = data.candidatos>1 ? ' · ' + Tn("admin.queue.solicitudes.persona_mas_con_numero", nOtros, null, "{n} persona más con este número", "{n} personas más con este número") : '';
+  const otros = data.candidatos>1 ? ', ' + Tn("admin.queue.solicitudes.persona_mas_con_numero", nOtros, null, "{n} persona más con este número", "{n} personas más con este número") : '';
   const tip = `${m.apellido||''} ${m.nombre||''}`.trim() + (mm.profesion?` — ${mm.profesion}`:'') + (mm.especialidad?` (${mm.especialidad})`:'')
-    + `${otros} · ` + T("admin.queue.solicitudes.verificado_cuando", { when: when }, "Verificado {when}");
+    + `${otros}, ` + T("admin.queue.solicitudes.verificado_cuando", { when: when }, "Verificado {when}");
   return `<span class="refeps-inline ${habilitada?'refeps-ok':'refeps-warn'}" id="refeps-${sid}" title="${esc(tip)}">${habilitada?'✓':'⚠'} ${esc(estado||'—')} ${refresh}</span>`;
 }
 
@@ -688,7 +723,7 @@ async function verificarMatricula(sid, mat, medico, force){
 // de mostrar el JSON del error dentro del recuadro.
 function ordenRota(img){
   const cont = img.closest('.orden-prev');
-  if(cont) cont.outerHTML = '<div class="orden-none">'+esc(T("admin.queue.solicitudes.orden_no_cargo", null, "No se pudo cargar la orden"))+'</div>';
+  if(cont) cont.outerHTML = window.sanaEmptyState({kind:'error', inline:true, title:T("admin.queue.solicitudes.orden_no_cargo", null, "No se pudo cargar la orden")});
 }
 
 function ordenPreview(s){
@@ -707,7 +742,7 @@ function ordenPreview(s){
   // Imagen: the native viewer intercepts this link only after mounting. Until
   // then it is a real original-image fallback, never a dead button.
   return `<div class="orden-prev">
-    <a href="${esc(url)}" target="_blank" rel="noopener" class="orden-btn" data-photozoom data-photozoom-src="${esc(url)}" data-photozoom-alt="${alt}">
+    <a href="${esc(url)}" target="_blank" rel="noopener" class="orden-btn" data-photozoom data-photozoom-src="${esc(url)}" data-photozoom-alt="${alt}"${s.orden_masked_url ? ` data-photozoom-masked="${esc(s.orden_masked_url)}"` : ''}>
       <img src="${esc(url)}" alt="${alt}" loading="lazy" onerror="ordenRota(this)">
       <span class="orden-zhint" aria-hidden="true"><svg class="orden-zhint-ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M10.5 7.5v6M7.5 10.5h6"/></svg></span>
     </a>
@@ -822,8 +857,12 @@ function svcCombolItems(fallbackId){
   return base.map(x=>({
     v: x.id,
     t: x.nombre || x.id,
-    s: (veces[_norm(x.nombre||'')] > 1 && x.centro) ? '· '+cenNombre(x.centro) : '',
-    k: (x.palabras||[]).join(' '),
+    s: (veces[_norm(x.nombre||'')] > 1 && x.centro) ? '('+cenNombre(x.centro)+')' : '',
+    // The filter also finds a service by its centre and by who attends it:
+    // «Derivar» typed «Pérez» or «Ostende» reaches the service without
+    // walking the whole list (hospital administrator, 2026-11-18).
+    k: [...(x.palabras||[]), x.centro ? cenNombre(x.centro) : '',
+        ...medicosDe(x.id).map(m=>m.nombre)].filter(Boolean).join(' '),
   }));
 }
 
@@ -927,6 +966,24 @@ function suggestMotivo(s){
 // solicitud; la rama no sugerida sigue gris, pero nunca incompleta.
 function defaultMotivo(s){
   return suggestMotivo(s) || motivosPara(s)[0] || '';
+}
+
+// Admin review 2026-11-22: the open request proposed «Sin turnos por ahora»
+// next to the free time it offered, and a clean order came with «Orden
+// vencida» picked. On screen only the reason the AI found is pre-selected;
+// otherwise the agenda decides: no free time -> «Sin turnos por ahora»,
+// free time -> nothing until the operator picks one.
+const MOTIVO_SIN_TURNOS = MOTIVOS_GENERAL[0];
+function motivoInicial(s){
+  return suggestMotivo(s);
+}
+function motivoSegunAgenda(card, hayTurnos){
+  const sel = card && card.querySelector('.motivo-sel');
+  if(!sel || sel.dataset.tocado) return;
+  const s = ALL.find(x=>String(x.id)===String(card.dataset.id));
+  if(s && suggestMotivo(s)) return;
+  if(hayTurnos){ if(sel.value===MOTIVO_SIN_TURNOS) sel.value = ''; }
+  else if(!sel.value) sel.value = MOTIVO_SIN_TURNOS;
 }
 
 // Etiqueta corta para el operador; el value conserva la explicación completa
@@ -1074,7 +1131,7 @@ function turnoDefault(s){
   const slot = s.medico_sugerido && s.medico_sugerido.slot_iso;
   if(slot) return String(slot).replace(' ','T').slice(0,16);
   const base=nextWeekday9();               // 'YYYY-MM-DDT09:00'
-  const p=(s.preferencia_horario||'').toLowerCase();
+  const p=(s.preferencia_horario||'').split(' · ')[0].toLowerCase();
   if(/tarde/.test(p)) return base.slice(0,11)+'14:00';
   if(/noche/.test(p)) return base.slice(0,11)+'17:00';
   return base;                             // mañana / sin preferencia → 09:00
@@ -1085,7 +1142,10 @@ function turnoDefault(s){
 // literal: mejor nada que un texto crudo sin sentido de "chip" (handoff
 // 2026-07-17: "just say the general preference").
 function prefGeneral(p){
-  const s = String(p||'').toLowerCase();
+  // solo el primer tramo antes de " · " es la franja: lo que sigue («desde
+  // mañana», «Mañana» tocado en el chat) es una fecha, no la hora
+  // (reports._band_from_preference)
+  const s = String(p||'').split(' · ')[0].toLowerCase();
   if(/noche/.test(s)) return 'noches';
   if(/tarde/.test(s)) return 'tardes';
   if(/ma[nñ]ana/.test(s)) return 'mañanas';
@@ -1124,24 +1184,14 @@ function prefIcon(pref){
 // con las personas», «responder y hablar a la gente»). There is no staff ↔
 // patient channel inside the product, so it opens the patient's own WhatsApp
 // (or a call, or a mail) with the request already named; the request stays
-// pending until someone approves or rejects it.
-function contactarHtml(s){
-  const c = String(s.contacto||'').trim();
-  if(!c) return '';
+// pending until someone approves or rejects it. Since the admin review of
+// 2026-11-22 this is the contact icons next to the name (mail, phone,
+// WhatsApp) carrying this line; the separate «Contactar» button said the
+// same contact a second time.
+function contactarTexto(s){
   const vars = {nombre: Format.nombre(String(s.nombre||'').trim().split(/\s+/)[0]) || '', servicio: svcNombre(s.servicio_id)};
-  const texto = T("admin.queue.solicitudes.contactar_texto", vars,
+  return T("admin.queue.solicitudes.contactar_texto", vars,
     "Hola " + vars.nombre + ", te escribimos por tu solicitud de turno de " + vars.servicio + ".");
-  let href = '', externo = false;
-  if(c.indexOf('@')!==-1){
-    href = 'mailto:' + c + '?body=' + encodeURIComponent(texto);
-  } else {
-    const wa = Format.telWa(c);
-    if(wa){ href = 'https://wa.me/' + wa + '?text=' + encodeURIComponent(texto); externo = true; }
-    else { const tel = Format.telE164(c); if(tel) href = 'tel:' + tel; }
-  }
-  if(!href) return '';
-  return `<a class="btn sol-contactar" href="${esc(href)}"${externo?' target="_blank" rel="noopener"':''}>`
-    + esc(T("admin.queue.solicitudes.contactar", null, "Contactar")) + '</a>';
 }
 
 // La persona en la cabecera del detalle: «Sofía Herrera, 73», como la escribe
@@ -1171,7 +1221,7 @@ function detalleVM(s){
   // iconos al lado del nombre, como en las listas — no el número escrito
   // (responsable del producto, 2026-11-03, R24: «máximo hacé iconos»; crítica del 08.11, A6/A7).
   const meta = Format.dniHtml(s.dni) || '';
-  const contactoHtml = Format.contactoIconoHtml(s.contacto);
+  const contactoHtml = s.contacto ? Format.contactoIconoHtml(s.contacto, null, contactarTexto(s)) : '';
 
   // «Pide»: servicio y centro son links al catálogo, como en el handoff.
   // Derivar a otro servicio: el mismo combo de antes. El botón que lo abre va
@@ -1182,13 +1232,17 @@ function detalleVM(s){
   const svcDisp = svcIt ? (svcIt.t + (svcIt.s?' '+svcIt.s:'')) : svcNombre(svcVal);
   const svcLbl = T("admin.queue.table.servicio", null, "Servicio");
   const svcCombo = Combo.html('svc-sel', svcItems, svcVal, svcDisp, svcLbl,
-    T("admin.queue.solicitudes.derivar_otro_servicio_title", null, "El operador puede derivar a otro servicio"));
+    T("admin.queue.solicitudes.derivar_otro_servicio_title", null, "El operador puede derivar a otro servicio"),
+    '', T("admin.queue.solicitudes.derivar_a", null, "Derivar a"));
   const puedeDerivar = CURRENT_ROLE!=='medico';
   const derivarAria = esc(T("admin.queue.solicitudes.derivar_otra_especialidad", null, "Derivar a otra especialidad"));
   const derivBtn = puedeDerivar
     // A worded quiet button, not a bare icon: the glyph alone read as a stray
     // mark next to the service name (the product owner, 2026-09-15).
-    ? `<button type="button" class="btn btn-text svc-derive" data-toggle-service aria-expanded="${sugSvc?'true':'false'}" title="${derivarAria}">${esc(T("admin.queue.solicitudes.derivar", null, "Derivar"))}</button>`
+    // And a real button that says what it does to the name beside it —
+    // «General medicine [Change]» (the product owner, 2026-11-29: «Refer» as
+    // quiet text did not read as a control).
+    ? `<button type="button" class="btn btn-sm svc-derive" data-toggle-service aria-expanded="${sugSvc?'true':'false'}" title="${derivarAria}">${esc(T("admin.queue.solicitudes.cambiar_servicio", null, "Cambiar"))}</button>`
     : '';
   const svcNota = sugSvc
     ? (sugSvc.motivo
@@ -1223,8 +1277,16 @@ function detalleVM(s){
   if(s.medico_pedido) pedidoPartes.push(esc(s.medico_pedido));
   const pide = [
     {v: `<a href="/admin/services?item=${encodeURIComponent(s.servicio_id)}">${esc(svcNombre(s.servicio_id))}</a>`, aside: derivBtn},
-    {v: pedidoPartes.join(' · ')}
+    {v: pedidoPartes.join(', ')}
   ];
+  // El animal de una reserva de Zoonosis: la mesa lo lee antes de aprobar.
+  if(s.animal_texto){
+    pide.push({v: `<span class="sol-animal">${esc(s.animal_texto)}${s.animal && s.animal.nota ? `, ${esc(s.animal.nota)}` : ''}</span>`});
+    // Las respuestas a las preguntas antes de la castración: la mesa decide si el animal puede venir.
+    for(const a of ((s.animal && s.animal.respuestas) || [])){
+      pide.push({v: `<span class="sol-animal">${esc(a.pregunta)} <b>${esc(a.respuesta)}</b></span>`});
+    }
+  }
   // «Contanos tu caso» (contraparte técnica, 2026-10-17): sin turnos libres, el paciente
   // cuenta por qué no puede esperar y la mesa lo contacta para evaluarlo.
   // Su texto, tal cual, para que la mesa lo lea antes de llamar.
@@ -1259,9 +1321,9 @@ function detalleVM(s){
   }
 
   const turno0 = turnoDefault(s);
-  const motivo0 = defaultMotivo(s);
+  const motivo0 = motivoInicial(s);
   const motivoPlaceholder = esc(T("admin.queue.solicitudes.motivo_del_rechazo", null, "Motivo del rechazo…"));
-  const motivoOpts = '<option value="" disabled>'+motivoPlaceholder+'</option>'
+  const motivoOpts = '<option value="" disabled'+(motivo0?'':' selected')+'>'+motivoPlaceholder+'</option>'
     + motivosPara(s).map(m=>`<option value="${esc(m)}"${m===motivo0?' selected':''}>${esc(motivoLabel(m))}</option>`).join('')
     + '<option value="__otro">'+esc(T("admin.queue.bulk_reject.otro_motivo", null, "Otro motivo…"))+'</option>';
 
@@ -1276,7 +1338,8 @@ function detalleVM(s){
     + `<select class="adm-sel turno-sel" data-agenda="cargando" aria-busy="true" disabled title="${esc(T("admin.queue.solicitudes.turno_sel_title", null, "Día y hora dentro de la agenda del servicio/médico"))}">`
     + `<option value="" selected disabled>${esc(T("admin.queue.solicitudes.agenda_cargando", null, "Cargando horarios…"))}</option></select>`
     + `<input type="datetime-local" class="turno-free" value="${turno0}" hidden>`
-    + `<button class="${okCls}" data-act="aprobar" data-id="${s.id}" disabled>${esc(T("admin.queue.solicitudes.aprobar", null, "Aprobar"))}</button>`;
+    + `<button class="${okCls}" data-act="aprobar" data-id="${s.id}" disabled>${esc(T("admin.queue.solicitudes.aprobar", null, "Aprobar"))}</button>`
+    + `<button type="button" class="btn turno-primero" hidden></button>`;
 
   const sobreturnoAutorizado = esc(T("admin.queue.solicitudes.sobreturno_autorizado", null, "Sobreturno autorizado"));
   const sobreturnoHtml = `<label class="overturn-ctl" hidden title="${esc(T("admin.queue.solicitudes.sobreturno_title", null, "No se ofrece a pacientes. Se registra como sobreturno autorizado."))}"><input type="checkbox" class="sobreturno"> ${sobreturnoAutorizado}</label>`;
@@ -1286,7 +1349,6 @@ function detalleVM(s){
     + `<button class="${noCls}" data-act="rechazar" data-id="${s.id}">${esc(T("admin.queue.solicitudes.rechazar", null, "Rechazar"))}</button>`;
 
   return {
-    contactarHtml: contactarHtml(s),
     id: s.id, sug,
     nombre: personaDe(s), contactoHtml,
     meta, veredicto: s.tiene_orden ? lecturaCorta(s) : '', dot: dotDe(s),
@@ -1354,7 +1416,7 @@ async function casoVer(btn){
     }catch(e){
       box.innerHTML = `<p>${esc(T("admin.queue.caso.no_disponible", null, "No se pudo abrir la conversación. Probá de nuevo."))}</p>`;
     }finally{
-      btn.disabled = false;
+      soltarBoton(btn);
     }
   }
   box.hidden = false;
@@ -1378,7 +1440,8 @@ function diaDelTurno(s){
   return p ? p.dia : String((s && s.turno_dt) || '').slice(0,10);
 }
 function hsiChip(est,s,o){
-  if(!hsiActivo() || !s) return '';
+  // A center with «no enviar a HSI» (Zoonosis) never shows the control.
+  if(!hsiActivo() || !s || s.hsi_off) return '';
   o = o || {};
   if(EMR_SYNC_ACTIVE){
     const futuro=s.turno_dt && new Date(s.turno_dt).getTime()>Date.now();
@@ -1387,7 +1450,7 @@ function hsiChip(est,s,o){
   const dia = diaDelTurno(s);
   const hoy = Dates && Dates.hoyIsoInstalacion ? Dates.hoyIsoInstalacion() : '';
   if(!s.id || !dia || (hoy && dia < hoy)) return '';
-  return HsiSync.extensionHtml({id: s.id, dia, auto: o.auto, linea: o.linea});
+  return HsiSync.extensionHtml({id: s.id, dia, auto: o.auto, linea: o.linea, attrs: o.attrs});
 }
 
 // «Recién aprobadas» (2026-10-27, d1122568): what was approved on THIS page,
@@ -1406,16 +1469,21 @@ function renderRecientes(){
   const filas = RECIENTES
     .map(id => ALL.find(x => String(x.id) === id))
     .filter(s => s && s.estado === 'aprobada')
-    .map(s => ({s, hsi: hsiChip(s.hsi_estado, s, {auto: true, linea: true})}))
+    // The button names its patient for a screen reader (focus lands here
+    // right after approving — hospital accessibility notes, 2026-11-18).
+    .map(s => ({s, hsi: hsiChip(s.hsi_estado, s, {auto: true, linea: true, attrs: ' aria-describedby="hsi-rq-' + esc(s.id) + '"'})}))
     .filter(f => f.hsi);
   host.hidden = !filas.length || !hsiActivo() || EMR_SYNC_ACTIVE;
+  const enfocado = host.contains(document.activeElement) && document.activeElement.getAttribute('data-hr-hsi');
   if(host.hidden){ host.innerHTML = ''; return; }
   host.innerHTML = '<h2 class="hsi-recientes-t">' + esc(T("admin.hsi.sync_recientes", null, "Recién aprobadas")) + '</h2>'
     + '<ul class="hsi-recientes-l">' + filas.map(f =>
-      '<li class="hsi-recientes-f"><span class="hsi-recientes-q"><b>'
-      + esc(patientName(f.s, T("admin.queue.solicitudes.sin_nombre_parentesis", null, "(sin nombre)"))) + '</b> · '
-      + esc(svcNombre(f.s.servicio_id)) + ' · ' + esc(turnoOMotivoTxt(f.s)) + '</span>' + f.hsi + '</li>').join('')
+      '<li class="hsi-recientes-f"><span class="hsi-recientes-q" id="hsi-rq-' + esc(f.s.id) + '"><b>'
+      + esc(patientName(f.s, T("admin.queue.solicitudes.sin_nombre_parentesis", null, "(sin nombre)"))) + '</b>, '
+      + esc(svcNombre(f.s.servicio_id)) + ', ' + esc(turnoOMotivoTxt(f.s)) + '</span>' + f.hsi + '</li>').join('')
     + '</ul>' + hsiInstalar();
+  const vuelve = enfocado && host.querySelector(`[data-hr-hsi="${CSS.escape(enfocado)}"]`);
+  if(vuelve) vuelve.focus({preventScroll: true});
 }
 // Where to install the extension, next to «Cargar en HSI» (the reference-deployment counterpart, 2026-10-27):
 // the CSS hides it once the extension marks the page.
@@ -1428,16 +1496,13 @@ function hsiInstalar(){
 // no la tabla de siempre — ver static/platform/admin-solicitudes.mjs. El estado se lee con un
 // punto (.sol-dot), igual que la lectura de la IA en Pendientes, no con una
 // pastilla — misma decisión, un solo componente para las dos cosas.
+// Word and tone come from the panel's one state map (format.mjs estadoTexto /
+// estadoTono); the decided state, never the attendance (that has its own column).
 function estadoResueltaLabel(s){
-  const map = {
-    aprobada: T("admin.content.catalog.doctors.request_status_approved", null, "Aprobada"),
-    rechazada: T("admin.content.catalog.doctors.request_status_rejected", null, "Rechazada"),
-    cancelada: T("admin.content.catalog.doctors.request_status_cancelled", null, "Cancelada")
-  };
-  return map[s.estado] || s.estado || '—';
+  return Format.estadoTexto(s, {asistencia:false}) || '—';
 }
 function estadoResueltaDot(s){
-  return s.estado==='aprobada' ? 'sol-d-ok' : s.estado==='rechazada' ? 'sol-d-bad' : 'sol-d-none';
+  return 'sol-d-' + Format.estadoTono(s, {asistencia:false});
 }
 // Versión en texto plano de lo que turnoOMotivoCell mostraba (turno o
 // motivo): la fila densa y el panel de detalle no llevan el <span> con
@@ -1449,6 +1514,12 @@ function estadoResueltaDot(s){
 function cancelacionTxt(s){
   if(s.cancelada_por==='paciente') return T("admin.queue.solicitudes.cancelada_por_paciente", null, "Cancelada por el paciente");
   if(s.cancelada_por==='centro') return T("admin.queue.solicitudes.cancelada_por_centro", null, "Cancelada por el centro");
+  // HSI sacó el turno de su agenda y el sistema lo canceló solo: quién y cuándo, en una línea.
+  if(s.cancelada_por==='hsi'){
+    const cuando = fmtTurno(s.cancelada_en);
+    return cuando ? T("admin.queue.solicitudes.cancelada_en_hsi_cuando", {cuando}, "Cancelado en HSI, {cuando}")
+                  : T("admin.queue.solicitudes.cancelada_en_hsi", null, "Cancelado en HSI");
+  }
   return T("admin.queue.solicitudes.cancelada_sin_actor", null, "Cancelada");
 }
 // La celda «Turno / motivo» de la fila dice sólo quién canceló: la columna
@@ -1457,11 +1528,12 @@ function cancelacionTxt(s){
 function cancelacionCeldaTxt(s){
   if(s.cancelada_por==='paciente') return T("admin.queue.solicitudes.cancelada_celda_paciente", null, "Por el paciente");
   if(s.cancelada_por==='centro') return T("admin.queue.solicitudes.cancelada_celda_centro", null, "Por el centro");
+  if(s.cancelada_por==='hsi') return Format.estadoTexto({estado:'cancelada', cancelada_por:'hsi'}, {hsi:true});
   return fmtTurno(s.turno_dt) || '—';
 }
 function turnoOMotivoTxt(s){
   if(s.estado==='aprobada') return fmtTurno(s.turno_dt)
-    + (s.sobreturno ? ' · '+T("admin.queue.solicitudes.sobreturno_autorizado", null, "Sobreturno autorizado") : '');
+    + (s.sobreturno ? ', '+T("admin.queue.solicitudes.sobreturno_autorizado", null, "Sobreturno autorizado") : '');
   if(s.estado==='cancelada') return cancelacionCeldaTxt(s);
   return s.motivo_rechazo || '—';
 }
@@ -1495,20 +1567,24 @@ function asistenciaCell(s){
 // y la ficha del paciente tienen que decir lo MISMO del mismo paciente. Si el
 // backend no lo mandó (fila vieja en caché, base caída), se cae al criterio
 // de antes, que sólo mira faltas.
+// The level is drawn by the panel's one attendance bars (attendance-forecast.mjs,
+// the same as «Pacientes de hoy»); its words come through the catalog, never
+// the server's fixed Spanish `etiqueta`.
 function attendanceLevel(info, s){
   const r = s && s.ranking;
-  if(r && !r.sin_historial) return {cls:r.nivel||'none', label:`${r.etiqueta} (${r.puntaje})`};
-  if(!(info.visitas||0)) return {cls:'none',label:T("admin.queue.solicitudes.sin_visitas_registradas", null, "Sin visitas registradas")};
-  if(info.bloqueado_web) return {cls:'bad',label:T("admin.queue.solicitudes.asistencia_critica", null, "Asistencia crítica")};
-  if((info.faltas||0)>0) return {cls:'warn',label:T("admin.queue.solicitudes.asistencia_irregular", null, "Asistencia irregular")};
-  return {cls:'good',label:T("admin.reports.reports.buena_asistencia", null, "Buena asistencia")};
+  if(Forecast && r && Forecast.level(r)) return {ranking:r, label:Forecast.patientLine(r, T)};
+  if(!(info.visitas||0)) return {label:T("admin.queue.solicitudes.sin_visitas_registradas", null, "Sin visitas registradas")};
+  if(info.bloqueado_web) return {label:T("admin.queue.solicitudes.asistencia_critica", null, "Asistencia crítica")};
+  if((info.faltas||0)>0) return {label:T("admin.queue.solicitudes.asistencia_irregular", null, "Asistencia irregular")};
+  return {label:T("admin.reports.reports.buena_asistencia", null, "Buena asistencia")};
 }
 function visitasCell(s){
   const info=asistenciaInfo(s);
   const n=Number(info.visitas||0), level=attendanceLevel(info,s);
   const count= Tn("admin.queue.solicitudes.n_visita", n, null, "{n} visita", "{n} visitas");
   const verHistorial = esc(T("admin.queue.solicitudes.ver_historial", null, "Ver historial"));
-  return `<button type="button" class="attendance-score" data-attendance-detail="${esc(s.id)}" aria-label="${esc(level.label)}, ${esc(count)}. ${verHistorial}"><span class="attendance-dot attendance-dot--${level.cls}" aria-hidden="true"></span><span>${esc(count)}</span></button>`;
+  const bars = level.ranking ? Forecast.barsHtml(level.ranking, T, {none:""}) : "";
+  return `<button type="button" class="attendance-score" data-attendance-detail="${esc(s.id)}" aria-label="${esc(level.label)}, ${esc(count)}. ${verHistorial}">${bars}<span>${esc(count)}</span></button>`;
 }
 function openAttendanceDetail(s){
   const dialog=$('#attendance-dialog'), body=$('#attendance-dialog-body'), info=asistenciaInfo(s);
@@ -1516,19 +1592,21 @@ function openAttendanceDetail(s){
   $('#attendance-dialog-title').textContent=T("admin.queue.solicitudes.visitas_de", { name: name }, "Visitas de {name}").replace('{name}', name);
   const lines=history.length ? history.map(h=>{
     const main=h.a_asistencia==='presente'?T("admin.queue.solicitudes.asistio", null, "Asistió"):h.a_asistencia==='ausente'?T("admin.queue.solicitudes.no_asistio", null, "No asistió"):T("admin.queue.solicitudes.resultado_actualizado", null, "Resultado actualizado");
-    const corrected=h.de_asistencia ? ' · '+T("admin.queue.solicitudes.antes_figuraba", { estado: h.de_asistencia==='presente'?T("admin.queue.solicitudes.como_asistio", null, "como asistió"):T("admin.queue.solicitudes.como_no_asistio", null, "como no asistió") }, "antes figuraba {estado}") : '';
-    return `<li><span class="attendance-event-main">${esc(main)}</span><span class="attendance-event-meta">${esc(fmtTurno(h.created))}${esc(corrected)} · ${esc(h.operador||'—')}</span></li>`;
+    const corrected=h.de_asistencia ? ', '+T("admin.queue.solicitudes.antes_figuraba", { estado: h.de_asistencia==='presente'?T("admin.queue.solicitudes.como_asistio", null, "como asistió"):T("admin.queue.solicitudes.como_no_asistio", null, "como no asistió") }, "antes figuraba {estado}") : '';
+    return `<li><span class="attendance-event-main">${esc(main)}</span><span class="attendance-event-meta">${esc(fmtTurno(h.created))}${esc(corrected)}, ${esc(h.operador||'—')}</span></li>`;
   }).join('') : '<li><span class="attendance-event-meta">'+esc(T("admin.queue.solicitudes.todavia_no_hay_visitas", null, "Todavía no hay visitas registradas."))+'</span></li>';
   // El porqué del puntaje, cuando el backend lo mandó: un número sin
   // explicación no sirve para decidir a quién llamar antes. Uno por línea:
   // dos motivos pegados con un punto medio son una lista disfrazada.
   const motivos=(s.ranking&&s.ranking.motivos)||[];
-  const porque=motivos.length?`<ul class="attendance-dialog-porque">${motivos.map(m=>`<li>${esc(m)}</li>`).join('')}</ul>`:'';
-  const nVisitas=Number(info.visitas||0), nAusencias=Number(info.faltas||0);
-  const visitasTxt = Tn("admin.queue.solicitudes.n_visita", nVisitas, null, "{n} visita", "{n} visitas");
-  const ausenciasTxt = Tn("admin.queue.solicitudes.n_ausencia", nAusencias, null, "{n} ausencia", "{n} ausencias");
-  const gestionPresencial = info.bloqueado_web ? ' · '+T("admin.queue.solicitudes.necesita_gestion_presencial", null, "necesita gestión presencial para pedir turno") : '';
-  body.innerHTML=`<p class="attendance-dialog-summary"><span class="attendance-dot attendance-dot--${level.cls}" aria-hidden="true"></span>${esc(level.label)}</p>${porque}<p class="attendance-dialog-meta">${esc(visitasTxt)} · ${esc(ausenciasTxt)}${esc(gestionPresencial)}</p><ul class="attendance-dialog-list">${lines}</ul>`;
+  // Las visitas ya salen en la lista («N turnos asistidos»); la línea de abajo
+  // no las repite: las ausencias, si hay, son un punto más de la lista.
+  const nAusencias=Number(info.faltas||0);
+  const items=motivos.map(m=>`<li>${esc(m)}</li>`);
+  if(nAusencias>0) items.push(`<li>${esc(Tn("admin.queue.solicitudes.n_ausencia", nAusencias, null, "{n} ausencia", "{n} ausencias"))}</li>`);
+  const porque=items.length?`<ul class="attendance-dialog-porque">${items.join('')}</ul>`:'';
+  const gestionPresencial = info.bloqueado_web ? `<p class="attendance-dialog-meta">${esc(T("admin.queue.solicitudes.necesita_gestion_presencial", null, "necesita gestión presencial para pedir turno"))}</p>` : '';
+  body.innerHTML=`<p class="attendance-dialog-summary">${level.ranking ? Forecast.barsHtml(level.ranking, T, {none:""}) : ""}${esc(level.label)}</p>${porque}${gestionPresencial}<ul class="attendance-dialog-list">${lines}</ul>`;
   if(typeof dialog.showModal==='function') dialog.showModal(); else dialog.setAttribute('open','');
 }
 // Qué columnas son relevantes en cada contexto de la cola — Pendientes usa
@@ -1539,10 +1617,10 @@ function openAttendanceDetail(s){
 // está mirando — antes mostraba «HSI» aunque estuvieras en Pendientes.
 function solColClave(){ return 'solicitudes'; }
 function solColUniverso(){
-  if(FILTER==='pendiente') return ['veredicto','paciente','dni','servicio','centro','cuando'];
-  if(FILTER==='aprobada') return ['estado','paciente','dni','servicio','centro','turno'].concat(hsiActivo() ? ['hsi'] : []);
+  if(FILTER==='pendiente') return ['veredicto','paciente','dni','servicio','centro','medico','cuando'];
+  if(FILTER==='aprobada') return ['estado','paciente','dni','servicio','centro','medico','turno'].concat(hsiActivo() ? ['hsi'] : []);
   if(FILTER==='rechazada') return ['estado','paciente','dni','servicio','centro','turno','resuelta_por'];
-  return ['estado','paciente','dni','servicio','centro','turno'].concat(hsiActivo() ? ['hsi'] : []).concat(['resuelta_por']);   // todas
+  return ['estado','paciente','dni','servicio','centro','medico','turno'].concat(hsiActivo() ? ['hsi'] : []).concat(['resuelta_por']);   // todas
 }
 let COLA_GEAR_API = null;
 function colaColsActivas(){
@@ -1587,10 +1665,30 @@ function counts(){
   // to count the pending") — en la opción del select y en el badge de la nav.
   const pend = ALL.filter(s=>s.estado==='pendiente').length;
   const opt = document.querySelector('#f-estado option[value="pendiente"]');
-  // The option is the state's name, never a counter (the product owner, 2026-10-14).
-  if(opt) opt.textContent = T("admin.queue.toolbar.estado_pendientes", null, "Pendientes");
+  // The option carries the count again: a blind administrator heard only
+  // «Pendientes» and lost how many were waiting (accessibility notes from
+  // the hospital, 2026-11-18). This reverses the 2026-10-14 «state's name, never a
+  // counter» for this one option, on accessibility grounds (decisions 2026-11).
+  if(opt) opt.textContent = pend
+    ? T("admin.queue.solicitudes.estado_pendientes_n", { n: pend }, "Pendientes ({n})")
+    : T("admin.queue.toolbar.estado_pendientes", null, "Pendientes");
   const badge = $('#nav-solicitudes-badge');
   if(badge){ badge.textContent = pend||0; badge.style.display = pend ? '' : 'none'; }
+  anunciarPendientes(pend);
+  // The «Pendientes» strip (platform/admin-pendientes.mjs) shows this same number, never counts again.
+  window.SANA_PEND_COUNT = pend;
+  document.dispatchEvent(new CustomEvent("sana:pendientes", { detail: { n: pend } }));
+}
+// The same number, said once when the screen loads and again whenever it
+// changes (a request approved, rejected or newly arrived) — never on a
+// repaint that left it as it was.
+let PEND_ANUNCIADAS = null;
+function anunciarPendientes(pend){
+  const live = $('#sol-pend-live');
+  if(!live || pend === PEND_ANUNCIADAS) return;
+  PEND_ANUNCIADAS = pend;
+  live.textContent = Tn("admin.queue.solicitudes.pendientes_anuncio", pend, { n: pend },
+    "{n} solicitud pendiente", "{n} solicitudes pendientes");
 }
 
 // --- pager: navegación a la izquierda + tamaño de página a la derecha —
@@ -1657,6 +1755,9 @@ window.hydrateRequestPrefs=function(){
   if(link){ FILTERS=link.filters; FILTER=link.estado; SOLO_PROXIMOS=link.proximos; }
   const q=$('#q'); if(q) q.value=FILTERS.q||'';
   const status=$('#f-estado'); if(status) status.value=FILTER;
+  const orden=Prefs.get('requests.sort', null);
+  if(orden==='antiguas' || orden==='recientes') COLA_SORT={key:'cuando', dir: orden==='antiguas' ? 1 : -1};
+  syncOrden(false);
 };
 // «Ver los turnos» from a doctor that cannot be disabled yet (409, 2026-10-23):
 // /admin/solicitudes?medico=<id>&estado=aprobada&proximos=1 opens exactly the
@@ -1685,6 +1786,13 @@ function prettySlug(s){ return String(s||'').split('-').map(w=>w?w[0].toUpperCas
 function campo(s,k){ const c=(s.ai_json&&s.ai_json.campos&&s.ai_json.campos[k])||null; return c&&c.valor!=null?String(c.valor):''; }
 function verdictOf(s){ return (s.ai_json&&s.ai_json.verdict)||''; }
 function medicoNombre(nombre){ return Format.nombre(nombre||''); }
+// A confirmed turno nobody attends: the desk finds it with the «Sin médico» choice of the Médico
+// filter and names the doctor from the row (reception, 2026-12-01).
+const SIN_MEDICO_VALOR = '__sin_medico__';
+function SIN_MEDICO_TXT(){ return T("admin.queue.solicitudes.sin_medico_fila", null, "Sin médico"); }
+function sinMedicoAprobada(s){
+  return s.estado==='aprobada' && !medicoIdDe(s) && !String(s.medico_asignado||'').trim() && !!s.turno_dt;
+}
 function medicoIdDe(s){ return String(s.medico_asignado_id || s.slot_medico_id || '').trim(); }
 function medicoPorId(id){ return MED_LIST.find(m=>String(m.id||'')===String(id||'')) || null; }
 function medicoPorNombreUnico(nombre){
@@ -1730,7 +1838,9 @@ function fillSelect(sel, values, labelFn){
 }
 
 function buildFilterOptions(){
-  fillSelect($('#f-medico'), FilterControls.uniqueOptions(ALL, medicoClaveDe, medicoEtiquetaDe));
+  const medicosOpc = FilterControls.uniqueOptions(ALL, medicoClaveDe, medicoEtiquetaDe);
+  if(ALL.some(sinMedicoAprobada)) medicosOpc.unshift({value: SIN_MEDICO_VALOR, label: SIN_MEDICO_TXT()});
+  fillSelect($('#f-medico'), medicosOpc);
   fillSelect($('#f-especialidad'), distinct(especialidadDe), v=>v);
   fillSelect($('#f-servicio'), distinct(s=>s.servicio_id), svcNombre);
   fillSelect($('#f-centro'), distinct(s=>s.centro_slug), cenNombre);
@@ -1739,19 +1849,23 @@ function buildFilterOptions(){
 
 function matchesFilters(s){
   if(SOLO_PROXIMOS && !(s.turno_dt && new Date(s.turno_dt).getTime()>Date.now())) return false;
-  if(FILTERS.medico && medicoClaveDe(s)!==FILTERS.medico) return false;
+  if(FILTERS.medico===SIN_MEDICO_VALOR){ if(!sinMedicoAprobada(s)) return false; }
+  else if(FILTERS.medico && medicoClaveDe(s)!==FILTERS.medico) return false;
   if(FILTERS.especialidad && especialidadDe(s)!==FILTERS.especialidad) return false;
   if(FILTERS.servicio && s.servicio_id!==FILTERS.servicio) return false;
   if(FILTERS.centro && s.centro_slug!==FILTERS.centro) return false;
   if(FILTERS.verdict && verdictOf(s)!==FILTERS.verdict) return false;
   if(FILTERS.sug && suggestFor(s)!==FILTERS.sug) return false;
   if(FILTERS.q){
-    const hay=[s.dni,s.nombre,s.apellido,s.medico_asignado,s.servicio_id,s.centro_slug,
+    // medicoEtiquetaDe: the doctor's catalog name, so a request picked by
+    // slot alone (no free-text name) is found by its doctor too (A5). Accents
+    // fold on both sides: «gomez» finds Gómez, now that the doctor is found
+    // by typing rather than picked from a list.
+    const hay=([s.dni,s.nombre,s.apellido,s.medico_asignado,medicoEtiquetaDe(s),s.servicio_id,s.centro_slug,
       campo(s,'dni'),campo(s,'paciente'),campo(s,'medico'),campo(s,'matricula'),
       campo(s,'especialidad'),campo(s,'fecha'),(s.ai_json&&s.ai_json.resumen)||'',verdictOf(s)]
-      .join(' ').toLowerCase();
-    const q=FILTERS.q.toLowerCase(), qDni=q.replace(/\D/g,'');
-    if(!hay.includes(q) && !(qDni.length>=7 && hay.replace(/\D/g,'').includes(qDni))) return false;
+      .join(' '));
+    if(!Format.coincide(hay, FILTERS.q)) return false;
   }
   return true;
 }
@@ -1763,12 +1877,9 @@ function filtrosActivos(){
 function syncTools(){
   [['f-medico','medico'],['f-especialidad','especialidad'],['f-servicio','servicio'],['f-centro','centro'],['f-verdict','verdict'],['f-sug','sug']]
     .forEach(([id,k])=>$('#'+id).classList.toggle('on', !!FILTERS[k]));
-  const filterCount=['medico','especialidad','servicio','centro','verdict','sug'].filter(k=>!!FILTERS[k]).length + (FILTER!=='pendiente'?1:0) + (SOLO_PROXIMOS?1:0);
-  const count=$('#adm-filter-count'), toggle=$('#adm-filter-toggle');
-  if(count){ count.textContent=filterCount; count.hidden=!filterCount; }
-  if(toggle) toggle.classList.toggle('on', !!filterCount);
   $('#f-clear').style.display = filtrosActivos() ? '' : 'none';
   podarFiltros();
+  avisarFiltros();
 }
 
 // Las cuatro pestañas del filtro de estado (Pendientes/Aprobadas/Rechazadas/
@@ -1795,17 +1906,30 @@ function render(){
 // Cuál está abierta en el panel derecho; cuántas se muestran (load-more, sin
 // páginas); por qué columna ordena cada grupo; y si se agrupa por sugerencia.
 let SEL_ID = null;
-// The page opens on what asks for action, not on the whole backlog (the product owner,
-// 2026-11-08: "don't show such a long page by default"):
-// a flat list shows 25 at a time, a suggestion group its first 5 and then
-// «Cargar N más» inside the group. A whole-group button still resolves every
-// request of that group, shown or not — the confirm says how many.
-let COLA_LIMITE = 25;
+// SEL_AUTO: the id the screen opened by itself (a click on that row keeps it
+// open instead of toggling it shut). SEL_CERRADA: the operator closed the
+// card, so nothing opens by itself again until the page reloads.
+let SEL_AUTO = null, SEL_CERRADA = false;
+function pantallaAncha(){
+  return typeof window!=='undefined' && typeof window.matchMedia==='function'
+    && window.matchMedia('(min-width: 1201px)').matches;
+}
+// Every pending request is on the screen, in every group and in the flat
+// list: a blind administrator never found the «Cargar N más» buttons and
+// believed the queue ended at the first rows (accessibility notes from the
+// hospital, 2026-11-18). This replaces the 25-row and 5-per-group cut of
+// 2026-11-08 for Pendientes; resolved lists keep their own load-more.
+// «Ordenar» (#f-orden) says in words which end of the queue comes first.
 const COLA_LOTE = 25;
-const COLA_GRUPO_BASE = 5;
-const COLA_GRUPO_LOTE = 20;
-let COLA_GRUPO_LIM = {};
 let COLA_SORT = {key:'cuando', dir:-1};
+// The «Ordenar» select and the «Recibida» column header drive the same
+// COLA_SORT; the choice is remembered per operator (Prefs requests.sort).
+function syncOrden(guardar){
+  const sel = $('#f-orden');
+  // Ordered by another column header: no option is true, so none is shown and either one applies.
+  if(sel) sel.value = COLA_SORT.key!=='cuando' ? '' : COLA_SORT.dir>0 ? 'antiguas' : 'recientes';
+  if(guardar && Prefs && COLA_SORT.key==='cuando') Prefs.set('requests.sort', COLA_SORT.dir>0 ? 'antiguas' : 'recientes');
+}
 let COLA_AGRUPA = true;
 // Aprobadas/Rechazadas/Todas tienen su propio load-more y su propio orden
 // (independientes del de Pendientes: son listas distintas). RES_SORT también
@@ -1904,8 +2028,12 @@ function unifiedRowVM(s){
     id: s.id,
     paciente: patientName(s, T("admin.queue.solicitudes.sin_nombre_parentesis", null, "(sin nombre)")),
     dni: fmtDni(s.dni) || '—',
+    animal: s.animal_texto || '',
     servicio: svcNombre(s.servicio_id),
     centro: cenNombre(s.centro_slug),
+    medico: medicoEtiquetaDe(s) || medicoNombre(s.medico_pedido) || (sinMedicoAprobada(s) ? SIN_MEDICO_TXT() : ''),
+    medico_sin: sinMedicoAprobada(s),
+    medico_asignable: sinMedicoAprobada(s) && Date.parse(s.turno_dt||'')>Date.now(),
     veredicto: pend ? lecturaFila(s) : estadoResueltaLabel(s),
     dot: pend ? '' : estadoResueltaDot(s),
     adjunto: pend ? !!s.tiene_orden : null,
@@ -1932,7 +2060,7 @@ function unifiedRowVM(s){
 // que cambia es dónde viven — antes en una <td>, ahora en el panel.
 function detalleResVM(s){
   const nombre = personaDe(s);
-  const meta = (fmtDni(s.dni)||'—') + ' · ' + svcNombre(s.servicio_id) + ' · ' + cenNombre(s.centro_slug);
+  const meta = (fmtDni(s.dni)||'—') + ', ' + svcNombre(s.servicio_id) + ', ' + cenNombre(s.centro_slug);
   const kv = [{k: T("admin.queue.solicitudes.col_turno_motivo", null, "Turno / motivo"),
     v: esc(s.estado==='cancelada' ? cancelacionTxt(s) : turnoOMotivoTxt(s))}];
   if(hsiActivo() && s.estado==='aprobada'){
@@ -1960,25 +2088,29 @@ function bulkLabelDe(bulk){
       ? T("admin.queue.solicitudes.rechazar_todas", null, "Rechazar todas")
       : '';
 }
+// The same button's words on a phone: the group's title already says which
+// stack it is, and «Aprobar según sugerencia» beside «Aprobar todas» broke onto
+// two lines at 390 (critical review 2026-11-08, F2).
+function bulkCortoDe(bulk){
+  return bulk==='aprobar'
+    ? T("admin.queue.solicitudes.aprobar", null, "Aprobar")
+    : bulk==='rechazar'
+      ? T("admin.queue.solicitudes.rechazar", null, "Rechazar")
+      : '';
+}
 
 // Pending requests by what to do with them: approve, then one group per
 // reason to look by hand («Revisar a mano · Dudosa») and one per rejection
 // reason — the reason is the group's title, so the rows under it don't
 // repeat it (the product owner, 2026-11-08: groups by meaning, no repetition) and each
-// row keeps only the paperclip. Every group shows COLA_GRUPO_BASE rows,
-// grows by COLA_GRUPO_LOTE from its own «Cargar N más», and always keeps the
-// open request in view.
+// row keeps only the paperclip. Every group shows all its rows.
 function gruposPendientes(vms){
   const out = [];
   const add = (id, titulo, bulk, motivo, filas)=>{
     if(!filas.length) return;
     const orden = ordenarFilas(filas, COLA_SORT).map(vm=>Object.assign({}, vm, {veredicto:''}));
-    let vis = orden.slice(0, COLA_GRUPO_LIM[id] || COLA_GRUPO_BASE);
-    const abierta = SEL_ID ? orden.find(vm=>String(vm.id)===String(SEL_ID)) : null;
-    if(abierta && vis.indexOf(abierta)===-1) vis = vis.concat(abierta);
-    const mas = orden.length - vis.length;
-    out.push({id, titulo, total:orden.length, bulk, bulkLabel:bulkLabelDe(bulk), motivo,
-      filas:vis, mas, masLote:Math.min(COLA_GRUPO_LOTE, mas), colapsable:false, colapsado:false});
+    out.push({id, titulo, total:orden.length, bulk, bulkLabel:bulkLabelDe(bulk), bulkCorto:bulkCortoDe(bulk), motivo,
+      filas:orden, colapsable:false, colapsado:false});
   };
   add('aprobar', COLA_GRUPOS[0].titulo, 'aprobar', '', vms.filter(vm=>vm._sug==='aprobar'));
   const porMotivo = (sug, titulo, bulk)=>{
@@ -1990,7 +2122,7 @@ function gruposPendientes(vms){
       add(sug+':'+k, titulo(de[0]._lectura), bulk, k, de);
     });
   };
-  porMotivo('none', l=>COLA_GRUPOS[1].titulo + ' · ' + l, null);
+  porMotivo('none', l=>COLA_GRUPOS[1].titulo + ': ' + l, null);
   porMotivo('rechazar', l=>l, 'rechazar');
   return out;
 }
@@ -1998,13 +2130,70 @@ function gruposPendientes(vms){
 // Pinta la cola en las CUATRO pestañas de estado (responsable del producto, 2026-08-06). El
 // shape que le llega a Solicitudes.render() es siempre el mismo —
 // `grupos`/`cols`/`detalle`—, sólo cambia CÓMO se arman según FILTER:
-//   · pendiente: sin cambios — agrupado por sugerencia (o plano), load-more.
+//   · pendiente: agrupado por sugerencia (o plano), todas a la vista — sin
+//     «Cargar más» (notas de accesibilidad del hospital, 2026-11-18).
 //   · aprobada/rechazada: un solo grupo plano, siempre expandido, load-more
 //     propio (COLA_LIMITE_RES) — nunca comparte cupo con Pendientes.
 //   · todas: Pendientes primero (con su propio agrupado, intacto) y después
 //     Aprobadas/Rechazadas/Canceladas, plegables y arrancando plegadas — son
 //     historia, no piden acción.
+//
+// #list se rehace entero con innerHTML: el foco que estaba adentro se busca
+// de nuevo por su fila (o su ficha) y su papel, si no el lector de pantalla
+// cae al principio de la página en cada tecla.
+function firmaFoco(){
+  const a = document.activeElement, list = $('#list');
+  if(!a || !list || a===list || !list.contains(a)) return null;
+  const fila = a.closest('[data-sol-row]'), det = a.closest('.sol-det.card[data-id]');
+  const host = fila ? `[data-sol-row="${CSS.escape(fila.dataset.solRow)}"]`
+    : det ? `.sol-det.card[data-id="${CSS.escape(det.dataset.id)}"]` : '';
+  const attr = ['data-act','data-sol-sort','data-sol-grp-toggle','data-hr-hsi','data-sol-bulk'].find(n=>a.hasAttribute(n));
+  const sel = a.id ? '#'+CSS.escape(a.id)
+    : attr ? `${a.tagName.toLowerCase()}[${attr}="${CSS.escape(a.getAttribute(attr))}"]`
+    : a.tagName.toLowerCase() + (a.classList[0] ? '.'+CSS.escape(a.classList[0]) : '');
+  const base = host ? list.querySelector(host) : list;
+  const iguales = base ? [...base.querySelectorAll(sel)] : [];
+  return {host, sel, i: Math.max(0, iguales.indexOf(a))};
+}
+function restaurarFoco(f){
+  if(!f) return;
+  const list = $('#list');
+  const base = f.host ? list.querySelector(f.host) : list;
+  const el = base && base.querySelectorAll(f.sel)[f.i];
+  if(el && el!==document.activeElement) el.focus({preventScroll: true});
+}
+// Dónde sigue el operador después de abrir, cerrar o resolver una solicitud.
+function enfocarDetalle(){
+  const n = $('#list .sol-det.card[data-id] .sol-det-n');
+  if(n) n.focus();
+}
+function enfocarFila(id){
+  const b = id!=null && document.querySelector(`#list [data-sol-row="${CSS.escape(String(id))}"] .sol-open`);
+  // No rows left: «Estado» when it is shown (folded filters hide it), else the search.
+  const estado = $('#f-estado');
+  const visible = el => !!(el && el.getClientRects && el.getClientRects().length);
+  const destino = b || document.querySelector('#list .sol-open') || (visible(estado) ? estado : $('#q'));
+  if(destino) destino.focus();
+}
+function filaSiguiente(id){
+  const filas = [...document.querySelectorAll('#list [data-sol-row]')].map(f=>String(f.dataset.solRow));
+  const i = filas.indexOf(String(id));
+  return i<0 ? null : (filas[i+1] || filas[i-1] || null);
+}
+// Aprobada: el foco va a SU «Cargar en HSI» en «Recién aprobadas», el mismo
+// botón de siempre; sin ese botón (o rechazada), a la fila que seguía.
+function focoTrasResolver(id, siguiente){
+  const a = document.activeElement;
+  if(a && a!==document.body && document.contains(a)) return;
+  const hsi = id!=null && document.querySelector(`#hsi-recientes [data-hr-hsi="${CSS.escape(String(id))}"]`);
+  if(hsi) hsi.focus(); else enfocarFila(siguiente);
+}
 function renderCola(){
+  const foco = firmaFoco();
+  renderColaHtml();
+  restaurarFoco(foco);
+}
+function renderColaHtml(){
   const cols = colaColsActivas();
   let grupos, pie=null, seleccionadas=0, conSugerencia=false, abiertaRaw=null, vacioMsg;
 
@@ -2015,9 +2204,7 @@ function renderCola(){
     const vivos = new Set(pend.map(s=>String(s.id)));
     [...COLA_SEL].forEach(id=>{ if(!vivos.has(id)) COLA_SEL.delete(id); });
 
-    // Grouped, every group trims itself (gruposPendientes); flat, the list
-    // shows COLA_LIMITE and the foot loads the next batch.
-    const visibles = COLA_AGRUPA ? pend : pend.slice(0, COLA_LIMITE);
+    const visibles = pend;
     if(SEL_ID && !visibles.some(s=>String(s.id)===String(SEL_ID))) SEL_ID = null;
     const vms = visibles.map(s=>unifiedRowVM(s));
     if(COLA_AGRUPA){
@@ -2026,6 +2213,14 @@ function renderCola(){
       const filas = ordenarFilas(vms, COLA_SORT);
       grupos = filas.length ? [{titulo:T("admin.queue.toolbar.estado_pendientes", null, "Pendientes"), total:filas.length, bulk:null, filas, colapsable:false, colapsado:false}] : [];
     }
+    // A wide screen never shows the empty right half: the first request of
+    // the list opens by itself (the product owner, 2026-11-29). Not on the
+    // narrow layout, where the card is a sheet over the list, and not after
+    // the operator closed the card on purpose.
+    if(!SEL_ID && !SEL_CERRADA && pantallaAncha()){
+      const g = grupos.find(x=>!x.colapsado && x.filas && x.filas.length);
+      if(g){ SEL_ID = String(g.filas[0].id); SEL_AUTO = SEL_ID; g.filas[0].abierta = true; }
+    }
     abiertaRaw = SEL_ID ? visibles.find(s=>String(s.id)===String(SEL_ID)) : null;
     const sugeribles = [...COLA_SEL].filter(id=>{
       const s = ALL.find(x=>String(x.id)===String(id));
@@ -2033,7 +2228,6 @@ function renderCola(){
     }).length;
     seleccionadas = COLA_SEL.size;
     conSugerencia = sugeribles>0;
-    pie = COLA_AGRUPA ? null : {mostrando: visibles.length, total: pend.length, lote: COLA_LOTE};
     vacioMsg = emptyMsg('pendientes');
 
   } else if(FILTER==='todas'){
@@ -2090,7 +2284,9 @@ function renderCola(){
     grupos, cols,
     sort: FILTER==='pendiente' ? COLA_SORT : RES_SORT,
     vacio: vacioMsg, vacioHtml: vista.html, pie, seleccionadas, conSugerencia, detalle, detalleTipo,
-    soloClip: FILTER==='pendiente' && COLA_AGRUPA
+    soloClip: FILTER==='pendiente' && COLA_AGRUPA,
+    // A chosen filter already names its value: the shared column leaves the rows, no line.
+    nombrados: {servicio: !!FILTERS.servicio, centro: !!FILTERS.centro, medico: !!FILTERS.medico}
   });
 
   colaHeader(ALL.filter(s=>s.estado==='pendiente').filter(matchesFilters).length, listadas);
@@ -2102,12 +2298,9 @@ function renderCola(){
   }
 }
 
-// La banda de 44px de la pantalla. El título y «Crear turno» ya vivían ahí;
-// el rediseño le suma el conteo de pendientes pegado al título y, del otro
-// lado, el toggle de agrupado y el engranaje de columnas. Los tres van dentro
-// de UN contenedor que absorbe el espacio libre, así el `space-between` de
-// .adm-h1row —que comparten las ~20 secciones— sigue dejando «Crear turno»
-// contra el borde derecho.
+// The tools of the Solicitudes list: the column picker and «Agrupar por
+// sugerencia». The screen's title line (admin-title.mjs) keeps only the
+// title and «Crear turno»; nothing here writes into it.
 // El engranaje de columnas cambia de universo según la pestaña (ver
 // solColUniverso) y «Agrupar por sugerencia» sólo tiene sentido en
 // Pendientes — así que, a diferencia de antes, esto se reconstruye ENTERO en
@@ -2118,24 +2311,34 @@ function renderCola(){
 // Nothing listed → no column picker and no grouping: they would act on an
 // empty list (progressive disclosure, product owner 2026-10-26).
 function colaHeader(pendientes, listadas){
-  const row = $('.adm-h1row'); if(!row) return;
-  let box = $('#adm-sol-tools');
-  if(!box){
-    box = document.createElement('div');
-    box.id = 'adm-sol-tools';
-    const crear = $('#adm-crear-turno');
-    if(crear) crear.before(box); else row.appendChild(box);
-  }
   const gearHtml = COLA_GEAR_API && listadas ? COLA_GEAR_API.gearHtml() : '';
   // Grouping by suggestion only when there are two suggestions to group by.
   const sugerencias = new Set(ALL.filter(s=>s.estado==='pendiente').filter(matchesFilters).map(suggestFor)).size;
   const agruparHtml = FILTER==='pendiente' && pendientes && sugerencias > 1
-    ? '<button type="button" class="btn" id="adm-agrupar" aria-pressed="'+(COLA_AGRUPA?'true':'false')+'">'
+    ? '<button type="button" class="btn btn-sm" id="adm-agrupar" aria-pressed="'+(COLA_AGRUPA?'true':'false')+'">'
       + esc(T("admin.queue.solicitudes.agrupar_por_sugerencia", null, "Agrupar por sugerencia")) + '</button>'
     : '';
   // No counter beside the title (the product owner, 2026-10-14: «never make
   // counters»; one screen header 2026-11-08): the rows say how many there are.
-  box.innerHTML = '<span class="adm-sol-tools-r">' + gearHtml + agruparHtml + '</span>';
+  // The title line keeps the title and «Crear turno» only (demo review
+  // 2026-11-29: a two-line header): grouping joins the filter row.
+  // «Elegir columnas» is the tool of the shared Toolbar's right end, a bare
+  // icon exactly where Pacientes, Médicos and Usuarios have it — not an
+  // outlined button on the title's line (critical review 2026-11-08, A13; the
+  // product owner R4 «same design», 2026-11-09). Written straight into that
+  // end, with no slot of its own: empty, the end leaves the row (`:empty`).
+  const tools = $('#sec-solicitudes .cnt-toolbar-right');
+  if(tools) tools.innerHTML = gearHtml;
+  // Grouping closes the filter row (it wraps with the selects on a narrow
+  // desk; the search row does not wrap).
+  const limpiar = $('#f-clear');
+  let agruparSlot = $('#adm-sol-agrupar');
+  if(!agruparSlot && limpiar){
+    agruparSlot = document.createElement('span');
+    agruparSlot.id = 'adm-sol-agrupar';
+    limpiar.before(agruparSlot);
+  }
+  if(agruparSlot) agruparSlot.innerHTML = agruparHtml;
   const g = $('#adm-agrupar');
   if(g){ g.classList.toggle('on', COLA_AGRUPA); g.setAttribute('aria-pressed', COLA_AGRUPA ? 'true' : 'false'); }
 }
@@ -2212,14 +2415,34 @@ function colaDisclosure(listadas){
 function podarFiltros(){
   if(!FilterControls) return;
   const filas = ALL.length;
-  ['f-medico','f-especialidad','f-servicio','f-centro','f-verdict']
+  // The doctor is found by typing in the search (the product owner, 02.11:
+  // «no separate doctor filter, there will be many of them; let them type
+  // it in the search»; admin review 2026-11-08, A5). The select shows only once a
+  // doctor is already set — the «Ver los turnos» link from Médicos
+  // (?medico=) or a saved filter — so it says which one and can be cleared.
+  const medicoSel = $('#f-medico');
+  // …and while an approved turno has no doctor: «Sin médico» is its first choice (Reception, 2026-12-01).
+  if(medicoSel) medicoSel.hidden = !medicoSel.value && !ALL.some(sinMedicoAprobada);
+  // The specialty repeats the service select beside it (demo review
+  // 2026-11-29: one filter row): like the doctor, shown only once set.
+  const espSel = $('#f-especialidad');
+  if(espSel) espSel.hidden = !espSel.value;
+  ['f-servicio','f-centro','f-verdict']
     .forEach(id=>FilterControls.showIfChoice($('#'+id), null, '', filas));
   FilterControls.showIfChoice($('#f-sug'),
     new Set(ALL.filter(s=>s.estado==='pendiente').map(suggestFor)).size, '', filas);
   FilterControls.showIfChoice($('#f-estado'), new Set(ALL.map(s=>s.estado)).size, 'pendiente');
-  const quedan = [...document.querySelectorAll('#adm-filter-fields .adm-sel')].some(s=>!s.hidden);
-  const toggle = $('#adm-filter-toggle');
-  if(toggle) toggle.hidden = !quedan;
+  // «Ordenar» orders the pending queue: shown where pending rows are listed
+  // and there are enough of them for the shared threshold (a short queue is
+  // read at a glance, and no select there keeps the phone's «Filtros» away).
+  const orden = $('#f-orden');
+  if(orden){
+    orden.hidden = !(FILTER==='pendiente' || FILTER==='todas')
+      || !FilterControls.filtersWorth(ALL.filter(s=>s.estado==='pendiente').length);
+    syncOrden(false);
+  }
+  // The phone funnel needs no line here: the shared rule of admin-direct.css
+  // takes it out of a row whose selects are all hidden.
 }
 
 function emptyMsg(where){
@@ -2275,17 +2498,33 @@ async function turnoDeLote(s, usados){
   if(s.turno_pedido) return def.turno;
   const sugerido = s.medico_sugerido && s.medico_sugerido.slot_iso ? def.turno : '';
   if(sugerido && !usados.has(sugerido)) return sugerido;
+  return turnoLibreDe(s, usados);
+}
+
+// La próxima hora libre del servicio que el lote todavía no tomó.
+async function turnoLibreDe(s, usados, card){
+  const def = defaultsDe(s);
+  // Una tarjeta abierta manda con su servicio y su médico, no con los de la solicitud.
+  const medEl = card && card.querySelector('.med-sel');
+  const svc = card ? (svcDeTarjeta(card) || def.servicio_id) : def.servicio_id;
+  const med = medEl ? medEl.value : def.medico;
   // SLOTS_CACHE se vacía después de cada aprobación: lo que vuelve ya descuenta lo tomado.
-  const libres = (await slotsPara(def.servicio_id, def.medico))
+  const libres = (await slotsPara(svc, med))
     .filter(t=>!usados.has(`${t.dia}T${t.hora}`));
   return libres.length ? turnoPreferido(libres, prefGeneral(s.preferencia_horario)) : def.turno;
 }
 
-// La fila abierta manda con el horario que tiene en pantalla; la cerrada, el del lote.
+// Una tarjeta abierta manda con el horario que tiene en pantalla; la cerrada, el del lote.
+// Si ese horario es el que la tarjeta se puso sola (no lo tocó la mesa) y el lote ya lo
+// dio o el server dijo que está tomado, la tarjeta pasa a la próxima hora libre como
+// cualquier fila. Un horario elegido a mano (`.turno[data-manual]`) no se cambia en silencio.
 async function turnoDelRef(ref, s, usados){
   if(ref && ref.nodeType===1){
     const el=ref.querySelector('.turno');
-    return el ? el.value : '';
+    const v = el ? el.value : '';
+    const sobre = ref.querySelector('.sobreturno');
+    if(!v || (el.dataset && el.dataset.manual) || (sobre && sobre.checked) || !usados.has(v)) return v;
+    return turnoLibreDe(s, usados, ref);
   }
   return turnoDeLote(s, usados);
 }
@@ -2300,7 +2539,9 @@ async function aprobarEnLote(ref, s, usados){
     const turno=await turnoDelRef(ref, s, usados);
     result=await executePending(ref, 'aprobar', undefined, turno);
     if(result.ok){ if(turno) usados.add(turno); return result; }
-    if(!turno || !TURNO_TOMADO.has(result.code) || (ref && ref.nodeType===1) || usados.has(turno)) return result;
+    const sobre = ref && ref.nodeType===1 && ref.querySelector('.sobreturno');
+    const manual = ref && ref.nodeType===1 && ((ref.querySelector('.turno')||{dataset:{}}).dataset.manual || (sobre && sobre.checked));
+    if(!turno || !TURNO_TOMADO.has(result.code) || manual || usados.has(turno)) return result;
     usados.add(turno);
   }
   return result;
@@ -2324,7 +2565,7 @@ async function executePending(ref, action, rejectReason, turnoLote){
     // el server, no el del médico: no sale (ni desde el botón ni desde un lote).
     const agenda = card && card.querySelector('.turno-sel[data-agenda]');
     if(agenda) return {ok:false, message: T("admin.queue.solicitudes.agenda_cargando_espera", null, "Cargando los horarios del médico. Esperá un momento.")};
-    const turno=leer('.turno', turnoLote || def.turno);
+    const turno=turnoLote===undefined ? leer('.turno', def.turno) : turnoLote;
     if(!turno) return {ok:false,message:T("admin.queue.solicitudes.elegi_fecha_hora_turno", null, "Elegí fecha y hora del turno.")};
     const body={turno_dt:toIsoWithOffset(turno)};
     const svcVal=leer('.svc-sel', def.servicio_id); if(svcVal) body.servicio_id=svcVal;
@@ -2349,7 +2590,11 @@ async function executePending(ref, action, rejectReason, turnoLote){
   const motivo=rejectReason || (
     sel ? ((sel.value==='__otro') ? card.querySelector('.motivo').value.trim() : (sel.value||'').trim())
         : String(def.motivo||'').trim());
-  if(!motivo) return {ok:false,message:T("admin.queue.solicitudes.elegi_motivo_rechazo", null, "Elegí o escribí el motivo del rechazo.")};
+  if(!motivo){
+    // The reason list opens where the operator is, not just a toast.
+    if(sel && sel.value!=='__otro') sel.focus();
+    return {ok:false,message:T("admin.queue.solicitudes.elegi_motivo_rechazo", null, "Elegí o escribí el motivo del rechazo.")};
+  }
   const res=await api(`/api/admin/requests/${id}/reject`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({motivo})});
   const j=await res.json().catch(()=>({}));
   if(res.ok){
@@ -2370,9 +2615,22 @@ function nRechazadaTxt(n){
   return Tn("admin.queue.solicitudes.n_rechazada", n, null, "{n} rechazada", "{n} rechazadas");
 }
 
+// Un lote apaga sus botones (el foco cae a la página) y la cola se redibuja sin
+// la barra: el foco vuelve al mismo botón si sigue, si no a la primera solicitud.
+function focoTrasLote(origen){
+  const a = document.activeElement;
+  if(a && a!==document.body && document.contains(a)) return;
+  const d = (origen && origen.dataset) || {};
+  const sel = d.bulkAction ? `[data-bulk-action="${CSS.escape(d.bulkAction)}"]`
+    : d.solGrupo ? `[data-sol-grupo="${CSS.escape(d.solGrupo)}"]` : '';
+  const mismo = sel && document.querySelector(sel);
+  if(mismo && !mismo.disabled && mismo.getClientRects().length) mismo.focus(); else enfocarFila(null);
+}
+
 async function runBulk(action, rejectReason){
   const items=selectedPending();
   if(!items.length){ toast(T("admin.queue.bulk_reject.err_none_selected", null, "Seleccioná al menos una solicitud.")); return; }
+  const origen=document.activeElement;
   document.querySelectorAll('[data-bulk-action],[data-sol-grupo]').forEach(b=>b.disabled=true);
   let done=0, failed=[], demo=false;
   const usados=new Set();   // horarios que este lote ya dio
@@ -2389,16 +2647,18 @@ async function runBulk(action, rejectReason){
   }
   COLA_SEL.clear();
   await load();
+  focoTrasLote(origen);
   if(demo && !done) return;
   const base = action==='aprobar' ? nAprobadaTxt(done) : nRechazadaTxt(done);
   toast(failed.length
-    ? T("admin.queue.solicitudes.bulk_resultado_con_fallas", { base: base, n: failed.length, primero: failed[0] }, "{base} · {n} sin procesar: {primero}")
+    ? T("admin.queue.solicitudes.bulk_resultado_con_fallas", { base: base, n: failed.length, primero: failed[0] }, "{base}. {n} sin procesar: {primero}")
     : T("admin.queue.solicitudes.bulk_resultado_ok", { base: base }, "{base}."));
 }
 
 async function runBulkSugerencia(){
   const items=selectedPending().filter(s=>suggestFor(s)!=='none');
   if(!items.length){ toast(T("admin.queue.solicitudes.ninguna_con_sugerencia", null, "Ninguna de las seleccionadas tiene sugerencia.")); return; }
+  const origen=document.activeElement;
   document.querySelectorAll('[data-bulk-action],[data-sol-grupo]').forEach(b=>b.disabled=true);
   let ap=0, re=0, failed=[], demo=false;
   const usados=new Set();   // horarios que este lote ya dio
@@ -2417,10 +2677,11 @@ async function runBulkSugerencia(){
   }
   COLA_SEL.clear();
   await load();
+  focoTrasLote(origen);
   if(demo && !ap && !re) return;
-  const base = T("admin.queue.solicitudes.bulk_sugerencia_resultado", { aprobadas: nAprobadaTxt(ap), rechazadas: nRechazadaTxt(re) }, "{aprobadas} · {rechazadas}");
+  const base = T("admin.queue.solicitudes.bulk_sugerencia_resultado", { aprobadas: nAprobadaTxt(ap), rechazadas: nRechazadaTxt(re) }, "{aprobadas}, {rechazadas}");
   toast(failed.length
-    ? T("admin.queue.solicitudes.bulk_resultado_con_fallas", { base: base, n: failed.length, primero: failed[0] }, "{base} · {n} sin procesar: {primero}")
+    ? T("admin.queue.solicitudes.bulk_resultado_con_fallas", { base: base, n: failed.length, primero: failed[0] }, "{base}. {n} sin procesar: {primero}")
     : T("admin.queue.solicitudes.bulk_resultado_ok", { base: base }, "{base}."));
 }
 
@@ -2435,7 +2696,60 @@ function openBulkReject(){
 }
 
 // --- acciones ---
+// «Sin médico» in an approved row: the same choice the ficha and the queue card offer
+// (`/assign-options`: the doctors whose hours cover the minute first), inside the cell.
+function asignarEnCelda(celda, id){
+  celda.classList.add('sol-asig-abierta');
+  const cuerpo=html=>{ celda.innerHTML='<div class="sol-asig-pop">'+html+'</div>'; };
+  const no='<button type="button" class="btn btn-quiet" data-sol-asignar-no="'+esc(id)+'">'+esc(T("admin.queue.cancel.no", null, "No"))+'</button>';
+  cuerpo('<span role="status">'+esc(T("admin.queue.resched.cargando", null, "Buscando horarios libres…"))+'</span>');
+  fetch('/api/admin/requests/'+encodeURIComponent(id)+'/assign-options', {credentials:'same-origin'})
+    .then(r=>r.json().catch(()=>({})).then(j=>({r,j}))).then(({r,j})=>{
+      if(!celda.isConnected) return;
+      const med=(j&&j.medicos)||[];
+      if(!r.ok || !med.length){
+        cuerpo('<span role="status">'+esc(r.ok ? T("admin.queue.assign.sin_medicos", null, "Este servicio no tiene médicos para asignar.")
+          : errText(j, T("admin.queue.assign.error", null, "No se pudo asignar el médico.")))+'</span> '+no);
+        return;
+      }
+      const opts=l=>l.map(m=>'<option value="'+esc(m.id)+'">'+esc(medicoNombre(m.nombre))+'</option>').join('');
+      const en=med.filter(m=>m.cubre), otros=med.filter(m=>!m.cubre);
+      const grupos=en.length && otros.length
+        ? '<optgroup label="'+esc(T("admin.queue.assign.en_horario", null, "Atienden a esa hora"))+'">'+opts(en)+'</optgroup>'
+          +'<optgroup label="'+esc(T("admin.queue.assign.otros", null, "Otros médicos del servicio"))+'">'+opts(otros)+'</optgroup>'
+        : opts(med);
+      cuerpo('<select class="ct-in adm-sel" data-sol-asignar-sel aria-label="'+esc(T("admin.queue.assign.medico", null, "Médico"))+'">'+grupos+'</select> '
+        +'<button type="button" class="btn btn-ok" data-sol-asignar-go="'+esc(id)+'">'+esc(T("admin.queue.assign.si", null, "Asignar"))+'</button> '+no);
+      const sel=celda.querySelector('select'); if(sel) sel.focus();
+    }).catch(()=>{ if(celda.isConnected) toast(T("admin.queue.attendance.save_error_network", null, "No se pudo guardar. Revisá tu conexión.")); });
+}
+async function asignarGuardar(btn){
+  const celda=btn.closest('.sol-cell-medico'), sel=celda && celda.querySelector('[data-sol-asignar-sel]');
+  if(!sel || !sel.value) return;
+  celda.querySelectorAll('button, select').forEach(b=>{ b.disabled=true; });
+  try{
+    const r=await fetch('/api/admin/requests/'+encodeURIComponent(btn.dataset.solAsignarGo)+'/assign', {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify({medico_id:sel.value})});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok){
+      toast(errText(j, T("admin.queue.assign.error", null, "No se pudo asignar el médico.")));
+      celda.querySelectorAll('button, select').forEach(b=>{ b.disabled=false; });
+      return;
+    }
+    toast(T("admin.queue.assign.hecho_corto", null, "Médico asignado"));
+    await load();
+  }catch(_){
+    toast(T("admin.queue.attendance.save_error_network", null, "No se pudo guardar. Revisá tu conexión."));
+    celda.querySelectorAll('button, select').forEach(b=>{ b.disabled=false; });
+  }
+}
 document.addEventListener('click', async (e)=>{
+  const asig=e.target.closest('[data-sol-asignar]');
+  if(asig){ e.stopPropagation(); asignarEnCelda(asig.closest('.sol-cell-medico'), asig.dataset.solAsignar); return; }
+  const asigNo=e.target.closest('[data-sol-asignar-no]');
+  if(asigNo){ e.stopPropagation(); renderCola(); return; }
+  const asigGo=e.target.closest('[data-sol-asignar-go]');
+  if(asigGo){ e.stopPropagation(); await asignarGuardar(asigGo); return; }
   // ---- la cola: abrir una solicitud, tildarla, ordenar, traer más ----
   const ck=e.target.closest('.sol-ck');
   if(ck){
@@ -2460,8 +2774,14 @@ document.addEventListener('click', async (e)=>{
   const fila=e.target.closest('[data-hsi-retry],[data-hr-hsi]') ? null : e.target.closest('[data-sol-row]');
   if(fila){
     const id=String(fila.dataset.solRow);
-    SEL_ID = String(SEL_ID)===id ? null : id;   // volver a clickear la cierra
+    // volver a clickear la cierra — salvo la que abrió sola la pantalla: ese
+    // primer click es «quiero ésta», no «cerrala».
+    const quedaAbierta = String(SEL_ID)===id && SEL_AUTO===id;
+    SEL_ID = (String(SEL_ID)===id && !quedaAbierta) ? null : id;
+    SEL_AUTO = null;
+    if(!SEL_ID) SEL_CERRADA = true;
     renderCola();
+    if(SEL_ID) enfocarDetalle(); else enfocarFila(id);
     return;
   }
   const ordenar=e.target.closest('[data-sol-sort]');
@@ -2472,6 +2792,7 @@ document.addEventListener('click', async (e)=>{
     // sentido que el criterio elegido en Aprobadas siga sirviendo en Todas.
     if(FILTER==='pendiente'){
       COLA_SORT = COLA_SORT.key===k ? {key:k, dir:-COLA_SORT.dir} : {key:k, dir: k==='cuando' ? -1 : 1};
+      syncOrden(true);
     } else {
       RES_SORT = RES_SORT.key===k ? {key:k, dir:-RES_SORT.dir} : {key:k, dir: k==='turno' ? -1 : 1};
     }
@@ -2479,19 +2800,11 @@ document.addEventListener('click', async (e)=>{
     return;
   }
   if(e.target.closest('[data-sol-mas]')){
-    if(FILTER==='pendiente') COLA_LIMITE += COLA_LOTE; else COLA_LIMITE_RES += COLA_LOTE;
+    COLA_LIMITE_RES += COLA_LOTE;
     renderCola();
     return;
   }
-  const grpMas=e.target.closest('[data-sol-grp-mas]');
-  if(grpMas){
-    e.stopPropagation();
-    const k=grpMas.dataset.solGrpMas;
-    COLA_GRUPO_LIM[k] = (COLA_GRUPO_LIM[k] || COLA_GRUPO_BASE) + COLA_GRUPO_LOTE;
-    renderCola();
-    return;
-  }
-  if(e.target.closest('[data-sol-cerrar]')){ SEL_ID=null; renderCola(); return; }
+  if(e.target.closest('[data-sol-cerrar]')){ const era=SEL_ID; SEL_ID=null; SEL_CERRADA=true; renderCola(); enfocarFila(era); return; }
   // Plegar/desplegar un grupo de resueltas dentro de «Todas» (responsable del producto,
   // 2026-08-06: chevron en el encabezado, la cuenta queda visible siempre).
   const grpToggle=e.target.closest('[data-sol-grp-toggle]');
@@ -2588,8 +2901,7 @@ document.addEventListener('click', async (e)=>{
     // La solicitud se ABRE en el panel, que es donde ahora se lee — pendiente
     // o resuelta, las dos tienen panel desde este rediseño.
     SEL_ID=String(sid);
-    if(FILTER==='pendiente') COLA_LIMITE=Math.max(COLA_LIMITE, COLA_LOTE);
-    else COLA_LIMITE_RES=Math.max(COLA_LIMITE_RES, COLA_LOTE);
+    if(FILTER!=='pendiente') COLA_LIMITE_RES=Math.max(COLA_LIMITE_RES, COLA_LOTE);
     const fEstado=$('#f-estado'); if(fEstado) fEstado.value=FILTER;
     render();
     requestAnimationFrame(()=>{
@@ -2616,13 +2928,13 @@ document.addEventListener('click', async (e)=>{
       if(!res.ok){
         const msg={asistencia_no_elegible: T("admin.queue.solicitudes.asistencia_no_elegible", null, "La asistencia sólo se marca en turnos aprobados que ya pasaron.")}[j.error]
           || errText(j, T("admin.queue.attendance.save_error_specific", null, "No se pudo guardar la asistencia."));
-        toast(msg); attendance.disabled=false; return;
+        toast(msg); soltarBoton(attendance); return;
       }
       const base=asistencia==='ausente' ? T("admin.queue.solicitudes.inasistencia_registrada", null, "Inasistencia registrada.") : T("admin.queue.solicitudes.visita_registrada", null, "Visita registrada.");
       toast(EMR_SYNC_ACTIVE && j.hsi_sync==='sin_turno_hsi_vinculado'
         ? base+' '+T("admin.queue.solicitudes.sin_turno_hsi_vinculado", null, "No hay turno HSI vinculado para sincronizar.") : base);
       await load();
-    }catch(err){ if(!yaAvisado(err)) toast(T("admin.queue.solicitudes.error_de_red", null, "Error de red.")); if(String(err.message)!=='401') attendance.disabled=false; }
+    }catch(err){ if(!yaAvisado(err)) toast(T("admin.queue.solicitudes.error_de_red", null, "Error de red.")); if(String(err.message)!=='401') soltarBoton(attendance); }
     return;
   }
   const retry = e.target.closest('[data-hsi-retry]');
@@ -2634,8 +2946,15 @@ document.addEventListener('click', async (e)=>{
     const pintar = (estado, detalle) => HsiSync ? HsiSync.pintarServidor(retry, estado, detalle) : (retry.disabled = estado === 'enviando');
     pintar('enviando');
     try{
-      const res = await api(`/api/admin/requests/${retry.dataset.hsiRetry}/retry-hsi`, {method:'POST'});
-      const j = await res.json().catch(()=>({}));
+      let res = await api(`/api/admin/requests/${retry.dataset.hsiRetry}/retry-hsi`, {method:'POST'});
+      let j = await res.json().catch(()=>({}));
+      if(res.ok && j.estado === 'trabajando'){
+        // The retry as a staff job (core/admin_jobs.py): the same turning control until HSI's answer.
+        const Jobs = await window.sanaImportStatic('platform/admin-jobs.mjs');
+        const pedir = async url => { const r = await api(url); return Object.assign(await r.json().catch(()=>({})), {_status: r.status}); };
+        j = await Jobs.esperarTrabajo(j, pedir, {mensaje: T("admin.queue.solicitudes.hsi_no_confirmo_turno", null, "HSI no confirmó el turno.")});
+        res = {ok: (j._status || 200) < 400};
+      }
       if(!res.ok){
         // detalle = la causa real que clasificó el server (HSI caído vs.
         // agenda inexistente vs. horario ocupado) — cada una se resuelve
@@ -2689,6 +3008,9 @@ document.addEventListener('click', async (e)=>{
   const btn = e.target.closest('[data-act]');
   if(btn){
     const card = btn.closest('.card');
+    const resolvida = card && card.dataset.id;
+    const siguiente = filaSiguiente(resolvida);
+    const mismo = () => resolvida!=null && document.querySelector(`.card[data-id="${CSS.escape(String(resolvida))}"] [data-act="${CSS.escape(btn.dataset.act)}"]`);
     btn.disabled = true;
     try{
       const result=await executePending(card,btn.dataset.act);
@@ -2722,9 +3044,9 @@ document.addEventListener('click', async (e)=>{
         const ot = card.querySelector('.overturn-ctl');
         if(ot) ot.hidden = false;
       }
-      if(result.ok) await load(); else btn.disabled=false;
+      if(result.ok){ await load(); focoTrasResolver(resolvida, siguiente); } else soltarBoton(btn, mismo);
       if(ocupado){ SLOTS_CACHE.clear(); poblarTurnoSel(card, {tras409: result.code}); }
-    }catch(err){ if(!yaAvisado(err)) toast(T("admin.queue.solicitudes.error_de_red", null, "Error de red.")); if(String(err.message)!=='401') btn.disabled=false; }
+    }catch(err){ if(!yaAvisado(err)) toast(T("admin.queue.solicitudes.error_de_red", null, "Error de red.")); if(String(err.message)!=='401') soltarBoton(btn, mismo); }
     return;
   }
   const rf = e.target.closest('[data-refresh]');
@@ -2760,21 +3082,26 @@ document.addEventListener('keydown', e=>{
   if(e.metaKey||e.ctrlKey||e.altKey||e.shiftKey) return;
   const tag = (e.target && e.target.tagName || '').toLowerCase();
   if(tag==='input'||tag==='select'||tag==='textarea'||(e.target&&e.target.isContentEditable)) return;
-  if(e.key==='Escape' && SEL_ID){ e.preventDefault(); SEL_ID=null; renderCola(); return; }
+  if(e.key==='Escape' && SEL_ID){ e.preventDefault(); const era=SEL_ID; SEL_ID=null; SEL_CERRADA=true; renderCola(); enfocarFila(era); return; }
   if(e.key==='ArrowDown' || e.key==='ArrowUp'){
     const filas=[...document.querySelectorAll('#list [data-sol-row]')];
     if(!filas.length) return;
     e.preventDefault();
     const i=filas.findIndex(f=>String(f.dataset.solRow)===String(SEL_ID));
     const next=e.key==='ArrowDown' ? Math.min(filas.length-1, i+1) : Math.max(0, i<0?0:i-1);
+    const enLista = $('#list').contains(document.activeElement);
     SEL_ID=String(filas[next].dataset.solRow);
     renderCola();
+    if(enLista) enfocarFila(SEL_ID);
     const abierta=document.querySelector('#list .sol-row-on');
     if(abierta) abierta.scrollIntoView({block:'nearest'});
     return;
   }
   const key = e.key.toLowerCase();
   if(key!=='a' && key!=='r') return;
+  // a request the screen opened by itself is not armed: a stray key must not
+  // decide what the operator never opened (a click on its row arms it)
+  if(SEL_AUTO && SEL_AUTO===String(SEL_ID)) return;
   const card = document.querySelector('#list .card[data-id]');
   if(!card) return;
   const btn = card.querySelector(`[data-act="${key==='a'?'aprobar':'rechazar'}"]`);
@@ -2828,8 +3155,17 @@ function aplicarDerivacion(card, svc){
   const cen = ((SVC_LIST.find(x=>x.id===svc)||{}).centro) || (row&&row.centro_slug) || '';
   const centro = card.querySelector('.sol-pide-line2 .sol-pide-centro');
   if(centro && cen) centro.textContent = cenNombre(cen);
+  // The picked field is about to hide: focus that stayed in it would fall to
+  // <body> and a screen reader would lose its place in the card (hospital
+  // administrator, 2026-11-18). It returns to «Derivar», and the toast says
+  // where the request now goes.
+  const habiaFoco = !!(edit && edit.contains(document.activeElement));
   if(edit) edit.hidden=true;
   if(toggle) toggle.setAttribute('aria-expanded','false');
+  if(habiaFoco && toggle){
+    toggle.focus();
+    toast(T("admin.queue.solicitudes.derivada_a", { servicio: svcNombre(svc) }, "Se aprobará en {servicio}."));
+  }
 }
 
 // "Otro motivo…" en el select de rechazo → abre el campo de texto libre
@@ -2848,6 +3184,8 @@ document.addEventListener('change', async (e)=>{
   }
   const sel = e.target.closest('.motivo-sel');
   if(sel){
+    // The operator's choice wins over what the agenda would pick later.
+    sel.dataset.tocado = '1';
     // La fila es `.sol-res-row` en el panel de detalle; `.card` queda de
     // reserva. Antes buscaba `.acts` —la tarjeta vieja, que ya no se
     // renderiza— así que elegir un motivo tiraba TypeError y «Otro motivo…»
@@ -2877,26 +3215,32 @@ document.addEventListener('change', async (e)=>{
   const inp = e.target.closest('.campo-edit');
   if(inp){
     const sid = inp.dataset.sid, campo = inp.dataset.campo, valor = inp.value.trim();
+    // Enter guarda con el foco en el campo: apagado, el foco cae a la página.
+    // Al salir del campo (Tab, un click) el foco ya está en otro lado y se deja.
+    const conFoco = document.activeElement === inp;
+    const elMismo = () => document.querySelector(`.campo-edit[data-sid="${CSS.escape(String(sid))}"][data-campo="${CSS.escape(String(campo))}"]`);
+    const soltar = () => { if(conFoco) soltarBoton(inp, elMismo); else inp.disabled = false; };
     inp.disabled = true;
     try{
       const res = await api(`/api/admin/requests/${sid}/campos`, {
         method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({campo, valor}) });
       const j = await res.json().catch(()=>({}));
-      if(!res.ok){ toast(errText(j, T("admin.queue.solicitudes.no_se_pudo_guardar_correccion", null, "No se pudo guardar la corrección."))); inp.disabled=false; return; }
+      if(!res.ok){ toast(errText(j, T("admin.queue.solicitudes.no_se_pudo_guardar_correccion", null, "No se pudo guardar la corrección."))); soltar(); return; }
       const s = ALL.find(x=>String(x.id)===String(sid));
       if(s){
         s.ai_json = s.ai_json || {};
         s.ai_json.campos = j.campos || s.ai_json.campos;
       }
       render();
+      soltar();
       // matrícula corregida → re-verificar contra REFEPS con el nuevo valor
       if(campo==='matricula' && s){
         const c = (s.ai_json && s.ai_json.campos) || {};
         const mat = c.matricula && c.matricula.valor;
         if(mat) verificarMatricula(sid, mat, (c.medico && c.medico.valor) || '');
       }
-    }catch(err){ if(!yaAvisado(err)) toast(T("admin.queue.solicitudes.error_de_red", null, "Error de red.")); if(String(err.message)!=='401') inp.disabled=false; }
+    }catch(err){ if(!yaAvisado(err)) toast(T("admin.queue.solicitudes.error_de_red", null, "Error de red.")); if(String(err.message)!=='401') soltar(); }
   }
 });
 
@@ -2960,8 +3304,15 @@ function agendaMarcar(card, estado){
     sel.removeAttribute('aria-busy');
     delete sel.dataset.agenda;
     if(btn) btn.disabled = false;
+    // Apagados, el horario o «Aprobar» soltaron el foco a la página (un 409
+    // pide la agenda de nuevo con el foco en «Aprobar»): vuelve adonde estaba.
+    const previo = card._agendaFoco;
+    card._agendaFoco = null;
+    if(previo) soltarBoton(previo);
     return;
   }
+  const a = document.activeElement;
+  if(a && (a===sel || a===btn)) card._agendaFoco = a;
   sel.disabled = true;
   sel.dataset.agenda = estado;
   if(estado==='cargando') sel.setAttribute('aria-busy','true'); else sel.removeAttribute('aria-busy');
@@ -3006,6 +3357,9 @@ async function poblarTurnoSel(card, opts){
   card._agendaTok = tok;
   sel.innerHTML = `<option value="" selected disabled>${esc(T("admin.queue.solicitudes.agenda_cargando", null, "Cargando horarios…"))}</option>`;
   hid.value = ''; free.hidden = true;
+  delete hid.dataset.manual;   // agenda nueva: lo que se vuelva a poner lo pone la tarjeta
+  const primero0 = card.querySelector('.turno-primero');
+  if(primero0){ primero0.hidden = true; primero0.dataset.v = ''; }   // la del médico anterior no vale
   agendaMarcar(card, 'cargando');
   let turnos;
   try{ turnos = await slotsPara(svc, med, true); }
@@ -3016,6 +3370,7 @@ async function poblarTurnoSel(card, opts){
   if(card._agendaTok!==tok || svcNow!==svc || medNow!==med) return;
   card._agendaReintento = 0;
   agendaMarcar(card, '');
+  motivoSegunAgenda(card, turnos.length > 0);
   if(!turnos.length){
     // sin agenda: sólo queda cargar la hora a mano
     sel.innerHTML = `<option value="__otro" selected>${esc(T("admin.queue.solicitudes.otro_horario", null, "Otro horario…"))}</option>`;
@@ -3031,12 +3386,21 @@ async function poblarTurnoSel(card, opts){
   const pedidoV = pedido ? `${pedido.dia}T${pedido.hora}` : '';
   // El hold del propio paciente saca su horario de /api/service-slots: libre
   // según el server → se agrega y se pre-elige; tomado → no se pre-elige nada.
+  // La primera hora libre de la lista de la mesa, antes de sumar el horario
+  // pedido: es el hecho que el combo de médicos y la línea «Primer horario
+  // libre» repiten (salud 30.11: el campo decía 7 ene y el 3 dic estaba libre).
+  const primerLibre = turnos.reduce((m, t)=>(!m || `${t.dia}T${t.hora}` < `${m.dia}T${m.hora}` ? t : m), null);
+  etiquetarMedico(card, med, primerLibre);
   if(pedido && pedido.libre && !turnos.some(t=>`${t.dia}T${t.hora}`===pedidoV)){
-    turnos = [{dia: pedido.dia, hora: pedido.hora}].concat(turnos);
+    // En su lugar cronológico, no al frente: el horario pedido queda
+    // preseleccionado pero no tapa los días anteriores de la lista.
+    turnos = turnos.concat([{dia: pedido.dia, hora: pedido.hora}])
+      .sort((a, b)=>(`${a.dia}T${a.hora}`).localeCompare(`${b.dia}T${b.hora}`));
   }
   const def = tras409 ? '' : pedido ? (pedido.libre ? pedidoV : '') : turnoPreferido(turnos, prefGeneral(s && s.preferencia_horario));
   const otro = tras409==='turno_medico_tomado' ? previo : '';
   hid.value = otro || def;
+  if(otro) hid.dataset.manual = '1';   // el horario ocupado queda a decisión de la mesa (¿sobreturno?)
   const elegi = (def || otro) ? '' : `<option value="" selected disabled>${esc(T("admin.queue.solicitudes.elegi_horario", null, "Elegí un horario"))}</option>`;
   sel.innerHTML = elegi + turnos.map(t=>{
     const v = `${t.dia}T${t.hora}`;
@@ -3044,7 +3408,48 @@ async function poblarTurnoSel(card, opts){
   }).join('') + `<option value="__otro"${otro?' selected':''}>${esc(T("admin.queue.solicitudes.otro_horario", null, "Otro horario…"))}</option>`;
   free.hidden = !otro;
   if(otro) free.value = otro;
+  // El campo muestra UN horario: si no es la primera hora libre, la mesa la ve
+  // y la toma con un toque.
+  const primero = card.querySelector('.turno-primero');
+  if(primero){
+    const pv = primerLibre ? `${primerLibre.dia}T${primerLibre.hora}` : '';
+    const lejos = !!pv && !!hid.value && hid.value !== pv && hid.value > pv;
+    primero.hidden = !lejos;
+    primero.dataset.v = pv;
+    primero.textContent = pv
+      ? T("admin.queue.solicitudes.primer_libre", { cuando: fmtTurno(pv) }, "Primer horario libre: {cuando}") : '';
+  }
 }
+// El combo de médicos nombra la primera hora libre de la MISMA lista que el
+// campo de horario (la de la mesa, para el servicio de la solicitud): el
+// «libre …» que traía el catálogo público es la agenda del médico en su
+// propio servicio y podía decir otro día.
+function etiquetarMedico(card, nombre, primero){
+  const sel = card.querySelector('.med-sel');
+  const box = nombre && sel && sel.closest && sel.closest('.cmb');
+  if(!box) return;
+  let items;
+  try{ items = JSON.parse(box.dataset.items || '[]'); }catch(e){ return; }
+  const it = items.find(x=>x.v===nombre);
+  if(!it) return;
+  it.s = primero
+    ? T("admin.queue.solicitudes.libre_desde", { cuando: fmtTurno(`${primero.dia}T${primero.hora}`) }, "— libre {cuando}") : '';
+  box.dataset.items = JSON.stringify(items);
+}
+document.addEventListener('click', e=>{
+  const b = e.target.closest && e.target.closest('.turno-primero');
+  if(!b || !b.dataset.v || b.hidden) return;
+  const card = b.closest('.card');
+  const sel = card && card.querySelector('.turno-sel');
+  const hid = card && card.querySelector('.turno');
+  if(!sel || !hid) return;
+  const free = card.querySelector('.turno-free');
+  sel.value = b.dataset.v;
+  hid.value = b.dataset.v;
+  hid.dataset.manual = '1';   // lo eligió la mesa: un lote no lo cambia en silencio
+  if(free) free.hidden = true;
+  b.hidden = true;
+});
 function poblarTurnoSels(){
   document.querySelectorAll('#list .card[data-id]').forEach(c=>{ poblarTurnoSel(c); });
 }
@@ -3055,6 +3460,7 @@ document.addEventListener('change', e=>{
   if(!acts) return;
   const hid = acts.querySelector('.turno'), free = acts.querySelector('.turno-free');
   if(!hid || !free) return;
+  hid.dataset.manual = '1';   // lo eligió la mesa: un lote no lo cambia en silencio
   if(ts.value==='__otro'){
     free.value = hid.value || free.value;
     free.hidden = false; free.focus();
@@ -3062,13 +3468,17 @@ document.addEventListener('change', e=>{
     hid.value = ts.value;
     free.hidden = true;
   }
+  const primero = acts.querySelector('.turno-primero');
+  if(primero && primero.dataset.v) primero.hidden = !(hid.value && hid.value > primero.dataset.v);
 });
 document.addEventListener('input', e=>{
   const f = e.target.closest('.turno-free');
   if(!f || !f.value) return;
   const fila = f.closest('.sol-res-row') || f.closest('.card');
   const hid = fila && fila.querySelector('.turno');
-  if(hid) hid.value = f.value;
+  if(hid){ hid.value = f.value; hid.dataset.manual = '1'; }
+  const primero = fila && fila.querySelector('.turno-primero');
+  if(primero && primero.dataset.v) primero.hidden = !(f.value > primero.dataset.v);
 });
 // derivar a otro servicio / cambiar médico invalida el cache local de slots y
 // re-puebla el select de ESA tarjeta (default = franja preferida de nuevo).
@@ -3116,6 +3526,12 @@ document.addEventListener('keydown', e=>{
 // operador vuelve a ella).
 $('#q').addEventListener('input', e=>{ FILTERS.q = e.target.value; PAGE = 1; COLA_LIMITE_RES = COLA_LOTE; saveRequestPrefs(); render(); });
 $('#f-estado').addEventListener('change', e=>{ FILTER = e.target.value; SOLO_PROXIMOS = false; PAGE = 1; SEL_ID = null; saveRequestPrefs(); render(); });
+const _fOrden = $('#f-orden');
+if(_fOrden) _fOrden.addEventListener('change', e=>{
+  COLA_SORT = {key:'cuando', dir: e.target.value==='antiguas' ? 1 : -1};
+  syncOrden(true);
+  renderCola();
+});
 [['f-medico','medico'],['f-especialidad','especialidad'],['f-servicio','servicio'],['f-centro','centro'],['f-verdict','verdict'],['f-sug','sug']].forEach(([id,k])=>{
   $('#'+id).addEventListener('change', e=>{ FILTERS[k] = e.target.value; SOLO_PROXIMOS = false; PAGE = 1; COLA_LIMITE_RES = COLA_LOTE; saveRequestPrefs(); render(); });
 });
@@ -3174,7 +3590,8 @@ async function bootDirectScreen(){
       prefsReady,
       tableReady,
       solicitudesReady,
-      hsiSyncReady
+      hsiSyncReady,
+      forecastReady
     ]);
   } catch (error) {
     // A renderer failure can arrive before a delayed locale module. Wait for

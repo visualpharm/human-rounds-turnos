@@ -438,16 +438,15 @@ def _asks_for_something_we_dont_do(frases):
 
 
 def _center_name(slug):
+    """El nombre del centro como lo lee quien mira: `pack_l10n.center_name`,
+    la única lectura (ronda 28 de usabilidad, J10)."""
     if not slug:
         return ""
     try:
-        from app.patient_web import catalog
-        for c in (catalog.centers() or []):
-            if isinstance(c, dict) and str(c.get("slug") or c.get("id")) == str(slug):
-                return c.get("name") or ""
+        from app.core import pack_l10n
+        return pack_l10n.center_name(slug)
     except Exception:  # noqa: BLE001
-        pass
-    return ""
+        return ""
 
 
 def _localized(s, lang):
@@ -458,8 +457,8 @@ def _localized(s, lang):
     español, y el operador de la cola también trabaja en español (i18n.md: "el
     admin sigue siendo español-first"), así que traducir esos campos rompería
     el matcheo sin beneficiar a nadie. Sólo la copia que se muestra cambia de
-    idioma — nunca la que se compara. Un centro NO pasa por acá: su nombre es
-    un topónimo y pack_l10n.FIELDS ya lo deja afuera (nunca se traduce)."""
+    idioma — nunca la que se compara. El nombre de un centro se lee aparte, en
+    `_center_name`."""
     if not s:
         return s
     try:
@@ -519,15 +518,54 @@ def _when(dia, hora, lang=None):
     para una instalación que no habilitó un segundo idioma."""
     try:
         import datetime
-        d = datetime.date.fromisoformat(str(dia))
-        primary = str(lang or "es").split("-")[0].lower()
-        if primary == "en":
-            return (f"{_WEEKDAYS['en'][d.weekday()]}, "
-                    f"{_MONTHS['en'][d.month - 1]} {d.day}, {hora}")
-        wd = _WEEKDAYS["es"][d.weekday()].capitalize()
-        return f"{wd} {d.day} de {_MONTHS['es'][d.month - 1]}, {hora}"
+        datetime.date.fromisoformat(str(dia))
     except Exception:  # noqa: BLE001
         return f"{dia} {hora}".strip()
+    day = day_text(dia, lang)
+    return f"{day[:1].upper()}{day[1:]}, {hora}"
+
+
+def when_in_phrase(dia, hora, lang=None, hoy=None, year=False):
+    """The slot inside a sentence the patient reads ON SCREEN, right after a
+    colon: 'hoy, 17:00' / 'mañana, martes 17, 09:00' / 'viernes 20, 17:00'
+    (a day of the next six, without the month) / 'lunes 30 de noviembre,
+    17:00' — the shared friendly date of the public site, week form
+    (site_schedule._friendly_date_in_phrase), today and tomorrow by the
+    installation's clock, the hour as every public list prints it. A mail
+    keeps `_when`: it is read later, and a relative day rots. `year`: a day
+    already gone says its year, as `_friendly_date` does for another year."""
+    from app.core import format as fmt
+    from app.patient_web import site_schedule
+    try:
+        h, m = str(hora).split(":")[:2]
+        hora = fmt.hour_text(int(h) * 60 + int(m))
+    except (TypeError, ValueError):
+        pass
+    lang, token = i18n.bind_lang(lang or i18n.active())
+    try:
+        return site_schedule._friendly_date_in_phrase(dia, hora, hoy, week=True, year=year) \
+            or _when(dia, hora, lang)
+    finally:
+        i18n.unbind(token)
+
+
+def day_text(dia, lang=None, hoy=None):
+    """'martes 17 de noviembre' / 'Tuesday, November 17' — the day alone, to
+    sit inside a sentence ('abre el martes 17 de noviembre'). With `hoy` (a
+    sentence read on screen now): a day of the next six drops its month —
+    'abre el viernes 20' / 'Friday 20' — the public site's one month rule
+    (ui review 2026-11-16)."""
+    try:
+        import datetime
+        d = datetime.date.fromisoformat(str(dia))
+    except (TypeError, ValueError):
+        return str(dia or "")
+    en = str(lang or "es").split("-")[0].lower() == "en"
+    if hoy is not None and 0 < (d - hoy).days <= 6:
+        return f"{_WEEKDAYS['en' if en else 'es'][d.weekday()]} {d.day}"
+    if en:
+        return f"{_WEEKDAYS['en'][d.weekday()]}, {_MONTHS['en'][d.month - 1]} {d.day}"
+    return f"{_WEEKDAYS['es'][d.weekday()]} {d.day} de {_MONTHS['es'][d.month - 1]}"
 
 
 def slots_for(servicio, limite=_MAX_SLOTS, lang=None):
@@ -574,7 +612,11 @@ def appointment_link(base, servicio_id, dia=None, hora=None):
 
 
 def referral_link(base, servicio_id):
-    """Subir la orden de nuevo, con el servicio ya puesto."""
+    """Subir la orden de nuevo, con el servicio ya puesto. Con la lectura de órdenes apagada
+    (TURNOS_AI_REFERRAL_READING=0) no hay asistente: la orden se sube en el paso del turno."""
+    from app.ai import ai_referral
+    if not ai_referral.reading_enabled():
+        return appointment_link(base, servicio_id)
     return f"{base}/upload-order?service={servicio_id}"
 
 
@@ -597,6 +639,22 @@ def _remedy_reupload(causa, base, lang, actual, actual_id):
     titulo_key, titulo_default = titulo_por_causa[causa]
     actual_l = _localized(actual, lang)
     nombre = (actual_l or {}).get("nombre") or _service_name(actual_id)
+    from app.ai import ai_referral
+    if not ai_referral.reading_enabled():
+        # Sin lectura de órdenes no hay dónde sumar la orden a este pedido: se pide el turno
+        # de nuevo y la orden va en su paso (referral_link lleva ahí).
+        return {
+            "titulo": i18n.t_or(titulo_key, titulo_default, lang),
+            "detalle": i18n.t_or(
+                "remedy.detalle.reupload_booking",
+                ("Falta la orden de {nombre}. Pedí el turno de nuevo y, en el paso de la orden, "
+                 "subí una foto donde se lea todo (incluida la fecha)."),
+                lang, nombre=nombre),
+            "acciones": [{"texto": i18n.t_or("remedy.accion.pedir_con_orden",
+                                              "Pedir el turno con la orden", lang),
+                          "url": referral_link(base, actual_id)}],
+            "turnos": [],
+        }
     return {
         "titulo": i18n.t_or(titulo_key, titulo_default, lang),
         "detalle": i18n.t_or(

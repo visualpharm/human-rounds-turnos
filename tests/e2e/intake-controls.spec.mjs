@@ -80,9 +80,12 @@ async function harness(page, { failLoad = false, holdModule = false, rejectModul
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <link rel="stylesheet" href="/human-rounds.css"><link rel="stylesheet" href="/admin-gate.css">
         <link rel="stylesheet" href="/admin-shell.css"><link rel="stylesheet" href="/admin-direct.css">
-        <script>window.SANA_COUNTRY_PHONE=${JSON.stringify(country.phone)};window.sanaImportStatic=(name)=>import(name.indexOf("/")>=0?"/static/"+name:"/"+name);</script>
-        </head><body><main class="adm5-main"><header class="adm-topbar"><h1 class="adm-h1" id="adm-h1">Captura de síntomas</h1></header>
+        <script>window.SANA_COUNTRY_PHONE=${JSON.stringify(country.phone)};</script>
+        </head><body><main class="adm5-main"><header class="adm-topbar"><h1 class="adm-h1" id="adm-h1">Entrevista previa</h1></header>
         <div class="adm-content-wrap"><section id="sec-entrevistas" data-load-error="No se pudo cargar." data-retry="Retry"></section></div></main>
+        <script src="/admin-shell.js"></script>
+        <script>/* after the shell (it brings the empty state): the fixture has no manifest, so its loader replaces the shell's */
+        window.sanaImportStatic=(name)=>import(name.indexOf("/")>=0?"/static/"+name:"/"+name);</script>
         <script type="module" src="/static/platform/admin-control-fit.mjs"></script>
         <script type="module">
           (function () {
@@ -90,8 +93,9 @@ async function harness(page, { failLoad = false, holdModule = false, rejectModul
             var url = "${MODULE_PATH}";
             function showLoadError() {
               if (!host) return;
-              host.innerHTML = '<p class="adm-empty">' + (host.getAttribute("data-load-error") || "") +
-                '</p><button class="btn" type="button" data-ent-retry>' + (host.getAttribute("data-retry") || "") + "</button>";
+              host.innerHTML = window.sanaEmptyState({ kind: "error",
+                title: host.getAttribute("data-load-error") || "No se pudo cargar.",
+                action: { label: host.getAttribute("data-retry") || "Reintentar", attrs: { "data-ent-retry": true } } });
               var retry = host.querySelector("[data-ent-retry]");
               if (retry) retry.addEventListener("click", function () { location.reload(); });
             }
@@ -104,7 +108,7 @@ async function harness(page, { failLoad = false, holdModule = false, rejectModul
       if (rejectModule) return route.abort("failed");
       await moduleHeld;
     }
-    const allowed = ["/tokens.css", "/human-rounds.css", "/admin-shell.css", "/admin-gate.css", "/admin-direct.css", "/static/platform/format.mjs", "/static/platform/admin-session.mjs", "/static/platform/admin-control-fit.mjs", "/static/platform/admin-preferences.mjs", "/static/platform/i18n.mjs", ...MODULE_DEPS, MODULE_PATH];
+    const allowed = ["/admin-shell.js", "/tokens.css", "/human-rounds.css", "/admin-shell.css", "/admin-gate.css", "/admin-direct.css", "/static/platform/format.mjs", "/static/platform/admin-session.mjs", "/static/platform/admin-control-fit.mjs", "/static/platform/admin-preferences.mjs", "/static/platform/i18n.mjs", ...MODULE_DEPS, MODULE_PATH];
     if (allowed.includes(url.pathname)) return route.fulfill({
       contentType: url.pathname.endsWith("css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8",
       body: readFileSync(diskOf(url.pathname), "utf8"),
@@ -239,7 +243,7 @@ test("intake: rejected native module shows the existing retry recovery", async (
   const h = await harness(page, { rejectModule: true });
   await h.navigation;
   await expect(h.page.locator("[data-ent-retry]")).toBeVisible();
-  await expect(h.page.locator(".adm-empty")).toHaveText(/No se pudo cargar/, { useInnerText: true });
+  await expect(h.page.locator('[data-empty-state="error"] .adm-empty-title')).toHaveText(/No se pudo cargar/, { useInnerText: true });
   expect(await h.page.evaluate(() => typeof window.SanaEntrevistas)).toBe("undefined");
   expect(await h.page.evaluate(() => typeof window.sanaRouteEntrevistas)).toBe("undefined");
 });

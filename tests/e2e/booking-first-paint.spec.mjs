@@ -312,10 +312,34 @@ for (const schedule of POPULATED_SCHEDULES) {
   }
 }
 
-test("booking launcher regression catches a deliberately restored fixed phone control", async ({ page }, testInfo) => {
-  test.setTimeout(TEST_TIMEOUT_MS);
+// The probe scrolls every slot to the bottom edge and asks what owns the point where the launcher
+// would sit, so it only reproduces the interception when the slots reach the launcher's strip: at
+// 390x844 that is a first screen of about six rows of four hours. How many rows the real agenda
+// offers depends on the hour (at 09:00 «Hoy» still has 8 hours, the page ends above the strip and
+// the fixed control covers nothing) and on the weekday: the service takes Monday to Friday 08-12
+// and Sunday 09-12, so on a Friday the second day shown is Sunday, whose last row holds a single
+// slot at the left edge and leaves the launcher's corner empty (red every Friday, 20.11). So this
+// case runs on a second app whose clock starts at 06:00 (Buenos Aires, UTC-3 all year) of the
+// nearest Monday to Thursday from today: «Hoy» and the next day are then two full weekdays whenever
+// the suite runs. The day is today or later, never a literal: whatever reads the machine's clock
+// (Postgres' now(), the fixtures' seeding) must never find the app's clock in the past.
+function launcherClockAt() {
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Argentina/Buenos_Aires", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+  const day = new Date(`${today}T12:00:00Z`);
+  while (day.getUTCDay() === 0 || day.getUTCDay() >= 5) day.setUTCDate(day.getUTCDate() + 1);
+  return `${day.toISOString().slice(0, 10)}T06:00:00-03:00`;
+}
+
+test("booking launcher regression catches a deliberately restored fixed phone control", async ({ page, launchApp }, testInfo) => {
+  test.setTimeout(TEST_TIMEOUT_MS * 2);
+  const pinned = await launchApp({
+    dbName: "sana_turnos_test_e2e_booking_first_paint_clock", clockAt: launcherClockAt(),
+    env: { INTAKE_CASE_PER_HOUR: "1000" },
+  });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/service/medicina-general-riverside-clinic/book", {
+  await page.goto(`${pinned.baseUrl}/service/medicina-general-riverside-clinic/book`, {
     waitUntil: "domcontentloaded", timeout: 20000,
   });
   const slots = page.locator(".wz-seg-opt[data-slot][data-dia]");
@@ -454,11 +478,16 @@ for (const viewport of [
   test(`rejected booking dependency recovers without hiding support on ${viewport.label}`, async ({ page }, testInfo) => {
     test.setTimeout(TEST_TIMEOUT_MS);
     await page.setViewportSize(viewport);
-    let failFirst = true;
+    // The page retries a module that did not arrive once, a second later
+    // (site_listing._TURNOS_BOOT_JS importUrl, ?retry=1): the dependency stays
+    // down for both attempts, so the recovery line is what the patient gets,
+    // and comes back for the reload.
+    let failing = true;
+    let aborted = 0;
     await installLayoutShiftProof(page);
-    await page.route("**/static/platform/format.*.mjs", async (route) => {
-      if (failFirst) {
-        failFirst = false;
+    await page.route(/\/static\/platform\/format\.[a-f0-9]{8}\.mjs(\?.*)?$/, async (route) => {
+      if (failing) {
+        aborted += 1;
         await route.abort("failed");
         return;
       }
@@ -471,8 +500,11 @@ for (const viewport of [
       beforeRecovery: await stableShell(page),
       shifts: await layoutShifts(page),
     });
-    const recovery = page.locator("#svc-form-host .svc-sub");
+    // The page's one recovery line (showLoadError): message + «Recargar la página».
+    const recovery = page.locator("#svc-form-host .svc-alert");
     await expect(recovery).toBeVisible({ timeout: 15000 });
+    expect(aborted, "the dependency was asked for at least once").toBeGreaterThan(0);
+    await expect(recovery.locator("a[data-load-reload]")).toBeVisible();
     const recoveryText = (await recovery.textContent()) || "";
     const failed = await page.evaluate(() => ({
       boot: document.getElementById("svc-form-host")?.classList.contains("svc-form-host--schedule-boot"),
@@ -495,6 +527,7 @@ for (const viewport of [
     expect(failedCls,
       `rejected dependency shifted ${failedCls}: ${JSON.stringify(failedShifts)}`).toBeLessThan(SHIFT_BUDGET);
 
+    failing = false;
     await page.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
     await expect(page.locator(".wz-seg-opt[data-slot][data-dia]").first()).toBeVisible({ timeout: 15000 });
     const afterReload = await stableShell(page);
@@ -523,7 +556,14 @@ for (const viewport of VIEWPORTS.filter((v) => v.width <= 390)) {
     const linkBox = () => page.evaluate(() => {
       const box = document.getElementById("wz-noorden")?.getBoundingClientRect();
       const footer = document.querySelector("footer.site")?.getBoundingClientRect();
-      return box ? { top: Math.round(box.top), height: Math.round(box.height), footerTop: Math.round(footer?.top ?? 0) } : null;
+      // «Cómo prepararte» (#wz-orden-prep) fills in under the link once its guide loads, below the fold by design:
+      // the footer is compared without it, so everything ABOVE the card still has to hold still.
+      const prepBox = document.getElementById("wz-orden-prep");
+      const shown = prepBox ? prepBox.style.display : "";
+      if (prepBox) prepBox.style.display = "none";
+      const footerTop = Math.round(document.querySelector("footer.site")?.getBoundingClientRect().top ?? 0);
+      if (prepBox) prepBox.style.display = shown;
+      return box ? { top: Math.round(box.top), height: Math.round(box.height), footerTop } : null;
     });
     const painted = await linkBox();
     expect(painted, "the server-painted order step must already hold the link").toBeTruthy();

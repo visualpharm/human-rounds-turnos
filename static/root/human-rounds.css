@@ -32,11 +32,11 @@
    Vertical gaps 8/16/24. Demo review 2026-11-15: the footer is key information for
    elderly readers, so nothing in it is under 15px or grey (supersedes the 13px
    «smaller than the page» rule of 2026-10-28). One block for both themes. */
-body footer.site,body footer.about-footer,body>.wrap>footer,#stzc-page>.wrap>footer{border:0;border-top:1px solid var(--border-strong);border-radius:0;box-shadow:none;background:transparent;margin-top:var(--space-4);margin-bottom:0;padding:var(--space-3) 0 var(--space-2);display:flex;flex-direction:column;gap:0;}
-body footer.site .fmision{margin:0 0 8px;font-size:15px;line-height:1.5;color:var(--text);}
+body footer.site,body footer.about-footer,body>.wrap>footer,#stzc-page>.wrap>footer{border:0;border-radius:0;box-shadow:none;background:transparent;margin-top:var(--space-4);margin-bottom:0;padding:var(--space-3) 0 var(--space-2);display:flex;flex-direction:column;gap:0;}
+body footer.site .fmision{margin:0 0 8px;font-size:var(--fs-body);line-height:1.5;color:var(--text);}
 body footer.site .flinks{display:flex;flex-wrap:wrap;gap:0 24px;width:100%;}
 body>.wrap>footer,#stzc-page>.wrap>footer{flex-direction:row;flex-wrap:wrap;gap:0 24px;}
-body footer.site a,body footer.about-footer a,body>.wrap>footer a,#stzc-page>.wrap>footer a{display:inline-flex;align-items:center;min-height:44px;font-size:15px;color:var(--text);text-decoration:none;}
+body footer.site a,body footer.about-footer a,body>.wrap>footer a,#stzc-page>.wrap>footer a{display:inline-flex;align-items:center;min-height:44px;font-size:var(--fs-body);color:var(--text);text-decoration:none;}
 body footer.site a:hover,body footer.about-footer a:hover,body>.wrap>footer a:hover,#stzc-page>.wrap>footer a:hover{color:var(--link-hover,var(--text));}
 body footer .fcredit,body footer.site a.fcredit,body>.wrap>footer a.fcredit,#stzc-page>.wrap>footer a.fcredit{margin-left:auto;color:var(--text);}
 /* Aviso de la instalación (sitio.json priority_notice) y «Urgencias: 107»:
@@ -49,8 +49,8 @@ body footer .fcredit,body footer.site a.fcredit,body>.wrap>footer a.fcredit,#stz
    su frase, con el afecto de link del tema (tokens.css), y su regla va con la
    misma especificidad que su variante con #stzc-page para ganarle a los links
    del pie. */
-body footer .fnotice{flex:0 0 100%;width:100%;box-sizing:border-box;margin:0 0 8px;font-size:15px;line-height:1.5;color:var(--text);text-wrap:pretty;}
-body footer .fnotice.furg{margin-bottom:8px;font-size:16px;line-height:1.4;font-weight:600;}
+body footer .fnotice{flex:0 0 100%;width:100%;box-sizing:border-box;margin:0 0 8px;font-size:var(--fs-body);line-height:1.5;color:var(--text);text-wrap:pretty;}
+body footer .fnotice.furg{margin-bottom:8px;font-size:var(--fs-body);line-height:1.4;font-weight:600;}
 body footer .fnotice + :not(.fnotice){margin-top:8px;}
 :root body footer .fnotice.fnotice a,
 :root #stzc-page footer .fnotice.fnotice a{display:inline;min-height:0;margin:0;font-size:inherit;color:var(--link,var(--accent));text-decoration-line:var(--link-decoration,none);}
@@ -95,6 +95,15 @@ a{color:var(--link,var(--accent));text-decoration-line:var(--link-decoration,non
   text-underline-offset:3px;text-decoration-skip-ink:auto;
   transition:text-decoration-color .12s,color .12s;}
 a:hover{color:var(--link-hover,var(--accent-hover));text-decoration-color:var(--link-underline-hover,currentColor);}
+/* El "ver más" que abre texto EN EL LUGAR (un <summary>, no navega): tinta de
+   link y subrayado punteado en los dos temas, para distinguirlo del link que
+   lleva a otra página (responsable del producto, 2026-12-01). Una sola clase
+   para todas las superficies; el componente no escribe el subrayado. */
+.link-more{cursor:pointer;width:fit-content;list-style:none;color:var(--link,var(--accent));
+  text-decoration-line:underline;text-decoration-style:dotted;text-decoration-thickness:1px;
+  text-underline-offset:3px;}
+.link-more::-webkit-details-marker{display:none;}
+.link-more:hover{color:var(--link-hover,var(--accent-hover));}
 /* :where() deja la regla en especificidad (0,0,1): cualquier componente que
    pinte su propio link con una clase (.stznav-link, .tile-lede-a) le gana, y
    el ciruela de visitado queda para los links de contenido que viajan con el
@@ -105,7 +114,7 @@ a:where(:visited){color:var(--link-visited);}
 /* Un teléfono nunca se corta a mitad de número («+54 / 2254 49-1777» en la
    pantalla sin turnos a 1440, 2026-10-17): todo link tel: va en una pieza. */
 a[href^="tel:"]{white-space:nowrap;}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 var(--font);
+body{margin:0;background:var(--bg);color:var(--text);font:var(--fs-body)/1.5 var(--font);
   /* NINGUNA línea termina en una palabra sola (responsable del producto, 2026-08-01: "there is one
      line which breaks just one word to a new line… especially if there is a
      space to the right"). `pretty` es exactamente eso: el navegador reparte el
@@ -128,10 +137,41 @@ h1,h2,h3,h4,.tile-titulo,.pt-title,.mt-h1{text-wrap:balance;}
    recién al montar — así la barra ya nace sticky incluso durante el primer
    paint, antes de que el script corra. `sticky`, no `fixed`: sigue en el
    flujo del documento y no rompe las reservas de layout que ya evitan CLS
-   (`#stznav:empty{min-height:69px}` en patient_web/site_*.py). El z-index le gana
+   (`#stznav:not(.stznav)`, abajo). El z-index le gana
    a la barra de búsqueda sticky de la portada (`.searchbar`, z-index:5) y a
    cualquier contenido normal; se queda por debajo de modales/diálogos. */
 #stznav{position:sticky;top:0;z-index:20;}
+/* An in-page link («Horarios» → #horarios) lands its target BELOW the sticky bar, not under it
+   (usability round 1, J4): every anchor, scrollIntoView and focus scroll of the patient site. */
+html:has(#stznav){scroll-padding-top:calc(var(--stznav-h,69px) + 12px);}
+/* A side menu stays whole in its place while the page scrolls (the product
+   owner, 2026-11-29: the account's rail slid halfway under the bar — its
+   `top` was 24px while the bar above it is sticky at 0). ONE rule for every
+   side menu of the patient site: it sticks right below the bar, and a menu
+   taller than the window scrolls inside itself. Only where the menu IS a
+   side column; below 901px it is a strip in the flow. */
+@media(min-width:901px){
+  .side-menu{position:sticky;top:calc(var(--stznav-h,69px) + 16px);align-self:start;
+    max-height:calc(100dvh - var(--stznav-h,69px) - 32px);overflow-y:auto;overscroll-behavior:contain;}
+}
+/* La barra ANTES de que nav.js monte (revisión del demo 2026-11-16: en /news
+   el primer pintado era una banda vacía de ~70px bajo la barra del demo,
+   porque nav.js espera además su catálogo de textos). El servidor manda la
+   marca adentro de #stznav (theme.nav_brand_html) y estas reglas la dibujan
+   con la geometría de nav.js: marca de 64px (40 en el teléfono, donde el
+   burger de 44px es el hijo más alto — de ahí el min-height de 44 + 28 de
+   padding, en border-box). Al montar,
+   nav.js agrega .stznav y estas reglas dejan de aplicar. `:where()` deja la
+   especificidad en la de la clase: los logos por tema de abajo siguen ganando. */
+:where(#stznav:not(.stznav)){display:block;background:var(--nav-bg,var(--panel));border-bottom:1px solid var(--nav-bd,var(--border));}
+:where(#stznav:not(.stznav)) .stznav-inner{display:flex;align-items:center;box-sizing:border-box;min-height:72px;max-width:1120px;margin:0 auto;padding:14px 24px;}
+:where(#stznav:not(.stznav)) .stznav-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;flex-shrink:0;margin-left:-13px;}
+:where(#stznav:not(.stznav)) .stznav-mark{width:64px;height:64px;background:url(/logo.png) center/contain no-repeat;flex-shrink:0;filter:var(--nav-mark-filter,none);}
+:where(#stznav:not(.stznav)) .stznav-name{font-size:var(--fs-title);font-weight:700;letter-spacing:-.03em;color:var(--nav-name,var(--text));}
+:where(#stznav:not(.stznav)) .stznav-name-long{display:block;max-width:10.5em;font-size:var(--fs-block);line-height:1.15;font-weight:700;letter-spacing:-.01em;color:var(--nav-name,var(--text));text-wrap:balance;}
+@media(max-width:600px){:where(#stznav:not(.stznav)) .stznav-inner{padding-left:16px;padding-right:16px;}}
+@media(max-width:560px){:where(#stznav:not(.stznav)) .stznav-name{font-size:var(--fs-title);}:where(#stznav:not(.stznav)) .stznav-name-long{font-size:var(--fs-body);}}
+@media(max-width:420px){:where(#stznav:not(.stznav)) .stznav-brand{gap:6px;margin-left:-8px;}:where(#stznav:not(.stznav)) .stznav-mark{width:40px;height:40px;}:where(#stznav:not(.stznav)) .stznav-name{font-size:var(--fs-body);}:where(#stznav:not(.stznav)) .stznav-name-long{font-size:var(--fs-body);max-width:10em;}}
 /* Logo POR TEMA (parte de la identidad, no sólo el color): el tema "pinamar"
    usa el emblema municipal de Pinamar; el "humanrounds" la marca de Human
    Rounds (las figuras en ronda) en SVG — el mismo trazo que el favicon
@@ -145,24 +185,42 @@ h1,h2,h3,h4,.tile-titulo,.pt-title,.mt-h1{text-wrap:balance;}
 :root[data-theme="pinamar"] .stznav-mark{background-image:url(/pinamar-emblema.svg);}
 :root[data-theme="humanrounds"] .stz-mark,
 :root[data-theme="humanrounds"] .stznav-mark{background-image:url(/logo.svg);}
-.stz-navlink{font-size:13.5px;font-weight:500;color:var(--text-2);text-decoration:none;padding:7px 11px;border-radius:8px;transition:background .12s,color .12s;}
+.stz-navlink{font-size:var(--fs-body);font-weight:500;color:var(--text-2);text-decoration:none;padding:7px 11px;border-radius:8px;transition:background .12s,color .12s;}
 .stz-navlink:hover{background:var(--hover-bg);color:var(--hover-ink);}
-/* Botón primario: la pastilla del tema. Los tres tokens --btn-* los define
-   SÓLO "humanrounds" (negro + 999px, cursor.com); en "pinamar" no existen y
-   el fallback deja el acento verde y el radio de siempre, sin mover un píxel.
-   Mismo patrón en cada botón lleno del producto — ver tokens.css. */
-.stz-enter{display:inline-flex;align-items:center;gap:7px;background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);text-decoration:none;
-  font:600 13.5px var(--font);letter-spacing:-.01em;padding:8px 14px;border-radius:var(--btn-radius,9px);transition:filter .12s,transform .1s,background .12s;}
-.stz-enter:hover{background-image:var(--hover-fill);color:var(--btn-fg,#fff);}
-.stz-enter:active{transform:translateY(1px);}
+/* ONE primary and ONE secondary button for the patient site (2026-11-30).
+   Every button a patient presses looks like one of these two: the LOOK
+   (fill, ink, border, radius, weight, hover, press) is written here once, and
+   each class keeps only its size and place in its own stylesheet. The theme
+   tokens --btn-* / --btn2-* exist only in "humanrounds" (black pill, beige
+   secondary); in "pinamar" the fallbacks give the green accent and one 12px
+   radius for every button. A new patient button joins a list below instead of
+   writing its own background, and joins the :active and inactive lists too;
+   tests/test_patient_buttons.py holds all four lists in step. */
+:is(.req-btn,.mt-sacar,.wz-cta-sec,.acc-btn2,.lst-more,.ms-feed-link,.mp-more--btn,.ms-cal-copy,.sc-provider){
+  background:var(--btn2-bg,var(--panel));color:var(--btn2-fg,var(--text));
+  border:1.5px solid var(--btn2-bd,var(--border-strong));border-radius:var(--btn-radius,12px);
+  font-family:var(--font);font-weight:400;text-decoration:none;cursor:pointer;
+  transition:background .12s,border-color .12s,transform .1s;}
+:is(.req-btn,.mt-sacar,.wz-cta-sec,.acc-btn2,.lst-more,.ms-feed-link,.mp-more--btn,.ms-cal-copy,.sc-provider):not(.req-btn-primary,.req-btn-danger,.req-btn-danger-fill):hover{
+  background:var(--btn2-bg-hover,var(--hover-bg-soft));border-color:var(--hover-bd-strong);color:var(--hover-ink);}
+:is(.stz-enter,.stz-cta,.mp-cta,.wz-cta-lg,.sc-cta,.req-btn-primary,.campaign-cta,.pf-band-cta,.an-save,.dep-save,.ms-cal-btn,.stzc-login-btn,.lst-action,.iv-primary-btn,.wz-up-cta){
+  background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);
+  border:0;border-radius:var(--btn-radius,12px);
+  font-family:var(--font);font-weight:700;letter-spacing:-.01em;text-decoration:none;cursor:pointer;
+  transition:filter .12s,transform .1s,background .12s;}
+:is(.stz-enter,.stz-cta,.mp-cta,.wz-cta-lg,.sc-cta,.req-btn-primary,.campaign-cta,.pf-band-cta,.an-save,.dep-save,.ms-cal-btn,.stzc-login-btn,.lst-action,.iv-primary-btn,.wz-up-cta):hover{
+  background-image:var(--hover-fill);color:var(--btn-fg,#fff);}
+:is(.stz-enter,.stz-cta,.mp-cta,.wz-cta-lg,.sc-cta,.req-btn-primary,.campaign-cta,.pf-band-cta,.an-save,.dep-save,.ms-cal-btn,.stzc-login-btn,.lst-action,.iv-primary-btn,.wz-up-cta,.req-btn,.mt-sacar,.wz-cta-sec,.acc-btn2,.lst-more,.ms-feed-link,.mp-more--btn,.ms-cal-copy,.sc-provider):active{
+  transform:translateY(1px);}
+.stz-enter{display:inline-flex;align-items:center;gap:7px;font-size:var(--fs-body);padding:8px 14px;}
 /* Botón INACTIVO: la ÚNICA regla del producto (panel y sitio del paciente, los
    dos temas). Relleno neutro plano, borde tenue y tinta legible (tokens
    --btn-off-*), sin hover ni press y con cursor not-allowed. La segunda forma
    (:hover/:active) existe para ganarle por especificidad a los
    `.x:hover{background-image}` de cada componente. Un botón nuevo se suma a la
    lista de clases; nadie escribe su propio :disabled con opacity. */
-:is(.btn,.stz-enter,.stz-cta,.wz-cta-lg,.sc-cta,.sc-scan-btn,.queue-seg>button):is(:disabled,[aria-disabled="true"]),
-:is(.btn,.stz-enter,.stz-cta,.wz-cta-lg,.sc-cta,.sc-scan-btn,.queue-seg>button):is(:disabled,[aria-disabled="true"]):is(:hover,:active){
+:is(.btn,.btn-primary,.stz-enter,.stz-cta,.mp-cta,.wz-cta-lg,.sc-cta,.req-btn-primary,.campaign-cta,.pf-band-cta,.an-save,.dep-save,.ms-cal-btn,.stzc-login-btn,.lst-action,.iv-primary-btn,.wz-up-cta,.req-btn,.mt-sacar,.wz-cta-sec,.acc-btn2,.lst-more,.ms-feed-link,.mp-more--btn,.ms-cal-copy,.sc-provider,.sc-scan-btn,.queue-seg>button):is(:disabled,[aria-disabled="true"]),
+:is(.btn,.btn-primary,.stz-enter,.stz-cta,.mp-cta,.wz-cta-lg,.sc-cta,.req-btn-primary,.campaign-cta,.pf-band-cta,.an-save,.dep-save,.ms-cal-btn,.stzc-login-btn,.lst-action,.iv-primary-btn,.wz-up-cta,.req-btn,.mt-sacar,.wz-cta-sec,.acc-btn2,.lst-more,.ms-feed-link,.mp-more--btn,.ms-cal-copy,.sc-provider,.sc-scan-btn,.queue-seg>button):is(:disabled,[aria-disabled="true"]):is(:hover,:active){
   background:var(--btn-off-bg);background-image:none;color:var(--btn-off-fg);
   border-color:transparent;box-shadow:inset 0 0 0 1px var(--btn-off-bd);opacity:1;filter:none;transform:none;
   cursor:not-allowed;}
@@ -172,54 +230,74 @@ h1,h2,h3,h4,.tile-titulo,.pt-title,.mt-h1{text-wrap:balance;}
 :is(.btn-quiet,.btn-no,.sc-scan-btn,.queue-seg>button):is(:disabled,[aria-disabled="true"]):is(:hover,:active){
   background:transparent;}
 
+/* ---- pieces of the booking and order wizards (2026-11-30) ----
+   The booking wizard (service.mjs), the order upload (upload-order.mjs) and
+   the server's first paint of the schedule (site_shell.py) each carried their
+   own copy of these rules. They live here once; each screen keeps only its
+   margins. Order: lead text, button stack, the big buttons' size, the card,
+   the waiting line, the warning, the quiet note, the order photo next to a doubt. */
+.wz-lead{font-size:var(--fs-block);line-height:1.5;color:var(--text);margin:0 0 20px;}
+.wz-btnstack{display:flex;flex-direction:column;gap:12px;margin-top:24px;}
+.wz-cta-lg{display:flex;align-items:center;justify-content:center;width:100%;min-height:62px;padding:16px 20px;font-size:var(--fs-block);}
+.wz-cta-sec{display:flex;align-items:center;justify-content:center;width:100%;min-height:56px;padding:14px 20px;font-size:var(--fs-block);}
+.wz-card{box-sizing:border-box;width:100%;min-width:0;max-width:560px;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:18px 18px 20px;margin-top:10px;}
+.wz-spin{display:flex;align-items:center;gap:11px;color:var(--text-2);font-size:var(--fs-body);padding:22px 4px;}
+.wz-spin i{width:18px;height:18px;border:2.5px solid var(--border-strong);border-top-color:var(--accent);border-radius:50%;display:inline-block;animation:wzspin .8s linear infinite;}
+@keyframes wzspin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.wz-spin i{animation-duration:1.8s}}
+.wz-warn{background:#f7f0df;border:1px solid #ecdfbd;border-radius:12px;padding:14px 16px;margin:0 0 14px;font-size:var(--fs-body);line-height:1.5;color:#7a5a12;}
+.wz-warn :is(strong,b){color:#5f4708;font-weight:750;}
+.wz-soft{background:var(--bg);border:1px solid var(--border);border-radius:11px;padding:12px 14px;margin:0 0 14px;font-size:var(--fs-body);line-height:1.5;color:var(--text-2);}
+.wz-err{display:grid;gap:16px;margin-top:4px;}
+.wz-err-img-btn{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in;justify-self:start;}
+.wz-err-img{display:block;width:100%;max-width:100%;max-height:400px;object-fit:contain;border-radius:12px;border:1px solid var(--border);background:var(--bg-2);}
+/* the account forms' one load failure line (account.html, account-reset.html) */
+.account-load-error{margin:18px 0 0;font-size:var(--fs-body);line-height:1.5;color:var(--danger);}
+
 /* ---- fila / listado de médicos ---- */
 .stz-row{transition:background .12s cubic-bezier(.18,.78,.28,1);}
 .stz-row:hover{background:var(--hover-bg);}
 .stz-link{cursor:pointer;border:0;background:none;padding:0;font:inherit;text-align:left;color:inherit;}
-.stz-name{color:var(--text);font-weight:600;letter-spacing:-.01em;display:inline-block;max-width:100%;width:fit-content;transition:color .12s;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.stz-name{color:var(--text);font-weight:600;letter-spacing:-.01em;display:inline-block;max-width:100%;width:fit-content;transition:color .12s;font-size:var(--fs-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .stz-row:hover .stz-name{color:var(--link,var(--accent));}
 .stz-name:hover{color:var(--link,var(--accent));}
-.stz-esp{color:var(--link,var(--accent));display:inline-block;max-width:100%;width:fit-content;cursor:pointer;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.stz-rate{display:inline-flex;align-items:center;gap:2px;font:600 13px/1 var(--font-mono);color:var(--warn);white-space:nowrap;}
-.stz-go{display:inline-flex;align-items:center;gap:5px;font:600 13px var(--font);color:var(--text-3);text-decoration:none;
-  padding:6px 9px;border-radius:7px;border:1px solid transparent;transition:background .12s,color .12s,border-color .12s;white-space:nowrap;}
-.stz-row:hover .stz-go{color:var(--link,var(--accent));}
-.stz-go:hover{background:var(--hover-bg);border-color:var(--hover-bd);color:var(--hover-link);}
+.stz-esp{color:var(--link,var(--accent));display:inline-block;max-width:100%;width:fit-content;cursor:pointer;font-size:var(--fs-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.stz-rate{display:inline-flex;align-items:center;gap:2px;font:600 var(--fs-body)/1 var(--font-mono);color:var(--warn);white-space:nowrap;}
 
 /* ---- input de búsqueda ----
    16px mínimo: menos dispara el zoom automático de iOS Safari al enfocar. */
-.stz-input{font-size:16px;padding:9px 12px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:var(--text);font-family:inherit;}
+.stz-input{font-size:var(--fs-body);padding:9px 12px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:var(--text);font-family:inherit;}
 .stz-input::placeholder{color:var(--text-4);}
 .stz-input:focus{outline:none;border-color:var(--focus-border);box-shadow:0 0 0 3px var(--focus-ring);}
 
 /* ---- dropdowns de filtro (especialidad / clínica / obra social / profesión) ---- */
 .stz-dd{position:relative;}
-.stz-ddbtn{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13.5px;padding:9px 12px;border:1px solid var(--border);
+.stz-ddbtn{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--fs-body);padding:9px 12px;border:1px solid var(--border);
   border-radius:9px;background:var(--panel);color:var(--text);cursor:pointer;min-width:150px;transition:border-color .12s,box-shadow .12s;font-family:inherit;}
 .stz-ddbtn:hover{border-color:var(--hover-bd);}
 .stz-ddbtn.on{border-color:var(--focus-border);box-shadow:0 0 0 3px var(--focus-ring);}
 .stz-ddbtn.act{color:var(--accent);font-weight:600;}
 .stz-ddbtn .lbl{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.stz-caret{color:var(--text-3);font-size:13px;}
+.stz-caret{color:var(--text-3);font-size:var(--fs-body);}
 .stz-panel{position:absolute;top:calc(100% + 6px);left:0;z-index:40;background:var(--panel);border:1px solid var(--border-strong);border-radius:11px;
   box-shadow:0 16px 44px -14px rgba(30,20,12,.4);padding:6px;min-width:240px;max-height:400px;overflow:auto;animation:stzpop .14s ease;}
 @keyframes stzpop{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .stz-cat{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:7px;cursor:pointer;
-  font-size:13.5px;font-weight:600;color:var(--text);}
+  font-size:var(--fs-body);font-weight:600;color:var(--text);}
 .stz-cat:hover{background:var(--hover-bg);}
 .stz-cat.sel{background:var(--select-soft);color:var(--select);}
 .stz-sub{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px 6px 24px;border-radius:7px;cursor:pointer;
-  font-size:13px;color:var(--text-2);}
+  font-size:var(--fs-body);color:var(--text-2);}
 .stz-sub:hover{background:var(--hover-bg);color:var(--hover-ink);}
 .stz-sub.sel{color:var(--accent);font-weight:600;}
-.stz-count{font:600 13px/1 var(--font-mono);color:var(--text-3);background:var(--bg-2);border-radius:20px;padding:3px 7px;min-width:24px;text-align:center;}
-.stz-clirate{font:600 13px/1 var(--font-mono);color:var(--warn);}
+.stz-count{font:600 var(--fs-body)/1 var(--font-mono);color:var(--text-3);background:var(--bg-2);border-radius:20px;padding:3px 7px;min-width:24px;text-align:center;}
+.stz-clirate{font:600 var(--fs-body)/1 var(--font-mono);color:var(--warn);}
 .stz-ddback{position:fixed;inset:0;z-index:35;}
 
 /* ---- chips de filtro activo ---- */
-.stz-chip{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:var(--accent);background:var(--accent-soft);
+.stz-chip{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-body);font-weight:500;color:var(--accent);background:var(--accent-soft);
   border:1px solid color-mix(in oklch,var(--accent) 24%,transparent);border-radius:7px;padding:5px 9px;}
-.stz-chipx{border:0;background:none;cursor:pointer;color:var(--accent);font-size:14px;line-height:1;padding:0;display:flex;}
+.stz-chipx{border:0;background:none;cursor:pointer;color:var(--accent);font-size:var(--fs-body);line-height:1;padding:0;display:flex;}
 
 /* ---- botón de cerrar (2026-11-09) ----
    The ONE close button of the product, panel and patient site: the Icons8
@@ -298,7 +376,7 @@ h1,h2,h3,h4,.tile-titulo,.pt-title,.mt-h1{text-wrap:balance;}
   input[type="color"],input[type="range"],input[type="submit"],input[type="button"],
   .cnt-gear-btn,.queue-seg,.queue-fix,.forecast-info,summary::marker,
   .lst-searchgroup,.lst-more,.mt-sacar,.req-btn,.pt-calendar-link,.campaign-cta,
-  .cnt-wa-link,.queue-entrevista-cfg,.ix-details,.wz-cal,.wz-success-cal,.dni-cp-ico{display:none !important;}
+  .cnt-wa-link,.queue-entrevista-cfg,.ent-explainer,.wz-cal,.dni-cp-ico{display:none !important;}
   /* A check box leaves its place empty rather than its cell: a grid list
      (Solicitudes) would slide every later cell one track left. */
   input[type="checkbox"],input[type="radio"]{visibility:hidden !important;}
@@ -369,3 +447,9 @@ h1,h2,h3,h4,.tile-titulo,.pt-title,.mt-h1{text-wrap:balance;}
     break-inside:avoid;}
   [class*="card"],[class*="tile"]{border-color:#bbb !important;}
 }
+
+/* A doctor without a photo: the SAME neutral initials circle on every patient
+   surface (review 2026-11-15, P37) — the doctor's page, the availability
+   profile and the appointment card; the listing's own sheet paints .lst-av
+   the same way. Size and type stay with each surface. */
+:is(.mp-av:not(.mp-av--ph), .pf-av-i, .pt-av-init){background:var(--av-ph,#eef0ee);color:var(--text);}

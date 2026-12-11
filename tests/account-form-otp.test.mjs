@@ -47,7 +47,7 @@ test("OTP entry is a single accessible, mobile-safe six-digit field with focus a
   assert.match(src, /code\.focus\(\)/);
   assert.match(src, /Date\.now\(\) \+ 45000/);
   assert.match(src, /\.sc-otp-code\{width:10ch;max-width:100%/);
-  assert.match(src, /@media\(max-width:480px\).*?\.sc-otp-code\{font-size:22px/s);
+  assert.match(src, /@media\(max-width:480px\).*?\.sc-otp-code\{font-size:var\(--fs-title\)/s);
   assert.doesNotMatch(src, /text-decoration:underline|text-underline-offset/);
 });
 

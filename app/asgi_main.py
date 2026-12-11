@@ -32,9 +32,6 @@ from app.core import paths  # noqa: E402
 from app.core import settings  # noqa: E402
 
 ROOT = paths.PROJECT_ROOT
-# The queue worker's own process, by its file path as before the layout move, so a process
-# table still names it (the suite's worker-leak gate, an operator's `ps`).
-WORKER_ARGV = (sys.executable, os.path.join(paths.CODE_ROOT, "worker.py"))
 
 
 def _start_queue_worker_supervisor():
@@ -59,108 +56,65 @@ def _start_queue_worker_supervisor():
     graceful drain (worker.py's own TURNOS_WORKER_GRACEFUL_TIMEOUT, default
     20s) — atexit rather than a signal handler because Uvicorn owns the
     process signals and this module must not fight it. This sole process
-    entrypoint owns the optional in-process supervisor."""
+    entrypoint owns the optional in-process supervisor.
+
+    One child per process group of TURNOS_WORKER_GROUPS (default
+    `periodic:1,heavy:2,bulk:1`; core/queue_infra.py): `worker.py --group <g>
+    --concurrency <n>`, each with its own supervising thread, backoff and
+    exit-2 stop, so a heavy process that keeps dying never holds back the
+    sweeps. Shutdown SIGTERMs every child first, then waits them out within
+    one SIGKILL budget."""
     from app.core import queue_infra
-    if queue_infra.worker_mode() != "1":
+    modo = queue_infra.worker_mode()
+    if modo == "service":
+        # The worker is its own service (app/worker_service.py): nothing to spawn here. The install
+        # packs it needs live on this volume, so they go to the file store for it.
+        print("[asgi_main] TURNOS_QUEUE_WORKER=service: el worker corre en su propio servicio "
+              "(python3 -m app.worker_service); no lanzo ninguno", file=sys.stderr, flush=True)
+        _publish_packs_for_the_worker()
+        return None
+    if modo != "1":
         crudo = (settings.ProcessSettings.current().queue_worker or "").strip()
         if crudo:
-            print(f"[asgi_main] TURNOS_QUEUE_WORKER={crudo!r} no es un modo válido (sólo '1'): "
+            print(f"[asgi_main] TURNOS_QUEUE_WORKER={crudo!r} no es un modo válido (sólo '1' o 'service'): "
                   "los barridos corren como hilos del proceso web", file=sys.stderr, flush=True)
         return None
-
-    import atexit
-    import subprocess
-    import time
-
-    # El candado serializa (chequeo de stop + Popen + registrar el hijo)
-    # contra _apagar: sin él, atexit podía correr ENTRE el chequeo y el
-    # Popen y el hijo recién nacido quedaba huérfano (revisión Fable
-    # 2026-08-08, hallazgo 3; cerrado con candado por pedido del responsable del producto en vez
-    # de aceptar el residuo). proc.wait() largo queda FUERA del candado.
-    candado = threading.Lock()
-    estado = {"proc": None, "stop": False}
 
     def _log(msg):
         print(f"[asgi_main] {msg}", file=sys.stderr, flush=True)
 
-    def _terminar(proc):
-        # The SIGTERM→SIGKILL wait covers the longest interruptible phase,
-        # procrastinate's async-pool close, core.db's atexit pool close, and
-        # the final supervisor margin. It is computed in ONE place,
-        # queue_infra.supervisor_sigkill_budget(), so the real-subprocess
-        # test harness (WorkerProc.stop) reads the SAME ceiling and can't
-        # re-derive the undersized 25s that SIGKILLed a worker mid-pool-open
-        # (Fable 2026-08-08 hallazgo 4 + round-9 POOL_OPEN_TIMEOUT_S
-        # finding — full rationale lives at that function). Un operador que
-        # suba TURNOS_WORKER_GRACEFUL_TIMEOUT no debe ver a su worker
-        # SIGKILLeado a mitad del drain; the single margin
-        # (SUPERVISOR_SIGKILL_MARGIN_S) is the same one worker.py uses to
-        # bound its own post-run_worker_async hsi_sync startup drain.
-        from app.core import queue_infra as _queue_infra
-        proc.terminate()
-        try:
-            proc.wait(_queue_infra.supervisor_sigkill_budget())
-        except subprocess.TimeoutExpired:
-            proc.kill()
+    from app import worker_supervisor
+    return worker_supervisor.start(queue_infra.worker_groups(), _log)
 
-    def _supervisar():
-        # backoff arranca en 0.5 y se DUPLICA antes de cada espera — la
-        # primera espera real es 1 s, como promete el doc ("1 s → 60 s").
-        backoff = 0.5
+
+_PUBLISH_EVERY_S = 600
+_PUBLISH_RETRY_S = (10, 300)
+
+
+def _publish_packs_for_the_worker():
+    """In its own thread, never blocking the start: the install packs and their boot keys go to the file
+    store, where the worker service takes them (core/pack_mirror.py). A failure (the store down) is retried
+    from 10 s up to 5 min apart; after a success it looks again every 10 minutes (a pack edited meanwhile,
+    a rotated backup key) — writing only what changed."""
+    import time
+
+    def publicar():
+        espera = _PUBLISH_RETRY_S[0]
         while True:
-            t0 = time.monotonic()
-            proc = None
-            with candado:
-                if estado["stop"]:
-                    return
-                try:
-                    proc = subprocess.Popen(list(WORKER_ARGV), cwd=ROOT)
-                except Exception as e:  # noqa: BLE001 — el web sigue sirviendo igual
-                    backoff = min(max(backoff * 2, 1), 60)
-                    _log(f"no pude lanzar worker.py: {log_pii.exc(e)} — reintento en {backoff:.0f}s")
-                else:
-                    estado["proc"] = proc
-            if proc is not None:
-                _log(f"worker de cola lanzado (pid {proc.pid})")
-                code = proc.wait()  # fuera del candado — puede ser horas
-                with candado:
-                    estado["proc"] = None
-                    if estado["stop"]:
-                        return
-                if code == 2:
-                    # Contrato de worker.py (EXIT_CONFIG): configuración
-                    # permanente inválida — reintentar no la arregla y un
-                    # loop de reinicios cada 60 s sólo ensucia los logs
-                    # (ronda Codex 2026-08-08). El web sigue sirviendo; los
-                    # barridos NO corren hasta corregir la config y
-                    # redeployar.
-                    _log("worker salió con configuración inválida (exit 2) — "
-                         "NO reintento; corregí la config y redeployá")
-                    return
-                vivio = time.monotonic() - t0
-                backoff = 1 if vivio >= 60 else min(max(backoff * 2, 1), 60)
-                _log(f"worker terminó (exit={code}, vivió {vivio:.0f}s) — reinicio en {backoff:.0f}s")
-            for _ in range(max(1, int(backoff))):
-                if estado["stop"]:
-                    return
-                time.sleep(1)
-
-    def _apagar():
-        # Bajo el candado: o el supervisor todavía no spawneó (verá stop y
-        # no spawnea nunca más), o ya spawneó y registró el hijo (lo vemos
-        # acá y lo bajamos). No queda ventana intermedia.
-        with candado:
-            estado["stop"] = True
-            proc = estado["proc"]
-        if proc is not None and proc.poll() is None:
-            _terminar(proc)
-
-    atexit.register(_apagar)
-    threading.Thread(target=_supervisar, name="queue-worker-supervisor",
-                     daemon=True).start()
-    # Devuelve el hook de apagado (idempotente) — atexit ya lo tiene; los
-    # tests lo usan para apagar sin esperar la salida del proceso.
-    return _apagar
+            try:
+                from app.core import pack_mirror
+                n = pack_mirror.publish_install_packs()
+                if n:
+                    print(f"[asgi_main] paquetes de la instalación publicados para el worker ({n} objetos)",
+                          file=sys.stderr, flush=True)
+                espera = _PUBLISH_RETRY_S[0]
+                time.sleep(_PUBLISH_EVERY_S)
+            except Exception as e:  # noqa: BLE001 — the worker service waits for them; retried here
+                print(f"[asgi_main] no pude publicar los paquetes para el worker: {log_pii.exc(e)} — "
+                      f"reintento en {espera} s", file=sys.stderr, flush=True)
+                time.sleep(espera)
+                espera = min(espera * 2, _PUBLISH_RETRY_S[1])
+    threading.Thread(target=publicar, name="publish-install-packs", daemon=True).start()
 
 
 def _verify_required_packs():

@@ -31,10 +31,13 @@
         "nota": "Para perfil lipídico (colesterol, triglicéridos) algunos laboratorios piden hasta 12 horas: confirmá en el consultorio 5 del Hospital de Pinamar (lunes a viernes, 10 a 13 h) o en tu orden."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Podés tomar agua durante el ayuno.",
         "No fumes durante el ayuno.",
@@ -88,10 +91,13 @@
         "nota": "No tomes bebidas con azúcar durante el ayuno: ni jugo, ni mate cocido azucarado."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Podés tomar agua. Nada con azúcar: ni jugo, ni mate cocido azucarado, ni caramelos.",
         "Tomá tu medicación habitual salvo indicación de tu médico."
@@ -134,10 +140,13 @@
         "nota": "Las guías clínicas más nuevas permiten tomar el perfil lipídico sin ayuno en la mayoría de los pacientes, pero muchos laboratorios argentinos todavía piden 12 horas. Confirmá con el laboratorio antes de ir."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Podés tomar agua durante el ayuno.",
         "No tomes alcohol las 24 horas previas: altera el resultado."
@@ -176,10 +185,13 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Evitá ruidos fuertes (auriculares altos, obras, recitales) al menos 14 horas antes.",
         "Si tenés los oídos tapados con cera o estás muy resfriado, avisá al sacar el turno: puede convenir postergarlo."
@@ -220,10 +232,13 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI del bebé o partida de nacimiento",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "La orden médica: sin ella no te atienden. Si todavía no la tenés, pedísela a tu médico antes del turno."
+      },
       "antes": [
         "Dale de comer justo antes: si se duerme, el estudio dura pocos minutos.",
         "Evitá ruido en la sala de espera.",
@@ -258,14 +273,17 @@
         "required": false,
         "horas": null,
         "agua_permitida": true,
-        "nota": "La preparación depende de qué parte del cuerpo te van a estudiar: ayuno para abdominal, vejiga llena para pélvica/obstétrica temprana, ninguna preparación para partes blandas, mama o vascular periférico."
+        "nota": "Abdominal: 8 horas de ayuno, agua sí. Pélvica u obstétrica temprana: vejiga llena. Partes blandas, mama o vascular periférico: sin preparación."
       },
       "traer": [
-        "Orden médica de derivación (original), que aclare qué ecografía es",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Ecografías anteriores, si las tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original), que aclare qué ecografía es"
+      },
       "antes": [
         "Fijate qué dice tu orden: abdominal, pélvica, obstétrica, mamaria o de partes blandas. Cada una se prepara distinto.",
         "Si es para un chico, el ayuno suele ser más corto (unas 4 horas): preguntalo al sacar el turno."
@@ -301,11 +319,14 @@
         "nota": "El tiempo exacto puede variar entre 6 y 8 horas según el centro."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Ecografías abdominales anteriores, si las tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Durante el ayuno, sólo agua.",
         "El día anterior evitá bebidas con gas y chicles: aumentan el gas intestinal.",
@@ -353,10 +374,13 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Por vía transvaginal no hace falta vejiga llena: podés orinar antes.",
         "Si la orden pide también vía abdominal, tomá 3 o 4 vasos de agua 1 hora antes y no orines hasta el estudio.",
@@ -407,10 +431,13 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "1 hora antes del turno orina y después tomá 1 litro de agua sin gas, terminando 30 minutos antes.",
         "No orines hasta después del estudio.",
@@ -454,11 +481,14 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Mamografías anteriores, para comparar"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "No uses desodorante, talco, crema ni perfume en axilas o mamas: se ven como manchas en la placa.",
         "Si podés elegir el día, entre el día 5 y el 10 del ciclo duele menos.",
@@ -504,11 +534,14 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Mamografías o ecografías mamarias anteriores, si las tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Vení con ropa de dos piezas: te vas a descubrir de la cintura para arriba.",
         "Ese día evitá crema o talco en la zona."
@@ -547,11 +580,14 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Ecografías obstétricas anteriores y carnet de control del embarazo"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Hasta la semana 12 o 14 andá con la vejiga llena o con ganas de orinar: mejora la imagen.",
         "Del segundo trimestre en adelante no hace falta vejiga llena.",
@@ -599,10 +635,13 @@
         "nota": "El doppler vascular periférico (piernas, carótidas) no necesita ayuno. El eco doppler renal o abdominal sí puede pedir ayuno y, en algunos centros, una medicación previa: confirmá con quien te deriva."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Vení con ropa cómoda que permita descubrir la zona a estudiar.",
         "Ese día no uses crema en esa zona."
@@ -643,10 +682,13 @@
         "nota": "El ecocardiograma transtorácico habitual no necesita ayuno. Solo el transesofágico, mucho menos frecuente, pide ayuno de 6 horas: si te indicaron ese, seguí esa instrucción puntual."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Vení con ropa cómoda que permita descubrir el torso.",
         "Ese día no uses crema ni aceite en el pecho."
@@ -682,10 +724,13 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Vení con ropa cómoda que deje descubrir el torso, las muñecas y los tobillos.",
         "Ese día no uses crema ni aceite en el pecho.",
@@ -727,11 +772,14 @@
         "nota": "No hace falta ayuno total, pero no comas alimentos sólidos en las 2 horas previas al estudio."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Estudios cardiológicos previos, si los tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "No comas sólidos en las 2 horas previas.",
         "Usá calzado y ropa para hacer ejercicio.",
@@ -782,12 +830,15 @@
         "nota": "Es un ayuno preventivo, por si el médico decide usar contraste durante el estudio. Si tu orden aclara «sin contraste», normalmente no hace falta: confirmalo en Diagnóstico por Imágenes."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Estudios previos (radiografías, tomografías, resonancias) en CD o en papel",
         "Análisis de función renal (creatinina) reciente, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Si tu orden aclara «sin contraste», preguntá al sacar el turno si igual necesitás ayuno.",
         "Sacate objetos metálicos de la zona a estudiar."
@@ -833,11 +884,14 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Estudios previos (radiografías, tomografías, resonancias) en CD o en papel"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Sacate objetos metálicos de la zona a estudiar: aros, cadenas, ganchos.",
         "Vení con ropa cómoda, sin metal en la zona."
@@ -881,12 +935,15 @@
         "nota": "Entre 4 y 6 horas para sólidos, según el centro. El contraste yodado puede provocar náuseas, por eso se pide llegar con el estómago vacío."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Análisis de función renal (creatinina) reciente",
         "Estudios previos en CD o en papel"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Llevá un análisis de creatinina reciente si te lo pidieron.",
         "Tomá agua durante el día previo: llegar bien hidratado protege el riñón.",
@@ -937,11 +994,14 @@
         "nota": "Solo si tu resonancia lleva contraste (gadolinio) el centro puede pedirte 3 a 4 horas de ayuno: confirmalo al sacar el turno."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Estudios previos (resonancias, tomografías) en CD o en papel"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Sacate todo lo metálico: aros, reloj, anteojos, hebillas, dentadura postiza, audífonos.",
         "Vení con ropa sin cierres ni broches.",
@@ -992,10 +1052,13 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Sacate lo metálico de la zona: aros, cadenas, cierres, broches, monedas.",
         "Vení con ropa cómoda, sin metal en la zona a estudiar."
@@ -1040,11 +1103,14 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Densitometrías anteriores, si las tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Dejá los suplementos de calcio 24 horas antes.",
         "Vení con ropa sin broches, cierres ni botones metálicos."
@@ -1092,10 +1158,13 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Bañate antes de ir: no vas a poder mojarte mientras lo tengas puesto.",
         "Ese día no uses crema ni aceite en el pecho.",
@@ -1143,11 +1212,14 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Lista de la medicación que tomás y a qué hora"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Vení con ropa de mangas anchas: el manguito va en el brazo todo el día.",
         "Llevá la lista de tu medicación con los horarios."
@@ -1193,11 +1265,14 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Tus inhaladores, para llevarlos aunque no los uses antes del estudio"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "No fumes en las 2 horas previas.",
         "No comas una comida abundante en las 2 horas previas.",
@@ -1248,10 +1323,13 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "No tengas relaciones sexuales las 48 horas previas.",
         "No uses óvulos, cremas vaginales ni duchas vaginales las 48 horas previas.",
@@ -1299,11 +1377,14 @@
         "nota": "Los líquidos, incluida el agua, se cortan 2 a 4 horas antes. El estómago tiene que estar vacío para que el médico vea bien."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Alguien que te acompañe y te lleve, si te sedan"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Si te van a sedar, vení con alguien que te lleve de vuelta.",
         "Preguntale a tu médico si tomás anticoagulantes o antiagregantes: pueden pedirte suspenderlos días antes."
@@ -1349,12 +1430,15 @@
         "nota": "Cuenta desde que terminás la preparación con el laxante. Los días previos vas con dieta líquida o de bajo residuo, según el instructivo que te dan al sacar el turno."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "El laxante indicado, comprado con anticipación",
         "Alguien que te acompañe y te lleve, si te sedan"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Comprá el laxante con anticipación.",
         "Empezá la dieta que te indiquen 1 o 2 días antes.",
@@ -1395,11 +1479,14 @@
         "nota": "No hace falta ayuno: comé normalmente antes del estudio."
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Lista de la medicación que tomás"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "El pelo limpio, seco y sin gel ni spray: los electrodos necesitan contacto con el cuero cabelludo.",
         "Comé normalmente antes.",
@@ -1446,12 +1533,15 @@
         "nota": null
       },
       "traer": [
-        "Orden médica de derivación (original)",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
         "Anteojos de sol",
         "Alguien que te acompañe y maneje, si vas en auto"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "Orden médica de derivación (original)"
+      },
       "antes": [
         "Vení acompañado o sin auto.",
         "Llevá anteojos de sol.",
@@ -1504,9 +1594,12 @@
       "traer": [
         "Carnet o libreta de vacunación, si tenés",
         "DNI",
-        "Credencial de obra social o PAMI, si tenés",
-        "La orden médica, si te la dieron"
+        "Credencial de obra social o PAMI, si tenés"
       ],
+      "orden": {
+        "opcional": "La orden médica, si te la dieron",
+        "requerida": "La orden médica: sin ella no te atienden. Si todavía no la tenés, pedísela a tu médico antes del turno."
+      },
       "antes": [
         "Comé y tomá agua como siempre: llegar hidratado baja la chance de que te marees.",
         "Vení con una remera de manga corta o ropa que deje el hombro libre.",
@@ -1579,10 +1672,13 @@
       "traer": [
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
-        "La orden o derivación, si te la dieron",
         "Estudios anteriores relacionados con el motivo de la consulta",
         "La lista de la medicación que tomás, con las dosis"
       ],
+      "orden": {
+        "opcional": "La orden o derivación, si te la dieron",
+        "requerida": "La orden o derivación: sin ella no te atienden. Si todavía no la tenés, pedísela a tu médico antes del turno."
+      },
       "antes": [
         "Anotá lo que te pasa: desde cuándo, cada cuánto, qué lo mejora y qué lo empeora.",
         "Anotá dos o tres preguntas que no te quieras olvidar de hacer.",
@@ -1751,9 +1847,12 @@
         "Carnet perinatal",
         "DNI",
         "Credencial de obra social o PAMI, si tenés",
-        "Ecografías y análisis del embarazo",
-        "La orden, si te la dieron"
+        "Ecografías y análisis del embarazo"
       ],
+      "orden": {
+        "opcional": "La orden, si te la dieron",
+        "requerida": "La orden: sin ella no te atienden. Si todavía no la tenés, pedísela a tu médico antes del turno."
+      },
       "antes": [
         "Si te pidieron análisis, hacelos antes y traé el resultado.",
         "Anotá desde cuándo y cómo son los síntomas que querés consultar.",
@@ -1899,7 +1998,6 @@
         "salud mental",
         "adicciones",
         "suicidio",
-        "trabajo social",
         "acompanamiento terapeutico"
       ],
       "resumen": "No hay nada que preparar. Sólo venir.",

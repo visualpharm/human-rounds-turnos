@@ -1,7 +1,7 @@
 // Delayed/rejected native turnos upload controllers. Source scans cannot
 // prove an early paste/click is retained, a held wz-upload blocks service
-// evaluation, or a rejected import paints localized recovery instead of a
-// blank wizard. Uses the real modules and the same boot contract the
+// evaluation, or a rejected import is retried once and then paints the one
+// localized recovery line with «Recargar la página» instead of a blank wizard. Uses the real modules and the same boot contract the
 // server emits — not a hand-rolled controller.
 import { test, within, hookOptions, openPage } from "./helpers/ceiling.mjs";
 import assert from "node:assert/strict";
@@ -20,7 +20,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(path.join(ROOT, file), "utf8");
 const ORIGIN = "https://turnos-upload-native.test";
 const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-const LOAD_ERROR = "No pudimos cargar esta pantalla. Recargá para intentar de nuevo.";
+const LOAD_ERROR = "No pudimos cargar esta pantalla.";
+const OLD_LOAD_ERROR = "No pudimos cargar esta pantalla. Recargá para intentar de nuevo.";
+const OLD_BOOT_HANDOFF = /, upload: mods\[1\], logic: mods\[2\] \|\| undefined,\s*importUrl: importUrl, loadFailed: loadFailed/;
+const RELOAD = "Recargar la página";
 
 // Render the actual server pages.  The temporary, empty env file is set
 // before Python imports project modules: this test never reads a checkout
@@ -45,7 +48,9 @@ function renderPages() {
   const output = execFileSync("python3", ["-c", RENDER_PAGES], {
     cwd: ROOT,
     encoding: "utf8",
-    env: { ...process.env, DATABASE_URL: "", TURNOS_ENV_FILE: EMPTY_ENV },
+    // The page with the order reader is the one under test: the fake AI makes
+    // it render whether or not the shell that runs the suite carries an AI key.
+    env: { ...process.env, DATABASE_URL: "", TURNOS_ENV_FILE: EMPTY_ENV, TURNOS_FAKE_AI: "1" },
   });
   return Object.fromEntries(Object.entries(JSON.parse(output)).map(([route, body]) => [
     route, Buffer.from(body, "base64").toString("utf8"),
@@ -67,14 +72,21 @@ function controllerPath(html, name) {
 function localStaticPath(key) {
   return existsSync(path.join(ROOT, "static", key)) ? path.join("static", key) : key;
 }
+function uploadPath(html) {
+  const match = html.match(/"uploadUrl":"(\/static\/modules\/turnos\/wz-upload\.[a-f0-9]{8}\.mjs)"/);
+  assert.ok(match, "actual server bootstrap must hand over the fingerprinted upload dependency");
+  return match[1];
+}
 function pageAssets(html, controller) {
   const assets = {};
   for (const [key, url] of Object.entries(manifestFrom(html))) assets[url] = localStaticPath(key);
   assets[controllerPath(html, controller)] = `app/modules/turnos/${controller}`;
-  const uploadMap = html.match(/"\/static\/modules\/turnos\/wz-upload\.mjs":"([^"]+)"/);
-  assert.ok(uploadMap, "actual server bootstrap must map the native upload dependency");
-  assets[uploadMap[1]] = "app/modules/turnos/wz-upload.mjs";
-  assets["/static/modules/turnos/wz-upload.mjs"] = "app/modules/turnos/wz-upload.mjs";
+  // The boot imports wz-upload by its fingerprinted URL; the unhashed
+  // sibling is deliberately NOT served here, so a relative import would 404.
+  assets[uploadPath(html)] = "app/modules/turnos/wz-upload.mjs";
+  // The wizard's pure logic travels the same way (cfg.logicUrl, service page only).
+  const logic = html.match(/"logicUrl":"(\/static\/modules\/turnos\/service-logic\.[a-f0-9]{8}\.mjs)"/);
+  if (logic) assets[logic[1]] = "app/modules/turnos/service-logic.mjs";
   return assets;
 }
 const ASSETS = {
@@ -84,7 +96,7 @@ const ASSETS = {
 };
 const FILES = Object.assign({}, ...Object.values(ASSETS));
 const SERVICE_PATH = controllerPath(PAGES.book, "service.mjs");
-const UPLOAD_PATH = PAGES.book.match(/"\/static\/modules\/turnos\/wz-upload\.mjs":"([^"]+)"/)[1];
+const UPLOAD_PATH = uploadPath(PAGES.book);
 const ORDER_PATH = controllerPath(PAGES["upload-order"], "upload-order.mjs");
 const PREP_PATH = manifestFrom(PAGES.book)["platform/prep.mjs"];
 
@@ -135,10 +147,16 @@ async function queueEarlyFile(page) {
 
 async function fulfillFiles(route, {
   holdService, abortService, holdUpload, abortUpload, holdOrder, abortOrder, holdPrep,
-  turnstileSitekey = null,
+  flaky, oldBoot, turnstileSitekey = null,
 } = {}) {
   const url = new URL(route.request().url());
   const pathname = url.pathname;
+  // flaky: { path, times, seen } -- the first `times` requests of `path` fail
+  // (a rollout's dropped request); every request is logged with its query.
+  if (flaky && pathname === flaky.path) {
+    flaky.seen.push(url.search);
+    if (flaky.seen.length <= flaky.times) return route.abort("failed");
+  }
   if (abortService && pathname === SERVICE_PATH) return route.abort("failed");
   if (abortUpload && pathname === UPLOAD_PATH) return route.abort("failed");
   if (abortOrder && pathname === ORDER_PATH) return route.abort("failed");
@@ -192,6 +210,22 @@ async function fulfillFiles(route, {
       contentType: "text/javascript; charset=utf-8",
       body: read(FILES[pathname]),
     });
+  }
+  if (oldBoot && pathname === "/static/modules/turnos/wz-upload.mjs") {
+    // The unhashed alias (static_fingerprint._LEGACY_ASSET_ALIASES).
+    if (oldBoot === "alias-gone") return route.abort("failed");
+    return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: read(FILES[UPLOAD_PATH]) });
+  }
+  if (oldBoot && pathname === "/static/modules/turnos/service-logic.mjs") {
+    if (oldBoot === "alias-gone") return route.abort("failed");
+    return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: read("app/modules/turnos/service-logic.mjs") });
+  }
+  if (oldBoot && (pathname === "/book" || pathname === "/upload-order")) {
+    // A page rendered before 2026-11-18: its boot hands the controller
+    // neither the upload module nor the page's loadFailed.
+    const body = PAGES[pathname.slice(1)].replace(OLD_BOOT_HANDOFF, "");
+    assert.notEqual(body, PAGES[pathname.slice(1)], "the handoff is in the page");
+    return route.fulfill({ contentType: "text/html; charset=utf-8", body });
   }
   if (pathname === "/book") {
     return route.fulfill({
@@ -360,8 +394,14 @@ test("classic twins and window.WzUpload are physically retired", () => {
   assert.match(service, /export function boot/);
   assert.match(order, /export function boot/);
   assert.match(upload, /export \{ CSS as css, zoneHtml, wire, adoptPaintedInput, fileToOrden, analyzeHeaders \}/);
-  assert.match(service, /from "\.\/wz-upload\.mjs"/);
-  assert.match(order, /from "\.\/wz-upload\.mjs"/);
+  // No relative import of wz-upload: the page boot imports it by its
+  // fingerprinted URL and hands it over as opts.upload (only an old page's
+  // boot, without the handoff, makes the controller ask for it itself).
+  assert.doesNotMatch(service, /from\s*"\.\/wz-upload\.mjs"/);
+  assert.doesNotMatch(order, /from\s*"\.\/wz-upload\.mjs"/);
+  assert.match(service, /var Upload = opts\.upload;/);
+  assert.match(order, /var Upload = opts\.upload;/);
+  assert.match(site, /upload: mods\[1\], logic: mods\[2\] \|\| undefined,\s*importUrl: importUrl, loadFailed: loadFailed/);
   assert.doesNotMatch(service, /window\.WzUpload\s*[=.]/);
   assert.doesNotMatch(order, /window\.WzUpload\s*[=.]/);
   assert.doesNotMatch(upload, /window\.WzUpload\s*[=.]/);
@@ -482,7 +522,7 @@ test("holding wz-upload.mjs independently holds service evaluation and keeps fir
     }));
     assert.equal(delayed.zone, true);
     assert.equal(delayed.wzUpload, "undefined");
-    assert.equal(delayed.bootRan, false, "service.mjs must not evaluate while wz-upload.mjs is held");
+    assert.equal(delayed.bootRan, false, "service.mjs must not boot while wz-upload.mjs is held");
     await queueEarlyFile(page);
     const analyze = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/analyze-order");
     release.release();
@@ -660,13 +700,101 @@ test("held native controller delegates early keyboard chooser and removes that d
   });
 });
 
+async function assertRecoveryLine(page, hostSelector, routePath) {
+  const host = page.locator(hostSelector);
+  await host.locator(".svc-alert").waitFor({ state: "visible" });
+  assert.equal(await host.locator(".svc-alert").count(), 1, "one recovery line, never stacked");
+  const ink = await host.locator(".svc-alert").evaluate((el) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--text)";
+    document.body.appendChild(probe);
+    const text = getComputedStyle(probe).color;
+    probe.remove();
+    return { line: getComputedStyle(el).color, text };
+  });
+  assert.equal(ink.line, ink.text, "the recovery line is key text: the main text colour, not the subtitle grey");
+  assert.match(await host.innerText(), new RegExp(LOAD_ERROR.replace(/\./g, "\\.")));
+  const reload = host.locator("a.stz-link[data-load-reload]");
+  assert.equal(await reload.innerText(), RELOAD);
+  assert.equal(await reload.getAttribute("href"), ORIGIN + routePath);
+}
+
+for (const [routePath, hostSelector, controller] of [
+  ["/book", "#svc-form-host", "service"], ["/upload-order", "#prep-host", "order"],
+]) {
+  test(`${routePath}: a dropped controller request is retried once and the wizard paints`, async () => {
+    await withPage(async (page) => {
+      const flaky = { path: controller === "service" ? SERVICE_PATH : ORDER_PATH, times: 1, seen: [] };
+      await page.route(`${ORIGIN}/**`, (route) => fulfillFiles(route, { flaky }));
+      await page.goto(ORIGIN + routePath, { waitUntil: "load" });
+      await page.locator(hostSelector + " #wz-file:not([data-first-paint])").waitFor({ state: "attached" });
+      assert.deepEqual(flaky.seen, ["", "?retry=1"], "one retry of the same fingerprinted URL");
+      assert.equal(await page.locator(hostSelector + " [data-load-reload]").count(), 0);
+    });
+  });
+
+  test(`${routePath}: a dropped wz-upload request is retried once too`, async () => {
+    await withPage(async (page) => {
+      const flaky = { path: UPLOAD_PATH, times: 1, seen: [] };
+      await page.route(`${ORIGIN}/**`, (route) => fulfillFiles(route, { flaky }));
+      await page.goto(ORIGIN + routePath, { waitUntil: "load" });
+      await page.locator(hostSelector + " #wz-file:not([data-first-paint])").waitFor({ state: "attached" });
+      assert.deepEqual(flaky.seen, ["", "?retry=1"]);
+    });
+  });
+
+  test(`${routePath}: a dependency that fails twice paints the page's one recovery line`, async () => {
+    await withPage(async (page) => {
+      const flaky = { path: PREP_PATH, times: 2, seen: [] };
+      await page.route(`${ORIGIN}/**`, (route) => fulfillFiles(route, { flaky }));
+      await page.goto(ORIGIN + routePath, { waitUntil: "load" });
+      await assertRecoveryLine(page, hostSelector, routePath);
+      assert.deepEqual(flaky.seen, ["", "?retry=1"], "retried once, then the line");
+    });
+  });
+}
+
+for (const [routePath, hostSelector] of [["/book", "#svc-form-host"], ["/upload-order", "#prep-host"]]) {
+  test(`${routePath}: an old page's boot reaching the current controller still paints the wizard`, async () => {
+    await withPage(async (page) => {
+      await page.route(`${ORIGIN}/**`, (route) => fulfillFiles(route, { oldBoot: true }));
+      await page.goto(ORIGIN + routePath, { waitUntil: "load" });
+      await page.locator(hostSelector + " #wz-file:not([data-first-paint])").waitFor({ state: "attached" });
+    });
+  });
+
+  test(`${routePath}: an old page whose upload control is gone gets a line, not a frozen skeleton`, async () => {
+    await withPage(async (page) => {
+      await page.route(`${ORIGIN}/**`, (route) => fulfillFiles(route, { oldBoot: "alias-gone" }));
+      await page.goto(ORIGIN + routePath, { waitUntil: "load" });
+      await page.locator(hostSelector).getByText(OLD_LOAD_ERROR, { exact: true }).waitFor({ state: "visible" });
+      assert.equal(await page.locator(hostSelector + " #wz-file").count(), 0, "the host was replaced by the line");
+    });
+  });
+}
+
+test("the recovery link reloads the page", async () => {
+  await withPage(async (page) => {
+    let pageLoads = 0;
+    await page.route(`${ORIGIN}/**`, (route) => {
+      if (new URL(route.request().url()).pathname === "/book") pageLoads += 1;
+      return fulfillFiles(route, { abortService: true });
+    });
+    await page.goto(ORIGIN + "/book", { waitUntil: "load" });
+    await assertRecoveryLine(page, "#svc-form-host", "/book");
+    await Promise.all([
+      page.waitForEvent("load"),
+      page.locator("#svc-form-host a[data-load-reload]").click(),
+    ]);
+    assert.equal(pageLoads, 2, "the link reloads the same page");
+  });
+});
+
 test("rejected service.mjs paints localized schedule recovery, not a blank host", async () => {
   await withPage(async (page) => {
     await page.route(`${ORIGIN}/**`, (route) => fulfillFiles(route, { abortService: true }));
     await page.goto(ORIGIN + "/book-schedule", { waitUntil: "load" });
-    const host = page.locator("#svc-form-host");
-    await host.locator(".svc-sub").waitFor({ state: "visible" });
-    assert.match(await host.innerText(), /No pudimos cargar esta pantalla/);
+    await assertRecoveryLine(page, "#svc-form-host", "/book-schedule");
     assert.equal(await page.evaluate(() => document.getElementById("svc-form-host").classList.contains("svc-form-host--schedule-recovery")), true);
     assert.equal(await page.evaluate(() => document.getElementById("svc-form-host").classList.contains("svc-form-host--schedule-boot")), false);
     assert.equal(await page.evaluate(() => typeof window.WzUpload), "undefined");
@@ -688,7 +816,7 @@ test("no-upload and rejected-upload pages leave no bootstrap capture listener", 
   await withPage(async (page) => {
     await page.route(`${ORIGIN}/**`, (route) => fulfillFiles(route, { abortService: true }));
     await page.goto(ORIGIN + "/book", { waitUntil: "load" });
-    await page.locator("#svc-form-host .svc-sub").waitFor({ state: "visible" });
+    await page.locator("#svc-form-host .svc-alert").waitFor({ state: "visible" });
     const failedPrevented = await page.evaluate(() => {
       const event = new Event("paste", { bubbles: true, cancelable: true });
       Object.defineProperty(event, "clipboardData", { value: { items: [{ kind: "file", type: "image/png", getAsFile() { return new File(["x"], "x.png", { type: "image/png" }); } }] } });
@@ -708,7 +836,9 @@ test("early paste while upload-order.mjs is held is retained", async () => {
     }));
     const navigation = page.goto(ORIGIN + "/upload-order", { waitUntil: "domcontentloaded" });
     await within(requested.promise, "request of the upload-order module");
-    assert.equal(await page.evaluate(() => document.getElementById("prep-host").innerHTML), "");
+    // The server painted the upload zone (no-flash, 2026-11-19); the module
+    // has not taken it over yet.
+    assert.equal(await page.locator("#prep-host #wz-file[data-first-paint]").count(), 1);
     assert.equal(await page.evaluate(() => typeof window.WzUpload), "undefined");
     await queueEarlyFile(page);
     const analyze = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/analyze-order");
@@ -761,9 +891,7 @@ test("rejected upload-order.mjs paints localized recovery in #prep-host", async 
   await withPage(async (page) => {
     await page.route(`${ORIGIN}/**`, (route) => fulfillFiles(route, { abortOrder: true }));
     await page.goto(ORIGIN + "/upload-order", { waitUntil: "load" });
-    const host = page.locator("#prep-host");
-    await host.locator(".svc-sub").waitFor({ state: "visible" });
-    assert.match(await host.innerText(), /No pudimos cargar esta pantalla/);
+    await assertRecoveryLine(page, "#prep-host", "/upload-order");
     assert.equal(await page.evaluate(() => typeof window.WzUpload), "undefined");
   });
 });

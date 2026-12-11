@@ -184,6 +184,17 @@ class PasswordLinkUnitTests(unittest.TestCase):
         self.assertIn("if(btn.disabled)return", page)
         self.assertIn("messages.network", page)
 
+    def test_registration_page_has_the_panel_brand_one_password_and_a_show_button(self):
+        page = password_reset.page_html("synthetic", registro={"email": "dra@example.test"}).decode()
+        self.assertIn('class="gate-brand"', page)
+        self.assertIn("<b>Turnos</b>", page)
+        self.assertEqual(page.count('type="password"'), 1)
+        self.assertNotIn('id="reset-confirm"', page)
+        self.assertIn('id="reset-show"', page)
+        self.assertIn(">Mostrar</button>", page)
+        # An empty status line takes no room in the card.
+        self.assertIn(".reset-msg:empty{display:none}", page)
+
 
 class PasswordLinkDatabaseTests(unittest.TestCase):
     def setUp(self):
@@ -194,7 +205,8 @@ class PasswordLinkDatabaseTests(unittest.TestCase):
         self.enterContext(patch.object(admin_auth, "owner_usuario", return_value="owner"))
         self.name = self._testMethodName.removeprefix("test_")
         self.new_password = secrets.token_urlsafe(24)
-        db_operators.operator_create(self.name, "Synthetic-old-password", "medico", medico_id=self.name)
+        db_operators.operator_create(self.name, "Synthetic-old-password", "medico", medico_id=self.name,
+                                     email=self.name + "@example.test")
 
     def submit(self, token, password=None):
         if password is None:
@@ -242,8 +254,10 @@ class PasswordLinkDatabaseTests(unittest.TestCase):
         from app.admin_panel import admin_navigation, admin_preferences
         token = db_auth.admin_reset_token_create(self.name)
         identity = admin_auth._verify_token(self.submit(token).cookies["st_admin"])
+        from app.admin_panel import doctor_workspace
         with patch.object(admin_preferences, "get_items", return_value={}):
-            self.assertEqual(admin_navigation.resolve_target(identity, "/admin/cola"), "/admin/onboarding")
+            with patch.object(doctor_workspace, "onboarding_missing", return_value=["email"]):
+                self.assertEqual(admin_navigation.resolve_target(identity, "/admin/cola"), "/admin/onboarding")
             db_operators.operator_complete_onboarding(self.name)
             self.assertEqual(admin_navigation.resolve_target(identity, "/admin/cola"), "/admin/cola")
 

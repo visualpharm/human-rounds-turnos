@@ -11,11 +11,16 @@ same boundary the patient adapter uses; ``TURNOS_PORTAL_IDENTITY_MODE`` must
 be ``private-gateway-v1``). Mapping:
 
   1. An operator bound to this portal account (``X-User-Id``, the portal's
-     immutable account id) → that operator, and only it.
+     immutable account id) → that operator, and only it. When the portal now
+     says another CUIT for it (a validation corrected on the portal), the
+     recorded CUIT follows (``db_operators.operator_follow_cuit``, audited in
+     ``portal_binding_events``); the role and the access stay.
   2. Otherwise the gateway's email (any case) must belong to exactly ONE
      active operator not bound to a portal account yet; the account id and
      the validated CUIT are recorded on it, and every later login goes by the
-     account id (a changed portal email keeps working).
+     account id (a changed portal email keeps working). A stale copy of that
+     CUIT on another operator is dropped, never its access: the CUIT never
+     opens an account.
   3. Anything else — no or several matches, a missing CUIT (portal identity
      not validated; the gateway never lets one through, but we fail closed),
      a disabled account — is refused with one remedy: ask an administrator to
@@ -188,6 +193,16 @@ def resolve(request, *, check_totp=True):
     if check_totp and totp_enabled() and operator.get("totp_secret") \
             and not _totp_proven(request, operator):
         return Resolution("totp", email=email, operator=operator)
+    if operator.get("cuit") != assertion.cuit:
+        # The portal corrected this portal account's CUIT: the record follows,
+        # once the login itself is through (a refused one writes nothing). Who
+        # the account is never came from the CUIT, so the login goes on
+        # whatever this write does.
+        try:
+            if db_operators.operator_follow_cuit(operator["usuario"], assertion.subject, assertion.cuit):
+                operator = dict(operator, cuit=assertion.cuit)
+        except Exception as exc:  # noqa: BLE001 — a record, never a gate
+            _LOG.warning("staff portal login: CUIT not updated (%s)", type(exc).__name__)
     try:
         _mark_access(operator)
     except Exception:  # noqa: BLE001 — auditing never blocks the login

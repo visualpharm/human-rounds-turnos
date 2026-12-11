@@ -1,5 +1,6 @@
 {# The shared shell owns navigation and title; the native controller owns Reports content. #}
 {% extends "admin/base.html" %}
+{% from "admin/partials/empty.html" import empty_state %}
 
 {% block title %}{{ t('admin.reports.reports.crumb_reportes', 'Reportes') }}{% endblock %}
 
@@ -18,8 +19,7 @@
 
 {% block scripts %}
 <template id="reports-load-recovery">
-  <p class="adm-empty" role="alert">{{ t('admin.reports.reports.error_generico', 'No se pudo cargar. Reintentá.') }}</p>
-  <button type="button" class="btn" data-retry>{{ t('admin.content.common.reload', 'Recargar') }}</button>
+  {{ empty_state(t('admin.reports.reports.error_generico', 'No se pudo cargar. Reintentá.'), kind='error', action={'label': t('admin.content.common.reload', 'Recargar'), 'attrs': {'data-retry': true}}) }}
 </template>
 <script type="module">
   import { bootScreen } from "{{ static('platform/screen-boot.mjs') }}";
@@ -35,4 +35,6 @@
     }),
   });
 </script>
+{#- Every report's select as wide as the option it shows (critical review 2026-11-08, E5). -#}
+<script type="module" src="{{ static('platform/admin-control-fit.mjs') }}"></script>
 {% endblock %}

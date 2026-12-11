@@ -263,6 +263,60 @@ class TestAnonymise(ErasureCase):
         self.assertTrue(os.path.exists(self.photo_q))
         self.assertTrue(os.path.exists(self.referral_q))
 
+    def test_a_photo_in_the_store_goes_journaled_by_its_account_not_its_dni(self):
+        # core/file_store: the photo is named by the account id, so its removal is journaled (a restore
+        # never brings it back) and the journal never holds the DNI; the other person's stays.
+        from app.cuentas import account_photo
+        [pid], [qid] = account_photo.user_ids(P), account_photo.user_ids(Q)
+        account_photo.put(pid, b"\xff\xd8\xff stored photo")
+        account_photo.put(qid, b"\xff\xd8\xff other stored photo")
+        [key] = account_photo.keys_of(pid)
+        self.assertEqual(self.subject_plan()["files"]["profile_photo"], 2, "the stored one and the old file")
+        report = self.erase(mode="block")
+        self.assertEqual(report["files"]["failed"], [])
+        self.assertEqual(account_photo.keys_of(pid), [])
+        self.assertEqual(len(account_photo.keys_of(qid)), 1)
+        self.assertEqual(self.count("SELECT count(*) FROM purged_files WHERE path = %s AND reason = 'erasure'",
+                                    (key,)), 1)
+        self.assertEqual(self.count("SELECT count(*) FROM purged_files WHERE path LIKE %s", (f"%{P}%",)), 0)
+
+    def test_the_cached_reading_of_an_erased_order_goes(self):
+        # orden_analysis_cache is keyed by the file's bytes: what was read off the order is the person's.
+        from app.ai import ai_referral, orden_analysis_cache
+        cache = os.path.join(self.fx.tmp, "reading-cache")
+        self.enterContext(_env.patched_env(TURNOS_ORDEN_ANALYSIS_CACHE_DIR=cache))
+        with open(self.referral_p, "rb") as fh:
+            data = fh.read()
+        servicio = self.fx.scalar("SELECT service_id FROM booking_requests WHERE id = %s", (self.p["ids"]["request"],))
+        mime = self.fx.scalar("SELECT referral_mime FROM booking_requests WHERE id = %s", (self.p["ids"]["request"],))
+        key = orden_analysis_cache.key_for(data, mime, servicio or "", ai_referral.analysis_cache_contract())
+        reading = {"verdict": "parece_correcta", "pases": [{"n": 1}], "modelo": "provider/model",
+                   "campos": {"nombre": "Pia"}}
+        self.assertTrue(orden_analysis_cache.put(key, reading))
+        self.erase()
+        self.assertIsNone(orden_analysis_cache.get(key))
+
+    def test_the_picture_of_a_deleted_opinion_goes_with_its_row(self):
+        from app.modules.turnos import feedback
+        pics = os.path.join(self.fx.tmp, "feedback")
+        self.enterContext(mock.patch.object(feedback, "SCREENSHOTS_DIR", pics))
+        mine, other = "901-0123456789abcdef.jpg", "902-fedcba9876543210.jpg"
+        os.makedirs(pics)
+        for name in (mine, other):
+            with open(os.path.join(pics, name), "wb") as fh:
+                fh.write(b"\xff\xd8\xff screen")
+        self.fx.execute("UPDATE feedback_messages SET screenshot = %s WHERE dni = %s", (mine, P))
+        self.fx.execute("UPDATE feedback_messages SET screenshot = %s WHERE dni = %s", (other, Q))
+        report = self.erase()
+        self.assertEqual(report["files"]["failed"], [])
+        self.assertFalse(os.path.exists(os.path.join(pics, mine)))
+        self.assertTrue(os.path.exists(os.path.join(pics, other)))
+        self.assertEqual(self.count("SELECT count(*) FROM purged_files WHERE path = %s AND reason = 'erasure'",
+                                    ("feedback/" + mine,)), 1)
+
+    def subject_plan(self):
+        return subject_erase.plan(self.subject())
+
     def test_a_file_that_cannot_be_removed_is_reported_not_hidden(self):
         real = os.remove
 

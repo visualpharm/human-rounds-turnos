@@ -243,6 +243,12 @@ def _orden_copia(payload, label):
         cuerpo = f'<p class="rp">Solicito:</p><ul class="lineas lineas--bullet">{items}</ul>'
     else:
         cuerpo = '<p class="rp">Solicito:</p><p class="vacio">(sin estudios)</p>'
+    derivaciones = payload.get("derivaciones") or []
+    if derivaciones and isinstance(derivaciones, list):
+        if not estudios:
+            cuerpo = ""  # a referral alone: no «(sin estudios)» above it
+        items = "".join(f"<li>{site_base._esc(d)}</li>" for d in derivaciones)
+        cuerpo += f'<p class="rp">Derivo a:</p><ul class="lineas lineas--bullet">{items}</ul>'
     diagnosticos = payload.get("diagnosticos") or []
     dx_html = ""
     if diagnosticos and isinstance(diagnosticos, list):

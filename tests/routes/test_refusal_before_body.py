@@ -52,7 +52,7 @@ CASES = [
     ("POST", "/api/admin/requests/1/attendance", "anon", 401),
 ]
 
-# The per-IP limits the intake routes check before the body.
+# The limits (per patient, per IP when anonymous) the intake routes check before the body.
 LIMITED = [
     ("POST", "/api/intake/qr/ABCD2345/start", "app.modules.intake.interview_patient._allowed"),
     ("POST", "/api/intake/t/" + _TOKEN + "/message", "app.modules.intake.interview_patient._allowed"),

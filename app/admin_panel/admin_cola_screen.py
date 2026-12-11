@@ -41,30 +41,23 @@ real renderer sees the real role from byte one instead of silently
 degrading every role-gated control to "hidden".
 """
 
+import logging
+
 from fastapi import APIRouter, Depends
 from starlette.concurrency import run_in_threadpool
 
 from app.modules.turnos import doctor_appointments
-from app.core import db, deps, i18n
-from app.core import format as display_format
-from app.core import screen_page
+from app.admin_panel import admin_cola_initial, admin_preferences
+from app.core import db, deps
+from app.core import log_pii, screen_page
+
+_log = logging.getLogger(__name__)
 
 _SECTION_ID = "cola"
 _TEMPLATE = "admin/cola.html"
 
 
-def name_age(turno):
-    """«Name, N años» — the row's one link, as admin-queue.mjs:nombreEdad
-    writes it (the product owner, 2026-11-09); the bare name when the birth date is
-    unknown."""
-    lang = i18n.active()
-    nombre = display_format.person_name(turno.get("paciente")) or i18n.t_or(
-        "admin.queue.overlay.sin_nombre", "(sin nombre)", lang)
-    edad = display_format.age_years(turno.get("nacimiento"))
-    if edad is None:
-        return nombre
-    anios = i18n.tn_or("admin.queue.table.edad_anios", edad, "{n} año", "{n} años", lang)
-    return i18n.t_or("admin.queue.table.nombre_edad", "{nombre}, {edad}", lang, edad=anios, nombre=nombre)  # the name last: it is free text
+name_age = admin_cola_initial.name_age  # one copy, owned by the first paint's view model
 
 
 # Dependencia a nivel ROUTER (no de parámetro): mismo patrón que
@@ -104,10 +97,30 @@ async def cola_screen(
             "dia": doctor_appointments._today_art_iso(), "hoy": True,
             "grupos": [], "total": 0, "server_unavailable": True,
         }
+    # «Cargar turnos en HSI» rides on the API's answer too; without it here the
+    # list dropped a line when the controller answered (52 px at 390 on the
+    # demo, 2026-11-16). A database found down is not asked again (the API
+    # answers an error then, with no line), and a broken extension build costs
+    # the line, never the page.
+    if not queue_data.get("server_unavailable"):
+        try:
+            queue_data["hsi_instalar"] = await run_in_threadpool(
+                doctor_appointments.hsi_install, identity)
+        except Exception as exc:  # noqa: BLE001 — the first paint degrades
+            _log.warning("cola first paint: no HSI line: %s", log_pii.exc(exc))
+    # The saved column set and doctor filter decide the table's columns, so
+    # the first paint reads them too; without them it draws the defaults and
+    # the controller corrects once — never an error page. A database already
+    # found down is not asked a second time.
+    prefs = {}
+    if not queue_data.get("server_unavailable"):
+        try:
+            prefs = await run_in_threadpool(admin_preferences.get_items, identity.get("usuario"))
+        except db.DbUnavailable:
+            prefs = {}
     return screen_page.admin_page(
         identity, _TEMPLATE, _SECTION_ID,
         rol=identity.get("rol"),
         queue_data=queue_data,
-        queue_display_name=display_format.person_name,
-        queue_name_age=name_age,
+        queue_view=admin_cola_initial.build(queue_data, identity.get("rol"), prefs),
     )

@@ -14,6 +14,7 @@
   "admin.doctor_import.row_email": "E-mail inválido.",
   "admin.doctor_import.row_center": "Centro desconhecido ou repetido.",
   "admin.doctor_import.row_specialty": "Especialidade desconhecida.",
+  "admin.doctor_import.row_name_person": "Escreva o nome e o sobrenome do profissional.",
   "admin.doctor_import.row_email_taken": "Esse e-mail já pertence a outro médico.",
   "admin.doctor_import.row_portal_email": "Nesta instalação o e-mail é obrigatório: é a conta do portal.",
   "admin.doctor_import.row_duplicate": "Está repetido na lista.",

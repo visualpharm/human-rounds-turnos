@@ -5,6 +5,8 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import _env
+
 from app.core import ai_register, config, db, translate
 from app.core import db_accounts
 from app.core import db_clinical
@@ -56,8 +58,10 @@ class TestReviewFixes(unittest.TestCase):
             result = analysis.analyze_interview({'id':7,'dni':'99000001'})
         self.assertEqual(result['summary'], 'Ana Sintetica consulta')
         row = next(r for r in ai_register.FUNCTIONS if r['id'] == 'triage')
-        # the text names the module inside the code package and is a catalog key (ai.pii.*)
-        self.assertIn('core/pii.py', row['pii_handling'])
+        # the text names the identity filter by what it does, never its file
+        # (admin review 2026-11-08, C6), and is a catalog key (ai.pii.*)
+        self.assertIn('filtro de identidad', row['pii_handling'])
+        self.assertNotIn('.py', row['pii_handling'])
         from app.patient_web import legal
         self.assertIn('entrevista', legal._PRIVACIDAD.lower())
         self.assertIn('seudonimiz', legal._PRIVACIDAD.lower())
@@ -112,10 +116,19 @@ class TestReviewFixes(unittest.TestCase):
             self.assertTrue(voice.public_status_payload()['disponible'])
 
     def test_free_image_fallback_retention_risk_is_explicit(self):
-        rows = ai_register.inventory()
+        # Without the provider pin (TURNOS_AI_PROVIDER_PIN=0) a `:free` image
+        # fallback is named; under the pin (the default) none is used and the
+        # row says what the pin demands instead.
+        with _env.patched_env(TURNOS_AI_PROVIDER_PIN="0"):
+            rows = ai_register.inventory()
+        pinned = ai_register.inventory()
         for fid in ('referral','dni_reading','lab_upload'):
             row = next(r for r in rows if r['id'] == fid)
             self.assertIn(':free', row['retention_risk'])
+            row = next(r for r in pinned if r['id'] == fid)
+            self.assertNotIn(':free', row['retention_risk'])
+            self.assertIn('Fireworks', row['retention_risk'])
+            self.assertIn('ZDR', row['retention_risk'])
         self.assertIn('retention_risk', Path('templates/admin/ai-register.html').read_text())
 
     def test_whatsapp_notice_uses_unbounded_metadata_outside_llm_history(self):
@@ -162,7 +175,9 @@ class TestReviewFixes(unittest.TestCase):
             out = chat_tools._tool_request({'dni':'99000001'}, {'service_id':'synthetic','date':'2099-01-01','time':'10:00','confirmed':True}, chat_tools.ToolInvocation())
         create.assert_not_called()
         self.assertTrue(out['confirmation_required'])
-        self.assertTrue(out['href'].startswith('https://'))
+        # a site path: the links of an answer admit nothing else, and WhatsApp
+        # puts the origin in front itself (usability round 28)
+        self.assertTrue(out['href'].startswith('/service/synthetic/book'))
 
     def test_confirmed_patient_reply_books_auto_and_same_day_via_rules(self):
         intent = {'service_id':'synthetic','date':'2099-01-01','time':'10:00'}

@@ -78,11 +78,16 @@ test("enlaceRow: acción, nota y href propios; sin datos extra no inventa nada",
 // Contracto de fuente sobre el template (whitespace-flexible): el script
 // inline no se puede cargar, así que se fija el contrato, no el formato.
 test("los enlaces entran a la MISMA tabla que los consultorios, delante, sin re-sort", () => {
-  assert.match(HOME, /Listing\.render\(m1, \{ cols: SERV_COLS, rows: lnks\.concat\(svs\.map\(servRow\)\),\s*options: \{ search: false, sort: false, profile: false, defaultSort: false \} \}\);/);
+  // (usability round 37, J5: the links and the services in one list, the
+  // ones for animals after the ones for people when the sentence is about a
+  // person — Search.humanosAntes — each service still drawn by servRow)
+  assert.match(HOME, /var filas = lnks\.concat\(svs\);\s*if \(Search\.humanosAntes\) filas = Search\.humanosAntes\(filas, q, CENTLIST, null, SERV\);/);
+  // (usability round 41, J6: the columns are Search.servCols, one place)
+  assert.match(HOME, /Listing\.render\(m1, \{ cols: Search\.servCols\(\{ label: T\("home\.results\.context", null, "Atención"\) \}\), rows: filas\.map\(function \(x\) \{ return svs\.indexOf\(x\) !== -1 \? servRow\(x\) : x; \}\),\s*options: \{ search: false, sort: false, profile: false, defaultSort: false, searchResults: true,\s*walkinPide: walkinPide \} \}\);/);
   // buscarTodo los incluye con el mismo campo que los pinta; detrás de los
   // enlaces van los centros que coinciden por nombre o dirección (estudio de
   // usabilidad 2026-10-15: «hospital» no encontraba el hospital).
-  assert.match(HOME, /var lnks = Search\.buscar\(ENLACES, q, campoEnlace\);/);
+  assert.match(HOME, /var lnks = Search\.buscar\(ENLACES, q, campoEnlace, null, opts\);/);
   assert.match(HOME, /var cens = Search\.buscar\(CENTLIST\.map\(Search\.centroRow\), q, Search\.centroCampos\);/);
   // Un centro cuya página ES una página informativa (Zoonosis → /zoonosis,
   // oficina de prensa de Pinamar 2026-10-22) no se repite detrás de ella.
@@ -102,13 +107,27 @@ test("Telemedicina se encuentra por cómo la nombra la gente y por síntomas lev
   }
 });
 
-test("/api/links puebla ENLACES sólo con una respuesta real y re-renderiza si ya había query", () => {
-  assert.match(HOME, /fetch\("\/api\/links"\)\.then\(function \(r\) \{ return r\.ok \? r\.json\(\) : null; \}\)\s*\.then\(function \(d\) \{\s*if \(d && d\.enlaces\) \{\s*ENLACES = d\.enlaces;\s*if \(q\.value\.trim\(\) && Search && Listing\) renderResultados\(q\.value\);\s*\}\s*\}\)\s*\.catch\(function \(\) \{\}\);/);
+// no-flash, 2026-11-19: the search is drawn once, when the lists it reads
+// are in; a list later than LISTS_WAIT_MS draws it again when it arrives.
+test("/api/links puebla ENLACES sólo con una respuesta real y la búsqueda la espera o se re-dibuja", () => {
+  // usability round 8 J109: the last answer kept for the way back, then the fresh one
+  assert.match(HOME, /function applyLinks\(d\) \{ if \(d && d\.enlaces\) ENLACES = d\.enlaces; \}\s*var linksJson = homeJson\("\/api\/links"\);/);
+  assert.match(HOME, /var links = linksJson\.now\.then\(function \(d\) \{\s*applyLinks\(d\);\s*redrawWith\(linksJson\.later, applyLinks\);\s*\}\)\.catch\(function \(\) \{\}\);/);
+  assert.match(HOME, /if \(!r\.ok\) throw new Error\(String\(r\.status\)\)/);
+  assert.match(HOME, /var lists = Promise\.all\(\[doctors, links\]\)\.then\(function \(\) \{ listsIn = true; \}\);/);
+  assert.match(HOME, /if \(!listsIn\) lists\.then\(function \(\) \{ if \(q\.value\) drawQuery\(false\); \}\);/);
+});
+
+// pinamar-turnos 2026-11-26: a sentence found by its words shows the results
+// alone — no "No encontramos nada … te mostramos resultados de" above them.
+test("una frase que encontró algo por sus palabras no lleva la nota de 'no encontramos'", () => {
+  assert.match(HOME, /if \(q3\) \{ r = todoDe\(q3, ajena\)\.x; sugerido = q3; reducido = true; \}/);
+  assert.match(HOME, /if \(sugerido && !reducido\) \{\s*var nota = document\.createElement\("p"\);/);
 });
 
 test("el vacío y la sugerencia cuentan los enlaces: 'no encontramos nada' recién cuando tampoco hay enlaces", () => {
   // la condición de cero resultados incluye lnks, tanto para pintar el vacío…
-  assert.match(HOME, /if \(!svs\.length && !mds\.length && !otras\.length && !lnks\.length\) \{\s*res\.innerHTML = '<p class="empty">'\s*\+\s*esc\(T\("home\.results\.empty"/);
+  assert.match(HOME, /var vacio = !svs\.length && !mds\.length && !otras\.length && !lnks\.length;\s*if \(vacio\) \{\s*res\.innerHTML = '<p class="empty">'\s*\+\s*esc\(T\("home\.results\.empty"/);
   // …como para disparar "quizás quisiste decir…" y para aceptar lo sugerido
   assert.match(HOME,
     /!r\.svs\.length && !r\.mds\.length && !r\.otras\.length && !r\.lnks\.length\) \{\s*var q2 = Search\.sugerirQuery/);

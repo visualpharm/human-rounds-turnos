@@ -31,5 +31,6 @@
   "admin.roles.perm.hsi": "Pode revisar e resolver a sincronização com o HSI.",
   "admin.roles.perm.sistema": "Pode ver o status do sistema e o cronograma.",
   "admin.roles.perm.legal": "Pode editar os termos e condições e a política de privacidade.",
-  "admin.roles.perm.usuarios": "Pode criar usuários, escolher o que cada um pode fazer e editar os papéis."
+  "admin.roles.perm.usuarios": "Pode criar usuários, escolher o que cada um pode fazer e editar os papéis.",
+  "admin.roles.perm.animales": "Pode ver os animais, seus donos e suas visitas."
 }

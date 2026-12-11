@@ -14,6 +14,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -233,6 +234,29 @@ class TestCrud(AdminContenidoTestCase):
         slugs = {it["slug"] for it in h2.json()["items"]}
         self.assertIn("centro-nuevo", slugs)
 
+    def test_a_centers_job_references_follow_the_bullet_text_on_save(self):
+        # The panel rewrites `jobs` from a textarea and carries the old
+        # `jobs_servicios` along: the server realigns by the bullet's text.
+        made = _req("POST", "/api/admin/content/centers",
+                    body={"name": "Centro Refs", "jobs": ["Guardia ya", "Vacunarte"],
+                          "jobs_servicios": ["guardia-x", "vacunas-x"]})
+        self.assertEqual(made.status_code, 200, made.json())
+        stale = ["guardia-x", "vacunas-x"]
+        for jobs, want in (
+                (["Nuevo", "Guardia ya", "Vacunarte"], [None, "guardia-x", "vacunas-x"]),   # add a first line
+                (["Vacunarte", "Guardia ya"], ["vacunas-x", "guardia-x"]),                  # reorder
+                (["Vacunarte"], ["vacunas-x"]),                                             # remove
+                (["Vacunarte", "", "Guardia ya"], ["vacunas-x", None]),                     # blank line, new text back
+                (["Otra cosa"], None)):                                                     # edited: no reference
+            with self.subTest(jobs=jobs):
+                h = _req("PUT", "/api/admin/content/centers/centro-refs",
+                         body={"name": "Centro Refs", "slug": "centro-refs", "jobs": jobs,
+                               "jobs_servicios": stale})
+                self.assertEqual(h.status_code, 200, h.json())
+                item = h.json()["item"]
+                self.assertEqual(item["jobs"], [j for j in jobs if j])
+                self.assertEqual(item.get("jobs_servicios"), want)
+
     def test_crear_validacion_400(self):
         h = _req("POST", "/api/admin/content/services",
                           body={"nombre": "X", "centro": "centro-a", "modo": "no-existe"})
@@ -381,6 +405,86 @@ class TestCrud(AdminContenidoTestCase):
         self.assertEqual(_req("DELETE", "/api/admin/content/centers/sin-historia").status_code, 200)
         h = _req("POST", "/api/admin/content/centers/sin-historia/restaurar")
         self.assertEqual(h.status_code, 404)
+
+
+class TestFilasDeFuncion(AdminContenidoTestCase):
+    """2026-11-26: a «Técnica» row that carried a service's hours hands them to the service and hides."""
+
+    def _seed(self):
+        band = {"dias": [1, 3], "desde": "08:00", "hasta": "12:00", "cada_min": 15, "cupos": {"web": 1}}
+        db_catalog.catalog_upsert("servicios", "ecg-t", {
+            "id": "ecg-t", "nombre": "Electrocardiograma", "centro": "centro-a", "cluster": "diagnostico"})
+        db_catalog.catalog_upsert("medicos", "tecnica-t", {
+            "id": "tecnica-t", "nombre": "Técnica", "centro": "centro-a", "cluster": "diagnostico",
+            "especialidad": "Electrocardiograma", "agenda": {"franjas": [band]}})
+        catalog.invalidate()
+
+    def test_hours_move_to_the_service_and_the_row_is_hidden_once(self):
+        from app.modules.turnos import functional_staff
+        self._seed()
+        first = functional_staff.migrate()
+        self.assertIn("tecnica-t", first["hidden"])
+        svc = {s["id"]: s for s in catalog.admin_list("servicios")}["ecg-t"]
+        self.assertEqual(svc["agenda"]["franjas"][0]["dias"], [1, 3])
+        doc = {d["id"]: d for d in catalog.admin_list("medicos")}["tecnica-t"]
+        self.assertTrue(doc.get("_borrado"))
+        again = functional_staff.migrate()
+        self.assertNotIn("tecnica-t", again["hidden"])
+        self.assertEqual(again["services"], 0)
+
+
+class TestNombreDePersona(AdminContenidoTestCase):
+    """Ivan, 2026-11-19: salud had «Tecnica/o» saved as a doctor. The panel refuses a job title
+    as a doctor's name on create and edit; a record already saved that way still opens, is
+    disabled and restored, and saves again once its name is a person's."""
+
+    _BAD = {"nombre": "Tecnica/o", "especialidad": "Cardiología", "centro": "centro-a"}
+
+    def _store_bad(self, **extra):
+        db_catalog.catalog_upsert("medicos", "med-1", dict(self._BAD, id="med-1", **extra))
+        catalog.invalidate()
+
+    def test_crear_y_editar_rechazan_un_cargo(self):
+        for nombre in ("Tecnica/o", "Enfermería", "Medicina general", "Cardiología", "Pérez", "Ana Pérez."):
+            with self.subTest(nombre=nombre):
+                body = dict(self._BAD, nombre=nombre)
+                created = _req("POST", "/api/admin/content/doctors", body=body)
+                self.assertEqual((created.status_code, created.json()["error"]), (400, "nombre_no_es_persona"))
+                edited = _req("PUT", "/api/admin/content/doctors/med-1", body=body)
+                self.assertEqual((edited.status_code, edited.json()["error"]), (400, "nombre_no_es_persona"))
+        split = dict(self._BAD, nombre=None, nombre_pila="Técnica", apellido="administrativa")
+        self.assertEqual(_req("POST", "/api/admin/content/doctors", body=split).status_code, 400)
+
+    def test_un_registro_viejo_se_abre_se_deshabilita_y_se_guarda_corregido(self):
+        self._store_bad()
+        items = {it["id"]: it for it in _req("GET", "/api/admin/content/doctors").json()["items"]}
+        self.assertEqual(items["med-1"]["nombre"], "Tecnica/o")
+        same = _req("PUT", "/api/admin/content/doctors/med-1", body=self._BAD)
+        self.assertEqual((same.status_code, same.json()["error"]), (400, "nombre_no_es_persona"))
+        self.assertEqual(_req("DELETE", "/api/admin/content/doctors/med-1").status_code, 200)
+        items = {it["id"]: it for it in _req("GET", "/api/admin/content/doctors").json()["items"]}
+        self.assertTrue(items["med-1"]["_borrado"])
+        self.assertEqual(_req("POST", "/api/admin/content/doctors/med-1/restaurar").status_code, 200)
+        fixed = _req("PUT", "/api/admin/content/doctors/med-1", body=dict(self._BAD, nombre="Rosa Gómez"))
+        self.assertEqual(fixed.status_code, 200, fixed.json())
+        self.assertEqual(fixed.json()["item"]["nombre"], "Rosa Gómez")
+
+    def test_corregir_el_nombre_no_choca_con_el_horario_del_servicio(self):
+        # The stored «Tecnica/o» is only compared: fixing the name keeps the schedule unchanged,
+        # so a service that owns this doctor's hours does not turn the fix into a 409.
+        franja = {"dias": [1], "desde": "08:00", "hasta": "12:00", "cada_min": 20}
+        centros = [{"centro": "centro-a", "franjas": [franja], "excepciones": []}]
+        self._store_bad(centros=centros)
+        managed = mock.patch.object(admin_content.schedule_policy, "managed_services",
+                                    return_value=[{"id": "serv-1"}])
+        with managed:
+            fixed = _req("PUT", "/api/admin/content/doctors/med-1",
+                         body=dict(self._BAD, nombre="Rosa Gómez", centros=centros))
+            moved = _req("PUT", "/api/admin/content/doctors/med-1",
+                         body=dict(self._BAD, nombre="Rosa Gómez",
+                                   centros=[dict(centros[0], franjas=[dict(franja, desde="09:00")])]))
+        self.assertEqual(fixed.status_code, 200, fixed.json())
+        self.assertEqual(moved.status_code, 409, "changing the hours still takes the service's gate")
 
 
 class TestRolAdmisionista(AdminContenidoTestCase):
@@ -535,6 +639,27 @@ class TestPreparaciones(AdminContenidoTestCase):
         h = _req("PUT", "/api/admin/content/preparations/eco-abdominal",
                           body={"nombre": "X", "match": ["x"]}, rol="admisionista")
         self.assertEqual(h.status_code, 403)
+
+    def test_cada_guia_nombra_los_servicios_que_la_muestran(self):
+        # Round 5 H14: the editor says who reads a guide before it is changed —
+        # the services whose page shows it, by the service page's own match.
+        servicios = {"servicios": [
+            {"id": "eco-b", "nombre": "Ecografía abdominal", "centro": "centro-b", "modo": "solicitud"},
+            {"id": "eco-a", "nombre": "Ecografía abdominal", "centro": "centro-a", "modo": "solicitud"},
+            {"id": "serv-1", "nombre": "Servicio Uno", "centro": "centro-a", "modo": "walkin"},
+        ]}
+        with open(os.path.join(self._tmp, "webdata", "servicios.json"), "w", encoding="utf-8") as f:
+            json.dump(servicios, f)
+        catalog._JSON_CACHE.clear()
+        catalog.invalidate()
+        site_base._CACHE.clear()
+        h = _req("GET", "/api/admin/content/preparations")
+        self.assertEqual(h.status_code, 200)
+        guia = {it["id"]: it for it in h.json()["items"]}["eco-abdominal"]
+        self.assertEqual(guia["_servicios"], [
+            {"id": "eco-a", "nombre": "Ecografía abdominal", "centro": "Centro A"},
+            {"id": "eco-b", "nombre": "Ecografía abdominal", "centro": "Centro B"},
+        ])
 
 
 if __name__ == "__main__":

@@ -9,8 +9,8 @@ order is pinned by tests/test_pure_asgi_middlewares.py
 """
 from app.admin_panel import admin_navigation_middleware
 from app.auth import site_auth_middleware
-from app.core import admin_csrf_middleware, head_as_get_middleware, host_redirect_middleware
-from app.core import i18n_middleware, legacy_urls_middleware, security_headers_middleware
+from app.core import admin_csrf_middleware, demo_tab_role_middleware, head_as_get_middleware, host_redirect_middleware
+from app.core import i18n_middleware, legacy_urls_middleware, security_headers_middleware, server_timing
 
 
 def install(app):
@@ -28,9 +28,17 @@ def install(app):
     # gate is hit before any router; only the five anonymous exceptions
     # (site_auth._EXENTAS) skip it.
     app.add_middleware(site_auth_middleware.SiteAuthMiddleware)
-    # Host-redirect is added after site-auth so it runs before it: a vanity-host
+    # Demo only (a no-op elsewhere): each browser tab keeps its own role, so the
+    # session cookies the application reads are the tab's role's, decided
+    # before site-auth or any router looks at a cookie (core/demo_tab_role_middleware.py).
+    app.add_middleware(demo_tab_role_middleware.DemoTabRoleMiddleware)
+    # Host-redirect is added after both so it runs before them: a vanity-host
     # request gets the canonical-host 308 (core/host_redirect.py) instead of a
     # site-auth challenge for a host it will never serve.
     app.add_middleware(host_redirect_middleware.HostRedirectMiddleware)
+    # Just inside the security headers: a GET/HEAD's time in this process, its
+    # queries, pool wait and outbound calls, as numbers only (core/server_timing.py).
+    server_timing.install_outbound_timer()
+    app.add_middleware(server_timing.ServerTimingMiddleware)
     # Outermost (added last): the 308 and the 401 above carry the headers too.
     app.add_middleware(security_headers_middleware.SecurityHeadersMiddleware)

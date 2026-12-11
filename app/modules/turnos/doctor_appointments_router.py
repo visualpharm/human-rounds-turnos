@@ -219,6 +219,19 @@ async def my_appointment_order(req_id: str, request: Request):
     return Response(content=data, media_type=mime, headers=headers)
 
 
+@router.get("/api/admin/my-appointments/{req_id}/order/masked", openapi_extra=deps.STAFF_GATE_DOCS)
+async def my_appointment_order_masked(req_id: str, request: Request):
+    if not _REQ_ID_RE.match(req_id):
+        raise TerminalNotFound()
+    identity = await _require_admin(request, permitir_medico=True)
+    result, err = await _domain_call(request, da.my_referral_masked_data, identity, int(req_id))
+    if err is not None:
+        return err
+    mime, data = result
+    return Response(content=data, media_type=mime, headers={
+        "Content-Length": str(len(data)), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
 # ---- GET /api/admin/day-queue (admin, operator, medico, admisionista) ------
 
 @router.get("/api/admin/day-queue", openapi_extra=api_body.docs(
@@ -235,19 +248,8 @@ async def day_queue(
     result, err = await _domain_call(request, da.day_queue_data, identity, dia, filtro)
     if err is not None:
         return err
-    result["hsi_instalar"] = await run_in_threadpool(_hsi_install, identity)
+    result["hsi_instalar"] = await run_in_threadpool(da.hsi_install, identity)
     return _json_response(request, result)
-
-
-def _hsi_install(identity):
-    """Where the desk installs its HSI extension (`core.hsi_extension.install`)
-    — the extension draws «Cargar en HSI» on this screen. Not for a doctor's
-    own day, and not with a server push to HSI (the reference-deployment counterpart, 2026-10-27)."""
-    from app.core import hsi_extension
-    from app.modules.turnos import booking_requests
-    if identity.get("rol") == "medico" or booking_requests._emr_sync_enabled():
-        return None
-    return hsi_extension.install()
 
 
 @router.get("/api/admin/day-queue/calendar", openapi_extra=api_body.docs(
@@ -262,10 +264,13 @@ async def queue_calendar(
             "The selected day, for the nearest days with appointments before and after it (default today)")),
         medico: str | None = Query(None, description=(
             "Only this doctor (its id); a doctor's session is held to its own anyway")),
-        centro: str | None = Query(None, description="Only this centre (its slug or name)")):
+        centro: str | None = Query(None, description="Only this centre (its slug or name)"),
+        q: str | None = Query(None, max_length=120, description=(
+            "The day's search when it found nobody: `otros_dias` then names that person's next "
+            "appointments on other days (at most three)"))):
     identity = await _require_admin(request, permitir_medico=True, permitir_admisionista=True)
     result, err = await _domain_call(request, da.queue_calendar_data, identity,
-        desde, hasta, dia, medico, centro)
+        desde, hasta, dia, medico, centro, q)
     return err if err is not None else _json_response(request, result)
 
 

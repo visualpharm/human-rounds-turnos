@@ -16,8 +16,9 @@
    listing.js con el MISMO row-builder que la home (Search.servRow).
    Mismo control de subida que
    "Orden de derivación" (wz-upload.js
-   — wizard-design regla 6: un solo control, un solo look). */
-import { css as uploadCss, zoneHtml, wire as wireUploadControl, fileToOrden, analyzeHeaders } from "./wz-upload.mjs";
+   — wizard-design regla 6: un solo control, un solo look). Ese control llega
+   en opts.upload, importado por el arranque de la página por su URL con
+   huella, nunca por un import relativo (service.mjs explica por qué). */
 
 var booted = false;
 var pendingUploadFile = null;
@@ -25,6 +26,31 @@ export function boot(opts) {
   if (booted) return;
   booted = true;
   opts = opts || {};
+  if (!opts.upload) {
+    // Página vieja sin el control de subida: como service.mjs.
+    booted = false;
+    return import("/static/modules/turnos/wz-upload.mjs").then(function (m) {
+      return boot(Object.assign({}, opts, { upload: m }));
+    }, loadFailed);
+  }
+  var Upload = opts.upload;
+  var uploadCss = Upload.css, zoneHtml = Upload.zoneHtml, wireUploadControl = Upload.wire,
+    fileToOrden = Upload.fileToOrden, analyzeHeaders = Upload.analyzeHeaders,
+    adoptPaintedInput = Upload.adoptPaintedInput;
+  // Los mismos importUrl() (un reintento) y loadFailed() (la línea única con
+  // «Recargar la página») que service.mjs recibe del arranque de la página.
+  var importUrl = typeof opts.importUrl === "function" ? opts.importUrl : function (u) { return import(u); };
+  // Sin el loadFailed del arranque (página vieja por el alias sin huella):
+  // la línea de antes, nunca el esqueleto vacío.
+  function loadFailed(error) {
+    pendingUploadFile = null;
+    if (typeof opts.loadFailed === "function") return opts.loadFailed(error);
+    if (typeof opts.uploadUnavailable === "function") opts.uploadUnavailable();
+    if (typeof console !== "undefined" && console.error) console.error("[upload-order] module load:", error);
+    var h = document.getElementById("prep-host");
+    if (h) h.innerHTML = '<div class="sec"><p class="svc-alert" role="alert">' +
+      esc(T("upload.result.load_error", null, "No pudimos cargar esta pantalla. Recargá para intentar de nuevo.")) + "</p></div>";
+  }
   pendingUploadFile = (opts && opts.pendingFile) || null;
   function takePendingUploadFile() {
     var queued = typeof opts.takePendingFile === "function"
@@ -45,7 +71,7 @@ export function boot(opts) {
   }
   var I18n = null;
     var i18nReady = (typeof window !== "undefined" && window.SANA_STATIC && window.SANA_STATIC["platform/i18n.mjs"])
-      ? import(window.SANA_STATIC["platform/i18n.mjs"]).then(function (m) { I18n = m; return m; })
+      ? importUrl(window.SANA_STATIC["platform/i18n.mjs"], "platform/i18n.mjs").then(function (m) { I18n = m; return m; })
       : Promise.resolve(null);
     function T(key, vars, fallback) {
     return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
@@ -59,7 +85,7 @@ export function boot(opts) {
   }
   function importStatic(name) {
     var u = staticUrl(name);
-    return u ? import(u) : Promise.reject(new Error("[static] " + name + " is not in window.SANA_STATIC"));
+    return u ? importUrl(u, name) : Promise.reject(new Error("[static] " + name + " is not in window.SANA_STATIC"));
   }
   var Prep = null;
   var prepReady = importStatic("platform/prep.mjs").then(function (m) { Prep = m; });
@@ -102,66 +128,45 @@ export function boot(opts) {
     document.title = (title || pageBrand) + " | " + pageBrand;
   }
 
-  /* ------------------------------------------------------------------ *
-   *  Estilos (mismo lenguaje visual que servicio.js: wz-cta-lg/wz-spin/ *
-   *  wz-warn/wz-err — así "Orden de derivación" y esto se ven iguales) *
-   * ------------------------------------------------------------------ */
+  /* Styles. The wizard pieces (wz-lead, wz-btnstack, wz-cta-lg, wz-cta-sec,
+     wz-warn, wz-soft, wz-err, wz-spin) live once in human-rounds.css, shared
+     with the booking wizard; here only what this page adds. */
   var CSS_ID = "prep-style";
   function injectStyle() {
     if (document.getElementById(CSS_ID)) return;
     var css =
       uploadCss +
-      ".wz-lead{font-size:19px;line-height:1.5;color:var(--text);margin:0 0 20px;}" +
-      ".wz-btnstack{display:flex;flex-direction:column;gap:12px;margin-top:24px;}" +
-      ".wz-cta-lg{display:flex;align-items:center;justify-content:center;width:100%;min-height:62px;" +
-        "padding:16px 20px;border:0;border-radius:var(--btn-radius,15px);background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);" +
-        "font:700 20px var(--font);letter-spacing:-.01em;cursor:pointer;text-decoration:none;" +
-        "transition:filter .12s,transform .1s,background .12s;}" +
-      ".wz-cta-lg:hover{background-image:var(--hover-fill);color:var(--btn-fg,#fff);} .wz-cta-lg:active{transform:translateY(1px);}" +
-      ".wz-cta-sec{display:flex;align-items:center;justify-content:center;width:100%;min-height:56px;" +
-        "padding:14px 20px;border:1px solid var(--btn2-bd,var(--border-strong));border-radius:var(--btn-radius,15px);background:var(--btn2-bg,var(--panel));" +
-        "color:var(--btn2-fg,var(--text));font:700 18px var(--font);cursor:pointer;text-decoration:none;" +
-        "transition:background .12s;}" +
-      ".wz-cta-sec:hover{background:var(--btn2-bg-hover,var(--hover-bg));}" +
-      ".wz-warn{background:#f7f0df;border:1px solid #ecdfbd;border-radius:12px;padding:14px 16px;margin:0 0 14px;font-size:16px;line-height:1.5;color:#7a5a12;}" +
-      ".wz-warn b{color:#5f4708;}" +
-      ".wz-soft{background:var(--bg);border:1px solid var(--border);border-radius:11px;padding:12px 14px;margin:14px 0 0;font-size:16px;line-height:1.5;color:var(--text-2);}" +
-      ".wz-err{display:grid;gap:16px;margin-top:4px;}" +
-      ".wz-err-img-btn{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in;justify-self:start;}" +
-      ".wz-err-img{display:block;width:100%;max-width:100%;max-height:400px;object-fit:contain;" +
-        "border-radius:12px;border:1px solid var(--border);background:var(--bg-2);}" +
+      "@media(max-width:640px){.wz-cta-lg{font-size:var(--fs-body);}}" +
+      ".wz-soft{margin:14px 0 0;}" +
       "@media(min-width:640px){.wz-err{grid-template-columns:minmax(0,1fr) 300px;align-items:start;}" +
         ".wz-err-img-btn{grid-column:2;grid-row:1/span 2;}.wz-err-img{max-height:520px;}" +
         ".wz-err .wz-warn,.wz-err-act{grid-column:1;}}" +
-      ".wz-spin{display:flex;align-items:center;gap:11px;color:var(--text-2);font-size:14px;padding:22px 4px;}" +
-      ".wz-spin i{width:18px;height:18px;border:2.5px solid var(--border-strong);border-top-color:var(--accent);border-radius:50%;display:inline-block;animation:wzspin .8s linear infinite;}" +
-      "@keyframes wzspin{to{transform:rotate(360deg)}}" +
       ".prep-reading{display:flex;flex-direction:column;align-items:center;text-align:center;padding:34px 18px 38px;}" +
       ".prep-reading-animation{width:112px;height:112px;}" +
-      ".prep-reading-title{margin-top:8px;font-size:24px;font-weight:750;letter-spacing:-.02em;color:var(--text);}" +
-      ".prep-reading-sub{max-width:390px;margin-top:7px;font-size:16px;line-height:1.45;color:var(--text-2);}" +
+      ".prep-reading-title{margin-top:8px;font-size:var(--fs-title);font-weight:750;letter-spacing:-.02em;color:var(--text);}" +
+      ".prep-reading-sub{max-width:390px;margin-top:7px;font-size:var(--fs-body);line-height:1.45;color:var(--text-2);}" +
       ".wz-override{display:inline-block;margin-top:16px;padding:4px 0;border:0;background:none;color:var(--text-3);" +
-        "font:500 14px/1.4 var(--font);cursor:pointer;}" +
+        "font:500 var(--fs-body)/1.4 var(--font);cursor:pointer;}" +
       ".wz-override:hover{color:var(--text-2);}" +
       /* --- secciones del resultado: "Tu orden pide" / "Dónde sacar el turno"
          y preparación sólo cuando hay indicaciones reales del catálogo. --- */
       ".prep-sec{margin:0 0 26px;}" +
-      ".prep-sec-h{font-size:19px;font-weight:700;color:var(--text);margin:0 0 12px;letter-spacing:-.01em;}" +
+      ".prep-sec-h{font-size:var(--fs-block);font-weight:700;color:var(--text);margin:0 0 12px;letter-spacing:-.01em;}" +
       /* --- resultado: una tarjeta por estudio matcheado --- */
       ".prep-cards{display:flex;flex-direction:column;gap:16px;}" +
       ".prep-card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:18px 20px 20px;}" +
-      ".prep-h{font-size:19px;font-weight:700;color:var(--text);margin:0 0 12px;letter-spacing:-.01em;}" +
-      ".prep-ayuno{font-size:16px;line-height:1.5;font-weight:600;border-radius:10px;padding:11px 14px;margin:0 0 12px;}" +
+      ".prep-h{font-size:var(--fs-block);font-weight:700;color:var(--text);margin:0 0 12px;letter-spacing:-.01em;}" +
+      ".prep-ayuno{font-size:var(--fs-body);line-height:1.5;font-weight:600;border-radius:10px;padding:11px 14px;margin:0 0 12px;}" +
       ".prep-ayuno--si{color:#7a5410;background:#f7f0df;border:1px solid #ecdfbd;}" +
       ".prep-ayuno--no{color:var(--text-2);background:var(--bg);border:1px solid var(--border);}" +
-      ".prep-resumen{font-size:17px;line-height:1.5;color:var(--text);margin:0 0 12px;}" +
-      ".prep-nota{font-size:16px;line-height:1.5;color:var(--text);margin:0 0 12px;}" +
+      ".prep-resumen{font-size:var(--fs-body);line-height:1.5;color:var(--text);margin:0 0 12px;}" +
+      ".prep-nota{font-size:var(--fs-body);line-height:1.5;color:var(--text);margin:0 0 12px;}" +
       ".prep-block{margin:24px 0 0;}" +
-      ".prep-sub{font-size:18px;line-height:1.3;font-weight:700;color:var(--text);margin:0 0 9px;letter-spacing:-.01em;}" +
-      ".prep-single{font-size:16px;line-height:1.5;color:var(--text);margin:0;}" +
+      ".prep-sub{font-size:var(--fs-block);line-height:1.3;font-weight:700;color:var(--text);margin:0 0 9px;letter-spacing:-.01em;}" +
+      ".prep-single{font-size:var(--fs-body);line-height:1.5;color:var(--text);margin:0;}" +
       ".prep-single--no{color:var(--text-2);}" +
       ".prep-bullets{margin:0;padding:0;list-style:none;}" +
-      ".prep-bullets li{font-size:16px;line-height:1.5;color:var(--text);margin:0 0 7px;padding-left:17px;position:relative;}" +
+      ".prep-bullets li{font-size:var(--fs-body);line-height:1.5;color:var(--text);margin:0 0 7px;padding-left:17px;position:relative;}" +
       ".prep-bullets li:last-child{margin-bottom:0;}" +
       ".prep-bullets li:before{content:'';position:absolute;left:3px;top:9px;width:6px;height:6px;border-radius:50%;background:var(--accent);}" +
       /* "No hace falta" son cosas que NO hay que hacer: raya en vez de punto y
@@ -170,14 +175,14 @@ export function boot(opts) {
       ".prep-bullets--no li:before{top:12px;left:1px;width:10px;height:2px;border-radius:1px;background:var(--text-3);}" +
       ".prep-bullets--aviso li:before{background:#b07d18;}" +
       ".prep-fuentes{margin-top:14px;color:var(--text-3);}" +
-      ".prep-fuentes summary{width:max-content;max-width:100%;font-size:14px;font-weight:650;color:var(--text-3);cursor:pointer;}" +
+      ".prep-fuentes summary{width:max-content;max-width:100%;font-size:var(--fs-body);font-weight:650;color:var(--text-3);cursor:pointer;}" +
       ".prep-fuentes[open] summary{margin-bottom:8px;}" +
-      ".prep-fuentes a{display:block;font-size:13px;line-height:1.45;color:var(--text-3);margin:0 0 5px;}" +
+      ".prep-fuentes a{display:block;font-size:var(--fs-body);line-height:1.45;color:var(--text-3);margin:0 0 5px;}" +
       ".prep-fuentes a:hover{color:var(--text-2);}" +
-      ".prep-noreconocido{font-size:16px;line-height:1.5;color:var(--text-2);margin:0 0 10px;}" +
+      ".prep-noreconocido{font-size:var(--fs-body);line-height:1.5;color:var(--text);margin:0 0 10px;}" +
       ".prep-noreconocido:last-child{margin-bottom:0;}" +
       ".prep-links{margin-top:18px;display:flex;flex-direction:column;gap:8px;}" +
-      ".prep-links a{font-size:15px;color:var(--link,var(--accent));}" +
+      ".prep-links a{font-size:var(--fs-body);color:var(--link,var(--accent));}" +
       ".prep-links a:hover{color:var(--accent-hover);}";
     var el = document.createElement("style");
     el.id = CSS_ID;
@@ -216,6 +221,9 @@ export function boot(opts) {
   }
   function showReading() {
     stopReading();
+    // «No tengo la orden todavía» is for before the upload, not after it (J7).
+    var sinOrden = typeof document !== "undefined" && document.querySelector && document.querySelector(".prep-sin-orden");
+    if (sinOrden) sinOrden.hidden = true;
     host.innerHTML = '<div class="sec"><div class="prep-reading">' +
       '<div class="prep-reading-animation" id="prep-reading-animation" aria-hidden="true"></div>' +
       '<div class="prep-reading-title">' + esc(T("upload.reading.title", null, "Leyendo tu orden…")) + '</div>' +
@@ -240,6 +248,19 @@ export function boot(opts) {
   // viejo ya no sirve. Tragarse esto deja el análisis muerto en el reintento
   // (misma raíz que docs/solutions/ai/turnstile-mata-el-analisis-de-orden.md).
   var TS_BOX = '<div id="prep-ts" style="margin-top:16px;display:none;"></div>';
+  // The check asked for a tick and none came: keep the chosen file and say
+  // what to do — «Volvé a subir la orden» sent people to choose it again
+  // (usability round 16, J6).
+  var enviarArchivo = null; // the current upload step's sender (wireUploadZone)
+  function pedirCasilla(file, reenviar) {
+    var result = $("#prep-result", host);
+    if (!result || !file) return;
+    result.innerHTML = '<div class="wz-warn">' + esc(T("upload.error.turnstile_tick", null,
+      "Marcá la casilla de verificación y tocá Subir la orden.")) + "</div>" +
+      '<button type="button" class="wz-cta-lg" id="prep-reenviar" style="margin-top:16px;">' +
+      esc(T("upload.action.send_order", null, "Subir la orden")) + "</button>";
+    $("#prep-reenviar", host).addEventListener("click", function () { reenviar(file); });
+  }
   function wireUploadZone() {
     var ts = $("#prep-ts", host);
     // onFile replaces host.innerHTML immediately. Mount first and hold both a
@@ -290,12 +311,12 @@ export function boot(opts) {
           }}) : "";
           if (uploadStepIsCurrent()) onFile(pendingAtMount || currentFile, tsToken);
         } catch(e) {
-          var result = $("#prep-result", host);
-          if (result && uploadStepIsCurrent()) result.textContent = T("upload.error.turnstile", null, "No pudimos verificar que sos una persona. Volvé a subir la orden.");
-          if (TS) TS.reset();
+          // No reset: the widget is waiting for the tick the person is about to give.
+          if (uploadStepIsCurrent()) pedirCasilla(currentFile, onFileWhenReady);
         } finally { mountPending = false; pendingAtMount = null; }
       });
     }
+    enviarArchivo = onFileWhenReady;
     wireUploadControl(host, onFileWhenReady);
     var queued = takePendingUploadFile();
     if (queued) onFileWhenReady(queued);
@@ -304,6 +325,10 @@ export function boot(opts) {
   function stepUpload(msg) {
     stopReading();
     setPage(initialTitle, initialSub);
+    // The server painted this same step (preparation._upload_order_page): a
+    // chooser already open on its input answers to that node, so it moves
+    // into the zone drawn below (wz-upload adoptPaintedInput).
+    var paintedInput = $("#wz-file[data-first-paint]", host);
     host.innerHTML =
       '<div class="sec">' +
       (msg ? '<div class="wz-warn">' + esc(msg) + "</div>" : "") +
@@ -311,6 +336,7 @@ export function boot(opts) {
       // no se repite acá (responsable del producto, 2026-07-17).
       zoneHtml() + TS_BOX +
       '<div id="prep-result"></div></div>';
+    if (adoptPaintedInput) adoptPaintedInput(host, paintedInput);
     wireUploadZone();
     loadCatalogo(); // en paralelo, no bloquea la subida
   }
@@ -337,13 +363,18 @@ export function boot(opts) {
         return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; });
       });
     }).then(function (res) {
+      // The reading is a background job where the server runs one: the same «Leyendo tu orden…»
+      // screen, asking every 2 s for up to a minute (Ivan's hub, 2026-11-30).
+      return (res && res.ok && res.j && res.j.ok && res.j.estado === "leyendo") ? esperarLectura(res) : res;
+    }).then(function (res) {
       if (!res) return;
       // Errores del GATE (no de la IA): se muestran y reintentan en el MISMO
       // control — tragárselos deja el análisis muerto sin que nadie lo vea
       // (docs/solutions/ai/turnstile-mata-el-analisis-de-orden.md).
       if (res.status === 403 && res.j && res.j.error === "turnstile") {
         if (TS) TS.reset();
-        stepUpload(T("upload.error.turnstile", null, "No pudimos verificar que sos una persona. Volvé a subir la orden."));
+        stepUpload();
+        if (enviarArchivo) pedirCasilla(file, enviarArchivo);
         return;
       }
       if (res.status === 429) {
@@ -371,6 +402,30 @@ export function boot(opts) {
   /* Cuánto esperamos al análisis antes de cortar. Una lectura normal tarda
      4-15 s; 90 s es "esto ya no vuelve", no "está tardando". */
   var ANALISIS_TIMEOUT_MS = 90000;
+
+  /* The reading as a background job: poll GET /api/analyze-order/<token> every LECTURA_CADA_MS until it is
+     ready, for at most LECTURA_TOPE_MS. After that the patient goes on as if the reader were down (the
+     request enters the queue «to be read», the desk sees it read later): never an error on screen
+     (Ivan's hub, 2026-11-30). A network failure while polling counts the same. */
+  var LECTURA_CADA_MS = 2000, LECTURA_TOPE_MS = 60000;
+
+  function esperarLectura(res) {
+    var token = res.j.token, hasta = Date.now() + LECTURA_TOPE_MS;
+    var sinLectura = { ok: true, status: 200, j: { ok: true, token: token, ai: null, ia_disponible: false } };
+    function vuelta() {
+      if (Date.now() >= hasta) return Promise.resolve(sinLectura);
+      return new Promise(function (r) { setTimeout(r, LECTURA_CADA_MS); }).then(function () {
+        return fetch("/api/analyze-order/" + encodeURIComponent(token), { headers: { "Accept": "application/json" } });
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; });
+      }).then(function (p) {
+        if (p.ok && p.j && p.j.ok && p.j.estado === "listo") return p;
+        if (p.ok && p.j && p.j.estado === "leyendo") return vuelta();
+        return sinLectura;
+      }, function () { return sinLectura; });
+    }
+    return vuelta();
+  }
 
   function fallaDe(res) {
     var st = res.status || 0;
@@ -460,7 +515,7 @@ export function boot(opts) {
       '<div class="wz-warn">' + T("upload.error.illegible_html", null,
         "<b>No pudimos leer lo que dice la orden.</b><br>" +
         "Si podés, sacale otra foto con más luz y sin sombras. Igual podés seguir: " +
-        "la orden queda guardada y la revisa el hospital.") + "</div>" +
+        "la orden queda guardada y la revisa una persona.") + "</div>" +
       previewImgHtml() +
       '<div class="wz-err-act">' +
         zoneHtml() + TS_BOX +
@@ -526,8 +581,17 @@ export function boot(opts) {
     var prepEntries = Array.isArray(ai.preparacion) ? ai.preparacion : [];
 
     var mostrarNombreTarjeta = prepEntries.length > 1;
+    // The guides are the catalog's, even when matched off the order: the
+    // order's own fasting wins (round 6 J83, round 8 J104), said once, right
+    // under the first fasting hours it overrides (round 9 J122).
+    var ganaDicha = false;
     var cards = prepEntries.map(function (e) {
-      return estudioCardHtml(e, mostrarNombreTarjeta);
+      var gana = "";
+      if (!ganaDicha && Prep && Prep.ayuno(e).hay) {
+        ganaDicha = true;
+        gana = '<p class="prep-nota prep-orden-gana">' + esc(T("upload.result.order_fasting_wins", null, "Si tu orden indica otro ayuno, seguí tu orden.")) + "</p>";
+      }
+      return estudioCardHtml(e, mostrarNombreTarjeta, gana);
     }).join("");
     var prepSec = cards
       ? '<div class="prep-sec"><div class="prep-cards">' + cards + "</div></div>"
@@ -596,7 +660,7 @@ export function boot(opts) {
     if (!queries.length && sinAnalisis()) {
       el.innerHTML = '<p class="prep-noreconocido">' + esc(T("upload.result.no_analysis", null,
         "No pudimos analizar la orden en este momento — buscá el estudio o la especialidad desde el inicio. " +
-        "La orden queda guardada y la revisa el hospital.")) + '</p>';
+        "La orden queda guardada y la revisa una persona.")) + '</p>';
       return;
     }
     if (!queries.length) {
@@ -611,6 +675,7 @@ export function boot(opts) {
     function getCampos(s) {
       var c = CENT[s.centro] || {};
       return { principal: [s.nombre], resto: [s.categoria, c.name, s.sede, s.horario].concat(s.palabras || []),
+               enteras: s.palabras || [],
                excluidas: s.palabras_excluidas || [] };
     }
     var seen = {}, servicios = [];
@@ -638,7 +703,7 @@ export function boot(opts) {
     // SanaListing.render() limpia el host antes de dibujar (listing.js,
     // 2026-08-05) — este el.innerHTML="" manual ya no hace falta.
     Listing.render(el, {
-      cols: ["servicio", "centro", "orden", "proximo"],
+      cols: Search.servCols(),
       rows: rows,
       options: { search: false, sort: false, profile: false, defaultSort: false }
     });
@@ -678,15 +743,17 @@ export function boot(opts) {
       fuentes.map(function (f) { return '<a href="' + esc(f.url) + '" target="_blank" rel="noopener">' + esc(f.title) + "</a>"; }).join("") +
       "</details>";
   }
-  function estudioCardHtml(e, mostrarNombre) {
+  function estudioCardHtml(e, mostrarNombre, trasAyuno) {
     var P = Prep;
     var body = "";
     var res = P.resumen(e);
     if (res) body += '<p class="prep-resumen">' + esc(res) + "</p>";
     var ay = P.ayuno(e);
-    if (ay.hay) body += '<div class="prep-ayuno prep-ayuno--si">' + esc(ay.texto) + "</div>";
+    if (ay.hay) body += '<div class="prep-ayuno prep-ayuno--si">' + esc(ay.texto) + "</div>" + (trasAyuno || "");
     if (ay.nota) body += '<p class="prep-nota">' + esc(ay.nota) + "</p>";
-    var secs = P.secciones(e);
+    // This flow starts FROM the person's order: «Qué llevar» says to bring it,
+    // never «si te la dieron» (round 5 J3).
+    var secs = P.secciones(P.paraModo(e, "solicitud_con_orden"));
     secs.forEach(function (s) { body += bulletsHtml(s, mostrarNombre ? 3 : 2); });
     // Sólo cuando de verdad no hay NADA que decir. `sin_preparacion` significa
     // "sin ayuno ni dieta", no "no tengo nada para contarte": taparle las
@@ -703,11 +770,5 @@ export function boot(opts) {
   Promise.all([i18nReady, prepReady, tsLista]).then(function () {
     injectStyle();
     stepUpload();
-  }).catch(function (error) {
-    console.error("[upload-order] canonical module load:", error);
-    uploadUnavailable();
-    host.innerHTML = '<div class="sec"><p class="prep-noreconocido">' +
-      esc(T("upload.result.load_error", null, "No pudimos cargar esta pantalla. Recargá para intentar de nuevo.")) +
-      "</p></div>";
-  });
+  }).catch(loadFailed);
 }

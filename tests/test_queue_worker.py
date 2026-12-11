@@ -70,6 +70,7 @@ from app.core import db_analytics  # noqa: E402
 from app.core import db_schema  # noqa: E402
 from app.core import queue_infra  # noqa: E402
 from app.ai import chart_summary                  # noqa: E402
+from app.ai import ai_health_queue                # noqa: E402
 from app.ai import chart_summary_queue            # noqa: E402
 from app.connectors.hsi import hsi_client         # noqa: E402
 from app.modules.turnos import hsi_fallback as hsi_resync        # noqa: E402
@@ -137,7 +138,7 @@ class _FakeJobManager:
         return None
 
 
-_FLAGS = ("TURNOS_QUEUE_WORKER", "TURNOS_WAITLIST_QUEUE",
+_FLAGS = ("TURNOS_QUEUE_WORKER", "TURNOS_WORKER_GROUPS", "TURNOS_WAITLIST_QUEUE",
           "TURNOS_WAITLIST_OFF", "TURNOS_LISTA_ESPERA_OFF",
           "TURNOS_REMINDERS_OFF", "TURNOS_RECORDATORIOS_OFF",
           "TURNOS_HOUSEKEEPING_OFF", "TURNOS_HOUSEKEEPING_INTERVAL_H",
@@ -374,7 +375,13 @@ class TestDelegationMatrix(_FlagSandbox):
 
 class TestSupervisor(_FlagSandbox):
     """asgi_main._start_queue_worker_supervisor(): spawn behavior per flag
-    value, with subprocess.Popen mocked — no real worker ever runs here."""
+    value, with subprocess.Popen mocked — no real worker ever runs here.
+    One process group (`periodic:1`) — the supervisor of each group is the
+    same loop; TestSupervisorGroups covers several."""
+
+    def setUp(self):
+        super().setUp()
+        _env.set_env(self, TURNOS_WORKER_GROUPS="periodic:1")
 
     def _fake_proc(self):
         ev = threading.Event()
@@ -569,20 +576,22 @@ class TestWorkerComposition(_FlagSandbox):
         colas = worker._register_jobs(app)
         self.assertEqual(colas, ["waitlist", "reminders", "housekeeping",
                                   "referrals", "chart_summary",
-                                  "translate_warmup", "maintenance"])
+                                  "translate_warmup", "ai_health", "maintenance"])
         self.assertIn(waitlist_queue._TASK_NAME, app.tasks)
         self.assertIn(reminders_queue._TASK_NAME, app.tasks)
         self.assertIn(housekeeping_queue._TASK_NAME, app.tasks)
         self.assertIn(referrals_queue._TASK_NAME, app.tasks)
         self.assertIn(chart_summary_queue._TASK_NAME, app.tasks)
         self.assertIn(translate_warmup_queue._TASK_NAME, app.tasks)
+        self.assertIn(ai_health_queue._TASK_NAME, app.tasks)
         self.assertNotIn(hsi_sync_queue._TASK_NAME, app.tasks)
         self.assertIn("worker.maintenance.remove_old_jobs", app.tasks)
         # The exclusive pair registers procrastinate's native job lock as
         # the TASK default — every defer path (cron tick, startup defer,
         # recovery requeue) inherits it; batch-2 tasks carry none.
         for tn in (chart_summary_queue._TASK_NAME,
-                   translate_warmup_queue._TASK_NAME):
+                   translate_warmup_queue._TASK_NAME,
+                   ai_health_queue._TASK_NAME):
             self.assertEqual(app.tasks[tn].lock,
                              queue_infra.task_lock_name(tn), tn)
         for tn in (waitlist_queue._TASK_NAME, reminders_queue._TASK_NAME,
@@ -609,9 +618,10 @@ class TestWorkerComposition(_FlagSandbox):
             ("TURNOS_REFERRAL_SWEEP_OFF", "referrals", referrals_queue._TASK_NAME),
             ("TURNOS_TRANSLATE_WARMUP_OFF", "translate_warmup",
              translate_warmup_queue._TASK_NAME),
+            ("TURNOS_AI_HEALTH_OFF", "ai_health", ai_health_queue._TASK_NAME),
         )
         todas = ["waitlist", "reminders", "housekeeping", "referrals",
-                 "chart_summary", "translate_warmup", "maintenance"]
+                 "chart_summary", "translate_warmup", "ai_health", "maintenance"]
         for flag, cola, task_name in casos:
             with _env.patched_env({flag: "1"}):
                 app = self._app()
@@ -645,7 +655,7 @@ class TestWorkerComposition(_FlagSandbox):
         app = self._app()
         self.assertEqual(worker._register_jobs(app),
                          ["waitlist", "reminders", "housekeeping",
-                          "chart_summary", "translate_warmup", "maintenance"])
+                          "chart_summary", "translate_warmup", "ai_health", "maintenance"])
         self.assertNotIn(referrals_queue._TASK_NAME, app.tasks)
 
     def test_all_off_still_yields_explicit_nonempty_queue_list(self):
@@ -661,6 +671,7 @@ class TestWorkerComposition(_FlagSandbox):
                      TURNOS_REFERRAL_SWEEP_OFF="1",
                      TURNOS_SUMMARY_PREGEN="0",
                      TURNOS_TRANSLATE_WARMUP_OFF="1",
+                     TURNOS_AI_HEALTH_OFF="1",
                      TURNOS_HSI_SYNC_OFF="1",
                      TURNOS_HSI_RESYNC_OFF="1")
         app = self._app()
@@ -848,7 +859,10 @@ class TestJobRegistry(_FlagSandbox):
         from app import worker
         self.assertEqual([s.id for s in worker._JOBS],
                          ["backup_full", "waitlist", "reminders", "housekeeping", "referrals",
-                          "data_backups", "chart_summary", "translate_warmup", "hsi_sync"])
+                          "data_backups", "chart_summary", "translate_warmup", "hsi_sync", "ai_health",
+                          "demo_refresh", "analytics", "heavy", "bulk"])
+        self.assertEqual({s.id: s.kind for s in worker._JOBS if s.kind != "periodic"},
+                         {"heavy": "on_demand", "bulk": "bulk"})
         for spec in worker._JOBS:
             self.assertIsInstance(spec.filesystem, bool, spec.id)
             self.assertIsInstance(spec.outbound, bool, spec.id)
@@ -863,24 +877,31 @@ class TestJobRegistry(_FlagSandbox):
         # The whole point of declaring capabilities: the sets are pinned.
         # referrals and data backups are filesystem jobs (round 8 made
         # housekeeping purges-only); outbound = the notification pair (claim/status-
-        # guarded sends) plus the batch-3 AI-cache warmups (their sweeps
-        # may call the external AI provider); startup = exactly the two
+        # guarded sends) plus the batch-3 AI-cache warmups and the AI referral
+        # backlog pass (their sweeps may call the external AI provider; the
+        # backlog pass also reads the saved referral files); startup = exactly the two
         # warmups (the thread twins' boot tick preserved as a deferred
         # immediate sweep — batch 2 accepted boundary-first cadence at
         # its own gate).
         from app import worker
+        # The on-demand jobs read the patient's files and call the AI provider.
+        # The demo's regeneration restores the pack's portraits (§1E, 2026-12-01).
         self.assertEqual({s.id for s in worker._JOBS if s.filesystem},
-                         {"backup_full", "referrals", "data_backups"})
+                         {"backup_full", "referrals", "data_backups", "ai_health", "demo_refresh", "heavy", "bulk"})
         self.assertEqual({s.id for s in worker._JOBS if s.outbound},
                          {"backup_full", "waitlist", "reminders", "data_backups",
-                          "chart_summary", "translate_warmup", "hsi_sync"})
+                          "chart_summary", "translate_warmup", "hsi_sync", "ai_health", "heavy", "bulk"})
+        # The web's former threads (§1E) keep their first pass at boot.
         self.assertEqual({s.id for s in worker._JOBS if s.startup},
-                         {"data_backups", "chart_summary", "translate_warmup", "hsi_sync"})
+                         {"data_backups", "chart_summary", "translate_warmup", "hsi_sync",
+                          "demo_refresh", "analytics"})
         # Every outbound-capable sweep that can double-spend/double-mutate
         # on overlap is exclusive (execution-lock serialized) — the two
-        # AI-cache warmups plus hsi_sync (real network mutations).
+        # AI-cache warmups plus hsi_sync (real network mutations); the two
+        # former web threads never overlap themselves either.
         self.assertEqual({s.id for s in worker._JOBS if s.exclusive},
-                         {"backup_full", "data_backups", "chart_summary", "translate_warmup", "hsi_sync"})
+                         {"backup_full", "data_backups", "chart_summary", "translate_warmup", "hsi_sync",
+                          "ai_health", "demo_refresh", "analytics"})
         # startup_delay_s preserves each thread twin's own boot grace —
         # pinned against the module constant, not a second hardcode.
         delays = {s.id: s.startup_delay_s for s in worker._JOBS if s.startup}
@@ -915,7 +936,11 @@ class TestJobRegistry(_FlagSandbox):
         # scoping and the janitor's queue scoping both key on these names
         # — a duplicate identity would silently merge two jobs' contracts.
         from app import worker
-        tasks = [s.task_name for s in worker._JOBS] + list(worker._MAINT_TASKS)
+        # The one shared identity is deliberate: `bulk` runs the same on-demand task `jobs.run` as `heavy`
+        # (one body, one contract), on a queue of its own — the queues below stay unique.
+        tasks = ([s.task_name for s in worker._JOBS if s.id != "bulk"] + list(worker._MAINT_TASKS)
+                 + [worker._SIGNALS_TASK, worker._HEAVY_CEILING_TASK])
+        self.assertEqual({s.task_name for s in worker._JOBS if s.id in ("heavy", "bulk")}, {"jobs.run"})
         self.assertEqual(len(tasks), len(set(tasks)),
                          f"duplicate task identity: {tasks}")
         colas = [s.queue for s in worker._JOBS] + [worker._MAINT_QUEUE]
@@ -927,7 +952,11 @@ class TestJobRegistry(_FlagSandbox):
         self.assertEqual(
             worker._allowed_task_names(),
             {s.task_name for s in worker._JOBS if s.enabled()}
-            | set(worker._MAINT_TASKS))
+            | set(worker._maint_tasks()))
+        self.assertIn("jobs.run", worker._allowed_task_names(),
+                      "the periodic process recovers the heavy queue's stalled jobs")
+        _env.set_env(self, TURNOS_WORKER_GROUPS="periodic:1")
+        self.assertNotIn("jobs.run", worker._allowed_task_names())
         _env.set_env(self, TURNOS_WAITLIST_OFF="1")
         self.assertNotIn(waitlist_queue._TASK_NAME, worker._allowed_task_names(),
                          "a disabled job's task must leave the allowed set")
@@ -947,22 +976,27 @@ class TestJobRegistry(_FlagSandbox):
         data = json.loads(proc.stdout)
         self.assertEqual([j["id"] for j in data["jobs"]],
                          ["backup_full", "waitlist", "reminders", "housekeeping", "referrals",
-                          "data_backups", "chart_summary", "translate_warmup", "hsi_sync"])
+                          "data_backups", "chart_summary", "translate_warmup", "hsi_sync", "ai_health",
+                          "demo_refresh", "analytics", "heavy", "bulk"])
         for j in data["jobs"]:
             for campo in ("label", "queue", "task", "enabled",
                           "filesystem", "outbound", "startup",
                           "startup_delay_s", "exclusive",
                           "cadence", "rerun"):
                 self.assertIn(campo, j, j["id"])
-            if j["id"] in {"backup_full", "data_backups", "hsi_sync"}:
+            # The demo's regeneration and the analytics pass apply only to a demo and to an installation
+            # that turned the stream on (§1E, 2026-12-01).
+            if j["id"] in {"backup_full", "data_backups", "hsi_sync", "demo_refresh", "analytics"}:
                 self.assertFalse(
                     j["enabled"],
                     "unconfigured infrastructure stays asleep",
                 )
             else:
                 self.assertTrue(j["enabled"], f"{j['id']}: default = enabled")
+        from app import worker
         self.assertEqual(data["maintenance"]["queue"], "maintenance")
-        self.assertEqual(len(data["maintenance"]["tasks"]), 4)
+        self.assertEqual(data["maintenance"]["tasks"],
+                         list(worker._MAINT_TASKS) + [worker._HEAVY_CEILING_TASK])
         self.assertTrue(data["maintenance"]["rerun"].strip())
 
     def test_jobs_audit_with_real_env_is_side_effect_clean(self):
@@ -1253,7 +1287,7 @@ class TestWorkerProcessLifecycle(_DbProcTest):
         self.assertEqual(body.get("queues"),
                          ["waitlist", "reminders", "housekeeping",
                           "referrals", "chart_summary", "translate_warmup",
-                          "hsi_sync", "maintenance"])
+                          "hsi_sync", "ai_health", "maintenance"])
         # readiness necesita fase=corriendo + Postgres alcanzable
         _until(lambda: _http_get(port, "/ready")[0] == 200, "/ready dio 200", timeout=10)
         exit_code = w.stop(signal.SIGTERM)

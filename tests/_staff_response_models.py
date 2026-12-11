@@ -36,6 +36,9 @@ NOT_THIS_AREA = {
 # could describe, and why.
 EXCLUDED = {
     ("get", "/api/admin/order/{req_id}"): "the referral the patient uploaded, as it came (image or PDF bytes)",
+    ("get", "/api/admin/order/{req_id}/masked"): "the referral as the AI gets it, names and DNI covered (image bytes)",
+    ("get", "/api/admin/my-appointments/{req_id}/order/masked"):
+        "the same covered copy for the doctor's own appointment (image bytes)",
     ("get", "/api/admin/my-appointments/{req_id}/order"):
         "the referral of the doctor's own appointment, as it came (image or PDF bytes)",
     ("get", "/api/admin/day-queue/events"): "a server-sent event stream (text/event-stream) of queue updates",

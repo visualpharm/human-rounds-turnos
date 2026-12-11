@@ -169,6 +169,18 @@ class TestReportsAnswers(area.AnswerChecks, RouteTestCase):
                              f"/api/admin/reports/statistics?mes={month}", headers=admin)
         self.assertTrue(stats["por_especialidad"])
 
+    @answers(("get", "/api/admin/reports/desk-count"))
+    def test_the_year_count_of_turnos(self):
+        happened = self._seed()
+        admin = admin_cookie()
+        year = happened.year
+        path = f"/api/admin/reports/desk-count?anio={year}"
+        count = self._answer("get", "/api/admin/reports/desk-count", path, headers=admin)
+        self.assertEqual(count["anio"], year)
+        self.assertEqual(len(count["meses"]), 12)
+        self.assertEqual(count["total"], sum(count["meses"]))
+        self.assertEqual(count["total"], sum(s["total"] for s in count["servicios"]))
+
     @answers(("get", "/api/admin/reports/capacity"), ("get", "/api/admin/reports/reviews"))
     def test_capacity_and_reviews(self):
         self._seed()

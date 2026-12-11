@@ -1,4 +1,5 @@
 {% extends "admin/base.html" %}
+{% from "admin/partials/group.html" import group %}
 {% block title %}{{ t('ai.register.title', 'Registro de IA') }}{% endblock %}
 {% block screen_title %}{{ t('ai.register.title', 'Registro de IA') }}{% endblock %}
 {% block head %}
@@ -8,7 +9,8 @@
   .air-table-wrap{min-width:0;max-width:100%;}
   .air-table{width:100%;border-collapse:collapse;table-layout:fixed;max-width:100%;}
   .air-table th,.air-table td{white-space:normal;box-sizing:border-box;}
-  .air-table th,.air-table td{padding:12px;vertical-align:top;overflow-wrap:anywhere;text-align:left;font-size:16px;color:var(--text);}
+  .air-table th,.air-table td{padding:12px;vertical-align:top;overflow-wrap:anywhere;text-align:left;}
+  .air-table td{font-size:16px;color:var(--text);}
   .air-table tbody tr:nth-child(2n){background:var(--bg-2);}
   .air-table th:nth-child(1){width:34%;}.air-table th:nth-child(2){width:26%;}
   .air-table details{margin-top:12px;}.air-table summary{cursor:pointer;min-height:44px;}
@@ -44,19 +46,35 @@
      differs (the product owner, 02.11: what repeats on every row goes outside the
      brackets). Screen only: the printable dossier repeats it per row. #}
   {% if shared %}<dl class="air-shared">
-    {% if shared.model %}<div><dt>{{ t('ai.register.model', 'Modelo') }}</dt><dd>{{ shared.model }}{% if shared.host %} · {{ shared.host }}{% endif %}</dd></div>{% endif %}
+    {% if shared.model %}<div><dt>{{ t('ai.register.model', 'Modelo') }}</dt><dd>{{ shared.model }}{% if shared.host %}, {{ shared.host }}{% endif %}</dd></div>{% endif %}
     {% if shared.risk_level %}<div><dt>{{ t('ai.register.risk', 'Riesgo autoevaluado') }}</dt><dd>{{ shared.risk_level }}</dd></div>{% endif %}
     {% if shared.runtime_state %}<div><dt>{{ t('ai.register.state', 'Estado') }}</dt><dd>{{ shared.runtime_state }}</dd></div>{% endif %}
   </dl>{% endif %}
   <div class="air-table-wrap" data-list-view="1">
+  {%- from "admin/partials/table_head.html" import head %}
   <table class="air-table" id="air-table">
     {#- A column whose cells would all be empty is not drawn (shared.hide):
-        the line above the table already says its one value. #}
+        the line above the table already says its one value. The head is the
+        panel's one header cell (the mirror of headHtml), the common look. #}
     {%- set hide = shared.hide or () -%}
-    <thead><tr><th>{{ t('ai.register.function', 'Función') }}</th>{% if 'model' not in hide %}<th>{{ t('ai.register.model', 'Modelo') }}</th>{% endif %}{% if 'risk_level' not in hide %}<th>{{ t('ai.register.risk', 'Riesgo autoevaluado') }}</th>{% endif %}{% if 'runtime_state' not in hide %}<th>{{ t('ai.register.state', 'Estado') }}</th>{% endif %}</tr></thead>
-    <tbody>{% for row in rows %}<tr><td>
+    {%- set air_cols = [{'label': t('ai.register.function', 'Función')}]
+      + ([{'label': t('ai.register.model', 'Modelo')}] if 'model' not in hide else [])
+      + ([{'label': t('ai.register.risk', 'Riesgo autoevaluado')}] if 'risk_level' not in hide else [])
+      + ([{'label': t('ai.register.state', 'Estado')}] if 'runtime_state' not in hide else []) %}
+    <thead><tr>{{ head(air_cols) }}</tr></thead>
+    <tbody>{% for row in rows %}
+    {#- On screen a row says only where it differs from the line above the
+        table; the printable dossier keeps every row whole. The provider's
+        profile key («cloud_shared») is not shown anywhere: the host names it. #}
+    {%- set own_model = not shared or row.model != shared.model or row.provider.host != shared.host -%}
+    <tr><td>
       <b>{{ row.purpose }}</b>
+      {#- A column said once above the table is not drawn: the row that
+          differs names it here, under the function (admin review 2026-11-22). #}
+      {%- if 'model' in hide and own_model %}<p class="air-own">{{ t('ai.register.model', 'Modelo') }}: {{ row.model or t('ai.register.unverified', 'No verificado') }}{% if row.provider.host %}, {{ row.provider.host }}{% endif %}</p>{% endif %}
       {%- if 'model' in hide and row.fallback_model %}<p>{{ t('ai.register.fallback', 'Respaldo') }}: {{ row.fallback_model }}</p>{% endif %}
+      {%- if 'risk_level' in hide and row.risk_level != shared.risk_level %}<p class="air-own">{{ t('ai.register.risk', 'Riesgo autoevaluado') }}: {{ row.risk_level }}</p>{% endif %}
+      {%- if 'runtime_state' in hide and row.runtime_state != shared.runtime_state %}<p class="air-own">{{ t('ai.register.state', 'Estado') }}: {{ row.runtime_state }}</p>{% endif %}
       <details{% if printable %} open{% endif %}><summary>{{ t('ai.register.details', 'Datos y supervisión') }}</summary><dl>
         <dt>{{ t('ai.register.data', 'Datos enviados') }}</dt><dd><ul>{% for category in row.data_categories %}<li>{{ category }}</li>{% endfor %}</ul></dd>
         <dt>{{ t('ai.register.pii', 'Protección de identidad') }}</dt><dd>{{ row.pii_handling }}</dd>
@@ -65,14 +83,13 @@
         <dt>{{ t('ai.register.rationale', 'Criterio de riesgo') }}</dt><dd>{{ row.risk_rationale }}</dd>
         <dt>{{ t('ai.register.notice', 'Aviso previo') }}</dt><dd>{{ row.notice_text }}</dd>
         <dt>{{ t('ai.register.switch', 'Desactivación') }}</dt><dd><ul>{% for switch in row.kill_switch %}<li>{{ switch }}</li>{% endfor %}</ul></dd>
-        <dt>{{ t('ai.register.first', 'Primer despliegue') }}</dt><dd>{{ row.first_deployed_date or t('ai.register.unverified', 'No verificado') }}</dd>
-        <dt>{{ t('ai.register.last', 'Último cambio observado') }}</dt><dd>{{ row.last_substantial_change_date or t('ai.register.unverified', 'No verificado') }}</dd>
-        {% if row.prompt_ids %}<dt>{{ t('ai.register.prompts', 'Instrucciones editables') }}</dt><dd><ul>{% for prompt in row.prompt_ids %}<li><a href="/admin/prompts?prompt={{ prompt }}">{{ prompt }}</a></li>{% endfor %}</ul></dd>{% endif %}
+        {#- On screen a date reads as words and an unknown one is left out
+            (the same «No verificado» on every row said nothing — admin
+            review 2026-11-08, C7); the printable dossier keeps both lines. #}
+        {% if printable or row.first_day %}<dt>{{ t('ai.register.first', 'Primer despliegue') }}</dt><dd>{{ row.first_day or t('ai.register.unverified', 'No verificado') }}</dd>{% endif %}
+        {% if printable or row.last_day %}<dt>{{ t('ai.register.last', 'Último cambio observado') }}</dt><dd>{{ row.last_day or t('ai.register.unverified', 'No verificado') }}</dd>{% endif %}
+        {% if row.prompt_links %}<dt>{{ t('ai.register.prompts', 'Instrucciones editables') }}</dt><dd><ul>{% for prompt in row.prompt_links %}<li><a href="/admin/prompts?prompt={{ prompt.id }}">{{ prompt.title }}</a></li>{% endfor %}</ul></dd>{% endif %}
       </dl></details>
-    {# On screen a cell says only where the row differs from the line above
-       the table; the printable dossier keeps every row whole. The provider's
-       profile key («cloud_shared») is not shown anywhere: the host names it. #}
-    {%- set own_model = not shared or row.model != shared.model or row.provider.host != shared.host -%}
     </td>{% if 'model' not in hide %}<td data-label="{{ t('ai.register.model', 'Modelo') }}">
     {%- if own_model %}{{ row.model or t('ai.register.unverified', 'No verificado') }}{% if row.provider.host %}<p>{{ row.provider.host }}</p>{% endif %}{% endif -%}
     {%- if row.fallback_model %}<p>{{ t('ai.register.fallback', 'Respaldo') }}: {{ row.fallback_model }}</p>{% endif -%}
@@ -81,12 +98,15 @@
     {% if 'runtime_state' not in hide %}<td data-label="{{ t('ai.register.state', 'Estado') }}">{% if not shared or row.runtime_state != shared.runtime_state %}{{ row.runtime_state }}{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody>
   </table>
   </div>
-  {% if changes %}<h2>{{ t('ai.register.changes', 'Cambios') }}</h2>{% endif %}
+  {% if changes %}{{ group(text=t('ai.register.changes', 'Cambios')) }}{% endif %}
   {% for change in changes %}<article class="air-change">
-    <p>{{ change.function_name }}: {{ change.kind_text }}{% if change.actor_text %} · {{ change.actor_text }}{% endif %}{% if change.day %} · {{ change.day }}{% endif %}</p>
-    <p>{{ t('ai.register.substantial', 'Modificación sustancial') if change.substantial else t('ai.register.recorded', 'Cambio registrado') }}:
-      {{ t('ai.register.pending_status', 'Pendiente de notificación') if change.status == 'pending' else t('ai.register.notified', 'Notificada a Gobierno Digital') if change.status == 'notified' else t('ai.register.recorded', 'Registrada') }}</p>
-    {% if change.status == 'notified' %}<p>{{ change.notification_reference }} · {{ change.notified_day or change.notified_on }} · {{ change.notified_by }}</p>{% endif %}
+    <p>{{ change.function_name }}: {{ change.kind_text }}{% if change.actor_text %}, {{ change.actor_text }}{% endif %}{% if change.day %}, {{ change.day }}{% endif %}</p>
+    {#- Only a substantial change has a notification state to say; a minor
+        one is just recorded, and the line above already says what changed
+        («Cambio registrado: Cambio registrado» — admin review 2026-11-08, C7). #}
+    {% if change.substantial %}<p>{{ t('ai.register.substantial', 'Modificación sustancial') }}:
+      {{ t('ai.register.notified', 'Notificada a Gobierno Digital') if change.status == 'notified' else t('ai.register.pending_status', 'Pendiente de notificación') }}</p>{% endif %}
+    {% if change.status == 'notified' %}<p>{{ change.notification_reference }}, {{ change.notified_day or change.notified_on }}, {{ change.notified_by }}</p>{% endif %}
     {% if change.status == 'pending' and not printable %}<form data-change-id="{{ change.id }}">
       <label>{{ t('ai.register.reference', 'Referencia de expediente, sin datos de pacientes') }}<input name="reference" autocomplete="off" required maxlength="120" pattern="[A-Za-z0-9][A-Za-z0-9./_-]{1,119}"></label>
       <label>{{ t('ai.register.date', 'Fecha de notificación') }}<input type="date" name="date" required></label>

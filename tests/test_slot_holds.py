@@ -202,6 +202,70 @@ class TestDbHolds(unittest.TestCase):
         self.assertEqual(len(activos), 1)
         self.assertEqual(activos[0]["token"], f"tok{ganados[0]}")
 
+    def test_crear_con_horario_un_solo_ganador_aunque_el_token_sea_el_mismo(self):
+        """One account token, N patients of that account (the holder and
+        dependents: N different limit locks) asking for the SAME slot at once:
+        the take-and-bind inside the creation lets exactly one request exist."""
+        import threading
+        n = 8
+        barrera = threading.Barrier(n)
+        expira = datetime.now(_ART) + timedelta(days=7)
+        creadas, perdidas, errores = [], [], []
+
+        def intentar(i):
+            barrera.wait()
+            try:
+                fila = db_booking.create_booking_request_with_limit(
+                    f"3000000{i}", "Ana", "Paz", "1980-01-01", "wa:1", "cardiologia", "centro-a", 5,
+                    idem_key=f"k{i}", hold=("cardiologia", _DIA, "11:00", "acct-una", expira))
+                creadas.append(fila["id"])
+            except db_slots.SlotTaken:
+                perdidas.append(i)
+            except Exception as exc:  # noqa: BLE001 — asserted below, not lost in the thread
+                errores.append(exc)
+
+        hilos = [threading.Thread(target=intentar, args=(i,)) for i in range(n)]
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join()
+        self.assertEqual((errores, len(creadas), len(perdidas)), ([], 1, n - 1))
+        self.assertEqual(db_slots.hold_of_booking_request(creadas[0]), {"dia": _DIA, "hora": "11:00"})
+        for i in perdidas:   # nothing of a loser stays: its request was rolled back
+            self.assertEqual(db_booking.list_by_dni(f"3000000{i}"), [])
+
+    def test_crear_con_horario_ajeno_no_crea_nada(self):
+        self.assertTrue(db_slots.hold_acquire("cardiologia", _DIA, "11:20", "otro"))
+        with self.assertRaises(db_slots.SlotTaken):
+            db_booking.create_booking_request_with_limit(
+                "30000001", "Ana", "Paz", "1980-01-01", "wa:1", "cardiologia", "centro-a", 5,
+                hold=("cardiologia", _DIA, "11:20", "mio", datetime.now(_ART) + timedelta(days=7)))
+        self.assertEqual(db_booking.list_by_dni("30000001"), [])
+
+    def test_crear_con_horario_toma_su_hold_suelto_y_el_libre(self):
+        expira = datetime.now(_ART) + timedelta(days=7)
+        self.assertTrue(db_slots.hold_acquire("cardiologia", _DIA, "11:40", "mio"))
+        for dni, hora in (("30000001", "11:40"), ("30000002", "12:00")):   # its loose hold; a free slot
+            fila = db_booking.create_booking_request_with_limit(
+                dni, "Ana", "Paz", "1980-01-01", "wa:1", "cardiologia", "centro-a", 5,
+                hold=("cardiologia", _DIA, hora, "mio", expira))
+            self.assertEqual(db_slots.hold_of_booking_request(fila["id"]), {"dia": _DIA, "hora": hora})
+            self.assertFalse(db_slots.hold_acquire("cardiologia", _DIA, hora, "mio"))
+
+    def test_crear_con_horario_ya_confirmado_no_crea_nada(self):
+        """The winner was auto-confirmed meanwhile: approval deleted its hold,
+        so the row is gone — the approved appointment refuses the second."""
+        cuando = datetime.fromisoformat(f"{_DIA}T12:20").replace(tzinfo=_ART)
+        pedido = ("30000001", "Ana", "Paz", "1980-01-01", "wa:1", "cardiologia", "centro-a", 5)
+        sid = db_booking.create_booking_request_with_limit(
+            *pedido, hold=("cardiologia", _DIA, "12:20", "acct-una", cuando))["id"]
+        db_booking.approve(sid, cuando, {"estado": "skip"})
+        db_slots.holds_release_booking_request(sid)
+        with self.assertRaises(db_slots.SlotTaken):
+            db_booking.create_booking_request_with_limit(
+                "30000002", *pedido[1:], hold=("cardiologia", _DIA, "12:20", "acct-una", cuando))
+        self.assertEqual(db_booking.list_by_dni("30000002"), [])
+
     def test_mismo_token_renueva(self):
         self.assertTrue(db_slots.hold_acquire("cardiologia", _DIA, "09:00", "tokA"))
         self.assertTrue(db_slots.hold_acquire("cardiologia", _DIA, "09:00", "tokA"))
@@ -227,6 +291,16 @@ class TestDbHolds(unittest.TestCase):
         db_slots.hold_acquire("cardiologia", _DIA, "09:00", "tokA")
         db_slots.hold_release("tokA")
         self.assertTrue(db_slots.hold_acquire("cardiologia", _DIA, "09:00", "tokB"))
+
+    def test_liberar_un_horario_no_toca_otro_del_mismo_token(self):
+        self.assertTrue(db_slots.hold_acquire("cardiologia", _DIA, "13:00", "tokA"))
+        db_slots.hold_release("tokA", slot=("cardiologia", _DIA, "13:20"))
+        db_slots.hold_release("tokA", slot=("otro", _DIA, "13:00"))
+        db_slots.hold_release("tokB", slot=("cardiologia", _DIA, "13:00"))
+        db_slots.hold_release("tokA", slot=("cardiologia", _DIA, "99:99"))   # no such time: nothing
+        self.assertEqual(len(db_slots.holds_active()), 1)
+        db_slots.hold_release("tokA", slot=("cardiologia", _DIA, "13:00"))
+        self.assertEqual(db_slots.holds_active(), [])
 
     def test_liberar_no_toca_holds_de_otro_token(self):
         db_slots.hold_acquire("cardiologia", _DIA, "09:00", "tokA")
@@ -258,6 +332,27 @@ class TestDbHolds(unittest.TestCase):
         db_slots.hold_link_booking_request("tokA", sid, expira_pasada)
         activos = [h for h in db_slots.holds_active() if h["token"] == "tokA"]
         self.assertEqual(activos, [])
+
+    def test_el_token_no_retoma_el_hold_de_su_solicitud(self):
+        db_slots.hold_acquire("cardiologia", _DIA, "09:00", "tokA")
+        sid = db_booking.create_booking_request("20111224", "Ana", "Gómez", "1990-01-01", "wa:1",
+                                 "cardiologia", "centro-a")
+        expira = datetime.fromisoformat(_DIA + "T09:00").replace(tzinfo=_ART)
+        db_slots.hold_link_booking_request("tokA", sid, expira)
+        self.assertFalse(db_slots.hold_acquire("cardiologia", _DIA, "09:00", "tokA"))
+
+    def test_tomar_un_hold_vencido_de_una_solicitud_lo_desliga(self):
+        # A linked hold whose appointment time passed is taken over by another
+        # patient: closing the OLD request afterwards must not free the slot
+        # under its new owner.
+        db_slots.hold_acquire("cardiologia", _DIA, "09:00", "tokA")
+        sid = db_booking.create_booking_request("20111225", "Ana", "Gómez", "1990-01-01", "wa:1",
+                                 "cardiologia", "centro-a")
+        db_slots.hold_link_booking_request("tokA", sid, datetime.now(_ART) - timedelta(minutes=1))
+        self.assertTrue(db_slots.hold_acquire("cardiologia", _DIA, "09:00", "tokB"))
+        self.assertIsNone(db_slots.hold_of_booking_request(sid))
+        db_slots.holds_release_booking_request(sid)
+        self.assertFalse(db_slots.hold_acquire("cardiologia", _DIA, "09:00", "tokC"))
 
     def test_holds_liberar_solicitud_sin_holds_no_rompe(self):
         db_slots.holds_release_booking_request(999999)  # no existe nada ligado — no-op
@@ -445,6 +540,29 @@ class TestReservasEndpoint(ReservasFixtureTestCase):
         # otra IP no está limitada
         h4 = self._post({"servicio_id": "cardiologia", "dia": slots[2][0], "hora": slots[2][1]}, ip="8.8.8.8")
         self.assertEqual(h4.status_code, 200)
+
+    def _post_as(self, dni, dia, hora):
+        """A signed-in patient behind the salud portal gateway (one address)."""
+        quien = dict(_USER, dni=dni)
+        with patch.object(slot_holds, "_session_user", lambda request: quien):
+            return self._post({"servicio_id": "cardiologia", "dia": dia, "hora": hora},
+                              ip="10.20.30.40")
+
+    def test_patients_behind_one_gateway_each_have_their_window(self):
+        # salud 2026-11-18: every patient comes from the portal gateway's one
+        # address; an IP window was one window for the whole town.
+        _env.set_env(self, TURNOS_HOLD_PER_HOUR="1")
+        slots = _primeros_slots(3)
+        for n, (dia, hora) in enumerate(slots):
+            self.assertEqual(self._post_as(f"3010000{n}", dia, hora).status_code, 200)
+
+    def test_one_patient_meets_her_own_window(self):
+        _env.set_env(self, TURNOS_HOLD_PER_HOUR="1")
+        slots = _primeros_slots(3)
+        self.assertEqual(self._post_as("30100000", *slots[0]).status_code, 200)
+        self.assertEqual(self._post_as("30100000", *slots[1]).status_code, 429)
+        # her window is hers: another patient behind the same address still holds
+        self.assertEqual(self._post_as("30100001", *slots[2]).status_code, 200)
 
 
 # ---- ocupados(): holds + aprobadas futuras -----------------------------------
@@ -818,9 +936,189 @@ class TestMismaCuentaDosDispositivos(ReservasFixtureTestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertFalse(self._ve("escritorio", dia, hora))
         antes = self._expira(r.json()["id"])
-        self._hold("escritorio", dia, hora)
+        self.assertEqual(self._hold("escritorio", dia, hora).status_code, 409)
         self.assertEqual(self._expira(r.json()["id"]), antes)
         self.assertIsNotNone(db_slots.hold_of_booking_request(r.json()["id"]))
+
+    def _solicita(self, dia, hora, token):
+        return TestClient(app_module.app).post("/api/requests", json={
+            "servicio_id": "cardiologia", "centro_slug": "centro-a",
+            "slot_dia": dia, "slot_hora": hora, "hold_token": token})
+
+    def test_la_cuenta_no_vuelve_a_tomar_el_horario_de_su_propia_solicitud(self):
+        # The hold of a pending request carries the account's token: the same
+        # account asking for that slot again must hear «taken», as anyone else.
+        dia, hora = _primeros_slots(1)[0]
+        self.assertEqual(self._solicita(dia, hora, "telefono").status_code, 200)
+        self.assertEqual(self._hold("escritorio", dia, hora).status_code, 409)
+
+    def test_dos_solicitudes_de_la_misma_cuenta_no_comparten_horario(self):
+        # Where the limit allows a second appointment (a series, a dependent),
+        # the second request of the account must not land on the first one's slot.
+        from app.modules.turnos import booking_limits
+        dia, hora = _primeros_slots(1)[0]
+        with patch.object(booking_limits, "site_default", lambda: 5):
+            self.assertEqual(self._solicita(dia, hora, "telefono").status_code, 200)
+            r = self._solicita(dia, hora, "escritorio")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["error"], "turno_tomado")
+        self.assertEqual(len(db_booking.list_by_dni(_USER["dni"])), 1)
+
+    def test_el_doble_envio_que_pierde_la_carrera_recibe_su_propia_solicitud(self):
+        # Two POSTs of one tap: the second passed the idem fast path before the
+        # first committed, then finds its slot bound to that first request.
+        from app.modules.turnos import booking_create
+        dia, hora = _primeros_slots(1)[0]
+        cuerpo = {"servicio_id": "cardiologia", "centro_slug": "centro-a",
+                  "slot_dia": dia, "slot_hora": hora,
+                  "hold_token": "telefono", "idem_key": "telefono"}
+        primero = TestClient(app_module.app).post("/api/requests", json=cuerpo)
+        self.assertEqual(primero.status_code, 200, primero.text)
+        pasos = tuple(p for p in booking_create._CREATE_STEPS
+                      if p is not booking_create._step_idem_fast_path)
+        from app.modules.turnos import booking_limits
+        with patch.object(booking_create, "_CREATE_STEPS", pasos), \
+                patch.object(booking_limits, "site_default", lambda: 5):
+            segundo = TestClient(app_module.app).post("/api/requests", json=cuerpo)
+        self.assertEqual(segundo.status_code, 200, segundo.text)
+        self.assertEqual(segundo.json()["id"], primero.json()["id"])
+        self.assertEqual(len(db_booking.list_by_dni(_USER["dni"])), 1)
+
+    def _a_la_vez(self, cuerpos):
+        """Send the bodies at once, each from its own thread; every POST has
+        taken its hold before any of them writes its request."""
+        import threading
+        from app.modules.turnos import booking_create, booking_limits
+        barrera = threading.Barrier(len(cuerpos), timeout=15)
+
+        def esperar(b):
+            try:
+                barrera.wait()
+                self.juntos += 1
+            except threading.BrokenBarrierError:
+                pass   # a sibling ended before the hold: go on alone
+            return None
+
+        self.juntos = 0   # how many POSTs stood at the barrier together, hold in hand
+
+        pasos = []
+        for paso in booking_create._CREATE_STEPS:
+            pasos.append(paso)
+            if paso is booking_create._step_slot_hold:
+                pasos.append(esperar)
+        respuestas = [None] * len(cuerpos)
+
+        def enviar(i):
+            try:
+                respuestas[i] = TestClient(app_module.app).post("/api/requests", json=cuerpos[i])
+            except Exception as exc:  # noqa: BLE001 — shown by the assertion below, not lost in the thread
+                respuestas[i] = exc
+
+        with patch.object(booking_create, "_CREATE_STEPS", tuple(pasos)), \
+                patch.object(booking_limits, "site_default", lambda: 2):
+            hilos = [threading.Thread(target=enviar, args=(i,)) for i in range(len(cuerpos))]
+            for h in hilos:
+                h.start()
+            for h in hilos:
+                h.join()
+        self.assertEqual([r for r in respuestas if isinstance(r, Exception)], [])
+        return respuestas
+
+    def test_dos_dispositivos_a_la_vez_dejan_una_sola_solicitud(self):
+        # Limit 2 (a series): the phone and the desktop of one account send the
+        # same slot in the same instant. Both took the hold (one token); only
+        # one request may end up on that slot.
+        dia, hora = _primeros_slots(1)[0]
+        cuerpo = {"servicio_id": "cardiologia", "centro_slug": "centro-a",
+                  "slot_dia": dia, "slot_hora": hora}
+        a, b = self._a_la_vez([dict(cuerpo, hold_token="telefono", idem_key="telefono"),
+                               dict(cuerpo, hold_token="escritorio", idem_key="escritorio")])
+        self.assertEqual(self.juntos, 2)   # the race was real: both held the slot before either wrote
+        self.assertEqual(sorted((a.status_code, b.status_code)), [200, 409], (a.text, b.text))
+        perdio = a if a.status_code == 409 else b
+        gano = b if perdio is a else a
+        self.assertEqual(perdio.json()["error"], "turno_tomado")
+        filas = db_booking.list_by_dni(_USER["dni"])
+        self.assertEqual([f["id"] for f in filas], [gano.json()["id"]])
+        self.assertEqual(db_slots.hold_of_booking_request(gano.json()["id"]), {"dia": dia, "hora": hora})
+
+    def test_el_doble_toque_a_la_vez_recibe_la_misma_solicitud(self):
+        # One tap sent twice (same idem_key), truly in parallel: no false 409.
+        dia, hora = _primeros_slots(1)[0]
+        cuerpo = {"servicio_id": "cardiologia", "centro_slug": "centro-a",
+                  "slot_dia": dia, "slot_hora": hora,
+                  "hold_token": "telefono", "idem_key": "telefono"}
+        a, b = self._a_la_vez([dict(cuerpo), dict(cuerpo)])
+        self.assertEqual((a.status_code, b.status_code), (200, 200), (a.text, b.text))
+        self.assertEqual(a.json()["id"], b.json()["id"])
+        self.assertEqual(len(db_booking.list_by_dni(_USER["dni"])), 1)
+
+    def test_el_que_pierde_puede_pedir_otro_horario(self):
+        # The loser's request was undone whole: the limit still has room for it.
+        (d1, h1), (d2, h2) = _primeros_slots(2)
+        cuerpo = {"servicio_id": "cardiologia", "centro_slug": "centro-a",
+                  "slot_dia": d1, "slot_hora": h1}
+        self._a_la_vez([dict(cuerpo, hold_token="telefono", idem_key="telefono"),
+                        dict(cuerpo, hold_token="escritorio", idem_key="escritorio")])
+        from app.modules.turnos import booking_limits
+        with patch.object(booking_limits, "site_default", lambda: 2):
+            r = self._solicita(d2, h2, "escritorio-2")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(len(db_booking.list_by_dni(_USER["dni"])), 2)
+
+    def test_la_cuenta_nunca_tiene_dos_holds_sueltos(self):
+        # DELETE /api/slot-hold/<token> lets go «the account's loose holds»:
+        # that is at most one, across devices and services.
+        (d1, h1), (d2, h2) = _primeros_slots(2)
+        self.assertEqual(self._hold("telefono", d1, h1).status_code, 200)
+        self.assertEqual(self._hold("escritorio", d2, h2).status_code, 200)
+        cuenta = slot_holds.owner_token(_USER)
+        sueltos = [h for h in db_slots.holds_active() if h["token"] == cuenta]
+        self.assertEqual([(h["dia"], h["hora"]) for h in sueltos], [(d2, h2)])
+
+    def test_soltar_no_toca_el_horario_de_una_solicitud(self):
+        (d1, h1), (d2, h2) = _primeros_slots(2)
+        sid = self._solicita(d1, h1, "telefono").json()["id"]
+        self.assertEqual(self._hold("escritorio", d2, h2).status_code, 200)
+        TestClient(app_module.app).delete("/api/slot-hold/escritorio")
+        self.assertEqual(db_slots.hold_of_booking_request(sid), {"dia": d1, "hora": h1})
+
+    def _banda(self):
+        """(dia, hora) the service page's button preselects, read off the live route."""
+        import re
+        from app.cuentas import accounts
+        with patch.object(accounts, "current_user", lambda request, **kw: self._quien):
+            r = TestClient(app_module.app).get("/service/cardiologia")
+        self.assertEqual(r.status_code, 200, r.text[:300])
+        m = re.search(r'mp-band--turno.*?\?slot=(\d{4}-\d\d-\d\d)T(\d\d:\d\d)', r.text, re.S)
+        self.assertIsNotNone(m, "the band offers no appointment")
+        return m.group(1), m.group(2)
+
+    def test_la_banda_y_la_grilla_dan_el_mismo_primer_horario_con_el_propio_hold(self):
+        # hr-patient r2 #1: the desktop's button said «Sacar hoy, 12:20» while
+        # «Elegí un turno» opened on 10:00 — the account's own hold (taken
+        # from the phone) hid 10:00 from the button but not from the grid.
+        dia, hora = _primeros_slots(1)[0]
+        self.assertEqual(self._hold("telefono", dia, hora).status_code, 200)
+        r = TestClient(app_module.app).get(
+            "/api/service-slots/cardiologia", params={"hold": "escritorio"})
+        primera = r.json()["medicos"][0]["turnos"][0]
+        self.assertEqual((primera["dia"], primera["hora"]), (dia, hora))
+        self.assertEqual(self._banda(), (dia, hora))
+
+    def test_el_hold_de_otra_cuenta_sigue_corriendo_la_banda(self):
+        dia, hora = _primeros_slots(1)[0]
+        self.assertEqual(self._hold("telefono", dia, hora).status_code, 200)
+        self._quien = dict(_OTRA)
+        self.assertNotEqual(self._banda(), (dia, hora))
+
+    def test_fuera_de_la_pagina_el_hold_propio_no_se_hereda(self):
+        dia, hora = _primeros_slots(1)[0]
+        self.assertEqual(self._hold("telefono", dia, hora).status_code, 200)
+        self._banda()
+        s = site_catalog._service_by_id("cardiologia")
+        px = site_availability._service_next(s)
+        self.assertNotEqual((px.get("dia"), px.get("hora")), (dia, hora))
 
     def _expira(self, sid):
         import psycopg
@@ -828,6 +1126,97 @@ class TestMismaCuentaDosDispositivos(ReservasFixtureTestCase):
             with c.cursor() as cur:
                 cur.execute("SELECT expires FROM slot_holds WHERE request_id=%s", (sid,))
                 return cur.fetchone()[0]
+
+
+class TestHorarioYaPasado(ReservasFixtureTestCase):
+    """Today's 00:00 is on the wide agenda and its day is inside the window:
+    the day alone let it through. The moment decides, in the installation's
+    timezone (`booking_horizon.check_slot`)."""
+
+    def setUp(self):
+        super().setUp()
+        sesion = patch.object(slot_holds, "_session_user", lambda request: dict(_USER))
+        sesion.start()
+        self.addCleanup(sesion.stop)
+        self._orig_user = booking_requests._get_user
+        booking_requests._get_user = lambda h: dict(_USER)
+        self.addCleanup(setattr, booking_requests, "_get_user", self._orig_user)
+        self.hoy = datetime.now(_ART).date().isoformat()
+
+    def _solicita(self, hora="00:00"):
+        return TestClient(app_module.app).post("/api/requests", json={
+            "servicio_id": "cardiologia", "centro_slug": "centro-a",
+            "slot_dia": self.hoy, "slot_hora": hora, "hold_token": "telefono"})
+
+    def test_pedir_una_hora_de_hoy_que_ya_paso_da_el_proximo_horario_libre(self):
+        antes = _primeros_slots(1)[0]
+        r = self._solicita()
+        self.assertEqual(r.status_code, 409, r.text)
+        cuerpo = r.json()
+        self.assertEqual(cuerpo["error"], "turno_ya_paso")
+        self.assertTrue(cuerpo["detalle"])
+        # The next free time is read on the wall clock: a minute may turn mid-test.
+        self.assertIn(cuerpo["accion"]["url"], [
+            f"/service/cardiologia/book?slot={dia}T{hora}"
+            for dia, hora in (antes, _primeros_slots(1)[0])])
+        self.assertTrue(cuerpo["accion"]["texto"])
+        self.assertEqual(db_booking.list_by_dni(_USER["dni"]), [])
+        self.assertEqual(db_slots.holds_active(), [])
+
+    def test_una_hora_que_ya_paso_tampoco_se_reserva(self):
+        r = TestClient(app_module.app).post("/api/slot-hold", json={
+            "servicio_id": "cardiologia", "dia": self.hoy, "hora": "00:00", "token": "telefono"})
+        self.assertEqual((r.status_code, r.json().get("error")), (409, "turno_ya_paso"), r.text)
+
+    def test_el_hold_vencido_de_otra_solicitud_no_deja_pedir_su_horario(self):
+        # The hold of a pending request expires at its appointment's own time;
+        # an expired hold changes hands, so the elapsed slot took a second request.
+        cuando = datetime.fromisoformat(f"{self.hoy}T00:00").replace(tzinfo=_ART)
+        primera = db_booking.create_booking_request_with_limit(
+            "30000001", "Ana", "Paz", "1980-01-01", "wa:1", "cardiologia", "centro-a", 5,
+            hold=("cardiologia", self.hoy, "00:00", "acct-otra", cuando))["id"]
+        r = self._solicita()
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(db_booking.list_by_dni(_USER["dni"]), [])
+        self.assertEqual(db_slots.hold_of_booking_request(primera), {"dia": self.hoy, "hora": "00:00"})
+
+
+class TestElLimiteNoSueltaOtroHorario(ReservasFixtureTestCase):
+    def setUp(self):
+        super().setUp()
+        orig = booking_requests._get_user
+        booking_requests._get_user = lambda h: dict(_USER)
+        self.addCleanup(setattr, booking_requests, "_get_user", orig)
+
+    def _solicita(self, dia, hora):
+        return TestClient(app_module.app).post("/api/requests", json={
+            "servicio_id": "cardiologia", "centro_slug": "centro-a",
+            "slot_dia": dia, "slot_hora": hora, "hold_token": "telefono"})
+
+    def test_el_rechazo_por_limite_no_suelta_el_horario_que_movio_el_otro_dispositivo(self):
+        # The account's token is one on every device: between this request's
+        # take and its refusal the other device moved the hold to another slot.
+        from app.modules.turnos import booking_requests_store as store
+        (d1, h1), (d2, h2) = _primeros_slots(2)
+        cuenta = slot_holds.owner_token(_USER)
+
+        def lleno(*a, **kw):
+            self.assertTrue(db_slots.hold_acquire("cardiologia", d2, h2, cuenta))
+            raise store.LimitReached(1, 1)
+
+        with patch.object(store, "create_booking_request_with_limit", lleno):
+            r = self._solicita(d1, h1)
+        self.assertEqual((r.status_code, r.json()["error"]), (409, "limite_turnos_activos"), r.text)
+        self.assertEqual([(h["dia"], h["hora"]) for h in db_slots.holds_active()], [(d2, h2)])
+
+    def test_el_rechazo_por_limite_suelta_el_horario_que_tomo(self):
+        from app.modules.turnos import booking_requests_store as store
+        dia, hora = _primeros_slots(1)[0]
+        with patch.object(store, "create_booking_request_with_limit",
+                          side_effect=store.LimitReached(1, 1)):
+            r = self._solicita(dia, hora)
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(db_slots.holds_active(), [])
 
 
 class TestTokenDeCuenta(unittest.TestCase):

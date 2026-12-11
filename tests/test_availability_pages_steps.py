@@ -44,7 +44,7 @@ def _row(**over):
 
 
 # A date far in the past or future gives a fixed label whatever day the suite runs:
-# "Hoy 10:30" for the past, "<weekday> dd/mm · HH:MM" beyond a week.
+# "Hoy 10:30" for the past, "<weekday> dd/mm, HH:MM" beyond a week.
 _PAST = "2001-02-03 10:30:00"
 _FUTURE = "2999-01-01 08:15:00"  # a Tuesday
 
@@ -93,32 +93,36 @@ CASES = {
     "rating_rounds": _row(rating=3.96),
 }
 
-# length, sha256 of the full page for each case, taken from the code before the cut
+# length, sha256 of the full page for each case, taken from the code before the cut.
+# Re-pinned once, at f5d58596a: the server now paints the brand inside `header#stznav` (+147 bytes,
+# the one line `<header id="stznav" data-section="medicos">…</header>`, identical in every case).
+# Re-pinned 2026-11-30 (one initials portrait): .pf-av-i lost its own tint and border, and the
+# initials skip a title wherever it stands (format.initials), so every page moved by those bytes.
 EXPECTED = {
-    'lowercase_unknown_insurer_letter': (12875, '40329b959978956bd157046a599042cee4148db3ed4b4495ea81e21e4fa60011'),
-    'initials_only': (12820, '2a46a8f1fe7289210a74593fd37b13ebd89e9d0f57ee4057b01a3dc4e536e94d'),
-    'male_online_future_osde': (13075, '71d3f2d00c21aad1c4d9d0ae4a8be9e1a1680e7f935897a242c5b6c9c90e891a'),
-    'female_photo_zoom_past_turno': (13713, '8665be85effd3fce9fe20885a7fa434bfafd80562000087ef2d5b8ad1f52721d'),
-    'photo_zoom_falls_back_to_foto': (13025, '4184db0baf0ab410b9a83c0f366843b04b5a9e37f15dcba5064b86a869e1101a'),
-    'sprite_avatar': (13168, 'ee7a043b80c945bd41e5beebd5c229a6e5e2424c44246978b8c343fde60441dd'),
-    'sprite_without_photo_or_zoom': (12975, '0e68bd86595610002bf0c3416212c414f5610da4f5f7cc39d1ba77248ad93919'),
-    'sprite_with_zoom_only': (13142, 'e7fca9064c14d728146c7a28aadc2e45b882b033379a929e4b507d6f126377c1'),
-    'all_insurers_with_copay_amount': (12966, '397023323a0714b7f81e0fbc665ba094865b5c7c58dc7a81f13dc47e288d5d91'),
-    'all_insurers_with_copay_no_amount': (12955, 'df6e400cfa8ff2b31d573003ff8b435d18d76d84f68a36b806d04cd6ba1a6b85'),
-    'list_with_copay_amount': (13489, 'a92f06199d80dda37a3c3277a6135fc497ef61e5b19600b19d4f0c2be2a29445'),
-    'particular_with_copay_no_amount': (12955, 'd122104c264fda7d6e7735ad4d9ec62f3da388e0e63b898b0d149182da8faa96'),
-    'particular_plain': (12820, '2a46a8f1fe7289210a74593fd37b13ebd89e9d0f57ee4057b01a3dc4e536e94d'),
-    'friendly_empty_uses_raw_fmt': (12828, 'b05e68d8d47eb8c3f19c17754d2c05f626392adc99c7ce7e5930af6f670bc5b6'),
-    'friendly_and_fmt_both_empty': (12839, 'b97ba0c19d28dc6f1a085c9273b010cd4e6dea62d5e26ee8e74f876fcb7708ec'),
-    'friendly_wins_over_fmt': (12811, 'bcca57731374e7ba997aa10169a4d5e43c3eafcd0a33f3307824224f132b0355'),
-    'explicit_esp_slug_known_gendered': (12825, '068d32142745ec6f06d28088321cc71b971f270e1648fef0841a986f9f89c431'),
-    'explicit_esp_slug_unknown_male': (12779, '9aaf444d3fee9433b30eb9ab40613298503bc86ed74ab4ce4ba1fcd739a3abaf'),
-    'derived_slug_from_accented_especialidad': (12946, 'b652806cc5a31ad3f207730f0052e226915d3548a45d37ad58a72e1736726ff8'),
-    'escaping_everywhere': (13624, '1c4cc768b363deaf69d9a9b800281327385a584ebf65245f18fa235429145330'),
-    'blank_name_initials_fallback': (12747, 'b7d411bab1a2321e68c0c7166b73a0c861ae3c434a6ae14a81b62cbe11f5e7c2'),
-    'single_word_name': (12771, '560b52a64b5e0b1fa52f76c17f6f1401643282cdbd41ebf3cea8294167882d7e'),
-    'three_word_name_initials': (12852, '56aa33c82f76999cae3977c2089437a23e2bc7f05220450fc36211adc39a1ce8'),
-    'rating_rounds': (12820, '57563bcfda872887611aae08b8478792b5e35647994e47f392e3712ab31a03ed'),
+    'initials_only': (12794, '86d67608bc25aa84d142fe573feeec213a5f328cd79c1c74e9209c0c3d5fe993'),
+    'male_online_future_osde': (13039, 'fe6bc3bf734a6304bb966d96ecd120c600eb0ca5c3d3484585759fde88628251'),
+    'female_photo_zoom_past_turno': (13679, '688df5a6853e3b449392fee4bf9ef23c9c58db08dce82f263529fac18e6be93d'),
+    'photo_zoom_falls_back_to_foto': (12999, '55779dd09da889b7455962e14376d94b0cd686926e90500c466ff989997af3fc'),
+    'sprite_avatar': (13142, '7d46b77329d1611da977212fd64fbe50e3bf8ee6a4a6ce642b5c3f0c531d3ade'),
+    'sprite_without_photo_or_zoom': (12949, '8c3294e7c30f5aee50c050a05b98fe1ba361dee12ddec56342fdead3183e9ce5'),
+    'sprite_with_zoom_only': (13116, '28312467dc64cafd63b0cf92d6c9b5f5803700edc1c25f8a02952b3363f864b7'),
+    'all_insurers_with_copay_amount': (12932, '1ed8a893a5d91bf012f060ecf3b0eb9ee2e5f6e7656eae0e855ec094f2c9eb42'),
+    'all_insurers_with_copay_no_amount': (12921, '0f66a068f24ccd9ae86f6ea3a7350cac7d9908cd6f28bec4ffdd1b223bc292a9'),
+    'list_with_copay_amount': (13455, '8488b8145fbfec9c37ff238fdb116fdd465dc7c9fc193855813df12e744d8851'),
+    'lowercase_unknown_insurer_letter': (12841, '8d175297014672f054c41f719ae3391715ff452532184c3e9f13545878d87d6c'),
+    'particular_with_copay_no_amount': (12929, '62e31bc22025f10a7fd497d40260f322bf8a6fca02a1e4fdc63b9d2079710bbe'),
+    'particular_plain': (12794, '86d67608bc25aa84d142fe573feeec213a5f328cd79c1c74e9209c0c3d5fe993'),
+    'friendly_empty_uses_raw_fmt': (12802, 'a2d55c816512b5fb9004a42f3afa2141f8b7108129802a549acb850f5f980e3a'),
+    'friendly_and_fmt_both_empty': (12813, 'd62c333ec1fb96673460371696d616be793c377b93a7798b41098d27795994bb'),
+    'friendly_wins_over_fmt': (12783, 'b6b9a7897356258577226df1cbf3223df54c2efa833720d8dfbd2eaa8321b349'),
+    'explicit_esp_slug_known_gendered': (12799, '5cfe0bd8d77be232bd79f9cc73ef0545b4ffbbbfa7bf910069cdee40c8f25389'),
+    'explicit_esp_slug_unknown_male': (12753, 'ac5311d8bbb7093234d56006bd90b4f7d18cc1e2521554956e8298dd9bd9a07d'),
+    'derived_slug_from_accented_especialidad': (12920, '288f74034ff23e0e88236d937a439f57e107f98dba9d006c7ecfeb709bd27625'),
+    'escaping_everywhere': (13590, '45532587fbcc2a2bb2708f2cd36d59970f27c7ce6319ce30e98dc182b3b6ce19'),
+    'blank_name_initials_fallback': (12721, '7f56d3e1e143d50f190a3d799c1d3df32ac0b7b5bee23bf4c59cf3e1fedb7c4d'),
+    'single_word_name': (12745, '9a958f5b17f59dd7f38bcd6e6cb270bf622ddbb9e7a31af88e46be41dfdcd1e2'),
+    'three_word_name_initials': (12826, 'e7db76d151ad42834e57b0926b2fc7c9b749dc2f98f0275b95ae21bcd2f0aec6'),
+    'rating_rounds': (12794, '87422accc53ae4cdb40026ef0635818d2575f2fda9fe8f40fedb4ed6d8d54d48'),
 }
 
 
@@ -192,7 +196,8 @@ class TestDoctorPageSections(unittest.TestCase):
 
     def test_avatar_initials_without_photo(self):
         page = _text("initials_only")
-        self.assertIn('<div class="pf-av pf-av-i">DB</div>', page)
+        # «Dr. BETO LOPEZ»: the title is not a letter (format.initials)
+        self.assertIn('<div class="pf-av pf-av-i">BL</div>', page)
         self.assertNotIn("pf-photo-btn\" type", page)
 
     def test_avatar_photo_with_zoom_button(self):
@@ -265,7 +270,7 @@ class TestDoctorPageSections(unittest.TestCase):
         future = _text("male_online_future_osde")
         self.assertIn('<div class="pf-band"><span class="pf-band-ico"', future)
         self.assertIn('<div class="pf-band-k">Próximo turno disponible</div>', future)
-        self.assertIn('<div class="pf-band-v">Mar 01/01 · 08:15</div>', future)
+        self.assertIn('<div class="pf-band-v">Mar 01/01, 08:15</div>', future)
         past = _text("female_photo_zoom_past_turno")
         self.assertIn('<div class="pf-band-v">Hoy 10:30</div>', past)
         raw = _text("friendly_empty_uses_raw_fmt")
@@ -274,7 +279,7 @@ class TestDoctorPageSections(unittest.TestCase):
         self.assertIn('<div class="pf-band pf-band-off">', none)
         self.assertIn('<div class="pf-band-k">Turnos online</div>', none)
         self.assertIn('<div class="pf-band-v">Sin turnos online por ahora</div>', none)
-        self.assertIn('<div class="pf-band-v">Mar 01/01 · 08:15</div>', _text("friendly_wins_over_fmt"))
+        self.assertIn('<div class="pf-band-v">Mar 01/01, 08:15</div>', _text("friendly_wins_over_fmt"))
 
     def test_title_description_and_paths(self):
         page = _text("explicit_esp_slug_known_gendered")

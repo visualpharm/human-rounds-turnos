@@ -2,7 +2,8 @@
 el roster longitudinal de un médico. Cubre el gate (medico ve sólo lo suyo,
 admin necesita ?medico=), las DOS fuentes (solicitud por
 assigned_doctor_id/slot_doctor_id, entrevista por doctor_id — incluida la
-que nunca matcheó turno) y el orden por severidad de triage.
+que nunca matcheó turno), the order (next appointment first, then by name)
+and the one line about the patient's health.
 
 Correr:  TURNOS_FAKE_AI=1 python3 -m unittest test.test_doctor_patients -v
 
@@ -385,36 +386,85 @@ class DoctorPatientsTestCase(unittest.TestCase):
         self.assertIsNotNone(futuro["proximo_turno"])
         self.assertIsNone(pasado["proximo_turno"])
 
-    # ---- orden por severidad de triage -------------------------------------
+    # ---- a patient list, not a triage queue (product owner, 2026-11-29) -------
 
-    def test_orden_por_severidad_de_triage(self):
-        sid_verde = self._seed_aprobada("30777770", "Verde", "Paciente", _dt_art(2), medico_asignado_id="med-1")
-        self._seed_entrevista("med-1", request_id=sid_verde, dni="30777770", triage="VERDE")
-
-        sid_rojo = self._seed_aprobada("30777771", "Rojo", "Paciente", _dt_art(2), medico_asignado_id="med-1")
+    def test_orden_quien_viene_primero_y_el_resto_por_nombre(self):
+        # A red triage no longer jumps the list: the next appointment does.
+        sid_rojo = self._seed_aprobada("30777771", "Zulma", "Roja", _dt_art(-3), medico_asignado_id="med-1")
         self._seed_entrevista("med-1", request_id=sid_rojo, dni="30777771", triage="ROJO")
-
-        sid_naranja = self._seed_aprobada("30777772", "Naranja", "Paciente", _dt_art(2), medico_asignado_id="med-1")
-        self._seed_entrevista("med-1", request_id=sid_naranja, dni="30777772", triage="NARANJA")
-
-        # Sin entrevista: va al final, después de todas las severidades conocidas.
-        self._seed_aprobada("30777773", "SinEntrevista", "Paciente", _dt_art(2), medico_asignado_id="med-1")
+        self._seed_aprobada("30777772", "Walter", "Lejos", _dt_art(9), medico_asignado_id="med-1")
+        self._seed_aprobada("30777773", "Yolanda", "Cerca", _dt_art(2), medico_asignado_id="med-1")
+        self._seed_aprobada("30777774", "Ángel", "Pasado", _dt_art(-8), medico_asignado_id="med-1")
+        self._seed_aprobada("30777775", "Bruno", "Pasado", _dt_art(-6), medico_asignado_id="med-1")
 
         h = self._get("?medico=med-1", headers=_admin_headers())
         orden_dnis = [p["dni"] for p in h.json()["items"]]
-        self.assertEqual(orden_dnis, ["30777771", "30777772", "30777770", "30777773"])
+        # soonest appointment, later appointment, then by name with the accent ignored
+        self.assertEqual(orden_dnis, ["30777773", "30777772", "30777774", "30777775", "30777771"])
 
-    def test_ties_por_severidad_ordenan_por_recencia(self):
-        sid_a = self._seed_aprobada("30888880", "PrimeraRoja", "Paciente", _dt_art(2), medico_asignado_id="med-1")
-        self._seed_entrevista("med-1", request_id=sid_a, dni="30888880", triage="ROJO")
+    # ---- one line about the patient, from the health profile ----------------
 
-        sid_b = self._seed_aprobada("30888881", "SegundaRoja", "Paciente", _dt_art(2), medico_asignado_id="med-1")
-        self._seed_entrevista("med-1", request_id=sid_b, dni="30888881", triage="ROJO")
+    def test_la_linea_de_salud_sale_del_perfil_y_no_de_la_ultima_entrevista(self):
+        sid = self._seed_aprobada("30888880", "Asma", "Controlada", _dt_art(2), medico_asignado_id="med-1")
+        self._seed_entrevista("med-1", request_id=sid, dni="30888880", resumen="Dolor de garganta hace dos dias")
+        db_clinical.health_profile_save("30888880", {
+            "condiciones": ["Asma, controlada"], "antecedentes": ["Fractura de dedo"],
+            "alergias": ["Penicilina"], "medicacion": ["Salbutamol"]})
+        self._seed_aprobada("30888881", "Solo", "Antecedente", _dt_art(3), medico_asignado_id="med-1")
+        db_clinical.health_profile_save("30888881", {"condiciones": [], "antecedentes": ["Se quebró un dedo una vez"]})
+        self._seed_aprobada("30888882", "Solo", "Alergia", _dt_art(4), medico_asignado_id="med-1")
+        db_clinical.health_profile_save("30888882", {"alergias": ["Penicilina", "Penicilina", " "]})
+        self._seed_aprobada("30888883", "Sin", "Historia", _dt_art(5), medico_asignado_id="med-1")
+        db_clinical.health_profile_save("30888883", {"medicacion": ["Ibuprofeno"]})
+        self._seed_aprobada("30888884", "Sin", "Perfil", _dt_art(6), medico_asignado_id="med-1")
 
+        items = {p["dni"]: p for p in self._get("?medico=med-1", headers=_admin_headers()).json()["items"]}
+        self.assertEqual(items["30888880"]["salud"], {"tipo": "condiciones", "items": ["Asma, controlada"]})
+        self.assertEqual(items["30888881"]["salud"], {"tipo": "antecedentes", "items": ["Se quebró un dedo una vez"]})
+        self.assertEqual(items["30888882"]["salud"], {"tipo": "alergias", "items": ["Penicilina"]})
+        # nothing known, or only medication: an empty cell, never a placeholder
+        self.assertIsNone(items["30888883"]["salud"])
+        self.assertIsNone(items["30888884"]["salud"])
+
+    def test_un_dni_tipeado_en_una_entrevista_sin_turno_no_trae_su_salud(self):
+        # A door-QR interview that matched no appointment puts a typed DNI on the
+        # list; that person is not this doctor's patient, so only the interview travels.
+        self._seed_entrevista("med-1", request_id=None, dni="30888890", triage="VERDE",
+                              entered_name="Ajena", entered_surname="Tipeada")
+        db_clinical.health_profile_save("30888890", {"condiciones": ["Diabetes tipo 2"]})
+        item = next(p for p in self._get("?medico=med-1", headers=_admin_headers()).json()["items"]
+                    if p["dni"] == "30888890")
+        self.assertIsNone(item["salud"])
+        self.assertIsNone(item["nacimiento"])
+        self.assertNotIn("ranking", item)
+        self.assertIsNotNone(item["ultima_entrevista"])
+
+    def test_el_perfil_acepta_las_formas_del_modulo_y_no_repite(self):
+        self._seed_aprobada("30888891", "Forma", "Dict", _dt_art(2), medico_asignado_id="med-1")
+        db_clinical.health_profile_save("30888891", {"condiciones": [{"texto": "Asma"}, "asma", "- Hipertensión"]})
+        item = next(p for p in self._get("?medico=med-1", headers=_admin_headers()).json()["items"]
+                    if p["dni"] == "30888891")
+        self.assertEqual(item["salud"], {"tipo": "condiciones", "items": ["Asma", "Hipertensión"]})
+
+    def test_la_linea_de_salud_no_tira_la_lista_si_falla_su_lectura(self):
+        self._seed_aprobada("30888885", "Lista", "Sana", _dt_art(2), medico_asignado_id="med-1")
+
+        def rota(_dnis):
+            raise RuntimeError("no profile table")
+
+        original = db_clinical.health_profiles_by_dnis
+        db_clinical.health_profiles_by_dnis = rota
+        self.addCleanup(setattr, db_clinical, "health_profiles_by_dnis", original)
         h = self._get("?medico=med-1", headers=_admin_headers())
-        orden_dnis = [p["dni"] for p in h.json()["items"] if p["dni"] in ("30888880", "30888881")]
-        # La entrevista creada DESPUÉS (30888881) es la más reciente -> primero.
-        self.assertEqual(orden_dnis, ["30888881", "30888880"])
+        self.assertEqual(h.status_code, 200)
+        self.assertIsNone(h.json()["items"][0]["salud"])
+
+    def test_cada_fila_trae_el_nacimiento_y_la_asistencia(self):
+        self._seed_aprobada("30888886", "Con", "Edad", _dt_art(2), medico_asignado_id="med-1")
+        item = self._item("30888886")
+        self.assertEqual(item["nacimiento"], "1980-01-01")
+        # no visits scored yet: the neutral ranking, which the screen leaves blank
+        self.assertTrue(item["ranking"]["sin_historial"])
 
     # ---- la entrevista previa apagada no deja rastro en la lista -------------
 

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { close, groupedItems, mount, normalizeItems } from "../static/platform/photo-zoom.mjs";
 
 class Classes {
@@ -109,6 +110,31 @@ test("mounted viewer is idempotent and preserves gallery navigation, focus, and 
   assert.notEqual(mount(doc), viewer, "destroy permits a clean remount");
 });
 
+test("the Original / What the AI sees switch exists only with a masked copy and always opens on the original", () => {
+  const doc = new Document();
+  const plain = trigger("/plain.jpg");
+  const withMask = trigger("/scan.jpg");
+  withMask.setAttribute("data-photozoom-masked", "/scan/masked");
+  doc.triggers = [plain, withMask];
+  const viewer = mount(doc);
+  viewer.handleClick({ target: plain, button: 0, preventDefault() {} });
+  assert.equal(viewer.state.view, "original");
+  assert.equal(viewer.elements.overlay.classList.contains("pz-has-seg"), false, "no masked copy: no switch");
+  viewer.onKey({ key: "Escape" });
+  viewer.handleClick({ target: withMask, button: 0, preventDefault() {} });
+  assert.equal(viewer.elements.overlay.classList.contains("pz-has-seg"), true);
+  assert.equal(viewer.elements.image.src, "/scan.jpg");
+  viewer.view("masked");
+  assert.equal(viewer.elements.image.src, "/scan/masked");
+  assert.equal(viewer.elements.masked.getAttribute("aria-pressed"), "true");
+  viewer.view("original");
+  assert.equal(viewer.elements.image.src, "/scan.jpg");
+  viewer.view("masked");
+  viewer.onKey({ key: "Escape" });
+  viewer.handleClick({ target: withMask, button: 0, preventDefault() {} });
+  assert.equal(viewer.elements.image.src, "/scan.jpg", "reopening starts on the original");
+});
+
 test("destroying an open viewer restores the page and makes its controller inert", () => {
   const doc = new Document();
   const link = trigger("/one.jpg");
@@ -133,4 +159,43 @@ test("modified or already-handled anchor clicks retain their native fallback", (
   assert.equal(prevented, false);
   assert.equal(viewer.state.open, false);
   close();
+});
+
+// Usability round 23 J5: the pt demo's viewer said «Cerrar» — the intake
+// module's catalog ships only es/en. The patient labels come from the platform
+// catalog (generated in every language); the intake key is the second choice.
+async function labelsWith(catalog) {
+  const stub = "data:text/javascript," + encodeURIComponent(
+    "const C=" + JSON.stringify(catalog) + ";export function t(k,v,f){return Object.prototype.hasOwnProperty.call(C,k)?C[k]:f;}");
+  const prior = globalThis.SANA_STATIC;
+  globalThis.SANA_STATIC = { "platform/i18n.mjs": stub };
+  try {
+    const doc = new Document();
+    const link = trigger("/one.jpg");
+    doc.triggers = [link];
+    const viewer = mount(doc);
+    viewer.handleClick({ target: link, button: 0, preventDefault() {} });
+    const el = viewer.elements;
+    // yield to the event loop (no timer) until the catalog import has landed
+    for (let i = 0; i < 20000 && el.close.getAttribute("aria-label") === "Cerrar"; i++)
+      await new Promise((r) => setImmediate(r));
+    const labels = { close: el.close.getAttribute("aria-label"), next: el.next.getAttribute("aria-label") };
+    viewer.destroy();
+    return labels;
+  } finally {
+    globalThis.SANA_STATIC = prior;
+  }
+}
+
+test("round 23: the viewer's patient labels come from the platform catalog, every language", async () => {
+  const pt = await labelsWith({ "page.photo.close": "Fechar", "page.photo.prev": "Foto anterior",
+    "page.photo.next": "Próxima foto" });
+  assert.equal(pt.close, "Fechar");
+  assert.equal(pt.next, "Próxima foto");
+  // the castellano fallback, never the key, when the catalog lacks them
+  const none = await labelsWith({ "intake.photozoom.original": "Original" });
+  assert.equal(none.next, "Foto siguiente");
+  // one source: the intake module no longer carries its own copies
+  const src = readFileSync(new URL("../static/platform/photo-zoom.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /intake\.photozoom\.(prev|next)|intake\.common\.close/);
 });

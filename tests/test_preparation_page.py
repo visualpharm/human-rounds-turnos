@@ -94,6 +94,54 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TestOrderLineFollowsTheServiceMode(unittest.TestCase):
+    """Round 5 J3 (2026-11-27): on a service that only attends with an order,
+    «Qué llevar» read «La orden o derivación, si te la dieron». The service
+    page says the order is required there; the guide's own page, which has no
+    service, keeps the optional wording."""
+
+    def setUp(self):
+        # The global pack's «Consulta médica» guide (the example-town chain
+        # these tests run on has none), served as the only guide.
+        import json
+        with open(os.path.join(ROOT, "packs", "global", "estudios-preparacion.json"), encoding="utf-8") as f:
+            self.prep = next(e for e in json.load(f)["estudios"] if e["id"] == "consulta-medica")
+        self.orden = self.prep["orden"]
+        orig = site_catalog._preparations
+        site_catalog._preparations = lambda *a, **k: [self.prep]
+        self.addCleanup(setattr, site_catalog, "_preparations", orig)
+
+    def _section(self, modo):
+        s = {"id": "zz-clinica", "nombre": "Clínica médica", "modo": modo}
+        return _visible(site_preparation._prep_section_html(s))
+
+    def test_order_mode_service_page_says_it_is_required(self):
+        for modo in ("solicitud_con_orden", "walkin_con_orden"):
+            texto = self._section(modo)
+            self.assertIn(self.orden["requerida"], texto, modo)
+            self.assertNotIn("si te la dieron", texto, modo)
+            self.assertLess(texto.index(self.orden["requerida"]), texto.index("DNI"), modo)
+
+    def test_service_without_order_keeps_it_optional(self):
+        for modo in ("solicitud", "walkin"):
+            texto = self._section(modo)
+            self.assertIn(self.orden["opcional"], texto, modo)
+            self.assertNotIn(self.orden["requerida"], texto, modo)
+
+    def test_guide_page_keeps_it_optional(self):
+        texto = _visible(site_preparation._prep_body_html(self.prep))
+        self.assertIn(self.orden["opcional"], texto)
+        self.assertNotIn(self.orden["requerida"], texto)
+
+    def test_both_wordings_are_translated_pack_content(self):
+        from app.core import pack_l10n
+        claves = dict(pack_l10n.entries("preparaciones", [self.prep]))
+        self.assertEqual(claves.get("preparaciones.consulta-medica.orden.opcional"), self.orden["opcional"])
+        self.assertEqual(claves.get("preparaciones.consulta-medica.orden.requerida"), self.orden["requerida"])
+        en = pack_l10n.localize("preparaciones", [self.prep], "en")
+        self.assertIsInstance(en[0].get("orden"), dict)
+
+
 class TestPreparationTitles(unittest.TestCase):
     """The H1 and the «Guía completa» link name the study without the
     catalog's placeholder notes (hr-pinamar review, 2026-10-07)."""

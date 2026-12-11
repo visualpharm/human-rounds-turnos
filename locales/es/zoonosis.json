@@ -10,5 +10,7 @@
   "zoonosis.rodent_h": "Prevení enfermedades transmitidas por roedores",
   "zoonosis.whatsapp_lead": "WhatsApp",
   "zoonosis.nota_default": "Es un servicio sanitario municipal — los turnos para mascotas no se sacan por este portal.",
-  "zoonosis.landline": "Teléfono fijo"
+  "zoonosis.landline": "Teléfono fijo",
+  "zoonosis.nota_mesa": "Podés pedir el turno de castración acá mismo, a nombre del dueño: elegís a tu perro o gato y el día. Para cualquier otra consulta, escribí por WhatsApp o llamá por teléfono.",
+  "zoonosis.book_cta": "Pedir turno de castración"
 }

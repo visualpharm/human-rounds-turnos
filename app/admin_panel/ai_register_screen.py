@@ -1,4 +1,5 @@
 """Manifest-owned, admin-only product register and downloadable dossier."""
+import datetime
 import json
 from collections import Counter
 
@@ -34,26 +35,34 @@ def shared_values(rows):
         value, n = counts.most_common(1)[0] if counts else (None, 0)
         if value and n >= 2 and n * 2 > len(rows):
             out[key] = value
-    if out:
-        # A column whose every cell would be empty is not drawn: its header
-        # over blank cells is a second statement of the line above the table.
-        # A fallback model then reads under the function's name.
-        differs = {key: any(_cell(row, key) != out[key] for row in rows) for key in out}
-        hide = []
-        if not (differs.get('model', True) or differs.get('host', True)):
-            hide.append('model')
-        hide += [key for key in ('risk_level', 'runtime_state') if key in out and not differs[key]]
-        if hide:
-            out['hide'] = tuple(hide)
+    # A column whose value is said above the table is not drawn: its cells
+    # were blank on almost every row, three near-empty columns at 1440 (admin
+    # review 2026-11-22). The row that differs says it under the function's
+    # name, «Estado: …», with the fallback model.
+    # The model and its host are one statement: a model shared over hosts
+    # that differ is not said above (every row would repeat it to name its
+    # host), the column says model and host row by row.
+    if 'model' in out and 'host' not in out and any(_cell(row, 'host') for row in rows):
+        del out['model']
+    hide = tuple(key for key in ('model', 'risk_level', 'runtime_state') if key in out)
+    if hide:
+        out['hide'] = hide
     return out
 
 
-def _day(value):
+def _day(value, with_year=False):
+    """The day in words. The printable dossier is a record read in later
+    years, so it always carries the year (a `hoy` in year 1 never matches)."""
     from app.patient_web import site_schedule
-    return site_schedule._day_month(value) if value else ''
+    if not value:
+        return ''
+    return site_schedule._day_month(value, hoy=_YEAR_ONE if with_year else None)
 
 
-def change_lines(changes):
+_YEAR_ONE = datetime.date(1, 1, 1)
+
+
+def change_lines(changes, printable=False):
     """Each change as a sentence: the function's name, what changed, who and
     when, in the panel's words — never the stored keys or an ISO date."""
     lang = i18n.active()
@@ -68,8 +77,8 @@ def change_lines(changes):
                                             _KINDS.get(change.get('kind'), _KINDS['other']), lang),
                         actor_text=(i18n.t_or('ai.register.actor_system', 'detectado por el sistema', lang)
                                     if actor.startswith('system:') else actor),
-                        day=_day(change.get('changed_at')),
-                        notified_day=_day(change.get('notified_on'))))
+                        day=_day(change.get('changed_at'), printable),
+                        notified_day=_day(change.get('notified_on'), printable)))
     return out
 
 
@@ -79,13 +88,31 @@ _KINDS = {'model': 'cambio de modelo', 'provider': 'cambio de proveedor',
           'other': 'cambio'}
 
 
+def prompt_links(ids, lang=None):
+    """Each editable instruction by the title «Instrucciones de la IA» gives
+    it, never its key (R14: «ID is unnecessary» — admin review 2026-11-22).
+    A key that names no instruction any more is left out: no raw key, no
+    link to a screen that does not exist."""
+    from app.ai import prompts
+    out = []
+    for key in ids or ():
+        title = prompts.title(key, lang)
+        if title:
+            out.append({'id': key, 'title': title})
+    return out
+
+
 def render_register(identity, payload, printable=False):
     # «Aviso previo» shows the words the person reads before the AI runs —
     # never the catalog key or the developer's note on where it sits.
-    rows = [dict(row, notice_text=ai_register.notice(row['notice']['key']))
+    # Dates as the panel says them, never the stored ISO string (C7).
+    rows = [dict(row, notice_text=ai_register.notice(row['notice']['key']),
+                 first_day=_day(row.get('first_deployed_date'), printable),
+                 last_day=_day(row.get('last_substantial_change_date'), printable),
+                 prompt_links=prompt_links(row.get('prompt_ids')))
             for row in ai_register.localized(payload['características'])]
     return screen_page.admin_html(identity, 'admin/ai-register.html', 'ai-register', namespaces=('admin', 'ai'),
-                                  rows=rows, changes=change_lines(payload['modificaciones']),
+                                  rows=rows, changes=change_lines(payload['modificaciones'], printable),
                                   shared={} if printable else shared_values(rows),
                                   state=payload['estado_actual'], printable=printable)
 

@@ -88,6 +88,16 @@ export function mountReports(options) {
   // report still paints when it is missing, only without the button.
   var Table = null;
   var tableReady = importStatic("platform/admin-table.mjs").then(function (m) { Table = m; return m; }, function () { return null; });
+  // Section headings: the panel's one group heading (admin-title.mjs groupHtml).
+  var Title = null;
+  var titleReady = importStatic("platform/admin-title.mjs").then(function (m) { Title = m; return m; });
+  // Every report table's head comes from the panel's one header cell
+  // (admin-filter-controls.mjs headHtml); a report table never sorts.
+  var Filters = null;
+  var filtersReady = importStatic("platform/admin-filter-controls.mjs").then(function (m) { Filters = m; return m; });
+  function headRow(cols) { return Filters.headHtml(cols, null, { sortable: false }); }
+  // The panel's one empty state; before the filters arrived, the shell's mirror.
+  function emptyState(o) { return Filters ? Filters.emptyStateHtml(o) : window.sanaEmptyState(o); }
   function T(key, vars, fallback) {
     return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
   }
@@ -251,7 +261,7 @@ export function mountReports(options) {
   // line in between (the product owner R11, critical review 08.11 E12). What a subtitle
   // carried that matters goes into the title.
   function seccion(titulo, bodyHtml) {
-    return '<div class="rep-section"><h2 class="rep-h2">' + esc(titulo) + "</h2>"
+    return '<div class="rep-section">' + Title.groupHtml({ text: titulo })
       + bodyHtml + "</div>";
   }
 
@@ -268,7 +278,7 @@ export function mountReports(options) {
   // (si lo hay, porque otro período puede tener datos), nunca una lista de
   // secciones vacías.
   function informeVacioHtml(texto) {
-    return '<p class="rep-empty">' + esc(texto || T("admin.reports.reports.informe_sin_datos", null, "Todavía no hay datos para este informe.")) + "</p>";
+    return emptyState({ title: texto || T("admin.reports.reports.informe_sin_datos", null, "Todavía no hay datos para este informe.") });
   }
 
   // Barras verticales por día (volumen). `list` = [{fecha, ...}], `valorDe` lee
@@ -276,19 +286,62 @@ export function mountReports(options) {
   // visible (rango de fechas) va debajo: un gráfico sin ninguna marca visible
   // sólo "se muestra y no se explica" (responsable del producto, 2026-09-16) — el detalle fino
   // queda en el hover, pero el rango se lee sin tocar nada.
-  function chartBarrasDiarias(list, valorDe, tituloDe) {
+  // The X axis is the report's period, every day of it (`Charts.serieCalendario`):
+  // the server lists only days with rows, and 17 of 30 days drawn side by side
+  // read as a full month (ui-expert review 16.11, item 3). A day with nothing
+  // draws no bar; the tallest bar carries its figure (`opts.valorTexto`), and
+  // the reading line says what one bar is.
+  function chartBarrasDiarias(list, valorDe, tituloDe, opts) {
+    opts = opts || {};
     list = list || [];
     if (!list.some(function (r) { return valorDe(r) > 0; })) return "";
-    var max = 0;
-    list.forEach(function (r) { var v = valorDe(r); if (v > max) max = v; });
+    var dias = opts.dias > 0 ? opts.dias : DEFAULT_DIAS;
+    var hoy = Dates && Dates.hoyIsoInstalacion ? Dates.hoyIsoInstalacion() : "";
+    list = Charts.serieCalendario(list, { desde: hoy ? isoMenosDias(hoy, dias - 1) : "", hasta: hoy });
+    var max = 0, iMax = 0;
+    list.forEach(function (r, i) { var v = valorDe(r); if (v > max) { max = v; iMax = i; } });
     if (!max) max = 1;
-    var cols = list.map(function (r) {
-      var h = Math.max(3, Math.round((valorDe(r) / max) * 100));
-      return '<div class="rep-vol-col" title="' + esc(tituloDe(r)) + '"><div class="rep-vol-bar" style="height:' + h + '%"></div></div>';
+    var cols = list.map(function (r, i) {
+      var v = valorDe(r);
+      var bar = v > 0 ? '<div class="rep-vol-bar' + (enCurso(r.fecha) ? " rep-vol-bar--parcial" : "") + '" style="height:' + Math.max(3, Math.round((v / max) * 100)) + '%"></div>' : "";
+      var val = "";
+      if (i === iMax && opts.valorTexto) {
+        var lado = i < list.length / 3 ? " rep-vol-val--ini" : i > (list.length * 2) / 3 ? " rep-vol-val--fin" : "";
+        val = '<span class="rep-vol-val' + lado + '">' + esc(opts.valorTexto(r)) + "</span>";
+      }
+      return '<div class="rep-vol-col" title="' + esc(tituloDe(r)) + '">' + val + bar + "</div>";
     }).join("");
     var eje = '<div class="rep-mini-axis"><span>' + esc(fechaLabel(list[0].fecha)) + "</span><span>"
       + esc(fechaLabel(list[list.length - 1].fecha)) + "</span></div>";
-    return '<div class="rep-vol-wrap"><div class="rep-vol-bars">' + cols + "</div></div>" + eje;
+    var read = opts.read ? '<div class="sana-chart-read">' + esc(T("admin.reports.charts.como_leerlo", null, "Cómo leerlo: ")) + esc(opts.read) + "</div>" : "";
+    return '<div class="rep-vol-wrap"><div class="rep-vol-bars">' + cols + "</div></div>" + eje + read;
+  }
+  // One rule for every series over time (review 16.11): the day — or the week
+  // — that holds today is still being counted, never a fall to zero. Its
+  // point is drawn `parcial` (Charts.linea: a dashed stretch, a hollow point),
+  // its bar as an outline.
+  // Today is read once a second, not once per point of a 365-day series.
+  var hoyMemo = { at: 0, iso: "" };
+  function hoyBreve() {
+    var now = Date.now();
+    if (now - hoyMemo.at > 1000) hoyMemo = { at: now, iso: Dates && Dates.hoyIsoInstalacion ? Dates.hoyIsoInstalacion() : "" };
+    return hoyMemo.iso;
+  }
+  function enCurso(iso, paso) {
+    var hoy = hoyBreve();
+    var d = String(iso || "").slice(0, 10);
+    if (!hoy || d.length !== 10) return false;
+    return d <= hoy && hoy < isoMenosDias(d, -(paso > 1 ? paso : 1));
+  }
+  function puntoTiempo(iso, i, y, paso) {
+    var p = { x: i, etiqueta: fechaLabel(iso), y: y };
+    if (enCurso(iso, paso)) p.parcial = true;
+    return p;
+  }
+  function isoMenosDias(iso, n) {
+    var d = new Date(iso + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() - n);
+    return d.toISOString().slice(0, 10);
   }
 
   function periodoControlHtml(id, diasActual) {
@@ -309,9 +362,8 @@ export function mountReports(options) {
       : String(msg) === "503"
         ? T("admin.reports.reports.error_503", null, "La base de datos no está disponible.")
         : T("admin.reports.reports.error_generico", null, "No se pudo cargar. Reintentá.");
-    return '<p class="adm-empty" role="alert">' + esc(message) + '</p>'
-      + '<button type="button" class="btn" id="reports-retry">'
-      + esc(T("admin.content.common.reload", null, "Recargar")) + '</button>';
+    return emptyState({ kind: "error", title: message,
+      action: { label: T("admin.content.common.reload", null, "Recargar"), attrs: { id: "reports-retry" } } });
   }
 
   // One-line breadcrumb, the first thing every sub-report draws (never the
@@ -429,7 +481,8 @@ export function mountReports(options) {
   // (report-design SKILL.md, leyes 3/4/5/6).
   // -----------------------------------------------------------------------
 
-  function seccionOfertaDemanda(od) {
+  // `titular`: the page's hero phrases (see seccionPalancas).
+  function seccionOfertaDemanda(od, titular) {
     var clusters = (od && od.clusters) || [];
     if (!clusters.some(function (r) { return r.solicitudes > 0 || r.horas_semana > 0; })) return "";
     var equilibrio = od.equilibrio;
@@ -465,7 +518,15 @@ export function mountReports(options) {
     function horasLabel(h) { return h >= 10 ? fmtInt(h) : fmtDec(h, 1); }
     var sugeridos = clusters.filter(function (r) { return r.sugerencia_horas && r.sugerencia_horas >= 1; })
       .slice().sort(function (a, b) { return b.sugerencia_horas - a.sugerencia_horas; }).slice(0, 3);
-    var acciones = sugeridos.length
+    // A specialty the headline already advises on is not advised on again
+    // under the chart (critical review 2026-11-08, E6: the same Cardiología
+    // sentence twice); if it was the only one, the list says nothing.
+    var enTitular = {};
+    (titular || []).forEach(function (f) { if (f && f.cluster) enTitular[f.cluster] = true; });
+    var hubo = sugeridos.length > 0;
+    sugeridos = sugeridos.filter(function (r) { return !enTitular[r.nombre]; });
+    var acciones = !sugeridos.length && hubo ? ""
+      : sugeridos.length
       ? '<ul class="rep-action-list">' + sugeridos.map(function (r) {
         if (r.sugerencia_horas > 40) {
           var tasa = fmtDec(r.solicitudes_por_hora, 2);
@@ -476,7 +537,7 @@ export function mountReports(options) {
         return "<li>" + esc(T("admin.reports.reports.accion_sumar_horas_equilibrio", { horas: horas, nombre: r.nombre },
           "Sumar ~" + horas + " h semanales a " + r.nombre + " la llevaría al equilibrio.")) + "</li>";
       }).join("") + "</ul>"
-      : '<p class="rep-empty">' + esc(T("admin.reports.reports.ninguna_especialidad_sobre_equilibrio", null, "Ninguna especialidad quedó, este período, por encima de la razón de equilibrio.")) + '</p>';
+      : emptyState({ inline: true, title: T("admin.reports.reports.ninguna_especialidad_sobre_equilibrio", null, "Ninguna especialidad quedó, este período, por encima de la razón de equilibrio.") });
     return seccion(T("admin.reports.reports.titulo_donde_rinde_hora_medica", null, "Dónde rinde más una hora médica"),
       chart + acciones);
   }
@@ -511,7 +572,7 @@ export function mountReports(options) {
         return "<li>" + esc(T("admin.reports.reports.accion_desajuste_horario", { label: d.label, diferencia: dif },
           "" + d.label + " concentra pedidos sin agenda ofrecida (+" + dif + ").")) + "</li>";
       }).join("") + "</ul>"
-      : '<p class="rep-empty">' + esc(T("admin.reports.reports.sin_desajuste_horarios", null, "No hay horarios con más demanda que agenda ofrecida en este período.")) + '</p>';
+      : emptyState({ inline: true, title: T("admin.reports.reports.sin_desajuste_horarios", null, "No hay horarios con más demanda que agenda ofrecida en este período.") });
     return seccion(T("admin.reports.reports.titulo_cuando_llega_la_gente", null, "Cuándo llega la gente y cuándo hay agenda"),
       chart + acciones);
   }
@@ -563,13 +624,15 @@ export function mountReports(options) {
   function seccionFunnel(f, le) {
     f = f || {};
     var pasos = (f.pasos || []).filter(function (p) { return p && p.label; });
-    if (!(f.holds_creados > 0 || (pasos.length && pasos[0].n > 0))) return "";
-    var etapas = [{ key: "holds", label: T("admin.reports.reports.funnel_eligieron_horario", null, "Eligieron un horario"), value: f.holds_creados || 0 }]
-      .concat(pasos.map(function (p) { return { key: p.key, label: p.label, value: p.n }; }));
+    if (!(pasos.length && pasos[0].n > 0)) return "";
+    // The steps of Recorrido only. A time slot picked and never requested is
+    // swept when its hold expires, and the desk's requests never had one: a
+    // «Eligieron un horario» step counted what was left of them, 4 before
+    // «Pidieron turno 12.011» (admin review 2026-11-22).
+    var etapas = pasos.map(function (p) { return { key: p.key, label: p.label, value: p.n }; });
     var tiles = etapas.map(function (e, i) {
       var sub = "";
-      if (i > 0 && etapas[i - 1].value && e.value <= etapas[i - 1].value
-        && (etapas[i - 1].key !== "holds" || e.key === "pedido")) {
+      if (i > 0 && etapas[i - 1].value && e.value <= etapas[i - 1].value) {
         var pct = pctNum(100 * e.value / etapas[i - 1].value), etapaPrev = etapas[i - 1].label;
         sub = T("admin.reports.reports.funnel_pct_de_etapa", { pct: pct, etapa: etapaPrev }, "" + pct + "% de «" + etapaPrev + "»");
       }
@@ -599,11 +662,14 @@ export function mountReports(options) {
     return seccion(T("admin.reports.reports.titulo_del_clic_al_consultorio", null, "Del clic al consultorio"), html);
   }
 
-  function seccionVolumenLinea(vol) {
+  function seccionVolumenLinea(vol, dias) {
     vol = vol || [];
     if (!vol.some(function (v) { return v.total > 0 || v.aprobadas > 0; })) return "";
-    var puntosAprob = vol.map(function (v, i) { return { x: i, etiqueta: fechaLabel(v.fecha), y: v.aprobadas }; });
-    var puntosTotal = vol.map(function (v, i) { return { x: i, etiqueta: fechaLabel(v.fecha), y: v.total }; });
+    // Every day of the period on the X axis, an empty one at zero (item 3).
+    var hoy = Dates && Dates.hoyIsoInstalacion ? Dates.hoyIsoInstalacion() : "";
+    vol = Charts.serieCalendario(vol, { desde: hoy ? isoMenosDias(hoy, (dias > 0 ? dias : DIAS_GESTION) - 1) : "", hasta: hoy });
+    var puntosAprob = vol.map(function (v, i) { return puntoTiempo(v.fecha, i, v.aprobadas); });
+    var puntosTotal = vol.map(function (v, i) { return puntoTiempo(v.fecha, i, v.total); });
     // The two series carry the names of the booking-path steps they count
     // (one dictionary with Recorrido and the funnel above, E7).
     var chart = Charts.linea([
@@ -627,11 +693,11 @@ export function mountReports(options) {
       html += informeVacioHtml();
     } else {
       html += kpisGestionTilesHtml(data.kpis, data.dias);
-      html += seccionOfertaDemanda(data.oferta_demanda);
+      html += seccionOfertaDemanda(data.oferta_demanda, data.hero);
       html += seccionHeatmap(data.heatmap);
       html += seccionPalancas(data.palancas, data.hero);
       html += seccionFunnel(data.funnel, data.lista_espera);
-      html += seccionVolumenLinea(data.volumen);
+      html += seccionVolumenLinea(data.volumen, data.dias || DIAS_GESTION);
     }
     body.innerHTML = html;
 
@@ -938,6 +1004,11 @@ export function mountReports(options) {
         chartBarrasDiarias(data.volumen, function (r) { return r.total; }, function (r) {
           var palabra = plural(r.total, T("admin.reports.reports.cuenta_nueva_singular", null, "cuenta nueva"), T("admin.reports.reports.cuenta_nueva_plural", null, "cuentas nuevas"));
           return fechaLabel(r.fecha) + ": " + r.total + " " + palabra;
+        }, {
+          dias: data.dias || DIAS_PACIENTES,
+          valorTexto: function (r) { return fmtInt(r.total); },
+          read: T("admin.reports.reports.read_cuentas_por_dia", { dias: data.dias || DIAS_PACIENTES },
+            "Cada barra es un día de los últimos " + (data.dias || DIAS_PACIENTES) + "; un día sin barra no tuvo cuentas nuevas. El número va sobre el día con más."),
         }));
       html += seccionEdades(data.edades);
       html += seccionObrasSociales((data.cobertura || {}).top_obras_sociales);
@@ -1008,7 +1079,8 @@ export function mountReports(options) {
   function camposServicioBusqueda(centrosBySlug) {
     return function (s) {
       var c = centrosBySlug[s.centro] || {};
-      return { principal: [s.nombre], resto: [s.categoria, c.name, s.sede, s.horario].concat(s.palabras || []) };
+      return { principal: [s.nombre], resto: [s.categoria, c.name, s.sede, s.horario].concat(s.palabras || []),
+               enteras: s.palabras || [] };
     };
   }
   function camposMedicoBusqueda(m) {
@@ -1091,7 +1163,7 @@ export function mountReports(options) {
   }
 
   function filaClusterBusquedaHtml(c) {
-    var variantes = c.variantes.map(function (v) { return esc(v.q) + " ×" + fmtInt(v.veces); }).join(" · ");
+    var variantes = c.variantes.map(function (v) { return esc(v.q) + " ×" + fmtInt(v.veces); }).join(", ");
     var href = c.tipo === "servicio" ? "/service/" + c.row.id : c.row.href;
     var nombre = href ? '<a href="' + esc(href) + '">' + esc(c.row.nombre) + "</a>" : esc(c.row.nombre);
     return "<tr><td>" + nombre + "</td><td>" + variantes + '</td><td class="cnt-numeric">' + fmtInt(c.total) + "</td></tr>";
@@ -1104,16 +1176,18 @@ export function mountReports(options) {
   function tablaAbre(clase, titulo) {
     var id = "rep-tabla-" + (++tablaSeq);
     var boton = Table && Table.exportHtml ? Table.exportHtml({ scope: "#" + id, titlePart: titulo }) : "";
-    return '<div class="' + clase + '" id="' + id + '"><div class="rep-table-head"><h2 class="rep-h2">' + esc(titulo) + "</h2>" + boton + "</div>";
+    return '<div class="' + clase + '" id="' + id + '">' + Title.groupHtml({ text: titulo, action: boton, cls: "rep-table-head" });
   }
 
   function tablaClustersBusqueda(titulo, clusters) {
     if (!clusters.length) return "";
     var body = clusters.map(filaClusterBusquedaHtml).join("");
     return tablaAbre("rep-section rep-busquedas-table", titulo) + '<div class="cnt-table-wrap">'
-      + '<table class="cnt-table"><thead><tr><th class="cnt-th">' + esc(T("admin.reports.reports.th_coincidencia", null, "Coincidencia")) + '</th>'
-      + '<th class="cnt-th">' + esc(T("admin.reports.reports.th_como_lo_buscaron", null, "Cómo lo buscaron")) + '</th>'
-      + '<th class="cnt-th cnt-numeric">' + esc(T("admin.reports.reports.th_veces", null, "Veces")) + '</th></tr></thead>'
+      + '<table class="cnt-table"><thead><tr>' + headRow([
+        { label: T("admin.reports.reports.th_coincidencia", null, "Coincidencia") },
+        { label: T("admin.reports.reports.th_como_lo_buscaron", null, "Cómo lo buscaron") },
+        { label: T("admin.reports.reports.th_veces", null, "Veces"), numeric: true },
+      ]) + '</tr></thead>'
       + "<tbody>" + body + "</tbody></table></div></div>";
   }
 
@@ -1122,8 +1196,10 @@ export function mountReports(options) {
     if (!rows.length) return "";
     var body = rows.map(function (r) { return "<tr><td>" + esc(r.q) + '</td><td class="cnt-numeric">' + fmtInt(r.veces) + "</td></tr>"; }).join("");
     return tablaAbre("rep-section rep-busquedas-table", titulo) + '<div class="cnt-table-wrap">'
-      + '<table class="cnt-table"><thead><tr><th class="cnt-th">' + esc(T("admin.reports.reports.th_busqueda", null, "Búsqueda")) + '</th>'
-      + '<th class="cnt-th">' + esc(T("admin.reports.reports.th_veces", null, "Veces")) + '</th></tr></thead>'
+      + '<table class="cnt-table"><thead><tr>' + headRow([
+        { label: T("admin.reports.reports.th_busqueda", null, "Búsqueda") },
+        { label: T("admin.reports.reports.th_veces", null, "Veces"), numeric: true },
+      ]) + '</tr></thead>'
       + "<tbody>" + body + "</tbody></table></div></div>";
   }
 
@@ -1135,7 +1211,7 @@ export function mountReports(options) {
     if (!tiene) {
       body.innerHTML = crumbHtml("busquedas")
         + '<div class="rep-controls">' + periodoControlHtml("busq-periodo", DIAS_BUSQUEDAS) + "</div>"
-        + '<p class="rep-empty">' + esc(T("admin.reports.reports.sin_datos_busquedas", null, "Sin datos todavía: el registro de búsquedas arrancó el 2026-07-16.")) + '</p>';
+        + emptyState({ title: T("admin.reports.reports.sin_datos_busquedas", null, "Sin datos todavía: el registro de búsquedas arrancó el 2026-07-16.") });
       var selVacio = $("#busq-periodo", body);
       selVacio.addEventListener("change", function () {
         if (!alive() || !ready) return;
@@ -1262,7 +1338,7 @@ export function mountReports(options) {
         + '<div class="rep-staff-name">' + esc(p.name) + "</div>"
         + '<p class="rep-staff-quote">“' + esc(p.quote) + '”</p></div>';
     }).join("");
-    return '<div class="rep-staff"><h3 class="rep-staff-h">' + esc(T("admin.reports.reports.reconocidos_por_su_nombre", null, "Reconocidos por su nombre")) + '</h3>'
+    return '<div class="rep-staff">' + Title.groupHtml({ level: 3, text: T("admin.reports.reports.reconocidos_por_su_nombre", null, "Reconocidos por su nombre") })
       + '<div class="rep-staff-grid">' + cards + "</div></div>";
   }
 
@@ -1314,8 +1390,8 @@ export function mountReports(options) {
     function grupo(tituloEs, items) {
       if (!items.length) return "";
       var titulo = T(TRIAGE_GROUP_I18N[tituloEs] || "", null, tituloEs);
-      return '<h3 class="rep-triage-grupo">' + triageIconHtml(TRIAGE_GROUP_ICON[tituloEs])
-        + esc(titulo) + "</h3>" + items.map(triageTopicHtml).join("");
+      return Title.groupHtml({ level: 3, cls: "rep-triage-grupo", html: triageIconHtml(TRIAGE_GROUP_ICON[tituloEs]) + esc(titulo) })
+        + items.map(triageTopicHtml).join("");
     }
     return '<div class="rep-triage">' + grupo("Para aliviar al equipo", arreglar) + grupo("Se decide no perseguir", declinar) + "</div>";
   }
@@ -1358,11 +1434,13 @@ export function mountReports(options) {
   function centroCardHtml(slug, c) {
     var nombre = c.name || slugTitulo(slug);
     var count = c.count != null ? fmtInt(c.count) : "—";
-    var head = '<div class="rep-centro-head">'
-      + '<div><h2 class="rep-centro-title">' + esc(nombre) + '</h2>'
-      + '<span class="rep-centro-rating">' + esc(Tn("admin.reports.reports.n_resenas", c.count, { n: count }, "{n} reseña", "" + count + " reseñas")) + "</span></div>"
-      + (c.maps ? '<a class="rep-csv-link" href="' + esc(c.maps) + '" target="_blank" rel="noopener">' + esc(T("admin.reports.reports.ver_en_google", null, "Ver en Google")) + '</a>' : "")
-      + "</div>";
+    // The center's name is the panel's one group heading; its review count reads
+    // on the same line, the Google link at the right edge.
+    var head = Title.groupHtml({
+      html: esc(nombre) + '<span class="rep-centro-rating">' + esc(Tn("admin.reports.reports.n_resenas", c.count, { n: count }, "{n} reseña", "" + count + " reseñas")) + "</span>",
+      action: c.maps ? '<a class="rep-csv-link" href="' + esc(c.maps) + '" target="_blank" rel="noopener">' + esc(T("admin.reports.reports.ver_en_google", null, "Ver en Google")) + '</a>' : "",
+      cls: "rep-centro-head",
+    });
     // The finding phrase reads as text, not as a gray subtitle (E12).
     var heroLine = c.hero && c.hero[0] ? '<p class="rep-centro-hero">' + esc(c.hero[0]) + "</p>" : "";
     return '<div class="rep-centro-card">' + head + heroLine
@@ -1424,10 +1502,13 @@ export function mountReports(options) {
 
   function kpisRecuperoHtml(k) {
     var tiles = "";
-    tiles += Charts.tile({ etiqueta: T("admin.reports.reports.consultas_con_cobertura", null, "Consultas con cobertura"), valor: fmtInt(k.consultas_con_cobertura) });
+    // The count itself and its share open the report in the headline: the
+    // tiles carry only what it does not say (admin review 2026-11-08, E6).
     tiles += Charts.tile({ etiqueta: T("admin.reports.reports.pacientes_distintos", null, "Pacientes distintos"), valor: fmtInt(k.pacientes_con_cobertura) });
     tiles += Charts.tile({ etiqueta: T("admin.reports.reports.se_presentaron", null, "Se presentaron"), valor: fmtInt(k.presentes) });
     tiles += Charts.tile({ etiqueta: T("admin.reports.reports.no_se_presentaron", null, "No se presentaron"), valor: fmtInt(k.ausentes) });
+    // The third addend, as in Estadística: present + absent + unmarked = the count in the headline.
+    if (!muestraCero(fmtInt(k.sin_marca))) tiles += Charts.tile({ etiqueta: T("admin.reports.reports.sin_marca_todavia", null, "Sin marca todavía"), valor: fmtInt(k.sin_marca) });
     return '<div class="rep-tiles">' + tiles + "</div>";
   }
 
@@ -1438,21 +1519,40 @@ export function mountReports(options) {
     if (!list || !list.length) return "";
     var items = list.map(function (o) { return { nombre: o.nombre, valor: o.consultas }; });
     var chart = treemapDeVarios(items, {
-      valoresEnLista: true, // the list right under it carries every count
+      valoresEnLista: true, // the table right under it carries every count
       read: T("admin.reports.reports.read_obra_social_recupero", null, "El bloque más grande es la obra social con más consultas para gestionar el recupero en el período."),
     });
-    var listado = '<ul class="rep-action-list">' + list.map(function (o) {
-      var nConsultas = fmtInt(o.consultas), palabraConsulta = plural(o.consultas, T("admin.reports.reports.consulta_singular", null, "consulta"), T("admin.reports.reports.consulta_plural", null, "consultas"));
-      var nPacientes = fmtInt(o.pacientes), palabraPaciente = plural(o.pacientes, T("admin.reports.reports.paciente_distinto_singular", null, "paciente distinto"), T("admin.reports.reports.paciente_distinto_plural", null, "pacientes distintos"));
-      return "<li>" + esc(o.nombre) + ": " + nConsultas + " " + palabraConsulta + " · " + nPacientes + " " + palabraPaciente + "</li>";
-    }).join("") + "</ul>";
-    return seccion(T("admin.reports.reports.titulo_x_concentra_mayor_volumen_recupero", { nombre: list[0].nombre }, "" + list[0].nombre + " concentra el mayor volumen para el recupero"),
-      chart + listado);
+    // The exact counts the billing office quotes, as a table of the report
+    // tables' own markup (cnt-table), not a run of sentences (item 5, 16.11).
+    // Content-width: the width engine (data-sin-anchos) would stretch three
+    // short columns across the page and leave each count far from its name.
+    var filas = list.map(function (o) {
+      return "<tr><td>" + esc(o.nombre) + '</td><td class="cnt-numeric">' + fmtInt(o.consultas) + '</td><td class="cnt-numeric">' + fmtInt(o.pacientes) + "</td></tr>";
+    }).join("");
+    var tabla = '<div class="cnt-table-wrap rep-tabla-junto" data-sin-anchos><table class="cnt-table rep-compact-table"><thead><tr>'
+      + headRow([
+        { label: T("admin.reports.reports.th_obra_social", null, "Obra social") },
+        { label: T("admin.reports.reports.consultas", null, "Consultas"), numeric: true },
+        { label: T("admin.reports.reports.pacientes_distintos", null, "Pacientes distintos"), numeric: true },
+      ])
+      + "</tr></thead><tbody>" + filas + "</tbody></table></div>";
+    // The headline already names the largest insurer and its count: the
+    // section names what it shows, not that finding a third time (E6).
+    return seccion(T("admin.reports.reports.titulo_consultas_por_obra_social", null, "Consultas por obra social"),
+      chart + tabla);
   }
 
-  function seccionTendenciaRecupero(list) {
+  // The weekly trends span the chosen period: the axis runs from the first
+  // week inside it to the current one, an empty week at zero (item 3).
+  function ventanaSemanas(dias) {
+    var hoy = Dates && Dates.hoyIsoInstalacion ? Dates.hoyIsoInstalacion() : "";
+    return { clave: "semana", paso: 7, desde: hoy && dias > 0 ? isoMenosDias(hoy, dias - 1) : "", hasta: hoy };
+  }
+
+  function seccionTendenciaRecupero(list, dias) {
     if (!list || !list.length) return "";
-    var puntos = list.map(function (r, i) { return { x: i, etiqueta: fechaLabel(r.semana), y: r.consultas }; });
+    list = Charts.serieCalendario(list, ventanaSemanas(dias));
+    var puntos = list.map(function (r, i) { return puntoTiempo(r.semana, i, r.consultas, 7); });
     var chart = Charts.linea([{ nombre: T("admin.reports.reports.serie_consultas_con_cobertura", null, "Consultas con cobertura"), puntos: puntos }],
       { read: T("admin.reports.reports.read_tendencia_recupero", null, "Consultas facturables por semana: sólo las que tienen alguna obra social declarada.") });
     return seccion(T("admin.reports.reports.titulo_evolucion_volumen_facturable", null, "Cómo evoluciona el volumen facturable"), chart);
@@ -1473,7 +1573,7 @@ export function mountReports(options) {
     else {
       html += kpisRecuperoHtml(data.kpis);
       html += seccionPorObraSocial(data.por_obra_social);
-      html += seccionTendenciaRecupero(data.tendencia);
+      html += seccionTendenciaRecupero(data.tendencia, data.dias || DIAS_RECUPERO);
     }
     if (tiene && data.sin_dato) {
       var nSinDato = fmtInt(data.sin_dato);
@@ -1523,7 +1623,7 @@ export function mountReports(options) {
 
   function kpisSumarHtml(k) {
     var tiles = "";
-    tiles += Charts.tile({ etiqueta: T("admin.reports.reports.prestaciones", null, "Prestaciones"), valor: fmtInt(k.prestaciones) });
+    // The count opens the report in the headline (E6).
     tiles += Charts.tile({ etiqueta: T("admin.reports.reports.pacientes_distintos", null, "Pacientes distintos"), valor: fmtInt(k.pacientes) });
     return '<div class="rep-tiles">' + tiles + "</div>";
   }
@@ -1534,13 +1634,15 @@ export function mountReports(options) {
     var chart = treemapDeVarios(items, {
       read: T("admin.reports.reports.read_trazadoras", null, "El bloque más grande es la trazadora con más prestaciones: embarazo, niño sano u otras."),
     });
-    var top = items.slice().sort(function (a, b) { return b.valor - a.valor; })[0];
-    return seccion(T("admin.reports.reports.titulo_x_concentra_prestaciones_sumar", { nombre: top.nombre }, "" + top.nombre + " concentra la mayor parte de las prestaciones SUMAR+"), chart);
+    // The headline names the leading tracer; a title of its own here named
+    // a different one («Otras prestaciones», counted in) and argued with it (E6).
+    return seccion(T("admin.reports.reports.titulo_prestaciones_por_trazadora", null, "Prestaciones por trazadora"), chart);
   }
 
-  function seccionTendenciaSumar(list) {
+  function seccionTendenciaSumar(list, dias) {
     if (!list || !list.length) return "";
-    var puntos = list.map(function (r, i) { return { x: i, etiqueta: fechaLabel(r.semana), y: r.consultas }; });
+    list = Charts.serieCalendario(list, ventanaSemanas(dias));
+    var puntos = list.map(function (r, i) { return puntoTiempo(r.semana, i, r.consultas, 7); });
     var chart = Charts.linea([{ nombre: T("admin.reports.reports.serie_prestaciones_sumar", null, "Prestaciones SUMAR+"), puntos: puntos }],
       { read: T("admin.reports.reports.read_tendencia_sumar", null, "Prestaciones semanales a población con cobertura exclusivamente pública.") });
     return seccion(T("admin.reports.reports.titulo_evolucion_demanda_programa", null, "Cómo evoluciona la demanda del programa"), chart);
@@ -1561,7 +1663,7 @@ export function mountReports(options) {
     else {
       html += kpisSumarHtml(data.kpis);
       html += seccionTrazadoras(data.trazadoras);
-      html += seccionTendenciaSumar(data.tendencia);
+      html += seccionTendenciaSumar(data.tendencia, data.dias || DIAS_SUMAR);
     }
     body.innerHTML = html;
 
@@ -1666,8 +1768,9 @@ export function mountReports(options) {
     if (mesActual && !opciones.some(function (o) { return o.value === mesActual; })) {
       opciones.unshift({ value: mesActual, label: mesLabelDe(mesActual) });
     }
-    return '<label for="' + id + '">' + esc(T("admin.reports.reports.mes_label", null, "Mes")) + '</label>'
-      + '<select id="' + id + '" class="adm-sel">'
+    // «noviembre de 2026» says what the control is, like «Últimos 30 días»:
+    // its name goes to the screen reader only (critical review 2026-11-08, E5).
+    return '<select id="' + id + '" class="adm-sel" aria-label="' + esc(T("admin.reports.reports.mes_label", null, "Mes")) + '">'
       + opciones.map(function (o) { return '<option value="' + o.value + '"' + (o.value === mesActual ? " selected" : "") + '>' + esc(o.label) + '</option>'; }).join("")
       + "</select>";
   }
@@ -1679,18 +1782,17 @@ export function mountReports(options) {
 
   function kpisEstadisticaHtml(k) {
     var tiles = "";
-    tiles += Charts.tile({ etiqueta: T("admin.reports.reports.consultas", null, "Consultas"), valor: fmtInt(k.consultas_totales) });
+    // The count and the attendance open the report in the headline; the tiles
+    // are its addends (admin review 2026-11-08, E6).
     tiles += Charts.tile({ etiqueta: T("admin.reports.reports.presentes", null, "Presentes"), valor: fmtInt(k.presentes) });
     tiles += Charts.tile({ etiqueta: T("admin.reports.reports.ausentes", null, "Ausentes"), valor: fmtInt(k.ausentes) });
     if (!muestraCero(fmtInt(k.sin_marca))) tiles += Charts.tile({ etiqueta: T("admin.reports.reports.sin_marca_todavia", null, "Sin marca todavía"), valor: fmtInt(k.sin_marca) });
-    tiles += Charts.tile({
-      etiqueta: T("admin.reports.reports.asistencia_efectiva", null, "Asistencia efectiva"), valor: k.pct_asistencia == null ? null : fmtPct(k.pct_asistencia),
-      pill: k.pct_asistencia == null ? null : {
-        texto: k.pct_asistencia >= 80
-          ? T("admin.reports.reports.buena_asistencia", null, "Buena asistencia")
-          : T("admin.reports.reports.conviene_reforzar_recordatorios", null, "Conviene reforzar recordatorios"),
-        tono: k.pct_asistencia >= 80 ? "ok" : "atencion",
-      },
+    // The attendance returns as a tile only when it asks for a look, with the
+    // pill saying what to do; a good one stays in the headline alone, never a
+    // pill praising it (admin review 2026-11-08, E6 and E11).
+    if (k.pct_asistencia != null && k.pct_asistencia < 80) tiles += Charts.tile({
+      etiqueta: T("admin.reports.reports.asistencia_efectiva", null, "Asistencia efectiva"), valor: fmtPct(k.pct_asistencia),
+      pill: { texto: T("admin.reports.reports.conviene_reforzar_recordatorios", null, "Conviene reforzar recordatorios"), tono: "atencion" },
     });
     return '<div class="rep-tiles">' + tiles + "</div>";
   }
@@ -1700,9 +1802,10 @@ export function mountReports(options) {
   // en columnas separadas, nunca apiladas en una sola.
   function seccionPorEspecialidadTabla(rows) {
     if (!rows || !rows.length) return "";
-    // data-label: on a phone the row becomes a card (admin-direct.css,
-    // .rep-esp-table) — specialty and consultations on the first line, the
-    // other figures below with their names, nothing scrolled sideways (E1).
+    // On a phone the row becomes a card through the table engine's one card
+    // rule (`tbl-cards`, admin-direct.css): the specialty on its own line,
+    // each figure after it as a phrase («2.422 presentes»), never a legend
+    // line or a run of «Presentes 2.422 Ausentes 378» (E1, ui-expert 16.11).
     var L = {
       consultas: T("admin.reports.reports.consultas", null, "Consultas"),
       presentes: T("admin.reports.reports.presentes", null, "Presentes"),
@@ -1711,23 +1814,38 @@ export function mountReports(options) {
       horas: T("admin.reports.reports.th_horas_ofrecidas", null, "Horas ofrecidas"),
       porHora: T("admin.reports.reports.th_consultas_por_hora", null, "Consultas/hora"),
     };
-    function num(label, v) { return '<td class="cnt-numeric" data-label="' + esc(label) + '">' + v + "</td>"; }
+    // The wide table shows the bare figure under its header; the card shows
+    // the same figure inside its phrase. The CSV takes the bare figure.
+    function num(c, r) {
+      var v = c.valor(r);
+      var raw = c.n(r);
+      var card = raw == null ? '<span class="cnt-muted">—</span>'
+        : '<span class="tbl-card-only" data-export-omit>' + esc(Tn(c.frase[0], raw, { n: v }, c.frase[1], c.frase[2])) + "</span>";
+      if (raw == null) return '<td class="cnt-numeric" data-label="' + esc(c.label) + '" data-col="' + c.key + '">' + card + "</td>";
+      return '<td class="cnt-numeric" data-label="' + esc(c.label) + '" data-col="' + c.key + '"><span class="tbl-desk-only" data-export="' + esc(v) + '">' + v + "</span>" + card + "</td>";
+    }
     // A count column that prints zero on every row is not shown (E9): with
     // every visit marked, «Sin marca» was a column of zeros.
     var cols = [
-      { label: L.consultas, valor: function (r) { return fmtInt(r.consultas); } },
-      { label: L.presentes, valor: function (r) { return fmtInt(r.presentes); } },
-      { label: L.ausentes, valor: function (r) { return fmtInt(r.ausentes); } },
-      { label: L.sinMarca, valor: function (r) { return fmtInt(r.sin_marca); } },
-      { label: L.horas, valor: function (r) { return fmtDec(r.horas_ofrecidas, 1); } },
-      { label: L.porHora, valor: function (r) { return r.consultas_por_hora == null ? "—" : fmtDec(r.consultas_por_hora, 2); } },
+      { key: "consultas", label: L.consultas, n: function (r) { return r.consultas; }, valor: function (r) { return fmtInt(r.consultas); },
+        frase: ["admin.reports.reports.card_consultas", "{n} consulta", "{n} consultas"] },
+      { key: "presentes", label: L.presentes, n: function (r) { return r.presentes; }, valor: function (r) { return fmtInt(r.presentes); },
+        frase: ["admin.reports.reports.card_presentes", "{n} presente", "{n} presentes"] },
+      { key: "ausentes", label: L.ausentes, n: function (r) { return r.ausentes; }, valor: function (r) { return fmtInt(r.ausentes); },
+        frase: ["admin.reports.reports.card_ausentes", "{n} ausente", "{n} ausentes"] },
+      { key: "sin_marca", label: L.sinMarca, n: function (r) { return r.sin_marca; }, valor: function (r) { return fmtInt(r.sin_marca); },
+        frase: ["admin.reports.reports.card_sin_marca", "{n} sin marca", "{n} sin marca"] },
+      { key: "horas", label: L.horas, n: function (r) { return r.horas_ofrecidas; }, valor: function (r) { return fmtDec(r.horas_ofrecidas, 1); },
+        frase: ["admin.reports.reports.card_horas_ofrecidas", "{n} h ofrecida", "{n} h ofrecidas"] },
+      { key: "por_hora", label: L.porHora, n: function (r) { return r.consultas_por_hora; }, valor: function (r) { return r.consultas_por_hora == null ? "—" : fmtDec(r.consultas_por_hora, 2); },
+        frase: ["admin.reports.reports.card_consultas_por_hora", "{n} consulta por hora", "{n} consultas por hora"] },
     ].filter(function (c) { return rows.some(function (r) { return !muestraCero(c.valor(r)); }); });
     var body = rows.map(function (r) {
-      return "<tr><td>" + esc(r.label) + "</td>" + cols.map(function (c) { return num(c.label, c.valor(r)); }).join("") + "</tr>";
+      return '<tr><td data-card="title">' + esc(r.label) + "</td>" + cols.map(function (c) { return num(c, r); }).join("") + "</tr>";
     }).join("");
-    var tabla = '<div class="cnt-table-wrap"><table class="cnt-table rep-esp-table"><thead><tr>'
-      + '<th class="cnt-th">' + esc(T("admin.reports.reports.th_especialidad", null, "Especialidad")) + '</th>'
-      + cols.map(function (c) { return '<th class="cnt-th cnt-numeric">' + esc(c.label) + "</th>"; }).join("")
+    var tabla = '<div class="cnt-table-wrap"><table class="cnt-table rep-esp-table tbl-cards"><thead><tr>'
+      + headRow([{ label: T("admin.reports.reports.th_especialidad", null, "Especialidad") }]
+        .concat(cols.map(function (c) { return { label: c.label, numeric: true }; })))
       + "</tr></thead><tbody>" + body + "</tbody></table></div>";
     return seccion(T("admin.reports.reports.titulo_consultas_por_especialidad", null, "Consultas por especialidad"), tabla);
   }
@@ -1835,6 +1953,88 @@ export function mountReports(options) {
   }
 
   // =====================================================================
+  // sub-reporte: Turnos del año (?view=turnos, 2026-11-26) — el conteo
+  // automático de los turnos de un centro: por servicio, por mes y el total
+  // del año cerrado. Sin datos personales; la cuenta de un centro cuenta
+  // sólo ese centro (el servidor acota por los centros de la cuenta).
+  // =====================================================================
+
+  var CACHE_TURNOS = {};
+  var ANIO_TURNOS = null;
+
+  function anioInstalacion() { return mesInstalacion().y; }
+
+  function fetchTurnos(anio, force, signal) {
+    var key = String(anio || "");
+    if (!force && CACHE_TURNOS[key]) return Promise.resolve(CACHE_TURNOS[key]);
+    return fetchJson("/api/admin/reports/desk-count" + (anio ? "?anio=" + anio : ""), signal).then(function (j) { CACHE_TURNOS[key] = j; return j; });
+  }
+
+  function hasDataTurnos(data) { return !!(data && data.total > 0); }
+
+  function anioSelectHtml(id, actual) {
+    var y = anioInstalacion(), out = "";
+    for (var i = 0; i < 5; i++) {
+      out += '<option value="' + (y - i) + '"' + ((y - i) === actual ? " selected" : "") + ">" + (y - i) + "</option>";
+    }
+    return '<select id="' + id + '" class="adm-sel" aria-label="' + esc(T("admin.reports.reports.anio_label", null, "Año")) + '">' + out + "</select>";
+  }
+
+  function tablaTurnos(titulo, colNombre, filas) {
+    var th = headRow([{ label: colNombre },
+      { label: T("admin.reports.reports.th_turnos", null, "Turnos"), numeric: true }]);
+    var body = filas.map(function (r) {
+      return '<tr><td data-card="title">' + esc(r[0]) + '</td><td class="cnt-numeric" data-label="'
+        + esc(T("admin.reports.reports.th_turnos", null, "Turnos")) + '">' + fmtInt(r[1]) + "</td></tr>";
+    }).join("");
+    return seccion(titulo, '<div class="cnt-table-wrap"><table class="cnt-table tbl-cards"><thead><tr>' + th
+      + "</tr></thead><tbody>" + body + "</tbody></table></div>");
+  }
+
+  function renderTurnos(data) {
+    var body = $("#rep-body");
+    Charts.setAncho(body.clientWidth);
+    var tiene = hasDataTurnos(data);
+    marcarDisponible("turnos", tiene);
+    var html = crumbHtml("turnos");
+    html += Charts.hero(data.hero);
+    html += '<div class="rep-controls">' + anioSelectHtml("trn-anio", data.anio)
+      + (tiene ? '<a class="rep-csv-link" href="/api/admin/reports/desk-count.csv?anio=' + esc(data.anio)
+        + '">' + esc(T("admin.reports.reports.descargar_csv_turnos", null, "Descargar CSV del año")) + "</a>" : "")
+      + "</div>";
+    if (!tiene) html += informeVacioHtml();
+    else {
+      html += tablaTurnos(T("admin.reports.reports.titulo_turnos_por_servicio", null, "Turnos por servicio"),
+        T("admin.reports.reports.th_servicio", null, "Servicio"),
+        data.servicios.map(function (s) { return [s.nombre, s.total]; }).concat([[T("admin.reports.reports.total_anio", null, "Total del año"), data.total]]));
+      html += tablaTurnos(T("admin.reports.reports.titulo_turnos_por_mes", null, "Turnos por mes"),
+        T("admin.reports.reports.th_mes", null, "Mes"),
+        data.meses.map(function (n, i) { return [mesNombre(i), n]; }));
+    }
+    body.innerHTML = html;
+    var sel = $("#trn-anio", body);
+    sel.addEventListener("change", function () {
+      if (!alive() || !ready) return;
+      ANIO_TURNOS = +sel.value;
+      cargarTurnos();
+    });
+  }
+
+  function cargarTurnos() {
+    if (!alive() || !ready) return Promise.resolve(null);
+    var load = beginLoad();
+    return fetchTurnos(ANIO_TURNOS, false, load.signal).then(function (data) {
+      if (!owns(load.gen)) return null;
+      ANIO_TURNOS = data.anio;
+      renderTurnos(data);
+    }).catch(function (e) {
+      if (!owns(load.gen)) return null;
+      if (String(e && e.message) === "redirect") return null;
+      $("#rep-body").innerHTML = bodyErrorHtml(e);
+    });
+  }
+
+  // =====================================================================
   // sub-reporte: Capacidad y temporada (?view=capacidad, 2026-07-24) —
   // mirada hacia adelante: ocupación de los próximos 14 días, demanda de las
   // últimas 8 semanas y la proyección de temporada alta (reports.py:
@@ -1922,8 +2122,8 @@ export function mountReports(options) {
   function seccionDemandaSemanalCapacidad(list) {
     list = list || [];
     if (!list.some(function (r) { return r.solicitudes > 0 || r.busquedas > 0; })) return "";
-    var puntosSol = list.map(function (r, i) { return { x: i, etiqueta: fechaLabel(r.semana), y: r.solicitudes }; });
-    var puntosBus = list.map(function (r, i) { return { x: i, etiqueta: fechaLabel(r.semana), y: r.busquedas }; });
+    var puntosSol = list.map(function (r, i) { return puntoTiempo(r.semana, i, r.solicitudes, 7); });
+    var puntosBus = list.map(function (r, i) { return puntoTiempo(r.semana, i, r.busquedas, 7); });
     var chart = Charts.linea([
       { nombre: T("admin.reports.reports.serie_solicitudes", null, "Solicitudes"), puntos: puntosSol },
       { nombre: T("admin.reports.reports.serie_busquedas", null, "Búsquedas"), puntos: puntosBus },
@@ -2053,8 +2253,8 @@ export function mountReports(options) {
     return list.map(function (r) {
       var palabraLlamada = plural(r.cantidad, T("admin.reports.reports.llamada_singular", null, "llamada"), T("admin.reports.reports.llamada_plural", null, "llamadas"));
       var sub = fmtInt(r.cantidad) + " " + palabraLlamada
-        + " · " + fmtUsd(r.costo_prom) + " " + T("admin.reports.reports.c_u", null, "c/u")
-        + (r.tasa_reconocimiento != null ? " · " + fmtPct(r.tasa_reconocimiento) + " " + T("admin.reports.reports.reconocidas", null, "reconocidas") : "");
+        + ", " + fmtUsd(r.costo_prom) + " " + T("admin.reports.reports.c_u", null, "c/u")
+        + (r.tasa_reconocimiento != null ? ", " + fmtPct(r.tasa_reconocimiento) + " " + T("admin.reports.reports.reconocidas", null, "reconocidas") : "");
       return barRow(r.label || r.operacion, barPct(r.costo_usd, max), fmtUsd(r.costo_usd), sub);
     }).join("");
   }
@@ -2074,7 +2274,7 @@ export function mountReports(options) {
     var rows = sos.map(function (t) {
       var palabraLlamada = plural(t.operaciones, T("admin.reports.reports.llamada_singular", null, "llamada"), T("admin.reports.reports.llamada_plural", null, "llamadas"));
       return barRow(t.ip, barPct(t.costo_usd, max), fmtUsd(t.costo_usd),
-        fmtInt(t.operaciones) + " " + palabraLlamada + " · " + T("admin.reports.reports.n_sin_reconocer", { n: fmtInt(t.no_reconocidas) }, "" + fmtInt(t.no_reconocidas) + " sin reconocer"), "gap");
+        fmtInt(t.operaciones) + " " + palabraLlamada + ", " + T("admin.reports.reports.n_sin_reconocer", { n: fmtInt(t.no_reconocidas) }, "" + fmtInt(t.no_reconocidas) + " sin reconocer"), "gap");
     }).join("");
     var palabraIp = plural(sos.length, T("admin.reports.reports.ip_marcada_singular", null, "IP marcada"), T("admin.reports.reports.ip_marcada_plural", null, "IPs marcadas"));
     return seccion(T("admin.reports.reports.titulo_uso_indebido_n_ips", { n: sos.length, palabra: palabraIp }, "Uso indebido — " + sos.length + " " + palabraIp),
@@ -2098,15 +2298,17 @@ export function mountReports(options) {
     list = (list || []).filter(function (t) { return !ipInterna(t.ip); });
     if (list.length < 2) return "";
     var body = list.map(function (t) {
-      var flag = t.sospechoso ? ' <span class="rep-bar-sub" style="color:var(--accent)">· ' + esc(T("admin.reports.reports.uso_indebido", null, "uso indebido")) + '</span>' : "";
+      var flag = t.sospechoso ? ', <span class="rep-bar-sub" style="color:var(--accent)">' + esc(T("admin.reports.reports.uso_indebido", null, "uso indebido")) + '</span>' : "";
       return "<tr><td>" + esc(t.ip) + flag + "</td>" + '<td class="cnt-numeric">' + fmtInt(t.operaciones) + "</td>"
         + '<td class="cnt-numeric">' + fmtInt(t.no_reconocidas) + '</td><td class="cnt-numeric">' + fmtUsd(t.costo_usd) + "</td></tr>";
     }).join("");
     return tablaAbre("rep-top-ips", T("admin.reports.reports.titulo_quien_gasta_mas", null, "Quién gasta más, por dispositivo"))
-      + '<div class="cnt-table-wrap"><table class="cnt-table"><thead><tr><th class="cnt-th">' + esc(T("admin.reports.reports.th_ip", null, "IP")) + '</th>'
-      + '<th class="cnt-th cnt-numeric">' + esc(T("admin.reports.reports.th_llamadas", null, "Llamadas")) + '</th>'
-      + '<th class="cnt-th cnt-numeric">' + esc(T("admin.reports.reports.th_sin_reconocer", null, "Sin reconocer")) + '</th>'
-      + '<th class="cnt-th cnt-numeric">' + esc(T("admin.reports.reports.th_gasto", null, "Gasto")) + '</th></tr></thead>'
+      + '<div class="cnt-table-wrap"><table class="cnt-table"><thead><tr>' + headRow([
+        { label: T("admin.reports.reports.th_ip", null, "IP") },
+        { label: T("admin.reports.reports.th_llamadas", null, "Llamadas"), numeric: true },
+        { label: T("admin.reports.reports.th_sin_reconocer", null, "Sin reconocer"), numeric: true },
+        { label: T("admin.reports.reports.th_gasto", null, "Gasto"), numeric: true },
+      ]) + '</tr></thead>'
       + "<tbody>" + body + "</tbody></table></div></div>";
   }
 
@@ -2133,6 +2335,11 @@ export function mountReports(options) {
       chartBarrasDiarias(data.diario, function (r2) { return r2.costo_usd; }, function (r2) {
         var palabraLlamada2 = plural(r2.operaciones, T("admin.reports.reports.llamada_singular", null, "llamada"), T("admin.reports.reports.llamada_plural", null, "llamadas"));
         return fechaLabel(r2.fecha) + ": " + fmtUsd(r2.costo_usd) + " (" + fmtInt(r2.operaciones) + " " + palabraLlamada2 + ")";
+      }, {
+        dias: data.dias || DIAS_IA,
+        valorTexto: function (r2) { return fmtUsd(r2.costo_usd); },
+        read: T("admin.reports.reports.read_gasto_por_dia", { dias: data.dias || DIAS_IA },
+          "Cada barra es un día de los últimos " + (data.dias || DIAS_IA) + "; un día sin barra no tuvo gasto. El número va sobre el día de mayor gasto."),
       }));
     html += fairUseHtml(data);
     var topIps = tablaTopIps(data.top_ips || []);
@@ -2177,6 +2384,9 @@ export function mountReports(options) {
   // =====================================================================
 
   var CACHE_LOGIN = {};
+  // The period is chosen here like on every sibling report (item 2, 16.11):
+  // two figures under a bare hero left the page a wide empty band.
+  var DIAS_LOGIN = DEFAULT_DIAS;
 
   function fetchLogin(dias, force, signal) {
     if (!force && CACHE_LOGIN[dias]) return Promise.resolve(CACHE_LOGIN[dias]);
@@ -2185,14 +2395,17 @@ export function mountReports(options) {
 
   function renderLogin(data) {
     var tiene = hasDataLogin(data);
-    marcarDisponible("login", tiene);
+    if (DIAS_LOGIN === DEFAULT_DIAS) marcarDisponible("login", tiene);
+    var controles = '<div class="rep-controls">' + periodoControlHtml("login-periodo", DIAS_LOGIN) + "</div>";
+    var body = $("#rep-body");
     if (!tiene) {
-      $("#rep-body").innerHTML = crumbHtml("login") + informeVacioHtml(T("admin.reports.reports.sin_sesiones_todavia", null, "Sin sesiones todavía"));
+      body.innerHTML = crumbHtml("login") + controles + informeVacioHtml(T("admin.reports.reports.sin_sesiones_todavia", null, "Sin sesiones todavía"));
+      wireLoginPeriodo(body);
       return;
     }
     var d = data || {};
     var sesiones = d.sesiones || 0, conError = d.sesiones_con_error || 0, errores = d.errores || 0;
-    var dias = d.dias || DEFAULT_DIAS;
+    var dias = d.dias || DIAS_LOGIN;
     var heroFrases;
     if (!conError) {
       heroFrases = [{ tono: "ok", texto: T("admin.reports.reports.login_hero_sin_errores", { dias: dias },
@@ -2222,18 +2435,30 @@ export function mountReports(options) {
         valor: fmtDec(d.ms_mediana_login / 1000, 1) + " s",
       });
     }
-    var html = crumbHtml("login") + Charts.hero(heroFrases) + '<div class="rep-tiles">' + tiles + "</div>";
+    var html = crumbHtml("login") + Charts.hero(heroFrases) + controles + '<div class="rep-tiles">' + tiles + "</div>";
     if (conError) {
       html += '<p class="rep-action">' + esc(T("admin.reports.reports.login_action", null,
         "Cada sesión con error es alguien del equipo que no pudo entrar a la primera: conviene preguntarle qué lo frenó y dejarle el acceso listo.")) + "</p>";
     }
-    $("#rep-body").innerHTML = html;
+    body.innerHTML = html;
+    wireLoginPeriodo(body);
+  }
+
+  function wireLoginPeriodo(body) {
+    var sel = $("#login-periodo", body);
+    if (!sel) return;
+    sel.addEventListener("change", function () {
+      if (!alive() || !ready) return;
+      var d = parseInt(sel.value, 10);
+      DIAS_LOGIN = PERIODOS.indexOf(d) !== -1 ? d : DEFAULT_DIAS;
+      cargarLogin();
+    });
   }
 
   function cargarLogin() {
     if (!alive() || !ready) return Promise.resolve(null);
     var load = beginLoad();
-    return fetchLogin(DEFAULT_DIAS, false, load.signal).then(function (data) {
+    return fetchLogin(DIAS_LOGIN, false, load.signal).then(function (data) {
       if (!owns(load.gen)) return null;
       renderLogin(data);
     }).catch(function (e) {
@@ -2308,8 +2533,12 @@ export function mountReports(options) {
       return nombre ? nombre.charAt(0).toUpperCase() + nombre.slice(1) : clave;
     } catch (e) { return clave; }
   }
-  function paginaVisitaLabel(clave) {
-    var partes = String(clave).split("|"), ruta = partes[0], cual = partes.slice(1).join(" ");
+  function rutaPaginaVisita(f) { return String((f && f.clave) || "").split("|")[0]; }
+  // The page's own name: the catalog's («Hernán Benítez», sent by the server),
+  // else the slug read as words. `conTipo` puts the kind first, for a list
+  // that mixes doctors, services and centers.
+  function paginaVisitaLabel(f, conTipo) {
+    var partes = String(f.clave).split("|"), ruta = partes[0], cual = partes.slice(1).join(" ");
     var L = {
       "/doctor/:id": T("admin.reports.reports.visitas_pagina_medico", null, "Médico"),
       "/d/:id": T("admin.reports.reports.visitas_pagina_seccion", null, "Sección"),
@@ -2318,9 +2547,30 @@ export function mountReports(options) {
       "/study/:id": T("admin.reports.reports.visitas_pagina_estudio", null, "Estudio"),
       "/preparation/:id": T("admin.reports.reports.visitas_pagina_preparacion", null, "Preparación"),
     };
-    var nombre = cual.replace(/-/g, " ");
-    nombre = nombre.charAt(0).toUpperCase() + nombre.slice(1);
-    return L[ruta] ? L[ruta] + ": " + nombre : (ruta + " " + cual).trim();
+    var nombre = f.nombre || "";
+    if (!nombre) {
+      nombre = cual.replace(/-/g, " ");
+      nombre = nombre.charAt(0).toUpperCase() + nombre.slice(1);
+    }
+    if (!L[ruta]) return (ruta + " " + nombre).trim();
+    return conTipo ? L[ruta] + ": " + nombre : nombre;
+  }
+  // When every page of the list is of one kind, the title names it and the
+  // rows carry the names alone («Médicos más vistos», not twelve «Médico:»).
+  function tituloPaginasVisitas(filas) {
+    var rutas = {};
+    (filas || []).forEach(function (f) { if ((f.n || 0) > 0) rutas[rutaPaginaVisita(f)] = true; });
+    var una = Object.keys(rutas).length === 1 ? Object.keys(rutas)[0] : "";
+    var L = {
+      "/doctor/:id": T("admin.reports.reports.visitas_paginas_titulo_medicos", null, "Médicos más vistos"),
+      "/d/:id": T("admin.reports.reports.visitas_paginas_titulo_secciones", null, "Secciones más vistas"),
+      "/service/:id": T("admin.reports.reports.visitas_paginas_titulo_servicios", null, "Servicios más vistos"),
+      "/center/:slug": T("admin.reports.reports.visitas_paginas_titulo_centros", null, "Centros más vistos"),
+      "/study/:id": T("admin.reports.reports.visitas_paginas_titulo_estudios", null, "Estudios más vistos"),
+      "/preparation/:id": T("admin.reports.reports.visitas_paginas_titulo_preparaciones", null, "Preparaciones más vistas"),
+    };
+    return L[una] ? { titulo: L[una], conTipo: false }
+      : { titulo: T("admin.reports.reports.visitas_paginas_titulo", null, "Páginas más vistas"), conTipo: true };
   }
 
   function pasoVisitaLabel(k) {
@@ -2335,7 +2585,11 @@ export function mountReports(options) {
     return L[k] || k;
   }
 
-  function rankingVisitas(filas, claveDe, read) {
+  // Devices and languages: a handful of one-word rows, drawn at the width of
+  // their content, not stretched over a desk (review 16.11).
+  var RANKING_CORTO = 560;
+
+  function rankingVisitas(filas, claveDe, read, anchoMax) {
     // Searches arrive counted as `veces`, the other rankings as `n`.
     // Two codes that read as one name («www.google.com», «google.com») are one row.
     var rows = [], porNombre = {};
@@ -2347,7 +2601,7 @@ export function mountReports(options) {
     });
     if (!rows.length) return "";
     rows.sort(function (a, b) { return b.valor - a.valor; });
-    return Charts.lollipop(rows, { read: read });
+    return Charts.lollipop(rows, { read: read, anchoMax: anchoMax });
   }
 
   function seccionAgendaVisitas(agenda) {
@@ -2357,7 +2611,7 @@ export function mountReports(options) {
     if (!dias.length || !sin.length) return "";
     var body = '<p class="rep-quiet">' + esc(T("admin.reports.reports.visitas_agenda_resumen", { n: fmtInt(sin.length), total: fmtInt(dias.length) },
       "" + fmtInt(sin.length) + " de los próximos " + fmtInt(dias.length) + " días con agenda no tienen ningún horario libre para pedir por la web.")) + "</p>";
-    body += '<p class="rep-quiet">' + sin.slice(0, 20).map(function (d) { return esc(fechaLabel(d.day)); }).join(" · ") + "</p>";
+    body += '<p class="rep-quiet">' + sin.slice(0, 20).map(function (d) { return esc(fechaLabel(d.day)); }).join(", ") + "</p>";
     return seccion(T("admin.reports.reports.visitas_agenda_titulo", null, "Días sin horarios libres"), body);
   }
 
@@ -2406,7 +2660,7 @@ export function mountReports(options) {
       var heroH = Tn("admin.reports.reports.visitas_hero_h", hechas, { n: fmtInt(hechas) }, "{n} terminó una solicitud", "{n} terminaron una solicitud");
       html += Charts.hero([{ tono: "ok", texto: T("admin.reports.reports.visitas_hero", { dias: data.dias, a: heroA, b: heroB, h: heroH },
         "En los últimos {dias} días {a}; {b} y {h}.") }]);
-      var serie = (data.serie || []).map(function (r, i) { return { x: i, etiqueta: fechaLabel(r.day), y: r.visitas }; });
+      var serie = (data.serie || []).map(function (r, i) { return puntoTiempo(r.day, i, r.visitas); });
       html += seccion(T("admin.reports.reports.visitas_serie_titulo", null, "Visitas por día"),
         Charts.linea([{ nombre: T("admin.reports.reports.visitas_serie", null, "Visitas"), puntos: serie }],
           { read: T("admin.reports.reports.visitas_serie_read", null, "Cada punto es cuántas visitas distintas tuvo el sitio ese día.") }));
@@ -2416,14 +2670,23 @@ export function mountReports(options) {
       html += seccionOpcional(T("admin.reports.reports.visitas_busquedas_titulo", null, "Qué buscan"),
         rankingVisitas(data["busquedas"],function (f) { return f.q + (f.con_resultados ? "" : " ✕"); },
           T("admin.reports.reports.visitas_busquedas_read", null, "Veces que se buscó cada texto. Las palabras que no son del catálogo público se ocultan; ✕ marca lo que no encontró nada.")));
-      html += seccionOpcional(T("admin.reports.reports.visitas_paginas_titulo", null, "Páginas más vistas"),
-        rankingVisitas(data.paginas, function (f) { return paginaVisitaLabel(f.clave); }));
+      // Pages, devices and languages count pages opened, not visits (one visit
+      // opens several): each read line says so, or «Teléfono 38.730» under
+      // «hubo 34.690 visitas» reads as an error (review 16.11). Where they
+      // came from counts each visit once, by its first page.
+      var pag = tituloPaginasVisitas(data.paginas);
+      html += seccionOpcional(pag.titulo,
+        rankingVisitas(data.paginas, function (f) { return paginaVisitaLabel(f, pag.conTipo); },
+          T("admin.reports.reports.visitas_paginas_read", null, "Cada punto es cuántas veces se abrió esa página; una visita puede abrir varias.")));
       html += seccionOpcional(T("admin.reports.reports.visitas_origenes_titulo", null, "De dónde llegan"),
-        rankingVisitas(data.origenes, function (f) { return origenVisitaLabel(f.clave); }));
+        rankingVisitas(data.origenes, function (f) { return origenVisitaLabel(f.clave); },
+          T("admin.reports.reports.visitas_origenes_read", null, "Cada punto es cuántas visitas llegaron desde ese lugar; «Otra página del sitio» es quien volvió al sitio después de una pausa.")));
       html += seccionOpcional(T("admin.reports.reports.visitas_dispositivos_titulo", null, "Dispositivos"),
-        rankingVisitas(data.dispositivos, function (f) { return dispositivoVisitaLabel(f.clave); }));
+        rankingVisitas(data.dispositivos, function (f) { return dispositivoVisitaLabel(f.clave); },
+          T("admin.reports.reports.visitas_dispositivos_read", null, "Cada punto es cuántas páginas se abrieron en ese tipo de equipo, no cuántas visitas."), RANKING_CORTO));
       html += seccionOpcional(T("admin.reports.reports.visitas_idiomas_titulo", null, "Idiomas"),
-        rankingVisitas(data.idiomas, function (f) { return idiomaVisitaLabel(f.clave); }));
+        rankingVisitas(data.idiomas, function (f) { return idiomaVisitaLabel(f.clave); },
+          T("admin.reports.reports.visitas_idiomas_read", null, "Cada punto es cuántas páginas se abrieron en ese idioma, no cuántas visitas."), RANKING_CORTO));
       html += seccionAgendaVisitas(data.agenda);
     }
     html += claves ? clavesVisitasHtml(claves) : "";
@@ -2579,29 +2842,65 @@ export function mountReports(options) {
       + '<p class="rep-rec-err" aria-live="assertive" hidden></p></div></div>';
   }
 
+  // A reason's name without its count: the count has its own column (item 5,
+  // ui-expert 16.11: the losses read as a run of sentences, not a table).
+  // One literal key per wire value; an unknown reason keeps the server's phrase.
+  var MOTIVO_RECORRIDO = {
+    rechazada: ["admin.reports.reports.recorrido_motivo_rechazada", "Rechazadas"],
+    cancelada: ["admin.reports.reports.recorrido_motivo_cancelada", "Canceladas"],
+    pendiente: ["admin.reports.reports.recorrido_motivo_pendiente", "Siguen pendientes"],
+    // db_reports.COLGADA_DIAS: a pending request older than 30 days.
+    colgada: ["admin.reports.reports.recorrido_motivo_colgada", "Más de 30 días sin respuesta"],
+    dijo_que_no: ["admin.reports.reports.recorrido_motivo_dijo_que_no", "Avisaron que no van"],
+    sin_respuesta: ["admin.reports.reports.recorrido_motivo_sin_respuesta", "No respondieron la confirmación"],
+    por_venir: ["admin.reports.reports.recorrido_motivo_por_venir", "Tienen el turno más adelante"],
+    ausente: ["admin.reports.reports.recorrido_motivo_ausente", "No fueron"],
+    sin_marcar: ["admin.reports.reports.recorrido_motivo_sin_marcar", "Sin asistencia marcada"],
+    otro: ["admin.reports.reports.recorrido_motivo_otro", "Otro motivo"],
+  };
+  // Where the desk fixes a reason on a screen of its own, said in the
+  // reason's cell with the link (`acciones`, one per step key).
+  var DONDE_RECORRIDO = {
+    sin_marcar: ["admin.reports.reports.recorrido_donde_sin_marcar", "se marca en {pantalla}"],
+  };
+
   // `acciones` ({step key: phrase}): what the desk does on a screen of its own
-  // about a step's losses (marking attendance), said next to that step when the
-  // hero has not said it already.
+  // about a step's losses (marking attendance), said next to that step's
+  // reason when the hero has not said it already. One table: a row per step
+  // that lost requests («Les dieron turno: llegaron 10.205 de 11.592»), under
+  // it a row per reason with its count.
   function perdidasRecorridoHtml(pasos, acciones) {
-    var items = [];
+    var filas = [];
     for (var i = 1; i < pasos.length; i++) {
       var p = pasos[i], prev = pasos[i - 1];
       if (p.n === prev.n) continue;
-      var linea = T("admin.reports.reports.recorrido_paso_de", { paso: p.label, n: fmtInt(p.n), de: fmtInt(prev.n) },
-        "«" + p.label + "»: " + fmtInt(p.n) + " de " + fmtInt(prev.n) + ".");
-      // The action stands in for its own reason in the list («3 sin asistencia
-      // marcada — se marca en Pacientes de hoy»): one phrase, one count.
+      filas.push('<tr class="rep-grupo"><th scope="rowgroup" colspan="2">'
+        + esc(T("admin.reports.reports.recorrido_grupo_paso", { paso: p.label, n: fmtInt(p.n), de: fmtInt(prev.n) },
+          "{paso}: llegaron {n} de {de}")) + "</th></tr>");
       var accion = acciones && acciones[p.key];
       var puesta = false;
-      var motivos = (p.motivos || []).map(function (m) {
-        if (accion && accion.texto && accion.motivo === m.key && accion.texto.indexOf(m.texto) === 0) { puesta = true; return Charts.frase(fraseAbrible(accion)); }
-        return esc(m.texto);
+      (p.motivos || []).forEach(function (m) {
+        var nombre = MOTIVO_RECORRIDO[m.key] ? T(MOTIVO_RECORRIDO[m.key][0], null, MOTIVO_RECORRIDO[m.key][1]) : "";
+        var celda = nombre ? esc(nombre) : esc(m.texto);
+        if (nombre && accion && accion.motivo === m.key && accion.enlace && DONDE_RECORRIDO[m.key]) {
+          var donde = T(DONDE_RECORRIDO[m.key][0], { pantalla: accion.enlace.texto }, DONDE_RECORRIDO[m.key][1]);
+          celda = Charts.frase(fraseAbrible({ tono: accion.tono, texto: nombre + " — " + donde, enlace: accion.enlace }));
+          puesta = true;
+        }
+        filas.push('<tr><td class="rep-grupo-item">' + celda + '</td><td class="cnt-numeric">' + (nombre ? fmtInt(m.n) : "") + "</td></tr>");
       });
-      // An action that names no reason of its own is a sentence of its own after them.
-      var aparte = accion && accion.texto && !puesta ? " " + Charts.frase(fraseAbrible(accion)) : "";
-      items.push("<li><b>" + esc(linea) + "</b>" + (motivos.length ? " " + motivos.join(", ") + "." : "") + aparte + "</li>");
+      // An action that names no reason of its own is a row of its own after them.
+      if (accion && accion.texto && !puesta) {
+        filas.push('<tr><td class="rep-grupo-item" colspan="2">' + Charts.frase(fraseAbrible(accion)) + "</td></tr>");
+      }
     }
-    return items.length ? '<ul class="rep-rec-list">' + items.join("") + "</ul>" : "";
+    if (!filas.length) return "";
+    return '<div class="cnt-table-wrap" data-sin-anchos><table class="cnt-table rep-compact-table rep-grupos-table"><thead><tr>'
+      + headRow([
+        { label: T("admin.reports.reports.th_motivo", null, "Motivo") },
+        { label: T("admin.reports.reports.th_solicitudes", null, "Solicitudes"), numeric: true },
+      ])
+      + "</tr></thead><tbody>" + filas.join("") + "</tbody></table></div>";
   }
 
   function renderRecorrido(data) {
@@ -3003,7 +3302,10 @@ export function mountReports(options) {
     var hallazgo = (ahorro && ahorro.disponible && ahorro.horas_operador != null)
       ? Tn("admin.reports.reports.le_devolvio_horas_equipo", Number(ahorro.horas_operador), { horas: fmtHoras(ahorro.horas_operador) }, "Le devolvió {horas} hora de trabajo al equipo.", "Le devolvió " + fmtHoras(ahorro.horas_operador) + " horas de trabajo al equipo.")
       : T("admin.reports.reports.se_reconocio_pct_subido", { pct: fmtPct(r.tasa_reconocimiento) }, "Se reconoció el " + fmtPct(r.tasa_reconocimiento) + " de lo subido.");
-    return sumCard(sub, r.run_rate_mensual_usd == null ? T("admin.reports.reports.sin_dato", null, "s/d") : fmtUsd(r.run_rate_mensual_usd), hallazgo);
+    // The card shows the figure the report opens with, the spend of the
+    // period (critical review 2026-11-08, E7: the card said the projected
+    // monthly pace, US$ 2,78, and the report opened on US$ 5,12).
+    return sumCard(sub, fmtUsd(r.total_usd), hallazgo);
   }
 
   function loginDonut(pct, title) {
@@ -3173,7 +3475,7 @@ export function mountReports(options) {
     guardarDisponibles(disponibles);
     body.innerHTML = cards
       ? '<div class="rep-sumgrid">' + cards + "</div>"
-      : '<p class="rep-empty">' + esc(T("admin.reports.reports.portada_sin_datos", null, "Los informes aparecen a medida que se cargan turnos y solicitudes.")) + "</p>";
+      : emptyState({ title: T("admin.reports.reports.portada_sin_datos", null, "Los informes aparecen a medida que se cargan turnos y solicitudes.") });
   }
 
   function cargarResumen() {
@@ -3234,6 +3536,7 @@ export function mountReports(options) {
     { key: "recupero", label: "Recupero de costos", labelKey: "admin.reports.reports.sub_recupero", cargar: cargarRecupero },
     { key: "sumar", label: "SUMAR+", labelKey: "admin.reports.reports.sub_sumar", cargar: cargarSumar },
     { key: "estadistica", label: "Estadística mensual", labelKey: "admin.reports.reports.sub_estadistica", cargar: cargarEstadistica },
+    { key: "turnos", label: "Turnos del año", labelKey: "admin.reports.reports.sub_turnos", cargar: cargarTurnos },
     { key: "capacidad", label: "Capacidad y temporada", labelKey: "admin.reports.reports.sub_capacidad", cargar: cargarCapacidad },
     { key: "ia", label: "Costos de IA", labelKey: "admin.reports.reports.sub_ia", cargar: cargarIa },
     { key: "login", label: "Panel de login", labelKey: "admin.reports.reports.sub_login", cargar: cargarLogin },
@@ -3274,7 +3577,7 @@ export function mountReports(options) {
   mounts.set(root, dispose);
   // .ready follows the first dispatched load. Missing dependencies reject
   // with visible recovery (or delegate to the template), never silent success.
-  var dependencies = Promise.all([i18nReady, datesReady, chartsReady, searchReady, sessionReady, tableReady]);
+  var dependencies = Promise.all([i18nReady, datesReady, chartsReady, searchReady, sessionReady, tableReady, titleReady, filtersReady]);
   // .loaded settles once every dependency is in (true) or one failed (false),
   // before the first data request: the template ends its load deadline there,
   // because from then on a slow answer is this module's own loading state and
@@ -3287,7 +3590,7 @@ export function mountReports(options) {
   }, function (error) {
     if (alive()) {
       if (options.onError) options.onError(error);
-      else root.innerHTML = '<p class="adm-empty" role="alert">' + esc(T("admin.reports.reports.error_generico", null, "No se pudo cargar. Reintentá.")) + "</p>";
+      else root.innerHTML = emptyState({ kind: "error", title: T("admin.reports.reports.error_generico", null, "No se pudo cargar. Reintentá.") });
     }
     throw error;
   });

@@ -31,7 +31,7 @@ test.use({
 // the i18n module, not the layout: open the menu when it is a burger.
 async function openNavIfBurger(page) {
   const nav = page.locator("#stznav");
-  await expect(nav.locator(".stznav-inner")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#stznav.stznav .stznav-inner")).toBeVisible({ timeout: 10_000 });
   // nav.mjs measures once at start and again when the font settles; wait for that
   // state instead of a fixed pause before reading which layout it ended up in.
   await page.evaluate(() => document.fonts.ready);

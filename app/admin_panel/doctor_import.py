@@ -19,6 +19,8 @@ the others, and a repeated upload creates nothing twice (2026-11-03: the old
 import csv
 import io
 import re
+import secrets
+import time
 import unicodedata
 import zipfile
 from itertools import islice
@@ -26,10 +28,11 @@ from itertools import islice
 from app.admin_panel import admin_content
 from app.admin_panel.native_json import ApiError
 from app.auth import staff_portal
-from app.core import i18n
+from app.core import file_store, i18n, paths
 from app.core import db_operators
 from app.core.format import person_name
 from app.patient_web import catalog
+from app.patient_web import person_names
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 500
@@ -230,6 +233,9 @@ def _plan(row, doctors, centers):
     if email:
         body["email"] = email
     _, error = catalog.validate("medicos", dict(body), is_new=True)
+    if error == person_names.NOT_A_PERSON:
+        # «Tecnica/o», «Enfermería»: the panel's rule, said as the remedy.
+        raise ValueError(_t("row_name_person", "Escribí nombre y apellido del profesional."))
     if error:
         raise ValueError(error)
     return "crear", dict(body, _invitar=True)
@@ -248,7 +254,9 @@ def import_file(raw, filename, dry_run=True):
     centers = catalog.centers()
     rows = parse_file(raw, filename, catalog.specialties(), centers)
     report, seen_email, seen_person = [], set(), set()
-    for number, row in rows:
+    from app.core import admin_jobs
+    for hecho, (number, row) in enumerate(rows):
+        admin_jobs.progress(hecho, len(rows))  # inside the staff job: how far it got
         full = _full_name(row)
         out = {"fila": number, "nombre": person_name(full) if full else "", "email": row["email"],
                "especialidad": row["especialidad"], "centro": row["centro"]}
@@ -290,3 +298,79 @@ def import_file(raw, filename, dry_run=True):
     count = lambda s: sum(r["estado"] == s for r in report)  # noqa: E731
     return {"dry_run": dry_run, "rows": report, "validas": count("crear"), "creadas": count("creado"),
             "existentes": count("existente"), "errores": count("error")}
+
+
+# ---- the import itself as a staff job (the preview stays in the request) ---------------------------
+
+IMPORT_DIR = paths.project_path("data", "imports")
+_AREA = file_store.Area("imports/", lambda: IMPORT_DIR)
+_LEFTOVER_S = 3600
+
+
+def import_request(raw, filename, dry_run, identity):
+    """POST /api/admin/doctors/import: (status, body). The preview answers here, as always. The import —
+    up to 500 doctors created, each with its access email — is, where the heavy-queue worker runs, the staff
+    job `doctors.import` (core/admin_jobs.py): the list waits in the file store (`imports/<token>`) until the
+    job reads it and removes it; the answer is «trabajando». A store that does not answer: 503 `ocupado`."""
+    from app.core import admin_jobs, jobs
+    if dry_run or not jobs.queued_mode():
+        return 200, import_file(raw, filename, dry_run)
+    _barrer()
+    token = secrets.token_urlsafe(16)
+    try:
+        _AREA.put(token, raw, "application/octet-stream")
+    except OSError:  # file_store.Unavailable is one
+        return 503, {"error": "ocupado", "mensaje": "El sistema está ocupado. Probá de nuevo en un rato."}
+    status, out = admin_jobs.run("doctors.import", token, {"key": token, "filename": filename}, identity,
+                                 lambda: _import_job(token, filename))
+    if out.get("estado") != "trabajando":
+        _quitar(token)
+    return status, out
+
+
+def _import_job(key, filename):
+    try:
+        raw = _AREA.get(key)
+    except file_store.Missing:
+        return 410, {"error": _t("row_failed", "No se pudo crear. Revisá Médicos y reintentá.")}
+    try:
+        return 200, import_file(raw, filename, False)
+    except ApiError as err:
+        return err.status, err.body
+    finally:
+        _quitar(key)
+
+
+def _quitar(key):
+    try:
+        _AREA.delete(key)
+    except OSError:  # the store down: the sweep takes it later
+        pass
+
+
+def purge_leftovers(max_age_s=_LEFTOVER_S):
+    """Lists left in the store past `max_age_s` — a job that never ran to its end. Returns how many."""
+    cutoff, n = time.time() - max_age_s, 0
+    for name, when in _AREA.entries():
+        if when is not None and when < cutoff:
+            try:
+                _AREA.delete(name)
+                n += 1
+            except OSError:
+                continue
+    return n
+
+
+def _barrer():
+    try:
+        purge_leftovers()
+    except Exception:  # noqa: BLE001 — a sweep that fails now runs at the next import
+        pass
+
+
+def _register_jobs():
+    from app.core import admin_jobs
+    admin_jobs.body("doctors.import")(_import_job)
+
+
+_register_jobs()

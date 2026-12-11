@@ -124,7 +124,10 @@ def _call_openrouter(text, lang):
         "marketing copy: never summarise, never invent, never drop a detail "
         "(a fasting requirement, a document to bring). Return ONLY the "
         f"translated text, no preamble, no quotes. Target language: "
-        f"{_language_name(lang)}. If the text contains bracketed tokens "
+        f"{_language_name(lang)}. Keep proper nouns and people's names as "
+        "they are and translate everything else, HTML markup's text "
+        "included; a word that differs only by an accent or a spelling "
+        "takes the target language's form. If the text contains bracketed tokens "
         "like [[1]], [[2]], copy them through exactly, unchanged, in the "
         "same relative position — they stand in for markup a caller "
         "restores afterwards. When the text reads like editorial prose for "
@@ -182,7 +185,7 @@ def translate(source_key, text, lang):
 
     if row and row.get("override"):
         return row["content"]
-    if row and row.get("source_hash") == h:
+    if row and row.get("source_hash") == h and not _unconfirmed_echo(row, text):
         return row["content"]
 
     translated = _machine_translate(text, lang)
@@ -191,7 +194,7 @@ def translate(source_key, text, lang):
         from app.core import db_catalog
         db_catalog.translation_upsert(
             source_key, lang, h, translated,
-            model=(ai_policy.model()))
+            model=_model_tag(text, translated))
         invalidate_rows(lang)
     except Exception:  # noqa: BLE001 — translation succeeded, caching didn't: still return it
         pass
@@ -237,6 +240,40 @@ def _poisoned(row):
     return bool(row and not row.get('override') and _PII_PLACEHOLDER.search(row.get('content') or ''))
 
 
+_static_memo = {}  # path -> (mtime, {source_key: row})
+
+
+def _static_rows(lang):
+    """Translations a PACK ships itself (`l10n.<lang>.json` in the pack
+    chain: `{source_key: [source_hash, content]}`), so a fresh installation
+    reads in `lang` from the very first request instead of waiting for the
+    sweep to fill the database. Only the demo pack carries one; every other
+    installation has no file and gets {}. Same rule as a cache row: the
+    entry counts only while its hash matches the current source text."""
+    import json
+    import os
+    try:
+        from app.core import data_packs
+        path = data_packs.resolve_path(f"l10n.{_primary(lang)}.json")
+        mtime = os.path.getmtime(path)
+    except Exception:  # noqa: BLE001 — no chain, no file: nothing static
+        return {}
+    hit = _static_memo.get(path)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    rows = {key: {"source_hash": pair[0], "content": pair[1], "override": False,
+                  "model": "pack"}
+            for key, pair in raw.items()
+            if isinstance(pair, list) and len(pair) == 2}
+    _static_memo[path] = (mtime, rows)
+    return rows
+
+
 def _rows(lang):
     """{source_key: row} for `lang`, or None if the DB could not be read.
 
@@ -256,7 +293,12 @@ def _rows(lang):
             db_catalog.translations_drop_pii_placeholders(lang)
             rows = {key: row for key, row in rows.items() if not _poisoned(row)}
     except Exception:  # noqa: BLE001 — DB down: keep serving what we had
-        return hit[1] if hit else None
+        return hit[1] if hit else (_static_rows(lang) or None)
+    static = _static_rows(lang)
+    if static:
+        # The database wins; the pack's own set fills what it lacks (a row
+        # gone stale there is retried against the pack's in `cached_text`).
+        rows = {**static, **rows}
     _rows_memo[lang] = (now + _ROWS_TTL_S, rows)
     return rows
 
@@ -300,6 +342,10 @@ def cached_text(source_key, text, lang, pack_lang=None):
         return row["content"] or text
     if row.get("source_hash") == _hash(text):
         return row["content"] or text
+    # A database row stale for this text may sit over a pack row that is not.
+    packed = _static_rows(lang).get(source_key)
+    if packed and packed["source_hash"] == _hash(text):
+        return packed["content"] or text
     return text
 
 
@@ -318,7 +364,37 @@ def needs_translation(source_key, text, lang, pack_lang=None):
         return True
     if row.get("override"):
         return False
-    return row.get("source_hash") != _hash(text)
+    if row.get("source_hash") != _hash(text):
+        return True
+    return _unconfirmed_echo(row, text)
+
+
+# ------------------------------------------------------------ echoes
+#
+# Inside a 40-item batch the model sometimes hands an item back in Spanish
+# (the demo's Portuguese cache held «Pediatría» and «los centros de salud de
+# Sampleton» that way, usability round 22). An answer equal to its source is
+# therefore never cached from a batch: that string is asked again, with the
+# chunk's other echoes in one follow-up batch call (`_ask_echoes_again`), and
+# only an answer that still returns it unchanged (Ecocardiograma, a proper
+# noun) is final, as is a single `translate()` call's: marked by `_ECHO_MARK`
+# on the row's model, so the sweep never asks it a third time. A row equal to its source without the
+# mark is an echo cached before this rule and counts as sweep work.
+_ECHO_MARK = "+same"
+
+
+def _is_echo(text, content):
+    return (content or "").strip() == (text or "").strip()
+
+
+def _model_tag(text, content):
+    model = ai_policy.model() or ""
+    return model + _ECHO_MARK if _is_echo(text, content) else (model or None)
+
+
+def _unconfirmed_echo(row, text):
+    return (not row.get("override") and _is_echo(text, row.get("content"))
+            and not str(row.get("model") or "").endswith(_ECHO_MARK))
 
 
 # ============================================================== batch sweep
@@ -364,29 +440,66 @@ def translate_batch(items, lang, stop=None):
             # left stale for the next sweep.
             continue
         if translated is None or len(translated) != len(chunk):
-            for n, (key, text) in enumerate(chunk):  # one by one, aligned by construction
-                if n and worker_stop.halted(stop):
-                    break
-                try:
-                    out[key] = translate(key, text, lang)
-                except TranslationUnavailable:
-                    pass
+            _one_by_one(chunk, lang, stop, out, first=True)
             continue
+        echoes = []
         for (key, text), content in zip(chunk, translated):
             content = (content or "").strip()
             if not content:
                 continue
-            out[key] = content
-            try:
-                from app.core import db_catalog
-                db_catalog.translation_upsert(
-                    key, lang, _hash(text), content,
-                    model=(ai_policy.model()))
-            except Exception:  # noqa: BLE001 — cache write is best-effort
-                pass
+            if _is_echo(text, content):
+                # Handed back in the source language: asked again before
+                # believing it (see `_ECHO_MARK`), with the chunk's other echoes.
+                echoes.append((key, text))
+                continue
+            _cache_batch_line(key, text, content, lang, out, model=ai_policy.model())
+        if echoes and not worker_stop.halted(stop):
+            _ask_echoes_again(echoes, lang, stop, out)
     if out:
         invalidate_rows(lang)
     return out
+
+
+def _cache_batch_line(key, text, content, lang, out, model):
+    out[key] = content
+    try:
+        from app.core import db_catalog
+        db_catalog.translation_upsert(key, lang, _hash(text), content, model=model)
+    except Exception:  # noqa: BLE001 — cache write is best-effort
+        pass
+
+
+def _one_by_one(items, lang, stop, out, first=False):
+    """Each string through `translate()`: aligned by construction. `first`:
+    the first string goes even when `stop` is already set (a sweep that
+    reached this chunk finishes at least one line of it)."""
+    from app.core import worker_stop
+    for n, (key, text) in enumerate(items):
+        if (n or not first) and worker_stop.halted(stop):
+            break
+        try:
+            out[key] = translate(key, text, lang)
+        except TranslationUnavailable:
+            pass
+
+
+def _ask_echoes_again(echoes, lang, stop, out):
+    """The lines of one chunk the model handed back unchanged, asked again in
+    ONE batch call (code review of usability round 22: one call per echoed
+    line cost up to 40 calls a chunk). An answer still equal to its source
+    is final and carries `_ECHO_MARK`; a misaligned answer goes one by one,
+    as a misaligned chunk does; no answer leaves them for the next sweep."""
+    try:
+        again = _machine_translate_batch([t for _k, t in echoes], lang)
+    except TranslationUnavailable:
+        return
+    if again is None or len(again) != len(echoes):
+        _one_by_one(echoes, lang, stop, out)
+        return
+    for (key, text), content in zip(echoes, again):
+        content = (content or "").strip()
+        if content:
+            _cache_batch_line(key, text, content, lang, out, model=_model_tag(text, content))
 
 
 _BATCH_SEP = "\n"
@@ -407,7 +520,10 @@ def _machine_translate_batch(texts, lang):
         "faithfully — this is patient-facing informational content, not "
         "marketing copy: never summarise, never invent, never drop a detail "
         "(a fasting requirement, a document to bring). Keep proper nouns, "
-        "place names and people's names EXACTLY as they are. If an item "
+        "place names and people's names EXACTLY as they are, but translate "
+        "every other word of every item, short ones and ones inside HTML "
+        "markup included: a word that differs only by an accent or a "
+        "spelling takes the target language's form. If an item "
         "contains bracketed tokens like [[1]], [[2]], copy them through "
         "exactly, unchanged, in the same relative position — they stand in "
         "for markup a caller restores afterwards. When an item reads like "

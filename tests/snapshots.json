@@ -21,6 +21,7 @@
   "GET /admin/account": "any",
   "GET /admin/ai-register": "unmapped",
   "GET /admin/ai-register/print": "unmapped",
+  "GET /admin/animales": "animales",
   "GET /admin/appearance": "apariencia",
   "GET /admin/centers": "servicios",
   "GET /admin/chats": "asistente",
@@ -29,6 +30,8 @@
   "GET /admin/consult": "atencion_medica",
   "GET /admin/demo-access": "unmapped",
   "GET /admin/demo-doctor-access": "unmapped",
+  "GET /admin/demo-vet-access": "unmapped",
+  "GET /admin/demo-zoonosis-access": "unmapped",
   "GET /admin/doctors": "medicos",
   "GET /admin/entrevistas": "asistente",
   "GET /admin/hsi": "hsi",
@@ -38,7 +41,9 @@
   "GET /admin/mis-turnos": "atencion_medica",
   "GET /admin/my-patients": "atencion_medica",
   "GET /admin/my-schedules": "atencion_medica",
+  "GET /admin/novedades": "any",
   "GET /admin/onboarding": "atencion_medica",
+  "GET /admin/opinion": "any",
   "GET /admin/pacientes": "pacientes",
   "GET /admin/plan": "sistema",
   "GET /admin/preparations": "servicios",
@@ -57,6 +62,8 @@
   "GET /api/admin/ai-register": "unmapped",
   "GET /api/admin/ai-register/export": "unmapped",
   "GET /api/admin/analytics/keys": "unmapped",
+  "GET /api/admin/animal-questions": "animales",
+  "GET /api/admin/animals": "animales",
   "GET /api/admin/appointment-slots": "crear_turnos",
   "GET /api/admin/auth-mode": "apariencia",
   "GET /api/admin/branding": "apariencia",
@@ -74,6 +81,7 @@
   "GET /api/admin/day-queue/changes": "cola",
   "GET /api/admin/day-queue/events": "cola",
   "GET /api/admin/dni-claims": "crear_turnos",
+  "GET /api/admin/dni-photo/{lectura}": "crear_turnos",
   "GET /api/admin/doctor-patients": "atencion_medica",
   "GET /api/admin/doctor-profile": "atencion_medica",
   "GET /api/admin/doctors/stats": "medicos|reportes",
@@ -93,13 +101,17 @@
   "GET /api/admin/my-appointments": "atencion_medica",
   "GET /api/admin/my-appointments/feed": "atencion_medica",
   "GET /api/admin/my-appointments/{req_id}/order": "atencion_medica",
+  "GET /api/admin/my-appointments/{req_id}/order/masked": "atencion_medica",
   "GET /api/admin/order/{req_id}": "solicitudes",
+  "GET /api/admin/order/{req_id}/masked": "solicitudes",
   "GET /api/admin/passkeys": "any",
   "GET /api/admin/patient-external-history": "unmapped",
   "GET /api/admin/patient-summary": "atencion_medica",
+  "GET /api/admin/patient-summary/estado/{lectura}": "atencion_medica",
   "GET /api/admin/patients": "crear_turnos",
   "GET /api/admin/patients/{dni}": "pacientes",
   "GET /api/admin/patients/{dni}/access-log": "usuarios",
+  "GET /api/admin/patients/{dni}/changes": "pacientes",
   "GET /api/admin/patients/{dni}/data-export": "usuarios",
   "GET /api/admin/permissions": "usuarios",
   "GET /api/admin/preferences": "any",
@@ -112,6 +124,8 @@
   "GET /api/admin/reports/capacity": "reportes",
   "GET /api/admin/reports/cost-recovery": "reportes",
   "GET /api/admin/reports/cost-recovery.csv": "reportes",
+  "GET /api/admin/reports/desk-count": "reportes",
+  "GET /api/admin/reports/desk-count.csv": "reportes",
   "GET /api/admin/reports/funnel": "reportes",
   "GET /api/admin/reports/login-panel": "reportes",
   "GET /api/admin/reports/patients": "reportes",
@@ -124,12 +138,19 @@
   "GET /api/admin/reports/sumar.csv": "reportes",
   "GET /api/admin/reports/visits": "reportes",
   "GET /api/admin/requests": "solicitudes",
+  "GET /api/admin/requests/group-reschedule": "solicitudes",
+  "GET /api/admin/requests/{req_id}": "solicitudes",
+  "GET /api/admin/requests/{req_id}/assign-options": "solicitudes",
   "GET /api/admin/requests/{req_id}/case-chat": "solicitudes",
+  "GET /api/admin/requests/{req_id}/changes": "solicitudes",
   "GET /api/admin/roles": "usuarios",
   "GET /api/admin/settings": "configuracion",
+  "GET /api/admin/support-chat": "any",
   "GET /api/admin/system": "sistema",
   "GET /api/admin/system/hsi": "hsi|sistema",
   "GET /api/admin/theme": "apariencia",
+  "GET /api/admin/trabajos/{lectura}": "any",
+  "GET /api/admin/trabajos/{lectura}/archivo": "any",
   "GET /api/admin/turnstile": "apariencia",
   "GET /api/admin/usability": "unmapped",
   "GET /api/admin/users": "usuarios",
@@ -170,6 +191,7 @@
   "POST /api/admin/content/{tipo}/{sub} [tipo=unknown]": "unmapped",
   "POST /api/admin/day-queue/changes/{req_id}/hide": "cola",
   "POST /api/admin/dni-claims/{claim_id}/resolve": "crear_turnos",
+  "POST /api/admin/dni-photo": "crear_turnos",
   "POST /api/admin/doctor-profile": "atencion_medica",
   "POST /api/admin/doctors/import": "medicos",
   "POST /api/admin/hsi-sync/conflicts": "hsi",
@@ -183,6 +205,7 @@
   "POST /api/admin/logout": "unmapped",
   "POST /api/admin/my-appointments/feed/rotate": "atencion_medica",
   "POST /api/admin/onboarding/complete": "atencion_medica",
+  "POST /api/admin/opinion": "any",
   "POST /api/admin/passkeys/delete": "any",
   "POST /api/admin/passkeys/login": "any",
   "POST /api/admin/passkeys/login-options": "any",
@@ -191,18 +214,22 @@
   "POST /api/admin/passkeys/reset": "any",
   "POST /api/admin/patient-summary": "atencion_medica",
   "POST /api/admin/patients": "crear_turnos",
+  "POST /api/admin/patients/{dni}/changes/{change_id}/restore": "pacientes",
   "POST /api/admin/patients/{dni}/clinical-history": "historia_clinica",
   "POST /api/admin/patients/{dni}/dependents": "pacientes",
   "POST /api/admin/patients/{dni}/temp-password": "crear_turnos",
   "POST /api/admin/prompts/{clave}/guardar": "asistente",
   "POST /api/admin/reports/funnel/steps": "reportes",
+  "POST /api/admin/requests/group-reschedule": "solicitudes",
   "POST /api/admin/requests/{req_id}/approve": "solicitudes",
   "POST /api/admin/requests/{req_id}/assign": "solicitudes",
   "POST /api/admin/requests/{req_id}/attendance": "cola",
   "POST /api/admin/requests/{req_id}/campos": "solicitudes",
   "POST /api/admin/requests/{req_id}/cancel": "solicitudes",
+  "POST /api/admin/requests/{req_id}/changes/{change_id}/restore": "solicitudes",
   "POST /api/admin/requests/{req_id}/patient-data": "solicitudes",
   "POST /api/admin/requests/{req_id}/reject": "solicitudes",
+  "POST /api/admin/requests/{req_id}/reschedule": "solicitudes",
   "POST /api/admin/requests/{req_id}/restore": "solicitudes",
   "POST /api/admin/requests/{req_id}/retry-hsi": "hsi",
   "POST /api/admin/reset-password": "unmapped",
@@ -220,6 +247,7 @@
   "POST /api/admin/{entity}/{eid}/photo [entity=centers]": "servicios",
   "POST /api/admin/{entity}/{eid}/photo [entity=doctors]": "medicos",
   "POST /api/admin/{entity}/{eid}/photo [entity=other]": "unmapped",
+  "PUT /api/admin/animal-questions": "animales",
   "PUT /api/admin/content/{tipo}/{item_id} [tipo=centers]": "servicios",
   "PUT /api/admin/content/{tipo}/{item_id} [tipo=doctors]": "medicos",
   "PUT /api/admin/content/{tipo}/{item_id} [tipo=knowledge]": "asistente",
@@ -239,18 +267,18 @@
  },
  "census": {
   "categories": {
-   "native": 733,
+   "native": 779,
    "protocol-exception": 0,
    "terminal-compatibility": 25
   },
   "sources": {
-   "composition": 457,
-   "explicit": 43,
+   "composition": 501,
+   "explicit": 45,
    "route-parity": 239,
    "smoke": 19
   },
   "unique_categories": {
-   "native": 539,
+   "native": 583,
    "protocol-exception": 0,
    "terminal-compatibility": 25
   }
@@ -306,9 +334,11 @@
   "data_subject_requests": "platform",
   "date_time_conversion_leftovers": "platform",
   "day_queue_events": "turnos",
+  "day_queue_revisions": "turnos",
   "demo_refresh_completion": "platform",
   "dependents": "turnos",
   "dni_claims": "platform",
+  "feedback_messages": "turnos",
   "hsi_appointments": "turnos",
   "hsi_checkpoints": "turnos",
   "hsi_doctor_schedules": "turnos",
@@ -317,27 +347,34 @@
   "hsi_patients": "turnos",
   "hsi_sync_conflicts": "turnos",
   "interviews": "intake",
+  "job_results": "platform",
   "lab_report_analysis": "turnos",
   "launch_signal_counters": "platform",
   "legal_docs": "platform",
   "login_panel_events": "platform",
   "mcp_ai_budget": "turnos",
+  "notice_outbox": "platform",
   "operator_access": "platform",
   "operator_username_history": "platform",
   "operators": "platform",
+  "order_pairings": "turnos",
   "otp_codes": "platform",
   "otp_verified": "platform",
   "passkey_challenges": "platform",
   "passkeys": "platform",
+  "patient_animals": "turnos",
+  "patient_data_changes": "platform",
   "patient_health_profile": "intake",
   "patient_lab_uploads": "turnos",
   "patient_summaries": "turnos",
+  "portal_binding_events": "platform",
   "purged_files": "platform",
   "refeps_cache": "turnos",
   "reset_tokens": "platform",
   "roles": "platform",
   "searches": "turnos",
   "sessions": "platform",
+  "shared_state": "platform",
   "slot_holds": "turnos",
   "study_events": "turnos",
   "study_findings": "turnos",
@@ -345,48 +382,49 @@
   "study_task_results": "turnos",
   "translations": "platform",
   "users": "platform",
-  "waitlist": "turnos"
+  "waitlist": "turnos",
+  "whatsapp_seen": "chat"
  },
  "pages": {
   "accounts/anon/account": {
-   "length": 44602,
-   "sha256": "763295cdbaa8fea3d02e67cb39cbbda92820151f7e867ad86748e080e5f7efd3"
+   "length": 49738,
+   "sha256": "9ed9692a37ce5d7087f9202a0f415381a22b6c6a5586b26eb9b6d3b8e33b46b7"
   },
   "accounts/en/account": {
-   "length": 165138,
-   "sha256": "ddcd17ba886e9d671ea804ed1e5f860a6a692db8decf15d37ab115e556034ec7"
+   "length": 205256,
+   "sha256": "5441e4dbe8cdb0c0c330dea3de72729d9deffb1ce6ce3d2e56b0dbb9901ae6d0"
   },
   "accounts/en/account-reset": {
-   "length": 150913,
-   "sha256": "ce89a92869e9996f7ce74e7cb8d2f0f6170274d2444d20008feac029ba23511f"
+   "length": 186993,
+   "sha256": "42286daad0696a3076218815ac7d74822eb864577f28d2c26b10521017de8792"
   },
   "accounts/en/auth-sso": {
-   "length": 135204,
-   "sha256": "324f40e4bd8e9dfa26103ab47856b74a6dfade605d31fd81ec90c72d861a9a42"
+   "length": 171182,
+   "sha256": "44a14828ac61fe341195628d3f02026373a13d5ee361585cec1cba7375eb145d"
   },
   "accounts/en/auth-test": {
-   "length": 140138,
-   "sha256": "784ad347c88a2e20e1cd20c34603ee024b381de55b3b2115076c0f2c83a92154"
+   "length": 176145,
+   "sha256": "95a9a7401fca95b8bedfce3c89d52f9d761bd69a3ee87d41d9e6156dc4586a28"
   },
   "accounts/es/account": {
-   "length": 44602,
-   "sha256": "763295cdbaa8fea3d02e67cb39cbbda92820151f7e867ad86748e080e5f7efd3"
+   "length": 49738,
+   "sha256": "9ed9692a37ce5d7087f9202a0f415381a22b6c6a5586b26eb9b6d3b8e33b46b7"
   },
   "accounts/es/account-reset": {
-   "length": 30396,
-   "sha256": "4b115c0282656aca09e5e46cfff03d1eba4caf141daf9e619f4c01256c675313"
+   "length": 31500,
+   "sha256": "e338698893fbbe0ab930e64b4c20f77611b0ab4f4b6c098e2af4708f32915b83"
   },
   "accounts/es/auth-sso": {
-   "length": 14709,
-   "sha256": "7ca1d6d5375cf8ea354506451c7aac1c54cc10b7c3179a1909b5bf31581aedb5"
+   "length": 15711,
+   "sha256": "6bfde89987a6f4789135827181b747fe6e30b62ae6ece443dd0ba00e6eb25d05"
   },
   "accounts/es/auth-test": {
-   "length": 19691,
-   "sha256": "886c06f5b8f68cc26dd1f3f29ea029c44032cf0ae6ca744fdd43ad007ee472cd"
+   "length": 20722,
+   "sha256": "66d7f89ddf1862044377a86d61751169e6fe4e62039746785fc4b813565e2ff6"
   },
   "datos": {
-   "length": 19129,
-   "sha256": "e59b4b02d39f5d562ad17b71049f7e57047475a575bf7fb25144015fa55c3826"
+   "length": 19465,
+   "sha256": "b37f10504c2f9b9e4499b183b7eecc7e2d29190dd65736f28d848c10a9a121e2"
   }
  }
 }

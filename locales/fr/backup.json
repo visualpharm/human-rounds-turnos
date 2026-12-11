@@ -51,5 +51,9 @@
   "backup.probe_ok_kept": "Connexion vérifiée. L'objet de test reste dans le bucket : sur cette installation, l'application ne supprime rien.",
   "backup.rotation_ignored.label": "Rotation des sauvegardes",
   "backup.rotation_ignored.value": "Ignorée sur cette installation",
-  "backup.rotation_ignored.detail": "TURNOS_BACKUP_RETENTION_APPLY=1 est ignoré sur cette installation : l'application ne supprime ni n'écrase les sauvegardes (la municipalité gère la rotation elle-même). Le mettre à 0."
+  "backup.rotation_ignored.detail": "TURNOS_BACKUP_RETENTION_APPLY=1 est ignoré sur cette installation : l'application ne supprime ni n'écrase les sauvegardes (la municipalité gère la rotation elle-même). Le mettre à 0.",
+  "backup.key_copy.label": "Seconde copie de la clé",
+  "backup.key_copy.never": "Non vérifiée",
+  "backup.key_copy.days": "Vérifiée il y a {n} jours",
+  "backup.key_copy.detail": "Gardez la clé hors du serveur et vérifiez-la avec python3 -m app.manage backup key-check (tous les 90 jours et après chaque rotation)."
 }

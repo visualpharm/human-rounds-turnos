@@ -38,6 +38,7 @@ EXCLUDED = {
     ("get", "/api/admin/reports/cost-recovery.csv"): "a CSV file (text/csv attachment), not JSON",
     ("get", "/api/admin/reports/sumar.csv"): "a CSV file (text/csv attachment), not JSON",
     ("get", "/api/admin/reports/statistics.csv"): "a CSV file (text/csv attachment), not JSON",
+    ("get", "/api/admin/reports/desk-count.csv"): "a CSV file (text/csv attachment), not JSON",
     ("get", "/api/admin/intake/door/{code}"): "the door poster with its QR: an HTML page, or a PDF with `?format=pdf`",
     ("post", "/api/chat/stream"):"a server-sent event stream (text/event-stream), not one JSON document",
     ("post", "/api/chat/stream/"): "a server-sent event stream (text/event-stream), not one JSON document",

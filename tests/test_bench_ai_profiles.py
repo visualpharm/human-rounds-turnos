@@ -96,7 +96,7 @@ class OfflineAiProfileBenchmarkTests(unittest.TestCase):
         rows = bench.run_benchmark(self.corpus, self.responses)
         self.assertEqual([row["profile"] for row in rows], list(bench.PROFILE_NAMES))
         for row in rows:
-            self.assertTrue(row["all_ok"])
+            self.assertTrue(row["all_ok"], row)
             self.assertEqual((row["referral_passed"], row["referral_total"]), (15, 15))
             self.assertEqual(row["call_count"], 18)
             self.assertTrue(row["routing_ok"])
@@ -122,6 +122,37 @@ class OfflineAiProfileBenchmarkTests(unittest.TestCase):
                     self.assertEqual(destination, "https://offline.invalid/v1/chat/completions")
                 else:
                     self.assertEqual(destination, "http://127.0.0.1:9/v1/chat/completions")
+
+    def test_provider_routing_is_read_from_the_app_table_not_copied(self):
+        from app.ai import ai_client
+        responses = bench.load_responses(self.responses)
+        routed = {"z-ai/glm-5.3-flash": ("alpha", "beta"), "x/solo": ("gamma",)}
+        transport = bench._FakeTransport("cloud_shared", responses)
+        with bench._isolated_profile("cloud_shared", transport), \
+                mock.patch.object(ai_client, "OPEN_MODEL_PROVIDERS", routed):
+            transport.check_provider_routing()
+            self.assertTrue(transport.pin_table_ok)
+            pin = ai_client.provider_pin("cloud_shared", "z-ai/glm-5.3-flash")
+            self.assertEqual((pin["order"], pin["only"], pin["allow_fallbacks"]), (["alpha", "beta"],) * 2 + (True,))
+            # a request that still carries the old single pin for a routed model is a mismatch
+            transport.routes.append((bench.PROFILE_DESTINATIONS["cloud_shared"], bench.PLACEHOLDER_KEY))
+            transport.pins.append(("z-ai/glm-5.3-flash", {"only": ["fireworks"], "allow_fallbacks": False}))
+            self.assertFalse(transport.routing_ok())
+
+    def test_a_pin_without_zero_retention_fails_the_routing_check(self):
+        from app.ai import ai_client
+        responses = bench.load_responses(self.responses)
+        transport = bench._FakeTransport("cloud_shared", responses)
+        real = ai_client.provider_pin
+
+        def lax(profile_name=None, model=None):
+            pin = real(profile_name, model)
+            return {**pin, "zdr": False} if pin else pin
+
+        with bench._isolated_profile("cloud_shared", transport), \
+                mock.patch.object(ai_client, "provider_pin", lax):
+            transport.check_provider_routing()
+        self.assertFalse(transport.pin_table_ok)
 
     def test_workload_payload_shapes_cover_all_four_real_callers(self):
         responses = bench.load_responses(self.responses)

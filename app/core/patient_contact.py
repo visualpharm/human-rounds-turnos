@@ -65,6 +65,18 @@ def contacto(dni, solicitante_dni=None, contacto_solicitud=None, usuarios=None):
             "contacto_cuenta_de": de_cuenta if propio else None}
 
 
+def email_de(dni, solicitante_dni=None, usuarios=None, principal=None):
+    """El email de la cuenta de la persona de contacto (la misma de `contacto()`), para la tarjeta
+    del turno; None si la cuenta no tiene o si ya es el contacto principal (no se repite)."""
+    persona = _dni(solicitante_dni) or _dni(dni)
+    mail = str(((usuarios or {}).get(persona) or {}).get("email") or "").strip()
+    if not mail or "@" not in mail:
+        return None
+    if principal and _misma_persona(mail, principal):
+        return None
+    return mail
+
+
 def personas_de(filas):
     """Los DNIs cuya cuenta hay que leer para `contacto()` de estas filas
     (wire names de booking_requests: `dni`, `solicitante_dni`)."""

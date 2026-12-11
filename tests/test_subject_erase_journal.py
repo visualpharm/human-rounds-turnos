@@ -82,6 +82,22 @@ class TestErasureJournalsItsFiles(unittest.TestCase):
         self._erase()
         self.assertNotIn("ordenes/orden-Quimey.pdf", db_backup.purged_file_paths())
 
+    def test_a_sample_of_the_packs_tree_is_left_in_place_and_not_journaled(self):
+        """A demo row points at an image baked into `packs/` that other rows show too: the erasure clears the
+        person's row but never removes that file, and a journal entry would make the backup sweep refuse it."""
+        from app.core import paths
+        root = os.path.join(self.fx.tmp, "project")
+        sample = os.path.join(root, "packs", "example-town", "ordenes-demo", "muestra.jpg")
+        os.makedirs(os.path.dirname(sample))
+        with open(sample, "wb") as f:
+            f.write(b"muestra")
+        self.fx.execute("UPDATE booking_requests SET referral_path = %s WHERE dni = %s", (sample, P))
+        with mock.patch.object(paths, "PROJECT_ROOT", root):
+            report = self._erase()
+        self.assertEqual(report["files"]["failed"], [])
+        self.assertTrue(os.path.exists(sample))
+        self.assertEqual(db_backup.purged_file_paths(), set())
+
     def test_a_journal_failure_never_stops_the_erasure(self):
         with mock.patch.object(db_backup, "purged_file_record", side_effect=RuntimeError("db")):
             report = self._erase()

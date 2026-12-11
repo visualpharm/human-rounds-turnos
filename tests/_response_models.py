@@ -29,8 +29,9 @@ AREA_TAGS =("Patient site", "Patient accounts", "Appointments")
 # could describe, and why.
 EXCLUDED = {
     ("get", "/api/appointment/{sid}.ics"): "a calendar file (text/calendar), not JSON",
-    ("get", "/api/account/photo"): "the photo itself (image bytes; `?probe=1` answers whether there is one)",
+    ("get", "/api/account/photo"): "the photo itself (image bytes, an empty 204 without one; `?probe=1` answers whether there is one)",
     ("get", "/api/orden-preview/{token}"): "the referral the patient uploaded, as it came (image or PDF bytes)",
+    ("get", "/api/requests/{req_id}/order"): "the patient's own uploaded referral, as it came (image or PDF bytes)",
     ("get", "/api/analytics/events"): "the anonymous event stream as NDJSON (application/x-ndjson), one event per line",
     ("get", "/api/analytics/schedule"): "the public schedule snapshot as NDJSON (application/x-ndjson)",
 }

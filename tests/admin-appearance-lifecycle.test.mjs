@@ -110,6 +110,7 @@ function fixture({ routes, confirmar = () => false, confirm = () => false, manif
   const windowBase = { SANA_STATIC: manifest || {
     "platform/admin-session.mjs": "data:text/javascript," + encodeURIComponent(SESSION_SRC),
     "platform/i18n.mjs": "data:text/javascript," + encodeURIComponent(I18N_SRC),
+    "platform/admin-title.mjs": new URL("../static/platform/admin-title.mjs", import.meta.url).href,
   } };
   globalThis.window = windowBase;
   globalThis.fetch = (url, options = {}) => {
@@ -245,7 +246,7 @@ test("a mount without a status element paints the load line in-band; zero blocks
   const f = fixture({ routes: defaultRoutes(Object.fromEntries(GET_PATHS.map(p => ["GET " + p, fail(404)]))) }, t);
   const dispose = f.run({ status: null });
   await dispose.ready;
-  assert.equal(f.host.innerHTML.match(/class="cfg-h2"/g), null, "no block headers");
+  assert.equal(f.host.innerHTML.match(/class="adm-group"/g), null, "no block headers");
   assert.match(f.host.innerHTML, /class="cfg-msg err cfg-load-msg"/);
   assert.match(f.host.innerHTML, /Algunas opciones no se pudieron cargar\. Recargá la página\./);
 });
@@ -322,7 +323,7 @@ test("an ordinary 403 is a local permission failure: blocks dropped, reload line
   const dispose = f.run();
   await dispose.ready;
   assert.equal(f.confirmCalls.length, 1);
-  assert.doesNotMatch(f.host.innerHTML, /cfg-h2|data-tema=|data-auth=|data-ts=|cfg-voice-model|cfg-mk-hex/,
+  assert.doesNotMatch(f.host.innerHTML, /adm-group|data-tema=|data-auth=|data-ts=|cfg-voice-model|cfg-mk-hex/,
     "permission failure drops every settings block");
   assert.ok(f.child("cfg-retry"), "permission failure keeps only the deliberate reload action");
   assert.equal(f.status.textContent, "Algunas opciones no se pudieron cargar. Recargá la página.");
@@ -508,9 +509,9 @@ test("a feature without its key or agreement is one «Sin configurar» line link
   await dispose.ready;
   const html = f.host.innerHTML;
   for (const block of ["auth", "ts", "voice"]) {
-    const line = html.match(new RegExp('<h2 class="cfg-h2 cfg-off" data-off="' + block + '">.*?</h2>'));
+    const line = html.match(new RegExp('<h2 class="adm-group-h" data-off="' + block + '">.*?</h2>'));
     assert.ok(line, block + " collapses to one line");
-    assert.match(line[0], /Sin configurar · <a href="\/admin\/settings\?view=integrations">Integraciones<\/a>/);
+    assert.match(line[0], /Sin configurar, <a href="\/admin\/settings\?view=integrations">Integraciones<\/a>/);
   }
   assert.doesNotMatch(html, /data-auth=/, "no sign-in card to pick: RENAPER cannot run");
   assert.doesNotMatch(html, /cfg-ts-check/, "no anti-bot checkbox without a key");
@@ -523,7 +524,10 @@ test("a feature without its key or agreement is one «Sin configurar» line link
 // does not break at its hyphen; an empty status line leaves no band of space.
 test("off line and empty status: the CSS that lays them out", () => {
   const src = readFileSync(new URL("../static/platform/admin-appearance.mjs", import.meta.url), "utf8");
-  assert.match(src, /"\.cfg-off\{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px;row-gap:4px;\}"/);
+  const shared = readFileSync(new URL("../static/root/admin-direct.css", import.meta.url), "utf8");
+  assert.match(shared, /\.adm-group-h\{[^}]*display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px;row-gap:4px;\}/,
+    "the off line is a group heading: the shared rule wraps the state whole under the name");
+  assert.doesNotMatch(src, /\.cfg-off\{/, "no per-screen copy of the group heading");
   assert.match(src, /"\.cfg-off-state\{font-weight:400;letter-spacing:0;white-space:nowrap;\}"/);
   assert.match(src, /"\.cfg-msg:empty\{min-height:0;margin-top:0;\}"/);
 });

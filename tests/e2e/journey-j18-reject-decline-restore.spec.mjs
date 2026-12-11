@@ -81,8 +81,13 @@ test("J18 — the desk rejects a request: the patient is told why, and the time 
     await signInStaff(desk.page, DESK.usuario, DESK.password);
     await desk.page.goto("/admin/solicitudes", { waitUntil: "load" });
     const detail = await openRequest(desk.page, { hasText: "Rita Rechazada" });
+    // Rita's own time is free, so the panel proposes no reason it would have
+    // to contradict (admin review 2026-11-22); the desk picks one.
+    await expect(detail.locator(".turno-sel")).toBeEnabled();
+    expect((await detail.locator(".motivo-sel").inputValue()).trim(), "no false «no free time» next to her free time").toBe("");
+    await detail.locator(".motivo-sel").selectOption("El servicio solicitado no se realiza en este centro.");
     run.reason = (await detail.locator(".motivo-sel").inputValue()).trim();
-    expect(run.reason, "the panel proposes a reason").toBeTruthy();
+    expect(run.reason).toBeTruthy();
     const rejected = desk.page.waitForResponse((r) => /\/api\/admin\/requests\/\d+\/reject$/.test(new URL(r.url()).pathname)
       && r.request().method() === "POST");
     await detail.locator('[data-act="rechazar"]').click();
@@ -217,7 +222,7 @@ test("J18 — an archived patient cannot get in, and once the desk restores her 
     const fresh = await role();
     await signInPatient(fresh.page, alma.dni, PATIENT_PHRASE);
     await expect(fresh.page.locator("#sc-msg"), "the form refuses her, without saying the account is archived")
-      .toHaveText("DNI o contraseña incorrectos.");
+      .toHaveText("DNI, email o contraseña incorrectos.");
     expect((await fresh.context.request.get("/api/account/me", { failOnStatusCode: false })).status(), "no session was opened")
       .toBeGreaterThanOrEqual(400);
     expect(fresh.errors).toEqual([]);

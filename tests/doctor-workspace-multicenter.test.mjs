@@ -24,8 +24,8 @@ test('slot editor: two 24h numeric inputs, room select, remove button, no day ch
     assert.match(input, /pattern="\(\[01\]\\d\|2\[0-3\]\):\[0-5\]\\d"/);
     assert.doesNotMatch(input, /type="time"/i);
   }
-  assert.match(html, /<select data-service>/);
-  assert.match(html, /value="medicina-general-ostende"[^>]*>Medicina general · Consultorio 1</);
+  assert.match(html, /<select class="adm-sel" data-service>/);
+  assert.match(html, /value="medicina-general-ostende"[^>]*>Medicina general, Consultorio 1</);
   assert.match(html, /data-remove-slot/);
   assert.match(html, /Quitar horario/);
   // The stored band's index rides the row: hidden facts follow it on save.
@@ -74,8 +74,8 @@ test('schedule editor: separate rooms per center come from each center\'s servic
     {centro: 'hospital', center: 'Hospital', franjas: [{dias: [3], desde: '08:00', hasta: '12:00'}], editable: true, servicios: [services[1]]},
   ]);
   assert.equal((html.match(/class="dw-center"/g) || []).length, 2);
-  assert.match(html, /Medicina general · Consultorio 1/);
-  assert.match(html, /Clínica médica · Consultorio 2/);
+  assert.match(html, /Medicina general, Consultorio 1/);
+  assert.match(html, /Clínica médica, Consultorio 2/);
 });
 
 test('formatTime shapes committed digits into a 24h HH:MM', async () => {
@@ -329,4 +329,17 @@ test('finish sends the collected per-day bands, splitting stored days with their
   assert.deepEqual(save.body.centros[0].excepciones, [{fecha: '2026-11-02', tipo: 'cerrado'}]);
   assert.deepEqual(save.body.centros[1].franjas[0], {dias: [3], desde: '09:00', hasta: '13:00', cada_min: 30});
   assert.ok(h.calls.some(call => call.redirect === '/admin/cola'));
+});
+
+test('hours scheduled from a date are read-only lines on the doctor screen', async () => {
+  const {scheduledChanges} = await import('../static/platform/doctor-workspace.mjs');
+  const html = scheduledChanges({cambios: [
+    {desde: '2026-12-01', franjas: [{dias: [2], desde: '08:00', hasta: '12:00', cada_min: 20}]},
+    {desde: '2026-12-15', franjas: []},
+  ]});
+  assert.equal((html.match(/<p class="dw-summary">Desde el /g) || []).length, 2);
+  assert.match(html, /08:00|8/);
+  assert.match(html, /sin horarios/);
+  assert.doesNotMatch(html, /<button|data-cancel-change/);
+  assert.equal(scheduledChanges({}), '');
 });

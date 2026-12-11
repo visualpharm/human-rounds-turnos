@@ -76,6 +76,8 @@ def statements(role, database, existe, with_password):
         # The trail of the data-subject requests only grows (0028): neither
         # UPDATE nor DELETE is granted; the trigger is the second barrier.
         "REVOKE UPDATE, DELETE ON data_subject_request_events FROM %s" % q,
+        # The trail of portal bindings only grows too (0046).
+        "REVOKE UPDATE, DELETE ON portal_binding_events FROM %s" % q,
         "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
         "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %s" % q,
         "ALTER DEFAULT PRIVILEGES IN SCHEMA public "

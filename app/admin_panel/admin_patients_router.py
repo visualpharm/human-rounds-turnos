@@ -56,6 +56,7 @@ from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.admin_panel import admin_patients, api_models
+from app.modules.turnos import api_models as turnos_models
 from app.admin_panel.native_json import ApiError, json_response, terminal_not_found
 from app.core import access_log, api_body, db, deps, permissions, subject_export, tz
 from app.core import db_accounts
@@ -144,7 +145,8 @@ async def native_patients_item(
             raise ApiError({"error": "Paciente no encontrado."}, status=404)
         await run_in_threadpool(access_log.record, identity, "edicion", dni)
         result = await api_body.run(
-            body, admin_patients.edit_patient, dni, body.value, expected=(ApiError,))
+            body, admin_patients.edit_patient, dni, body.value, expected=(ApiError,),
+            identity=identity)
     except access_log.AccessLogUnavailable as exc:
         status, err_body = access_log.error_body(exc)
         return json_response(request, err_body, status=status)
@@ -178,6 +180,37 @@ async def native_patients_temp_password(
     except ApiError as err:
         return json_response(request, err.body, status=err.status)
     return json_response(request, result)
+
+
+async def native_dni_photo(
+    request: Request,
+    identity: dict = Depends(deps.require_admin(permitir_admisionista=True)),
+    body: api_body.Body = Depends(api_body.body(api_models.ADMIN_GZIP, api_models.DniPhotoIn)),
+):
+    """The desk reads the front of a DNI from a photo (same hands as creating a patient)."""
+    if identity.get("rol") == "medico":
+        return json_response(request, {"error": "rol_no_autorizado"}, status=403)
+    try:
+        result = await api_body.run(
+            body, admin_patients.read_dni_photo, identity, body.value, expected=(ApiError,))
+    except ApiError as err:
+        return json_response(request, err.body, status=err.status)
+    return json_response(request, result)
+
+
+async def native_dni_photo_state(
+    request: Request,
+    lectura: str,
+    identity: dict = Depends(deps.require_admin(permitir_admisionista=True)),
+):
+    """The desk's reading of a DNI photo, by the token its upload answered (the background job)."""
+    if identity.get("rol") == "medico":
+        return json_response(request, {"error": "rol_no_autorizado"}, status=403)
+    status, result = await run_in_threadpool(admin_patients.dni_photo_state, lectura)
+    response = json_response(request, result, status=status)
+    if result.get("estado") == "leyendo":
+        response.headers["Retry-After"] = "2"
+    return response
 
 
 async def native_patients_dependent_save(
@@ -323,6 +356,10 @@ async def native_patients_data_export(
     confirmar_compartido: str | None = Query(
         None, description="`1`: a phone or email another account also uses is this person's",
         json_schema_extra={"enum": ["1"]}),
+    como: str | None = Query(
+        None, description="`trabajo`: the panel asks how the zip comes — `{\"directo\": true}` (download this "
+                          "same URL) or, where the heavy-queue worker builds it, the staff job's id",
+        json_schema_extra={"enum": ["trabajo"]}),
 ):
     """«Exportar datos del paciente» (Ley 25.326 art. 14): the zip with ALL of one
     person's data — read only, no secrets, with a manifest of every place
@@ -331,14 +368,23 @@ async def native_patients_data_export(
     before anything is built, and a ficha that doesn't exist is a 404 with no
     row. The optional `phone` / `email` widen the search to the places keyed by
     them; `confirmar_compartido=1` says a phone/email another account also uses
-    is this person's."""
+    is this person's. Where the heavy-queue worker runs, the zip is built by the staff job `export.zip` and
+    this answers its id (core/admin_jobs.py); the panel downloads it from `/api/admin/trabajos/<id>/archivo`."""
     if not _valid_dni(dni):
         return terminal_not_found()
+    from app.core import jobs
+    queued = jobs.queued_mode()
+    if como == "trabajo" and not queued:
+        return json_response(request, {"directo": True})  # nothing exported, nothing logged
     try:
         await run_in_threadpool(admin_patients.patient_detail, dni)
         await run_in_threadpool(access_log.check, identity, "exportacion", dni, None, False)
         subject = await run_in_threadpool(
             subject_export.resolve_subject, dni, phone, email, confirmar_compartido == "1")
+        if queued:
+            status, body = await run_in_threadpool(
+                subject_export.export_job_request, dni, phone, email, confirmar_compartido == "1", identity)
+            return json_response(request, body, status=status)
         _manifest, size, zipped = await run_in_threadpool(subject_export.export_to_tempfile, subject)
     except (access_log.AccessDenied, access_log.AccessLogUnavailable) as exc:
         status, body = access_log.error_body(exc)
@@ -352,6 +398,57 @@ async def native_patients_data_export(
         "Content-Length": str(size), "Cache-Control": "no-store"})
 
 
+async def native_patients_changes(
+    dni: str,
+    request: Request,
+    identity: dict = Depends(deps.require_admin(permitir_admisionista=True)),
+    _dni_ok: str = Depends(_dni),
+):
+    """«Historial de cambios» of the patient file: who changed this person's data (the account's and
+    every turno's), from what. Reading it is opening the ficha, so it leaves the same access row."""
+    from app.modules.turnos import booking_decisions
+    try:
+        await run_in_threadpool(admin_patients.patient_detail, dni)
+        await run_in_threadpool(access_log.check, identity, "ficha", dni, "cambios", False)
+        result = await run_in_threadpool(booking_decisions.patient_changes_list, dni, 100, identity)
+    except (access_log.AccessDenied, access_log.AccessLogUnavailable) as exc:
+        status, body = access_log.error_body(exc)
+        return json_response(request, body, status=status)
+    except ApiError as err:
+        return json_response(request, err.body, status=err.status)
+    except db.DbUnavailable:
+        return deps.answer_db_unavailable(request=request)
+    return json_response(request, result)
+
+
+async def native_patients_change_restore(
+    dni: str,
+    change_id: int,
+    request: Request,
+    identity: dict = Depends(deps.require_admin(permitir_admisionista=True)),
+    _dni_ok: str = Depends(_dni),
+):
+    """Put back the value a change replaced, from the patient file (itself logged; never an empty name)."""
+    from app.modules.turnos import booking_decisions
+    try:
+        await run_in_threadpool(admin_patients.patient_detail, dni)
+        await run_in_threadpool(access_log.check, identity, "ficha", dni, "cambios", False)
+        status, payload = await run_in_threadpool(
+            booking_decisions.patient_restore_change, identity, dni, change_id)
+    except (access_log.AccessDenied, access_log.AccessLogUnavailable) as exc:
+        status, body = access_log.error_body(exc)
+        return json_response(request, body, status=status)
+    except ApiError as err:
+        return json_response(request, err.body, status=err.status)
+    except db.DbUnavailable:
+        return deps.answer_db_unavailable(request=request)
+    return json_response(request, payload, status=status)
+
+
+router.add_api_route("/api/admin/patients/{dni}/changes", native_patients_changes, methods=["GET"],
+                      openapi_extra=api_body.docs(get=(None, turnos_models.PatientChangesOut)))
+router.add_api_route("/api/admin/patients/{dni}/changes/{change_id}/restore", native_patients_change_restore,
+                      methods=["POST"], openapi_extra=api_body.docs(post=(None, api_body.OkOut)))
 router.add_api_route("/api/admin/patients", native_patients_collection, methods=["GET", "POST"],
                       openapi_extra=api_body.docs(get=(None, api_models.PatientListOut),
                                                   post=(api_models.PatientIn, api_models.PatientOut))
@@ -378,6 +475,10 @@ router.add_api_route("/api/admin/patients/{dni}", native_patients_item,
                           "`1`: also cancel the patient's upcoming appointments", {"type": "string", "enum": ["1"]})}))
 router.add_api_route("/api/admin/patients/{dni}/temp-password", native_patients_temp_password,
                       methods=["POST"], openapi_extra=api_body.docs(post=(None, api_models.TempPasswordOut)))
+router.add_api_route("/api/admin/dni-photo", native_dni_photo, methods=["POST"],
+                      openapi_extra=api_body.docs(post=(api_models.DniPhotoIn, api_models.DniPhotoOut)))
+router.add_api_route("/api/admin/dni-photo/{lectura}", native_dni_photo_state, methods=["GET"],
+                      openapi_extra=api_body.docs(get=(None, api_models.DniPhotoOut)))
 router.add_api_route("/api/admin/patients/{dni}/dependents", native_patients_dependent_save,
                       methods=["POST"], openapi_extra=api_body.docs(
                           post=(api_models.PatientDependentIn, api_models.PatientDependentOut)))

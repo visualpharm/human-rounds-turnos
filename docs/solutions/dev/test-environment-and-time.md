@@ -77,5 +77,12 @@ Three small pieces, none of which asks for a mass rewrite:
   but ten `patch.dict` calls on dicts that are not the environment (`sys.modules`, tool registries)
   and about a hundred pauses. The remaining pauses are in the floor with their reason: the manual
   `test/usecases/run.mjs` runner and a few windows that prove "nothing happens".
+- «Today» is never an assumption of a test: a golden body that carries a date, an hour or an age is
+  normalised by `_DATE_KEY_RE` in `tests/routes/_body_contract.py` (add the key there, do not edit the
+  golden by hand each morning), and a test of the demo's seed that depends on the clock is frozen
+  at noon ART or later, because the seed's agenda for the rest of the day is empty near midnight. A
+  test that goes red only around midnight is a clock seam that is missing, not a flaky test. The
+  wording of a test that was written for the state of one day (a cancellation label, a count)
+  describes the rule, not that day's numbers.
 - A branch that adds a site is red in `test_hygiene_ratchet`. Use the fixture; do not raise a number.
   Raising one is a reviewed hand edit of `scripts/hygiene_floor.json` with the reason in the commit.

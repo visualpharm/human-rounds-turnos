@@ -8,20 +8,25 @@ through that module (`site_catalog._services()`), looked up at CALL time, so a t
 points back up (`tests/test_patient_site_domain_modules.py`).
 """
 
+import contextlib
+import contextvars
 import re
 import time
+import urllib.parse
 import datetime as _datetime
 
 from app import connectors
 from app.connectors.msd import msd_data
 from app.modules.turnos import site_holidays
+from app.core import format
 from app.core import i18n
-from app.modules.turnos import booking_horizon, doctor_windows, schedule_policy
+from app.modules.turnos import booking_horizon, daily_cap, doctor_windows, schedule_policy
 
 from app.patient_web import site_base
 from app.patient_web import site_catalog
 from app.patient_web import site_centers
 from app.patient_web import site_doctors
+from app.patient_web import site_listing_render
 from app.patient_web import site_schedule
 
 
@@ -50,7 +55,7 @@ def _next_from(modo, best):
     color-code proximity (calibrated to a public hospital, product owner 2026-07-11):
     ≤7 days green, 8-30 amber, >30 gray; walk-in is always muted."""
     if best:
-        return {"v": site_schedule._friendly_date(best[0], best[1]) or site_schedule._fmt_appointment(best[0], best[1]),
+        return {"v": site_schedule._friendly_date(best[0], best[1], week=True) or site_schedule._fmt_appointment(best[0], best[1]),
                 "kind": "turno", "dia": best[0], "hora": best[1],
                 "sort": "0" + str(best[0]) + str(best[1])}
     if modo == "walkin":
@@ -78,13 +83,20 @@ def _with_schedule(px, s):
 
 def _opens_same_day(s):
     """A by-order-of-arrival service that ALSO opens its same-day listing
-    (2026-07-24 hospital meeting, reference-deployment counterpart: "the no-appointment,
-    by-order-of-arrival one, that it opens the same day, so people can grab
-    it remotely, but that same day"). It's the only crack in the "walk-in
-    never offers appointments" invariant, and stays narrow: only TODAY, never
-    tomorrow."""
+    (2026-07-24 hospital meeting). The only crack in the "walk-in never offers
+    appointments" invariant, and narrow: only TODAY, never tomorrow."""
     return bool(isinstance(s, dict) and s.get("apertura_mismo_dia")
                 and s.get("modo") in site_catalog._NO_APPOINTMENT_MODES)
+
+
+def confirms_itself(s):
+    """Whether a turno of this service confirms itself on sending: the
+    service says so (`auto_confirmar`), or it is a same-day opening, where
+    nobody is left to review it. The ONE rule the booking
+    (`booking_create._confirms_itself`), the wizard's first step and the
+    page's sign (`site_page_service._confirmation_of_the_mode`) ask (code
+    review of usability round 36, finding 5)."""
+    return isinstance(s, dict) and (bool(s.get("auto_confirmar")) or _opens_same_day(s))
 
 
 def _offers_appointments(s):
@@ -93,11 +105,16 @@ def _offers_appointments(s):
     promises (`_next_appointment_best`, the band, the listing cell) and the
     one that offers (`_appointments_for_service`, the wizard's grid) — so
     they can never diverge."""
+    return _books_by_mode(s) and not site_catalog.service_closure(s)
+
+
+def _books_by_mode(s):
+    """What the way of attending allows, whatever a notice says: the test of the
+    desk, HSI, the doctor's windows and «Restaurar» (a closing notice is only
+    for what the PATIENT is offered, `_offers_appointments`)."""
     if not isinstance(s, dict):
         return False
-    if s.get("modo") in site_catalog._NO_APPOINTMENT_MODES:
-        return _opens_same_day(s)
-    return True
+    return _opens_same_day(s) if s.get("modo") in site_catalog._NO_APPOINTMENT_MODES else True
 
 
 _OPENING_MEMO = {}  # (service id, doctor ref, today) -> (expires, apertura | None)
@@ -121,14 +138,33 @@ def _habilita(s, medico_ref=None):
     return ap
 
 
+def _request_with_order(s):
+    """A service whose request stands on the referral alone: the wizard takes
+    the order even with no free slot and the center confirms the date."""
+    return isinstance(s, dict) and s.get("modo") == "solicitud_con_orden"
+
+
+def _dead_end(s, ap):
+    """«No hay turnos disponibles» (an opening with no date) on a service that
+    takes the request with its referral: not true for the patient, whose door
+    is the order (Kinesiología, 2026-11-16). A known opening date still shows."""
+    return _request_with_order(s) and (ap or {}).get("estado") == "sin_fechas"
+
+
 def _with_opening(px, s, medico_ref=None):
     """A request-mode cell with no appointment says WHEN turnos get enabled
     instead of offering a «Sacar turno» that ends in a dead end (the reference-deployment counterpart,
     19/10): adds ``habilita`` to the cell. Cells with a slot, walk-in cells
-    and services with no schedule to compute from stay as they were."""
+    and services with no schedule to compute from stay as they were.
+
+    A service that takes a request WITH a referral (`solicitud_con_orden`)
+    never gets the date-less one (`_dead_end`): its wizard takes the order and
+    the center sets the date, so «No hay turnos disponibles» there was a dead
+    end the patient did not have (Kinesiología, 2026-11-16) — the cell keeps
+    «Sacar turno · La fecha la confirma el centro»."""
     if px.get("kind") == "solicitud" and _offers_appointments(s):
         ap = _habilita(s, medico_ref)
-        if ap:
+        if ap and not _dead_end(s, ap):
             px["habilita"] = ap
     return px
 
@@ -136,7 +172,8 @@ def _with_opening(px, s, medico_ref=None):
 def _with_remedies(rows, by="medico"):
     """A row that says «No hay turnos disponibles» gets the next step next to
     it instead of a dead end (demo review 2026-11-15, P8; the remedies rule):
-    ``proximo.remedio = {"texto", "href"}``.
+    ``proximo.remedio = {"texto", "href"}`` (+ ``"corto"``, the phone's form
+    without the date, for another doctor / center).
 
     - another row of the same list with a real turno — for a doctor, one that
       shares a specialty (`especialidad_todas`); for a center row (`by`
@@ -169,23 +206,218 @@ def _with_remedies(rows, by="medico"):
             # whole-phrase catalog entry: «Hay turno con Ana el mié 18 nov, 08:00»
             when = (site_schedule._short_date_in_phrase(o["proximo"].get("dia"), o["proximo"].get("hora"))
                     or o["proximo"].get("v") or "")
+            # `corto`: the same way on without the date, for a phone, where
+            # a long name with the date would take the cell to a third line
+            # (product owner, 2026-11-19: two lines at most); the wizard it
+            # opens says the date
             if by == "medico":
                 texto = i18n.t_or("service.noslots.sooner_with", "Hay turno con {nombre} {when}", lang,
                                   nombre=o.get("nombre") or "", when=when)
+                corto = o.get("nombre") and i18n.t_or(
+                    "service.noslots.sooner_with_short", "Hay turno con {nombre}", lang, nombre=o["nombre"])
             else:
                 texto = i18n.t_or("service.noslots.sooner_at", "Hay turno en {centro} {when}", lang,
                                   centro=o.get("centro") or "", when=when)
+                corto = o.get("centro") and i18n.t_or(
+                    "service.noslots.sooner_at_short", "Hay turno en {centro}", lang, centro=o["centro"])
         elif r.get("turno_href"):
-            href = r["turno_href"]
+            # ?slots=1: the case first, the referral optional after it (round 14, J5)
+            href = r["turno_href"] + ("&" if "?" in r["turno_href"] else "?") + "slots=1"
             texto = i18n.t_or("service.noslots.case_label", "Contanos tu caso", lang)
+            corto = ""
         else:
             continue
         if href:
-            r["proximo"] = dict(px, remedio={"texto": texto, "href": href})
+            rm = {"texto": texto, "href": href}
+            if corto and corto != texto:
+                rm["corto"] = corto
+            r["proximo"] = dict(px, remedio=rm)
     return rows
 
 
+def _walkin_sources(m, s):
+    """The doctor's live windows the staff tagged with THIS walk-in service,
+    across their centers (or the older flat agenda): `[{"franjas": [...]}]`.
+    An untagged window counts only when the service is the doctor's own
+    (`site_doctors._doctor_service`, as `doctor_windows.service_schedule`
+    reads it); for any other service it says nothing."""
+    sid = str((s or {}).get("id") or "").strip()
+    if not sid or not isinstance(m, dict):
+        return []
+    grupos = [((c or {}).get("franjas"), (c or {}).get("excepciones") or [])
+              for c in (m.get("centros") or []) if isinstance(c, dict)]
+    if not any(f for f, _ in grupos):
+        flat = m.get("agenda") or {}
+        grupos = [(doctor_windows._bands(flat), flat.get("excepciones") or [])]
+    suyo = ("", sid) if (site_doctors._doctor_service(m) or {}).get("id") == sid else (sid,)
+    out = []
+    for franjas, excepciones in grupos:
+        propias = [fr for fr in schedule_policy.live(franjas)
+                   if str((fr or {}).get("servicio") or "").strip() in suyo]
+        if propias:
+            # the closures of that center ride with its windows: the days it is shut
+            out.append({"franjas": propias, "excepciones": excepciones})
+    return out
+
+
+def _walkin_off_days(s, fuentes, span=60):
+    """The days (ISO, from today) a walk-in cell is shut, read the way the booked
+    slots read a day (`doctor_windows.windows_of_day` → `_day_exceptions`, one
+    rule): the service's own closures close it for everyone; the doctors' leave
+    closes a day when something was to open that weekday and every source of the
+    cell is closed. Site holidays are not listed — the sign already keeps
+    Sunday's hours on them (`site_holidays`). `fuentes` = the windows the text
+    was built from: none (a posted text) closes only on the service's closures."""
+    propios = [e for e in (list(s.get("excepciones") or [])
+                           + list((s.get("agenda") or {}).get("excepciones") or [])) if isinstance(e, dict)]
+    hoy = site_base._now_art().date()
+    feriados = site_holidays.by_date()
+    fuentes = [dict(f, excepciones=list(f.get("excepciones") or []) + propios) for f in fuentes]
+    out = []
+    for i in range(span):
+        d = hoy + _datetime.timedelta(days=i)
+        iso = d.isoformat()
+        if iso in feriados:
+            continue
+        if fuentes:
+            tiene = any(schedule_policy.bands_for_day(f.get("franjas"), d) for f in fuentes)
+            if tiene and not doctor_windows.windows_of_day(fuentes, d):
+                out.append(iso)
+        elif any(e.get("tipo") == "cerrado" for e in _day_exceptions(propios, iso)):
+            out.append(iso)
+    return out
+
+
+def _walkin_hours(s, medico=None):
+    """The weekly hours a walk-in cell reads (hospital report, 2026-12-01).
+
+    For a doctor: the doctor's OWN windows tagged with the service, with
+    their closing time — the service's posted text names every colleague's
+    opening, so a doctor read under it «opens today at 16», an hour that was
+    somebody else's. A doctor with no window tagged on it reads the posted
+    text, as before.
+
+    For the service: the windows of everyone tagged on it (role rows too),
+    only when the posted text is days and openings with NO closing time
+    (`site_schedule.solo_horario` and no «de 8 a 12») or there is none. A text
+    with a note a person wrote stays as written, and so does one that already
+    says when it closes: the windows tagged so far may be a part of it. With
+    no tagged window, the posted text."""
+    return _walkin_read(s, medico)[0]
+
+
+def _walkin_read(s, medico=None):
+    """`(the hours text, the windows it was built from)`: no windows when the posted text
+    stands; a cell's closed days come from the same windows. With none of its own, its
+    centre's opening hours (round 56, J1), never for a desk-handed one (`admission_center`, R2)."""
+    texto, fuentes = _walkin_read_own(s, medico)
+    if texto or not s or site_catalog.admission_center(s):
+        return texto, fuentes
+    return site_centers.opening_hours(site_centers._centers_by_slug().get(s.get("centro"))), []
+
+
+def walkin_ask(s):
+    """`(line, href)` a walk-in with no hours anywhere says instead of a time
+    (`site_centers.ask_hours`, round 56, J1); ('', '') with hours or a desk (R2)."""
+    if not s or s.get("modo") not in site_catalog._NO_APPOINTMENT_MODES or site_catalog.admission_center(s) or _walkin_read(s)[0]:
+        return "", ""
+    return site_centers.ask_hours(site_centers._centers_by_slug().get(s.get("centro")))
+
+
+def _walkin_read_own(s, medico=None):
+    """`_walkin_read` before the centre's hours: the service's and its doctors'."""
+    posted = (s or {}).get("horario") or ""
+    hoy = site_base._now_art().date()
+    if medico is not None:
+        fuentes = _walkin_sources(medico, s)
+        return site_schedule.weekly_hours_text(fuentes, hoy) or posted, fuentes
+    if not site_schedule.solo_horario(posted) or _CON_CIERRE_RE.search(posted):
+        return posted, []
+    fuentes = [src for m in site_catalog._doctors() for src in _walkin_sources(m, s)]
+    texto = site_schedule.weekly_hours_text(fuentes, hoy)
+    return (texto, fuentes) if texto else (posted, [])
+
+
+# «de 8 a 12», «8 a 12 h», «8:30 - 12»: an opening with its closing time
+_CON_CIERRE_RE = re.compile(r"\d\s*(?:hs?|horas)?\s*(?:a|-|–)\s*(?:las\s+)?\d", re.I)
+
+
+def _walkin_cell(s, medico=None):
+    """The cell of a service without web booking. Where the appointment is
+    handed out at an admission desk (`site_catalog.admission_center`) the
+    cell says so and carries NO `horario`: the service's hours are when it
+    sees people who already hold that appointment, so «Atiende ahora» would
+    send someone in for nothing. `admision` keeps the listing from folding
+    such rows under «Se atienden sin turno, por llegada»; `horario_ref` is
+    the weekly grid for the doctor's page. `medico`: the cell is that
+    doctor's, so its hours are theirs (`_walkin_hours`)."""
+    horario, fuentes = _walkin_read(s, medico)
+    cerrado = _walkin_off_days(s, fuentes)
+    if horario != (s.get("horario") or ""):
+        s = dict(s, horario=horario)
+    label, centro, href = site_catalog.admission_desk(s)
+    if label:
+        # `admision_centro`/`admision_href`: the listing turns the center's
+        # name inside `v` into a link to that center (its address), 2026-11-16
+        return {"v": label, "kind": "walkin", "sort": "1c", "admision": True,
+                "admision_centro": centro, "admision_href": href,
+                "horario_ref": s.get("horario") or ""}
+    px = _with_schedule(_next_from(s.get("modo"), None), s)
+    if not px.get("horario"):  # no hours anywhere: whom to ask (round 56, J1)
+        pregunta, href = site_centers.ask_hours(site_centers._centers_by_slug().get(s.get("centro")))
+        if pregunta:
+            px["pregunta"], px["pregunta_href"] = pregunta, href
+    if cerrado and px.get("horario"):
+        # the days this sign is shut (a doctor's leave, the service's closure):
+        # the listing, the client and the doctor's page read them like a Sunday
+        px["cerrado"] = cerrado
+    return px
+
+
+def walkin_reading(s, medico=None, edad=None):
+    """What a walk-in sign says now (`site_listing_render.walkin_state`), read
+    from the listing's own cell (`_walkin_cell`): the same hours, the same
+    days shut (the service's closures, the doctors' leave) and no reading for
+    a desk-handed appointment, so the service page names the window the
+    search row and the centre's list name (code review of usability round
+    36, finding 2: the page said «Mañana» over a closed day). None when the
+    cell carries no schedule. `edad`: the person's age, a child's reads the
+    children's group (the chat's reading too, usability round 38, J4)."""
+    px = _walkin_cell(s, medico)
+    if not px.get("horario"):
+        return None
+    w = site_listing_render.walkin_state(px["horario"], off=px.get("cerrado") or (), edad=edad)
+    dia = site_listing_render.walkin_rest_of_day(px["horario"], w)
+    return dict(w, texto=dia) if dia else w
+
+
+def notice_of(s):
+    """The title of the notice a service WITHOUT web booking opens its page
+    with (`site_catalog.service_notice`), '' without one and for a service
+    that books: its slot or «Sacar turno» is what its page offers under the
+    notice."""
+    if (s or {}).get("modo") not in site_catalog._NO_APPOINTMENT_MODES:
+        return ""
+    aviso = site_catalog.service_notice(s)
+    return aviso["titulo"] if aviso else ""
+
+
+def with_notice(px, s):
+    """The ONE place that decides whether a row's cell says its service's
+    notice: `px` with `aviso` (the notice's title) added, hours untouched.
+    An informational notice never takes the hours away, it is printed WITH
+    them by both table engines (`lst-notice`) and the walk-in page; a closing
+    one (`cerrado`) is the whole cell. A cell that offers a real appointment
+    (`dia`: same-day booking with a free slot) stays as it is (round 26, J2)."""
+    if not px or px.get("dia") or px.get("kind") == "cerrado":
+        return px
+    titulo = notice_of(s)
+    return dict(px, aviso=titulo) if titulo else px
+
+
 def _service_next(s):
+    if closed := site_catalog.closed_cell(s):
+        return closed
     modo = s.get("modo")
     if modo in site_catalog._NO_APPOINTMENT_MODES:
         if _opens_same_day(s):
@@ -195,7 +427,7 @@ def _service_next(s):
                 # like any appointment (verb + time button). With no room, it
                 # goes back to being what it is — a by-order-of-arrival office.
                 return _next_from(modo, best)
-        return _with_schedule(_next_from(modo, None), s)
+        return with_notice(_walkin_cell(s), s)
     return _with_opening(_next_from(modo, _next_appointment_best(s)), s)
 
 
@@ -210,15 +442,42 @@ def _group_best(group):
     return best
 
 
+@site_catalog.notices_once
 def _group_next(group):
+    # a closed door is no door: the row is the notice only when EVERY one is
+    group_open = [s for s in group if not site_catalog.service_closure(s)]
+    if group and not group_open:
+        return site_catalog.closed_cell(group[0])
+    group = group_open
+    px = _group_cell(group)
+    # The row of a study says a notice only when EVERY door of it is under
+    # one (the first door's); the notices file is read once for the group.
+    titulos = [notice_of(s) for s in group]
+    if titulos and all(titulos) and not px.get("dia"):
+        px = dict(px, aviso=titulos[0])
+    return px
+
+
+def _group_cell(group):
     best = _group_best(group)
     if best:
         return _next_from(None, best)
-    modos = {s.get("modo") for s in group}
+    walkins = [s for s in group if s.get("modo") in site_catalog._NO_APPOINTMENT_MODES]
+    llegada = [s for s in walkins if not site_catalog.admission_center(s)]
+    if walkins and not llegada:
+        # Every door of the study hands its appointment out at a desk. With
+        # several desks the row names the first; each service's own page
+        # names its own.
+        return _walkin_cell(walkins[0])
+    # The mode comes from the members a patient can walk into: one whose
+    # appointment is given at a desk must not lend its mode to the cell.
+    modos = {s.get("modo") for s in (llegada or group)}
     modo = ("walkin" if "walkin" in modos
             else "walkin_con_orden" if "walkin_con_orden" in modos
             else "solicitud_con_orden")
-    src = next((s for s in group if s.get("modo") == modo and s.get("horario")), None)
+    src = next((s for s in llegada if s.get("modo") == modo and s.get("horario")), None)
+    if src:
+        src = dict(src, horario=_walkin_hours(src))
     return _group_opening(group, _with_schedule(_next_from(modo, None), src))
 
 
@@ -234,8 +493,8 @@ def _group_opening(group, px):
         if not _offers_appointments(s):
             continue
         ap = _habilita(s)
-        if not ap:
-            return px
+        if not ap or _dead_end(s, ap):
+            return px  # this one still takes a request: «Sacar turno» stays
         aps.append(ap)
     fechas = [a for a in aps if a.get("estado") == "fecha"]
     if fechas:
@@ -284,7 +543,6 @@ def _time_blocked(hora, excepciones):
 def _next_in_window(d, desde, hasta, cada_min, now, bloqueos=None, cupos=True):
     """First strictly-future slot of ONE window {desde,hasta,cada_min} on day
     `d`, or None if none is left (window already fully past)."""
-    import datetime
     try:
         desde_h, desde_m = (int(x) for x in (desde or "09:00").split(":"))
         hasta_h, hasta_m = (int(x) for x in (hasta or "12:00").split(":"))
@@ -294,13 +552,11 @@ def _next_in_window(d, desde, hasta, cada_min, now, bloqueos=None, cupos=True):
     start_min, end_min = desde_h * 60 + desde_m, hasta_h * 60 + hasta_m
     if not cupos:
         return None
-    t = start_min
-    while t < end_min:
-        slot = datetime.datetime.combine(d, datetime.time(t // 60, t % 60))
+    gone = booking_horizon.elapsed_minutes(d, now)
+    for t in schedule_policy.slot_starts(start_min, end_min, cada):
         hora = f"{t // 60:02d}:{t % 60:02d}"
-        if slot > now and not _time_blocked(hora, bloqueos):
+        if t >= gone and not _time_blocked(hora, bloqueos):
             return t
-        t += cada
     return None
 
 
@@ -325,8 +581,7 @@ def _next_multi(franjas, excepciones=None, now=None):
         # isoweekday(): Monday=1..Sunday=7 -> %7 turns it into getDay():
         # Sunday=0, Monday=1..Saturday=6 (the `dias` convention, see the
         # module docstring).
-        dow = d.isoweekday() % 7
-        ventanas = [fr for fr in franjas if dow in (fr.get("dias") or [])]
+        ventanas = schedule_policy.bands_for_day(franjas, d)
         ventanas += [e for e in excs if e.get("tipo") == "extra"]
         best_t = None
         for v in ventanas:
@@ -361,6 +616,8 @@ def _doctor_next(m, servicio=None):
     free slot, when turnos get enabled (`_with_opening`). `servicio` asks
     for the doctor's next time in THAT service (a doctor tagged with
     several); by default the doctor's own service."""
+    if closed := site_catalog.closed_cell(servicio or site_doctors._doctor_service(m)):
+        return closed
     px = _doctor_next_raw(m, servicio)
     sw = (servicio or site_doctors._doctor_service(m)) if px.get("kind") == "solicitud" else None
     return _with_opening(px, sw, str(m.get("id") or "")) if sw else px
@@ -381,14 +638,14 @@ def _doctor_next_raw(m, servicio=None):
     # open now / when it opens.
     sw = servicio or site_doctors._doctor_service(m)
     if sw and sw.get("modo") in ("walkin", "walkin_con_orden"):
-        return _with_schedule(_next_from(sw["modo"], None), sw)
+        return _walkin_cell(sw, m)
     owns_service = bool(sw and schedule_policy.belongs(m, sw))
     if owns_service and _offers_appointments(sw):
         busy = _busy_default()
         slots = [slot for filtered in doctor_windows.for_service(m, sw)
                  for slot in _agenda_slots(filtered, service=sw,
-                     doctor=None if schedule_policy.has_schedule(sw) else m)
-                 if (sw.get("id"), slot["dia"], slot["hora"]) not in busy]
+                     doctor=None if schedule_policy.has_schedule(sw) else m,
+                     taken=_taken_in(sw.get("id"), busy, m))]
         if slots:
             first = min(slots, key=lambda t: (t["dia"], t["hora"]))
             return _next_from(None, (first["dia"], first["hora"]))
@@ -425,146 +682,6 @@ def _doctor_next_raw(m, servicio=None):
     return _next_from("solicitud_con_orden", None)
 
 
-def _schedule_lines(m, now=None):
-    """A professional's schedule lines, each with THEIR office and THEIR
-    center (the reference-deployment counterpart, 2026-07-24 meeting: "Lazcano is in contraception
-    Mondays 8 to 12, but Tuesdays 8 to 12 he's in the general-medicine
-    office. He doesn't do the same thing on Mondays as on Tuesdays" — "what
-    kind of office it is matters more than the specialty").
-
-    The office comes from `franjas[].servicio` when it's tagged. When it
-    isn't, it falls back to the SAME service this page's button already
-    books into (`_doctor_service`): that way the label never invents a new
-    fact, it only names what the page already states. The hospital's final
-    spreadsheet is going to tag window by window; until then this shows what
-    is known.
-
-    The windows are the ones the booking reads (`doctor_windows`, hub brief
-    2026-11-08): the agenda of the services that manage the doctor, else the
-    doctor's center windows, else the flat agenda — walked over the next
-    seven days from `now`, so a closed day this week reads «No atiende» and
-    an `extra` window shows on its day. A managing service names its own
-    office.
-
-    Returns rows sorted by day and time, one per window (days within the
-    same window contract in the text, they aren't exploded into rows)."""
-    from app.modules.turnos import doctor_windows
-    fuentes = doctor_windows.sources(m)[0]
-    hoy = (now or site_base._now_art()).date()
-    ventanas = {}
-    for offset in range(7):
-        d = hoy + _datetime.timedelta(days=offset)
-        for v in doctor_windows.windows_of_day(fuentes, d):
-            clave = (v["centro"] or "", v["servicio"] or "", v["desde"], v["hasta"])
-            ventanas.setdefault(clave, []).append(d.isoweekday() % 7)
-    by_slug = site_centers._centers_by_slug()
-    fallbacks, filas = {}, []
-    for (slug, sid, desde, hasta), dias in ventanas.items():
-        # The fallback resolves PER CENTER: _doctor_service prefers the same
-        # center's service, so a doctor who sees patients at two venues
-        # doesn't end up with the other one's service in both rows.
-        if slug not in fallbacks:
-            fallbacks[slug] = site_doctors._doctor_service(dict(m, centro=slug) if slug else m)
-        s = (site_catalog._service_by_id(sid) if sid else None) or fallbacks[slug]
-        dias = sorted(dias, key=lambda d: (d + 6) % 7)
-        filas.append({
-            "dias": dias,
-            "dias_txt": site_schedule._days_text(dias),
-            "desde": desde,
-            "hasta": hasta,
-            "centro": slug,
-            "centro_nombre": (by_slug.get(slug) or {}).get("name") or "",
-            "servicio_id": (s or {}).get("id") or "",
-            "servicio_nombre": (s or {}).get("nombre") or "",
-            "etiquetado": bool(sid),
-            "_sid": sid,
-        })
-    # Same day and time: the offices keep the order the schedule lists them in.
-    orden = {}
-    for src in fuentes:
-        for fr in src["franjas"]:
-            sid = src["servicio"] or str((fr or {}).get("servicio") or "").strip()
-            orden.setdefault((src["centro"] or "", sid), len(orden))
-    filas.sort(key=lambda f: (min((d + 6) % 7 for d in f["dias"]), f["desde"],
-                              orden.get((f["centro"], f["_sid"]), len(orden))))
-    for f in filas:
-        del f["_sid"]
-    return filas
-
-
-def _schedule_table_html(m, now=None, href_for=None):
-    """The professional page's "Cuándo atiende": one card per center, the
-    week as a strip of merged blocks (the product owner approved design A, 2026-10-06,
-    canvas "Cuándo atiende redesign"). The office is named only when this
-    doctor has more than one office in the schedule; a center with a single
-    office names it in the card header, one with several gets one labelled
-    strip per office — offices with the very same week share one strip that
-    names them all. '' if there is no real schedule to show."""
-    filas = _schedule_lines(m, now)
-    if not filas:
-        return ""
-    lang = i18n.active()
-    hoy_pos = (now or site_base._now_art()).weekday()
-    oficinas = {site_base._norm_name(f["servicio_nombre"]) for f in filas
-                if f["servicio_nombre"]}
-    mostrar_oficina = len(oficinas) > 1
-
-    def oficina_html(primeras):
-        valores = []
-        for primera in primeras:
-            if primera["servicio_id"]:
-                # the doctor page passes `href_for`: booking with this doctor
-                href = (href_for(primera["servicio_id"]) if href_for
-                        else f'/service/{primera["servicio_id"]}')
-                valores.append(f'<a href="{site_base._esc(href)}">'
-                               f'{site_base._esc(primera["servicio_nombre"])}</a>')
-            else:
-                valores.append('<span class="mp-ag-na">—</span>')
-        # the dot sticks to the name before it: a wrapped line never opens with «·»
-        # A strip is labelled by the SERVICE it books (hr-patient review #23,
-        # 15.11): «Consultorio Electrocardiograma» called a service a room.
-        return f'<span class="mp-ag-office">{"&nbsp;· ".join(valores)}</span>'
-
-    centros = {}
-    for fila in filas:
-        centros.setdefault(fila["centro"], []).append(fila)
-
-    grupos = []
-    for centro_slug, centro_filas in centros.items():
-        centro_nombre = centro_filas[0]["centro_nombre"] or centro_slug or "—"
-        centro_html = (f'<a href="/center/{site_base._esc(centro_slug)}">{site_base._esc(centro_nombre)}</a>'
-                       if centro_slug and centro_filas[0]["centro_nombre"]
-                       else site_base._esc(centro_nombre))
-        por_oficina = {}
-        for fila in centro_filas:
-            clave = site_base._norm_name(fila["servicio_nombre"]) if mostrar_oficina else ""
-            por_oficina.setdefault(clave, []).append(fila)
-        # offices with the very same week share one strip that names them all
-        # (a dentist booked for Odontología and the same-day Urgencias in the
-        # same hours, 2026-11-08): two identical strips read as a repeat
-        por_semana = {}
-        for oficina_filas in por_oficina.values():
-            semana = tuple(sorted((tuple(f["dias"]), f["desde"], f["hasta"]) for f in oficina_filas))
-            por_semana.setdefault(semana, []).append(oficina_filas)
-        cabecera_oficina = ""
-        cuerpo = []
-        if mostrar_oficina and len(por_semana) == 1:
-            cabecera_oficina = oficina_html([o[0] for o in next(iter(por_semana.values()))])
-        for iguales in por_semana.values():
-            etiqueta = ""
-            if mostrar_oficina and len(por_semana) > 1:
-                etiqueta = f'<div class="mp-ag-sub">{oficina_html([o[0] for o in iguales])}</div>'
-            cuerpo.append(etiqueta + site_schedule._week_strip_html(iguales[0], hoy_pos))
-        grupos.append(
-            f'<section class="mp-ag-group"><h3 class="mp-ag-center">{centro_html}'
-            f'{cabecera_oficina}</h3>' + "".join(cuerpo) + "</section>")
-
-    return (
-        '<section class="mp-agenda">'
-        f'<h2 class="mp-agenda-h">{i18n.t_or("doctor.agenda_heading", "Cuándo atiende", lang)}</h2>'
-        '<div class="mp-ag-groups">' + "".join(grupos) + "</div></section>")
-
-
 _BANNER_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-5v13L3 14v-3z"></path><path d="M11.6 16.8a3 3 0 0 1-5.8-1"></path></svg>'
 
 
@@ -577,17 +694,47 @@ def _is_clinical(x):
 _CLOCK_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3.5 2"></path></svg>'
 
 
-def _busy_default():
-    """`slot_holds.taken()` (active holds + future approved requests), or
-    set() if the module/database aren't available — must never take down a
-    listing page. Lazy import: slot_holds.py imports db/catalog/abuse_guard,
-    none of them import patient_web/site_*.py, but we keep the import inside the
-    function just in case and because it's only needed here."""
+# The patient a page is being rendered for, set only by a render that already
+# read the session (never resolved here: in portal mode reading the session
+# claims and binds accounts). Their own loose hold is still theirs to take:
+# the band must not hide it while the wizard's grid offers it — one first time
+# for the same account at the same moment (hr-patient r2 #1).
+_OWN = contextvars.ContextVar("site_availability_own_holds", default=None)
+
+
+@contextlib.contextmanager
+def own_holds_of(user):
+    """Within the block, the busy set treats `user`'s account holds as free."""
     try:
         from app.modules.turnos import slot_holds
-        return slot_holds.taken()
+        tokens = slot_holds.own_tokens(None, user)
     except Exception:  # noqa: BLE001
-        return set()
+        tokens = ()
+    mark = _OWN.set({"tokens": tokens, "busy": None} if tokens else None)
+    try:
+        yield
+    finally:
+        _OWN.reset(mark)
+
+
+def _busy_default():
+    """`slot_holds.taken()` (active holds + future approved requests) minus
+    the own holds bound by `own_holds_of`, or set() if the module/database
+    aren't available — must never take down a listing page. Lazy import:
+    slot_holds.py imports db/catalog/abuse_guard, none of them import
+    patient_web/site_*.py, but we keep the import inside the function just in
+    case and because it's only needed here."""
+    own = _OWN.get()
+    if own is not None and own["busy"] is not None:
+        return own["busy"]
+    try:
+        from app.modules.turnos import slot_holds
+        busy = slot_holds.taken(own["tokens"]) if own else slot_holds.taken()
+    except Exception:  # noqa: BLE001
+        busy = set()
+    if own is not None:
+        own["busy"] = busy   # the own-token read is uncached in slot_holds: once per render
+    return busy
 
 
 def _slot_source_info(s):
@@ -598,25 +745,46 @@ def _slot_source_info(s):
     ProviderUnavailable (webturno's adapter does; msd's never does — its
     missing-dump degrade is already `{}`): exactly the degrade the wizard and
     the listing cell always had, so both fall back to the real schedule."""
-    adapter = connectors.adapter_for(connectors.SLOT_SOURCE)
-    if adapter is None:
-        return {}
-    try:
-        info = adapter.slots_for_service(s)
-    except connectors.ProviderUnavailable:
-        return {}
-    info = _future_connector_slots(info)
-    if schedule_policy.has_schedule(s):
-        # Catalog service ownership is authoritative over imported doctor windows.
-        return {}
-    blocks = []
-    for block in info.get("medicos") or []:
-        doctor = site_doctors._doctor_catalog_by_name(block.get("medico"), s)
+    info, blocks = _connector_blocks(s)
+    kept = []
+    for block, doctor in blocks:
         slots = [t for t in block.get("turnos") or []
                  if booking_horizon.allows(t.get("dia"), s, doctor, site_base._now_art())]
         if slots:
-            blocks.append(dict(block, turnos=slots, proximo=min(slots, key=lambda t: (t["dia"], t["hora"]))))
-    return dict(info, medicos=blocks) if blocks else {}
+            kept.append(dict(block, turnos=slots, proximo=min(slots, key=lambda t: (t["dia"], t["hora"]))))
+    return dict(info, medicos=kept) if kept else {}
+
+
+def _connector_blocks(s):
+    """(info, [(block, catalog doctor or None)]) of the still-bookable blocks
+    the slot-source connector offers for `s` — the one read the grid and the
+    submit resolver share. `({}, [])` when nothing is routed, the connector
+    is down (ProviderUnavailable), or the service has its own schedule
+    (catalog service ownership is authoritative over imported doctor windows)."""
+    adapter = connectors.adapter_for(connectors.SLOT_SOURCE)
+    if adapter is None or schedule_policy.has_schedule(s):
+        return {}, []
+    try:
+        info = _future_connector_slots(adapter.slots_for_service(s))
+    except connectors.ProviderUnavailable:
+        return {}, []
+    return info, [(block, site_doctors._doctor_catalog_by_name(block.get("medico"), s))
+                  for block in info.get("medicos") or []]
+
+
+def connector_doctors_at(s, dia, hora):
+    """Catalog doctors whose slot-source block holds (dia, hora) of service
+    `s`, before any patient window: the grid above offers a connector minute
+    through its block's doctor window, so the submit check resolves the same
+    doctor (`booking_requests._resolve_slot_doctor`). A live read: [] when
+    nothing is routed, the connector is down, or the service has its own
+    schedule."""
+    found = []
+    for block, doctor in _connector_blocks(s)[1]:
+        if doctor and doctor not in found and any(
+                t.get("dia") == dia and t.get("hora") == hora for t in block.get("turnos") or []):
+            found.append(doctor)
+    return found
 
 
 def _is_future_slot(dia, hora, now=None):
@@ -630,13 +798,10 @@ def _is_future_slot(dia, hora, now=None):
     A site holiday (site_holidays.py) is never offerable either: the
     connector's calendar does not know the installation closed that day.
     """
-    try:
-        day = _datetime.date.fromisoformat(str(dia))
-        hh, mm = (int(part) for part in str(hora).split(":", 1))
-        slot = _datetime.datetime.combine(day, _datetime.time(hh, mm))
-    except (TypeError, ValueError):
-        return False
-    return slot > (now or site_base._now_art()) and not site_holidays.name_for(day.isoformat())
+    at = booking_horizon.slot_at(dia, hora)
+    return (at is not None
+            and at.hour * 60 + at.minute >= booking_horizon.elapsed_minutes(at.date(), now or site_base._now_art())
+            and not site_holidays.name_for(str(dia)))
 
 
 def _future_connector_slots(info, now=None):
@@ -706,8 +871,9 @@ def _next_appointment_best(s, ocupados=None):
         candidatos = m.get("turnos") or ([m["proximo"]] if (m.get("proximo") or {}).get("dia") else [])
         for t in candidatos:
             dia, hora = t.get("dia"), t.get("hora")
-            if not dia or (sid, dia, hora) in ocupados or not booking_horizon.allows(
-                    dia, s, site_doctors._doctor_catalog_by_name(m.get("medico"), s), site_base._now_art()):
+            owner = site_doctors._doctor_catalog_by_name(m.get("medico"), s)
+            if not dia or _taken_in(sid, ocupados, owner)(dia, hora) or not booking_horizon.allows(
+                    dia, s, owner, site_base._now_art()):
                 continue
             if hoy and dia != hoy:
                 continue
@@ -718,16 +884,14 @@ def _next_appointment_best(s, ocupados=None):
         return best
     if s.get("agenda"):
         libres = sorted(
-            (t["dia"], t["hora"]) for t in _agenda_slots(s["agenda"], solo_hoy=solo_hoy, service=s)
-            if (sid, t["dia"], t["hora"]) not in ocupados
-        )
+            (t["dia"], t["hora"]) for t in _agenda_slots(
+                s["agenda"], solo_hoy=solo_hoy, service=s, taken=_taken_in(sid, ocupados)))
         if libres:
             best = libres[0]
     for m in ([] if schedule_policy.has_schedule(s) else schedule_policy.pool(s, site_catalog._doctors(), keep=schedule_policy.offering)):
         for agenda in doctor_windows.for_service(m, s):
             libres = sorted((t["dia"], t["hora"]) for t in _agenda_slots(
-                agenda, solo_hoy=solo_hoy, service=s, doctor=m)
-                if (sid, t["dia"], t["hora"]) not in ocupados)
+                agenda, solo_hoy=solo_hoy, service=s, doctor=m, taken=_taken_in(sid, ocupados, m)))
             if libres and (best is None or libres[0] < best):
                 best = libres[0]
     return best
@@ -743,10 +907,68 @@ _SLOTS_DAYS = 6      # days with offered appointments
 # Public advance notice resolves through booking_horizon, including opening time.
 
 
-def _agenda_slots(agenda, now=None, solo_hoy=False, service=None, doctor=None):
+def _doctor_busy():
+    """`slot_holds.taken_by_doctor()`, or {} when it can't be read: never takes a page down."""
+    try:
+        from app.modules.turnos import slot_holds
+        return slot_holds.taken_by_doctor()
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _taken_in(sid, ocupados, doctor=None):
+    """`taken(dia, hora)` for `_agenda_slots` over a `slot_holds.taken()` set. With the `doctor`
+    whose agenda is being read, a minute that doctor is busy at is taken too — and only his:
+    another doctor of the service keeps it free (salud 30.11, ecografistas)."""
+    did = str((doctor or {}).get("id") or "") if isinstance(doctor, dict) else str(doctor or "")
+    if not did:
+        return lambda dia, hora: (sid, dia, hora) in ocupados
+    busy = _doctor_busy()
+    return lambda dia, hora: ((sid, dia, hora) in ocupados
+                              or did in busy.get((str(sid), dia, hora), ()))
+
+
+_WHOLE = contextvars.ContextVar("site_availability_whole_window", default=False)
+
+
+@contextlib.contextmanager
+def whole_window():
+    """Within the block, the patient's grid gets every free day of its booking
+    window, not the first `_SLOTS_DAYS`: the wizard's «Otras fechas» calendar
+    is drawn from that list, and with the cut it greyed Dec 14-28 of a service
+    that had free hours on all of them under «Verde: hay turnos disponibles»
+    (usability round 17, J1). The wizard's first screen still shows its first
+    days only (service.mjs DIAS_VISIBLES); bands and remedies keep the cut. The
+    chat's slot search reads the whole window too (usability round 34, J5: «the
+    Thursday of next week» was past the cut), and shows a few cards of it."""
+    mark = _WHOLE.set(True)
+    try:
+        yield
+    finally:
+        _WHOLE.reset(mark)
+
+
+def _desk_or_six(days):
+    """The grid's day cut: the first `_SLOTS_DAYS` days for the patient, every
+    day of its window for the desk (inside `booking_horizon.staff()`), whose
+    «Crear turno» month calendar is drawn from this same list, and for the
+    wizard's calendar (`whole_window()`)."""
+    if booking_horizon.is_staff() or _WHOLE.get():
+        return list(days)
+    return list(days)[:_SLOTS_DAYS]
+
+
+def _agenda_slots(agenda, now=None, solo_hoy=False, service=None, doctor=None, taken=None,
+                  all_days=False):
     """ALL future appointments of an `agenda` (same shape `_demo_next`
-    consumes), not just the first: [{dia, hora}] chronological, capped at
-    `_SLOTS_DAYS` days with appointments; every hour of those days.
+    consumes), not just the first: [{dia, hora}] chronological; every hour of
+    each day. The patient gets the first `_SLOTS_DAYS` days with a free hour;
+    `all_days` or the desk (`booking_horizon.staff()`) get the whole window.
+
+    `taken(dia, hora)` says a minute is already somebody's: it is left out,
+    and a day with no free hour does not count towards the cut — counted
+    before, six full days hid every later free day of the window (salud,
+    2026-11-16). The desk (inside `booking_horizon.staff()`) gets no cut.
 
     Exists because the service page used to offer a concrete appointment
     ("Today, 07:30") that the wizard later didn't know how to offer — it only
@@ -768,12 +990,23 @@ def _agenda_slots(agenda, now=None, solo_hoy=False, service=None, doctor=None):
     horizonte = booking_horizon.available_days(service, doctor, now)
     if solo_hoy:
         horizonte = min(1, horizonte)
+    sin_tope = all_days or booking_horizon.is_staff() or _WHOLE.get()
+    # A service that sets its own hours offers minutes that name nobody: a minute at which every
+    # doctor of its pool is off (their own closures) has nobody to take it, so it is not offered.
+    nadie = schedule_policy.nobody_at(service, site_catalog._doctors()) if service and doctor is None else None
     for offset in range(horizonte):  # cap: one month of advance notice
-        if dias_con_turnos >= _SLOTS_DAYS:
+        if not sin_tope and dias_con_turnos >= _SLOTS_DAYS:
             break
         d = now.date() + datetime.timedelta(days=offset)
         diso = d.isoformat()
         del_dia = _agenda_day_hours(franjas, excepciones, d, now)
+        # «Turnos por día»: a day that met its cap offers nothing to the patient (the desk books over it)
+        if del_dia and daily_cap.full(diso, service, doctor):
+            continue
+        if taken is not None:
+            del_dia = {h for h in del_dia if not taken(diso, h)}
+        if nadie is not None:
+            del_dia = {h for h in del_dia if not nadie(diso, h)}
         if del_dia:
             dias_con_turnos += 1
             out += [{"dia": diso, "hora": h} for h in sorted(del_dia)]
@@ -790,17 +1023,18 @@ def _agenda_day_hours(franjas, excepciones, d, now):
     `_agenda_slots` (what can be booked now) and `_next_opening` (when the
     next hidden slot becomes bookable) both read a day through here, so they
     can never disagree on what a day holds."""
-    import datetime
-    excs = _day_exceptions(excepciones, d.isoformat())
+    diso = d.isoformat()
+    excs = _day_exceptions(excepciones, diso)
     if any(e.get("tipo") == "cerrado" for e in excs):
         return set()
-    ventanas = [fr for fr in franjas if (d.isoweekday() % 7) in (fr.get("dias") or [])]
+    ventanas = schedule_policy.bands_for_day(franjas, d)
     ventanas += [e for e in excs if e.get("tipo") == "extra"]
     del_dia = set()
     # The desk (inside `booking_horizon.staff()`) also sees the hours hidden
     # from the web (`cupos.web: 0`): they are the ones it keeps for phone
     # bookings, as «Pacientes de hoy» already shows them. The patient never does.
     for_desk = booking_horizon.is_staff()
+    gone = booking_horizon.elapsed_minutes(d, now)
     for v in ventanas:
         if not for_desk and not _web_slots_enabled(v):
             continue
@@ -812,13 +1046,10 @@ def _agenda_day_hours(franjas, excepciones, d, now):
         cada = int(v.get("cada_min") or 20)
         if cada <= 0:
             continue
-        t, fin = dh * 60 + dm, hh * 60 + hm
-        while t < fin:
+        for t in schedule_policy.slot_starts(dh * 60 + dm, hh * 60 + hm, cada):
             hora = f"{t // 60:02d}:{t % 60:02d}"
-            if (datetime.datetime.combine(d, datetime.time(t // 60, t % 60)) > now
-                    and not _time_blocked(hora, excs)):
+            if t >= gone and not _time_blocked(hora, excs):
                 del_dia.add(hora)
-            t += cada
     return del_dia
 
 
@@ -828,7 +1059,32 @@ def _agenda_day_hours(franjas, excepciones, d, now):
 _OPENING_SCAN_DAYS = 400
 
 
-def _next_opening(s, medico_ref=None, now=None):
+def _schedules_of(s, medico_ref=None):
+    """[(agenda, owner)]: the schedules a grid of `s` is drawn from — the
+    service's own, or each offering person's windows there (one person with
+    `medico_ref`). `_next_opening` and the wizard calendar's greyed days
+    (`site_slot_lines._calendar_days`) read the same list."""
+    if schedule_policy.has_schedule(s):
+        return [(s["agenda"], None)]
+    doctor = _doctor_for_ref(s, medico_ref) if medico_ref else None
+    pool = [doctor] if doctor else schedule_policy.pool(s, site_catalog._doctors(), keep=schedule_policy.offering)
+    return [(a, m) for m in pool for a in doctor_windows.for_service(m, s)]
+
+
+def _block_schedules(s, medico_ref=None):
+    """[(agenda, owner)] of ONE grid block: a named person's own windows for
+    `s` (`doctor_windows.for_service` — on a service with its own agenda,
+    that agenda with the person's closures on top), else `_schedules_of`.
+    The calendar's greyed days read it (code review of round 33, finding 6:
+    a week the doctor is away was greyed «full» from the service's agenda)."""
+    if medico_ref and schedule_policy.has_schedule(s):
+        doctor = _doctor_for_ref(s, medico_ref)
+        if doctor:
+            return [(a, None) for a in doctor_windows.for_service(doctor, s)]
+    return _schedules_of(s, medico_ref)
+
+
+def _next_opening(s, medico_ref=None, now=None, with_day=False):
     """When the wizard's empty grid gets new slots, from real data only.
 
     La contraparte técnica (hospital, 2026-10-17): «Ahora no hay turnos» must say what day
@@ -851,12 +1107,7 @@ def _next_opening(s, medico_ref=None, now=None):
     if not _offers_appointments(s) or _opens_same_day(s):
         return None
     now = now or site_base._now_art()
-    if schedule_policy.has_schedule(s):
-        agendas = [(s["agenda"], None)]
-    else:
-        doctor = _doctor_for_ref(s, medico_ref) if medico_ref else None
-        pool = [doctor] if doctor else schedule_policy.pool(s, site_catalog._doctors(), keep=schedule_policy.offering)
-        agendas = [(a, m) for m in pool for a in doctor_windows.for_service(m, s)]
+    agendas = _schedules_of(s, medico_ref)
     best = None
     for agenda, owner in agendas:
         if not isinstance(agenda, dict):
@@ -866,21 +1117,25 @@ def _next_opening(s, medico_ref=None, now=None):
             continue
         horizonte = booking_horizon.available_days(s, owner, now)
         dias = booking_horizon.days_for(s, owner)
-        apertura = booking_horizon.opens_for(s, owner)
         for offset in range(horizonte, horizonte + _OPENING_SCAN_DAYS):
             d = now.date() + datetime.timedelta(days=offset)
             if best is not None and d - datetime.timedelta(days=dias - 1) >= best[0]:
                 break
             if _agenda_day_hours(franjas, agenda.get("excepciones") or [], d, now):
-                abre = max(d - datetime.timedelta(days=dias - 1), now.date())
+                # the same opening the window refusal names (booking_horizon.opening)
+                abre, apertura = booking_horizon.opening(d, s, owner)
+                abre = max(abre, now.date())
                 if best is None or abre < best[0]:
-                    best = (abre, apertura)
+                    best = (abre, apertura, d)
                 break
     if best is None:
         return {"estado": "sin_fechas"} if agendas else None
-    dia, apertura = best
-    return {"estado": "fecha", "dia": dia.isoformat(),
-            "hora": "" if apertura == "00:00" else apertura}
+    dia, apertura, para = best
+    out = {"estado": "fecha", "dia": dia.isoformat(),
+           "hora": "" if apertura == "00:00" else apertura}
+    # `with_day`: also the day of care that opens then (`para`) — the line
+    # under a grid's calendar names it (usability round 14, J2)
+    return dict(out, para=para.isoformat()) if with_day else out
 
 
 def _no_slots_info(s, medico_ref=None, now=None):
@@ -896,6 +1151,15 @@ def _no_slots_info(s, medico_ref=None, now=None):
     if apertura:
         out["apertura"] = apertura
     return out
+
+
+def _grid_refresh_in(slots, now=None):
+    """Seconds this grid of doctors stays true: the wizard re-reads it when its
+    earliest hour passes, so a gone hour never stays on screen. None without
+    an hour."""
+    return booking_horizon.expires_in(
+        [t for m in (slots or {}).get("medicos") or [] if isinstance(m, dict)
+         for t in (m.get("turnos") or [])], now)
 
 
 def _place_of(s):
@@ -920,7 +1184,9 @@ def _place_of(s):
         "centro_nombre": nombre,
         "centro_href": f'/center/{centro["slug"]}' if centro.get("slug") else "",
         "sede": sede,
-        "lugar": (f"{sede} · {nombre}" if sede and nombre else (sede or nombre)),
+        # The hospital first, its annex after it, no «·» between them
+        # (the product owner's meeting 2026-11-24: a branch sits under its own hospital).
+        "lugar": (f"{nombre}, {sede}" if sede and nombre else (sede or nombre)),
     }
 
 
@@ -934,13 +1200,21 @@ def _doctor_meta(m):
     text.
 
     With no catalog entry (a name that only comes from Mi Salud Digital) it
-    returns empty: no specialty is made up."""
+    returns empty: no specialty is made up.
+
+    `avatar` (only when the doctor has a portrait): the wizard's turn card
+    shows the person the patient books with (product owner, 2026-11-19);
+    without one nothing is drawn, never an initials circle."""
     if not isinstance(m, dict):
         return {"especialidad": "", "esp_href": ""}
-    return {
-        "especialidad": " · ".join(site_doctors._doctor_specialty_labels(m)),
+    out = {
+        "especialidad": ", ".join(site_doctors._doctor_specialty_labels(m)),
         "esp_href": f'/d/{m["cluster"]}' if m.get("cluster") else "",
     }
+    foto = site_doctors._doctor_avatar_fields(m).get("avatar")
+    if foto:
+        out["avatar"] = foto
+    return out
 
 
 def own_hold_tokens(hold_token, request):
@@ -949,6 +1223,13 @@ def own_hold_tokens(hold_token, request):
     owner (2026-11-15). Lazy import, like `slot_holds.taken()` above."""
     from app.modules.turnos import slot_holds
     return slot_holds.own_tokens(hold_token, slot_holds._session_user(request))
+
+
+def account_hold_tokens(user):
+    """The account's own hold tokens when only the signed-in patient is known
+    (a server-painted page has no browser token)."""
+    from app.modules.turnos import slot_holds
+    return slot_holds.own_tokens(None, user)
 
 
 def _appointments_for_service(s, exclude_token=None):
@@ -974,19 +1255,16 @@ def _appointments_for_service(s, exclude_token=None):
         return {}
     solo_hoy = _opens_same_day(s)
     sid = s.get("id")
-    try:
-        from app.modules.turnos import slot_holds
-        ocupados = slot_holds.taken(exclude_token)
-    except Exception:  # noqa: BLE001
-        ocupados = set()
+    ocupados = _taken_for(exclude_token)
 
     hoy = site_base._today_art().isoformat() if solo_hoy else None
     msd = {} if schedule_policy.has_schedule(s) else _slot_source_info(s)
     if msd.get("medicos"):
         libres = []
         for m in msd["medicos"]:
+            busy_for = _taken_in(sid, ocupados, site_doctors._doctor_catalog_by_name(m.get("medico"), s))
             turnos = [t for t in (m.get("turnos") or [])
-                      if (sid, t.get("dia"), t.get("hora")) not in ocupados
+                      if not busy_for(t.get("dia"), t.get("hora"))
                       and (not hoy or t.get("dia") == hoy)
                       and booking_horizon.allows(t.get("dia"), s,
                           site_doctors._doctor_catalog_by_name(m.get("medico"), s), site_base._now_art())]
@@ -994,7 +1272,10 @@ def _appointments_for_service(s, exclude_token=None):
                 source_name = m.get("medico", "")
                 catalogo = site_doctors._doctor_catalog_by_name(source_name, s)
                 libres.append(dict({
-                    "medico": (catalogo.get("nombre") if catalogo else source_name) or "",
+                    # a name only Mi Salud Digital knows comes shouted
+                    # («PEREZ JUAN»); it titles the wizard («Turno con …»)
+                    "medico": format.person_name(
+                        (catalogo.get("nombre") if catalogo else source_name) or ""),
                     "medico_id": catalogo.get("id") if catalogo else "",
                     "medico_href": (f'/doctor/{catalogo["id"]}'
                                     if catalogo and catalogo.get("id") else ""),
@@ -1014,9 +1295,8 @@ def _appointments_for_service(s, exclude_token=None):
             agendas += [(a, m) for a in doctor_windows.for_service(m, s)]
     vistos, turnos = set(), []
     for a, owner in agendas:
-        for t in _agenda_slots(a, solo_hoy=solo_hoy, service=s, doctor=owner):
-            if (sid, t["dia"], t["hora"]) in ocupados:
-                continue
+        for t in _agenda_slots(a, solo_hoy=solo_hoy, service=s, doctor=owner,
+                               taken=_taken_in(sid, ocupados, owner)):
             k = (t["dia"], t["hora"])
             if k not in vistos:
                 vistos.add(k)
@@ -1025,7 +1305,7 @@ def _appointments_for_service(s, exclude_token=None):
         return {}
     turnos.sort(key=lambda t: (t["dia"], t["hora"]))
     # The day cap applies AFTER merging the sources; a day is never cut by hour.
-    dias = sorted({t["dia"] for t in turnos})[:_SLOTS_DAYS]
+    dias = set(_desk_or_six(sorted({t["dia"] for t in turnos})))
     salida = [t for t in turnos if t["dia"] in dias]
     return {"medicos": [dict({"medico": "", "medico_id": "", "medico_href": "",
                               "turnos": salida}, **_place_of(s))], "fuente": "agenda"}
@@ -1050,6 +1330,50 @@ def _doctor_service_agendas(s, doctor):
     return doctor_windows.for_service(doctor, s)
 
 
+_TAKEN_ONCE = contextvars.ContextVar("site_availability_taken_once", default=None)
+
+
+@contextlib.contextmanager
+def one_taken_read():
+    """Within the block, what is taken is read once per caller's tokens and
+    shared by every grid built in it: one slots request builds the service's
+    grid and one per person offered beside it, and each of them read the
+    holds again (code review of usability round 28)."""
+    if _TAKEN_ONCE.get() is not None:
+        yield
+        return
+    mark = _TAKEN_ONCE.set({})
+    try:
+        yield
+    finally:
+        _TAKEN_ONCE.reset(mark)
+
+
+def _taken_for(exclude_token):
+    """`slot_holds.taken(exclude_token)`, read once inside `one_taken_read()`;
+    set() when the module or the database are not there. The account holds
+    bound by `own_holds_of` are the caller's too: the chat reads the wizard's
+    grid with them free, as the band does (usability round 29, J1)."""
+    memo = _TAKEN_ONCE.get()
+    if isinstance(exclude_token, (list, tuple, set, frozenset)):
+        tokens = {str(t) for t in exclude_token if t}
+    else:
+        tokens = {str(exclude_token)} if exclude_token else set()
+    tokens |= {str(t) for t in (_OWN.get() or {}).get("tokens") or () if t}
+    clave = tuple(sorted(tokens))
+    exclude_token = clave or None
+    if memo is not None and clave in memo:
+        return memo[clave]
+    try:
+        from app.modules.turnos import slot_holds
+        ocupados = slot_holds.taken(exclude_token)
+    except Exception:  # noqa: BLE001
+        ocupados = set()
+    if memo is not None:
+        memo[clave] = ocupados
+    return ocupados
+
+
 def _appointments_for_doctor(s, medico_ref, exclude_token=None):
     """Public slots for the doctor already assigned to an approved request.
 
@@ -1062,27 +1386,21 @@ def _appointments_for_doctor(s, medico_ref, exclude_token=None):
     doctor = _doctor_for_ref(s, medico_ref)
     if not doctor:
         return {}
-    centro = s.get("centro")
     agendas = _doctor_service_agendas(s, doctor)
     if not agendas:
         return {}
-    try:
-        from app.modules.turnos import slot_holds
-        ocupados = slot_holds.taken(exclude_token)
-    except Exception:  # noqa: BLE001
-        ocupados = set()
+    ocupados = _taken_for(exclude_token)
     vistos, turnos = set(), []
     for agenda in agendas:
         for turno in _agenda_slots(agenda, solo_hoy=_opens_same_day(s), service=s,
-                                    doctor=None if schedule_policy.has_schedule(s) else doctor):
-            if (s.get("id"), turno["dia"], turno["hora"]) in ocupados:
-                continue
+                                    doctor=None if schedule_policy.has_schedule(s) else doctor,
+                                    taken=_taken_in(s.get("id"), ocupados, doctor)):
             key = (turno["dia"], turno["hora"])
             if key not in vistos:
                 vistos.add(key)
                 turnos.append(turno)
     turnos.sort(key=lambda t: (t["dia"], t["hora"]))
-    dias = sorted({t["dia"] for t in turnos})[:_SLOTS_DAYS]
+    dias = set(_desk_or_six(sorted({t["dia"] for t in turnos})))
     salida = [t for t in turnos if t["dia"] in dias]
     return ({"medicos": [dict({
                  "medico": doctor.get("nombre") or str(medico_ref),
@@ -1177,5 +1495,5 @@ def _week_hours(s):
             continue
         for c in (m.get("centros") or []):
             if c.get("centro") == s.get("centro"):
-                total += sum(site_schedule._window_hours(fr) for fr in (c.get("franjas") or []))
+                total += sum(site_schedule._window_hours(fr) for fr in schedule_policy.current(c.get("franjas")))
     return total

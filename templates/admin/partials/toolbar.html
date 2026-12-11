@@ -1,0 +1,42 @@
+{#
+  templates/admin/partials/toolbar.html — the Jinja mirror of THE Toolbar.
+
+  The row of a staff list (search, filters, tools) is written once, in the
+  Toolbar block of static/platform/admin-filter-controls.mjs. A screen whose
+  row has to be in the page before its controller runs (Solicitudes: the
+  controller reads the fields by id as it loads) takes the SAME markup from
+  these macros; it never writes the row itself.
+
+  This file is not a second design: `toolbar` mirrors `Filters.toolbarHtml`,
+  `search_html` mirrors `Filters.searchHtml`, `attr_text` mirrors `attrText`,
+  byte for byte. tests/admin-toolbar-one-source.test.mjs renders both sides
+  with the same specs and compares them, so a change of the row is made in
+  the module and repeated here, or that test is red.
+
+  `filters` and `tools` are markup (a `set` block of the calling template);
+  a plain string is escaped.
+#}
+{%- macro attr_text(attrs) -%}
+{%- if attrs is string -%}
+{%- if attrs %} {{ attrs|safe }}{% endif -%}
+{%- elif attrs -%}
+{%- for key, value in attrs.items() -%}
+{%- if value is sameas true %} {{ key }}{% elif value is not none and value is not sameas false %} {{ key }}="{{ value }}"{% endif -%}
+{%- endfor -%}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro search_html(o) -%}
+{%- set o = o or {} -%}
+{%- set placeholder = '' if o.get('placeholder') is none else o.get('placeholder')|string -%}
+{%- set label = placeholder if o.get('label') is none else o.get('label')|string -%}
+<input class="adm-search cnt-search" type="search" autocomplete="off"
+{%- if o.get('id') %} id="{{ o.get('id') }}"{% endif %} value="{{ '' if o.get('value') is none else o.get('value') }}" placeholder="{{ placeholder }}"
+{%- if label %} aria-label="{{ label }}"{% endif -%}
+{{ attr_text(o.get('attrs')) }}>
+{%- endmacro -%}
+
+{%- macro toolbar(name='', search=none, filters='', tools='', attrs=none) -%}
+<div class="cnt-toolbar{% if name %} {{ name }}{% endif %}"{{ attr_text(attrs) }}><div class="cnt-toolbar-filters">
+{%- if search %}{{ search_html(search) }}{% endif %}{{ filters or '' }}</div><div class="cnt-toolbar-right">{{ tools or '' }}</div></div>
+{%- endmacro -%}

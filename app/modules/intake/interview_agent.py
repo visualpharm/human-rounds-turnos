@@ -459,7 +459,14 @@ def sin_marcadores(texto):
     return _parse_opciones(_strip_fin(texto))
 
 
-def _fake_answer(historial, texto="", reabierta=False):
+_FAKE_CLAVES = ("stub_reason", "stub_onset", "stub_additional")
+
+
+def _fake_answer(historial, texto="", reabierta=False, ledger=None):
+    """The scripted reply of TURNOS_FAKE_AI=1. The demo's visitor interview
+    runs on it (nothing a visitor types goes to a model), so it speaks the
+    language of the conversation like the real path: the patient's first
+    message, else the interface (`dialogue.copy`)."""
     marcador = _FAKE_MARKERS_RE.match(str(texto or ""))
     if marcador:
         return marcador.group(1)
@@ -467,11 +474,11 @@ def _fake_answer(historial, texto="", reabierta=False):
     # la misma pregunta fija — determinística para los tests, independiente
     # de cuántos turnos ya tenía el historial anterior.
     if reabierta and not str(texto or "").strip():
-        return _FAKE_REABIERTA
+        return dialogue.copy("stub_reopened", _FAKE_REABIERTA, ledger)
     n_asst = len([m for m in (historial or []) if m.get("role") == "assistant"])
     if n_asst < len(_FAKE_PREGUNTAS):
-        return _FAKE_PREGUNTAS[n_asst]
-    return _FAKE_CIERRE
+        return dialogue.copy(_FAKE_CLAVES[n_asst], _FAKE_PREGUNTAS[n_asst], ledger)
+    return dialogue.copy("stub_closing", _strip_fin(_FAKE_CIERRE), ledger) + " [fin]"
 
 
 # ---- persistence (best-effort, same contract as chat_agent) ---------------
@@ -522,11 +529,11 @@ def _load_history(clave):
 
 
 def _close(interview):
-    """Flips the interview to 'done' and best-effort kicks Phase 3's
-    analysis — a stub today (modules/intake/analysis.py), real triage
-    later. Never raises: closing the chat for the patient must never fail
-    because the analysis step did. A case chat has no interview row and no
-    analysis: its summary is case_chat.finish()'s job."""
+    """Flips the interview to 'done' and best-effort asks for Phase 3's
+    analysis (modules/intake/analysis.py: here, or the heavy worker's job
+    `interview.close` where it runs). Never raises: closing the chat for the
+    patient must never fail because the analysis step did. A case chat has no
+    interview row and no analysis: its summary is case_chat.finish()'s job."""
     if es_caso(interview):
         return
     try:
@@ -536,7 +543,7 @@ def _close(interview):
         _log(f"no se pudo cerrar la entrevista {interview.get('id')}: {log_pii.exc(e)}")
     try:
         from app.modules.intake import analysis
-        analysis.analyze_interview(interview)
+        analysis.ask_analysis(interview)
     except Exception as e:  # noqa: BLE001
         _log(f"analyze_interview falló para {interview.get('id')}: {log_pii.exc(e)}")
 
@@ -827,7 +834,7 @@ def run_turn(interview, texto, imagen=None, reabierta=False):
 
     try:
         if fake:
-            contenido = _fake_answer(historial, texto, reabierta=reabierta)
+            contenido = _fake_answer(historial, texto, reabierta=reabierta, ledger=ledger)
         else:
             contenido = _model_reply(interview, texto, historial, contenido_usuario, ledger, reabierta)
     except Exception as e:  # noqa: BLE001

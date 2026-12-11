@@ -22,21 +22,32 @@ DNI, nombre, apellido, sexo y fecha de nacimiento. El DOMICILIO está impreso
              hace client-side con canvas, acá nunca se toca la imagen.
     no se pudo leer → {"ok": false}   (el form sigue a mano, nunca bloquea)
 
+  Donde corre el worker de la cola heavy (core.jobs.queued_mode; el dueño,
+  2026-11-30: lo pesado nunca en el proceso web) la lectura es el trabajo
+  `dni.read`: la foto espera en el almacén de archivos (`dni/<token>.img`, con
+  su nota `dni/<token>.json`) sólo mientras el worker la lee, y la subida
+  contesta enseguida {"ok": true, "estado": "leyendo", "lectura": <token>}.
+  GET /api/ocr-dni/<token> contesta {"estado": "leyendo"} o lo de arriba con
+  {"estado": "listo"}; tener el token es el permiso (como el de la orden). Sin
+  worker todo es como antes: se lee en el pedido y no se guarda nada.
+
 Reusa el cliente OpenRouter de ai_referral (mismo Gemini Flash, misma key). Modo
 FAKE con TURNOS_FAKE_AI=1 (sin red, para tests/CI). Rate limit propio por IP
 (bucket separado de abuse_guard.py: el WiFi del hospital comparte IP entre muchos
 pacientes) + Turnstile en producción, igual que /api/analyze-order.
 
-Sólo stdlib + ai_referral. Nunca tumba el arranque del server.
+Nunca tumba el arranque del server.
 """
 
 import re
 import json
 import base64
+import secrets
+import time
 
 from app.ai import ai_referral
 from app.cuentas.native_result import Result
-from app.core import rate_window
+from app.core import file_store, jobs, paths, rate_window
 from app.core.ids import digits as _digits
 
 MAX_BYTES = 8 * 1024 * 1024  # el cliente ya baja la foto a <=2000px; techo de sanidad
@@ -344,8 +355,12 @@ def _process_core(headers, client_host, body):
     # IA caída (tope diario agotado / OpenRouter caído): no gastamos un token
     # que va a fallar. Respondemos ia_no_disponible y el form pide todo a mano
     # (el cliente además esconde la tarjeta de foto vía /api/ai-status).
+    # Donde los pacientes entran por el portal (TURNOS_PATIENT_PORTAL_LOGIN=1)
+    # no hay alta con foto del DNI: ninguna foto va a la IA, como dice el
+    # registro de IA («sin uso»).
     from app.ai import ai_health
-    if not ai_health.available():
+    from app.cuentas import portal_identity
+    if portal_identity.patient_login_enabled() or not ai_health.available():
         return Result.json({"ok": False, "motivo": "ia_no_disponible"})
 
     # Turnstile (mismo gate del sitio) + rate limit propio + fair-use. Sin
@@ -368,7 +383,28 @@ def _process_core(headers, client_host, body):
             status=429)
     if not _permitido(ip):
         return Result.json({"error": "demasiadas consultas, esperá un rato"}, status=429)
+    return Result.json(leer(data_uri, mime, lado, ip))
 
+
+def state_core(token):
+    """GET /api/ocr-dni/<token>: the reading of an uploaded photo (the job `dni.read`)."""
+    status, out = estado_lectura(token)
+    headers = {"Retry-After": "2"} if out.get("estado") == "leyendo" else None
+    return Result.json(out, status=status, extra_headers=headers)
+
+
+# ---- la lectura: en el pedido o como trabajo de la cola heavy ----------------
+
+DNI_DIR = paths.project_path("data", "dni")
+_AREA = file_store.Area("dni/", lambda: DNI_DIR)
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{16,64}")
+_LEFTOVER_S = 3600
+
+
+def _leer_y_registrar(data_uri, mime, lado, quien, mesa=False):
+    """One reading of the photo, its cost recorded under `quien` (the IP, or the desk account); what the
+    route answers. `mesa`: the desk's form, which never crops a portrait (no `bbox`)."""
+    from app.ai import ai_costs
     out = (leer_frente(data_uri, mime) if lado == "frente"
            else leer_dorso(data_uri, mime) if lado == "dorso"
            else leer_foto(data_uri, mime))
@@ -378,10 +414,105 @@ def _process_core(headers, client_host, body):
     # Sólo registramos costo si de verdad hubo una llamada al modelo (no cuando
     # falló por servicio antes de consumir tokens).
     if not svc:
-        ai_costs.record("ocr_" + lado, cost_usd=costo, ip=ip,
-                            model=modelo, recognized=bool(out.get("ok")))
+        ai_costs.record("ocr_" + lado, cost_usd=costo, ip=quien,
+                        model=modelo, recognized=bool(out.get("ok")))
     # Si el fallo fue de SERVICIO (no una foto ilegible), decílo claro: el
     # cliente muestra "no disponible ahora", no "probá con más luz".
     if not out.get("ok") and svc:
         out["motivo"] = "ia_no_disponible"
-    return Result.json(out)
+    if mesa:
+        out.pop("bbox", None)
+    return out
+
+
+def leer(data_uri, mime, lado, quien, *, mesa=False):
+    """The reading of a DNI photo once the route's gates passed. Without the heavy worker it runs here and
+    returns what was read; with it, the photo goes to the store for the job `dni.read` and the answer is
+    «leyendo» with the token to poll. A full queue or a store that does not answer is the reader being
+    unavailable (the form goes on by hand), never the web reading."""
+    if not jobs.queued_mode():
+        return _leer_y_registrar(data_uri, mime, lado, quien, mesa)
+    _barrer()
+    token = secrets.token_urlsafe(16)
+    nota = {"lado": lado, "mime": mime, "quien": quien, "mesa": bool(mesa)}
+    try:
+        _AREA.put(token + ".json", json.dumps(nota).encode("utf-8"), "application/json")
+        _AREA.put(token + ".img", base64.b64decode(data_uri.split(",", 1)[1]), mime)
+    except OSError:  # file_store.Unavailable is one
+        _quitar(token)
+        return {"ok": False, "motivo": "ia_no_disponible"}
+    if jobs.submit("dni.read", token)["state"] == "failed":  # the heavy queue is full
+        _quitar(token)
+        return {"ok": False, "motivo": "ia_no_disponible"}
+    return {"ok": True, "estado": "leyendo", "lectura": token}
+
+
+@jobs.body("dni.read")
+def _leer_trabajo(token):
+    """The job: the photo out of the store, read and recorded as in the request, then removed."""
+    try:
+        nota = json.loads(_AREA.get(token + ".json"))
+        crudo = _AREA.get(token + ".img")
+    except file_store.Missing:
+        _quitar(token)
+        raise jobs.Failed("archivo_ausente") from None
+    except file_store.Unavailable:
+        raise jobs.Transient("store") from None
+    try:
+        mime = str(nota.get("mime") or "image/jpeg")
+        data_uri = f"data:{mime};base64," + base64.b64encode(crudo).decode("ascii")
+        return _leer_y_registrar(data_uri, mime, nota.get("lado") or "frente", nota.get("quien"),
+                                 bool(nota.get("mesa")))
+    finally:
+        _quitar(token)
+
+
+def estado_lectura(token):
+    """(status, body) of a reading by its token: «leyendo», or what was read with «listo». A reading that
+    failed is the form going on by hand — `ia_no_disponible` when the queue was full or it ran out of
+    time. 404 for an unknown token, another kind of job or an expired reading."""
+    if not _TOKEN.fullmatch(str(token or "")):
+        return 404, {"error": "no_encontrado"}
+    st = jobs.status_of("dni.read", token)
+    if st is None:
+        return 404, {"error": "no_encontrado"}
+    if st["state"] in ("queued", "running"):
+        return 200, {"ok": True, "estado": "leyendo", "lectura": token}
+    if st["state"] == "done":
+        return 200, dict(st["result"] or {"ok": False}, estado="listo")
+    out = {"ok": False, "estado": "listo"}
+    if st["error"] in ("cola_llena", "timeout"):
+        out["motivo"] = "ia_no_disponible"
+    return 200, out
+
+
+def _quitar(token):
+    for name in (token + ".img", token + ".json"):
+        try:
+            _AREA.delete(name)
+        except OSError:  # the store down: the sweep takes it later
+            pass
+
+
+def purge_leftovers(max_age_s=_LEFTOVER_S):
+    """Photos (and notes) of readings left in the store past `max_age_s` — a job that never ran to its
+    end. Returns how many files went."""
+    cutoff, n = time.time() - max_age_s, 0
+    for name, when in _AREA.entries():
+        if when is not None and when < cutoff:
+            try:
+                _AREA.delete(name)
+                n += 1
+            except OSError:
+                continue
+    return n
+
+
+def _barrer():
+    """At each queued reading: what is left of old ones goes (the photos, the expired rows). Never fails
+    the upload."""
+    try:
+        purge_leftovers()
+        jobs.purge_expired(kind="dni.read")
+    except Exception:  # noqa: BLE001 — a sweep that fails now runs at the next upload
+        pass

@@ -299,7 +299,9 @@ class TestPaginaPreparacion(unittest.TestCase):
         self.assertIn('/vendor/lottie/lottie_light.min.js?v=1', html)
         from app.core import static_fingerprint
         self.assertIn(static_fingerprint.module_url("modules/turnos/upload-order.mjs"), html)
-        self.assertIn('<script type="importmap">', html)
+        # wz-upload arrives by its fingerprinted URL (cfg.uploadUrl), no import map.
+        self.assertNotIn('<script type="importmap">', html)
+        self.assertIn(static_fingerprint.module_url("modules/turnos/wz-upload.mjs"), html)
         self.assertIn("takePendingFile: takePendingFile", html)
         self.assertIn("uploadUnavailable: uploadUnavailable", html)
 
@@ -342,6 +344,24 @@ class TestPaginaPreparacion(unittest.TestCase):
         self.assertIn('href="/service/ecografia-hospital"', crumb)
         self.assertIn('<p class="svc-sub" id="prep-sub" hidden></p>', html)
 
+    def test_servicio_sin_orden_obligatoria_ofrece_seguir_sin_ella(self):
+        # usability round 16, J7: Radiografía books without an order, but
+        # «Subí tu orden» read as a required step with no way back
+        from app.patient_web import site_preparation
+        from app.ai import ai_referral
+        opcional = {"id": "rx-x", "nombre": "Radiografía", "categoria": "estudios", "modo": "solicitud"}
+        requerida = dict(opcional, modo="solicitud_con_orden")
+        with patch.object(preparation.site_catalog, "_service_by_id", return_value=opcional):
+            html = _CLIENT.request("GET", "/upload-order?service=rx-x").content.decode()
+        self.assertIn('href="/service/rx-x/book">No tengo la orden todavía</a>', html)
+        with patch.object(preparation.site_catalog, "_service_by_id", return_value=requerida):
+            html = _CLIENT.request("GET", "/upload-order?service=rx-x").content.decode()
+        self.assertNotIn("No tengo la orden todavía", html)
+        with patch.object(ai_referral, "reading_enabled", return_value=True):
+            self.assertIn("No hace falta subir la orden", site_preparation._prep_teaser_html(opcional))
+            self.assertNotIn("No hace falta subir la orden", site_preparation._prep_teaser_html(requerida))
+            self.assertNotIn("No hace falta subir la orden", site_preparation._prep_teaser_html(None))
+
     def test_resultado_no_promete_instrucciones_que_no_existen(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(root, "app", "modules", "turnos", "upload-order.mjs"), encoding="utf-8") as source:
@@ -377,13 +397,17 @@ class TestPaginaPreparacion(unittest.TestCase):
         with open(os.path.join(root, "app", "modules", "turnos", "upload-order.mjs"), encoding="utf-8") as source:
             frontend = source.read()
         self.assertIn(
-            ".prep-sub{font-size:18px;line-height:1.3;font-weight:700;"
+            ".prep-sub{font-size:var(--fs-block);line-height:1.3;font-weight:700;"
             "color:var(--text);",
             frontend,
         )
         self.assertIn(".prep-block{margin:24px 0 0;}", frontend)
-        self.assertIn(".prep-resumen{font-size:17px;line-height:1.5;color:var(--text);", frontend)
-        self.assertIn(".prep-nota{font-size:16px;line-height:1.5;color:var(--text);", frontend)
+        self.assertIn(".prep-resumen{font-size:var(--fs-body);line-height:1.5;color:var(--text);", frontend)
+        self.assertIn(".prep-nota{font-size:var(--fs-body);line-height:1.5;color:var(--text);", frontend)
+        # The service page's note is read as much as the wizard's: dark, 16px (usability round 6).
+        with open(os.path.join(root, "app", "patient_web", "site_shell.py"), encoding="utf-8") as source:
+            shell = source.read()
+        self.assertIn(".prep-nota{margin:0 0 12px;font-size:var(--fs-body);line-height:1.5;color:var(--text);", shell)
         # "Referencias" pasó por T() (i18n, 2026-08-04) — mismo texto, ahora traducible.
         self.assertIn('<details class="prep-fuentes"><summary>\' + esc(T("upload.result.sources", null, "Referencias"))', frontend)
         self.assertNotIn("text-transform:uppercase", frontend)
@@ -393,11 +417,18 @@ class TestPaginaPreparacion(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(root, "app", "modules", "turnos", "service.mjs"), encoding="utf-8") as source:
             frontend = source.read()
+        # Round 51 drew both endings (sent, confirmed) with ONE receipt, `reciboHtml`: the
+        # turno (`successHtml`) comes first and the preparation below it.
         success = frontend[
             frontend.index("function renderSuccess"):
-            frontend.index("function submit", frontend.index("function renderSuccess"))
+            frontend.index("function reciboHtml", frontend.index("function renderSuccess"))
         ]
-        self.assertLess(success.index("successHtml(false)"), success.index("prepHtml +"))
+        self.assertIn("host.innerHTML = reciboHtml(confirmado)", success)
+        recibo = frontend[
+            frontend.index("function reciboHtml"):
+            frontend.index("function reciboPrep", frontend.index("function reciboHtml"))
+        ]
+        self.assertLess(recibo.index("successHtml(confirmado)"), recibo.index("prepDelTurnoHtml()"))
 
     def test_ruta_desconocida_false(self):
         for method in ("GET", "POST"):
@@ -460,6 +491,29 @@ class TestAnalizarOrdenAntiAbuso(unittest.TestCase):
         self.assertEqual(h.status_code, 200)
         self.assertIn("preparacion_no_reconocidos", h.json()["ai"])
         self.assertIsInstance(h.json()["ai"]["preparacion_no_reconocidos"], list)
+
+    def test_la_guia_del_servicio_dice_que_no_salio_de_la_orden(self):
+        # Usability round 6 J83: the order named no study, the service's guide
+        # stood in and was stored as if the order said it — the receipt never
+        # added «si tu orden indica otro ayuno, seguí tu orden».
+        guia = {"id": "guia-del-servicio", "ayuno_horas": 8}
+
+        def fake_match(textos, servicio_id=None):
+            return ([guia], []) if servicio_id else ([], list(textos or []))
+
+        body = {"servicio_id": "audiometria-ostende", "especialidad": "Audiometría", **_orden_body()}
+        with patch.object(preparation, "match_studies", side_effect=fake_match):
+            h = TestClient(_TEST_APP, client=("11.11.11.13", 50000)).request("POST", "/api/analyze-order", json=body)
+        self.assertEqual(h.status_code, 200)
+        self.assertEqual([e["id"] for e in h.json()["ai"]["preparacion"]], ["guia-del-servicio"])
+        self.assertIs(h.json()["ai"].get("preparacion_de_servicio"), True)
+
+        def order_match(textos, servicio_id=None):
+            return ([guia], [])
+
+        with patch.object(preparation, "match_studies", side_effect=order_match):
+            h = TestClient(_TEST_APP, client=("11.11.11.14", 50000)).request("POST", "/api/analyze-order", json=body)
+        self.assertNotIn("preparacion_de_servicio", h.json()["ai"])
 
 
 if __name__ == "__main__":

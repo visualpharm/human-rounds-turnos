@@ -88,12 +88,17 @@ for (const screen of screens) {
       for (const width of widths) {
         await page.setViewportSize({ width, height: 900 });
         await page.evaluate(() => document.fonts.ready);
-        const geometry = await page.evaluate((hostSelector) => {
+        const measure = () => page.evaluate((hostSelector) => {
           const host = document.querySelector(hostSelector), r = host.getBoundingClientRect();
           return { viewport: innerWidth, documentWidth: document.documentElement.scrollWidth,
             left: r.left, right: r.right, rows: host.querySelectorAll("tbody tr").length,
             title: document.querySelector("#adm-h1").textContent.trim() };
         }, screen.host);
+        // The table engine re-measures its block after a resize (ResizeObserver): right after
+        // setViewportSize the document can still be the previous width. Wait for the layout to follow.
+        await expect.poll(async () => { const g = await measure(); return g.documentWidth <= g.viewport + 1; },
+          { message: `layout follows the resize to ${width}` }).toBe(true);
+        const geometry = await measure();
         measurements.push({ path: screen.path, lang, width, ...geometry });
         expect(geometry.rows).toBeGreaterThan(0);
         expect(geometry.documentWidth, JSON.stringify(geometry)).toBeLessThanOrEqual(geometry.viewport + 1);

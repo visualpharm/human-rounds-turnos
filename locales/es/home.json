@@ -19,6 +19,7 @@
   "home.meta.description": "Encontrá servicios, médicos, estudios, vacunación y grupos del {{sitio.network}}. Consultá horarios y sacá turnos online.",
   "home.meta.title": "Turnos y servicios públicos en {{sitio.city}} | {{sitio.brand}}",
   "home.results.empty": "No encontramos nada para “{q}”. Probá con otra palabra.",
+  "home.results.empty_guide": "No encontramos nada para “{q}”. Si no sabés qué especialidad necesitás, empezá por medicina general: te orientan y te derivan.",
   "home.results.unavailable": "No pudimos buscar los turnos ahora. Recargá para intentar de nuevo.",
   "home.results.description": "Descripción",
   "home.results.info": "Información",

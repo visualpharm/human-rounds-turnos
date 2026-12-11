@@ -21,8 +21,11 @@
    Fechas en formato amigable (dates.mjs): "Hoy, 14:40" / "Mañana, miércoles 11,
    14:40" / "Martes 14 de julio, 14:40". Para el resto de los modos (walkin /
    walkin_con_orden) sólo muestra, si hace falta, el aviso por edad. Estático:
-   sin datos por página más allá del <script id="svc-data">. */
-import { css as uploadCss, zoneHtml, wire as wireUploadControl, adoptPaintedInput, fileToOrden, analyzeHeaders } from "./wz-upload.mjs";
+   sin datos por página más allá del <script id="svc-data">.
+   El control de subida (wz-upload.mjs) llega en opts.upload: lo importa el
+   arranque de la página por su URL con huella. Un import relativo desde la
+   URL con huella de este archivo pediría el wz-upload.mjs sin huella, que una
+   puesta en marcha cambia debajo de una página vieja (2026-11-18). */
 
 var booted = false;
 var pendingUploadFile = null;
@@ -30,6 +33,44 @@ export function boot(opts) {
   if (booted) return;
   booted = true;
   opts = opts || {};
+  if (!opts.upload || !opts.logic) {
+    // Una página vieja (de antes del 2026-11-18) llega a este archivo por el
+    // alias sin huella y no entrega el control de subida (ni la lógica pura,
+    // service-logic.mjs): se piden como los pedía el import relativo de
+    // entonces, y si tampoco llegan, la línea.
+    booted = false;
+    return Promise.all([
+      opts.upload || import("/static/modules/turnos/wz-upload.mjs"),
+      opts.logic || import("/static/modules/turnos/service-logic.mjs"),
+    ]).then(function (m) {
+      return boot(Object.assign({}, opts, { upload: m[0], logic: m[1] }));
+    }, loadFailed);
+  }
+  // La lógica pura (sin DOM) vive en service-logic.mjs y se prueba con node.
+  var L = opts.logic;
+  var Upload = opts.upload;
+  var uploadCss = Upload.css, zoneHtml = Upload.zoneHtml, wireUploadControl = Upload.wire,
+    adoptPaintedInput = Upload.adoptPaintedInput, fileToOrden = Upload.fileToOrden,
+    analyzeHeaders = Upload.analyzeHeaders;
+  // El arranque de la página pide una vez más, un segundo después, un módulo
+  // que no llegó (site_listing._TURNOS_BOOT_JS); sin él, un import() simple.
+  var importUrl = typeof opts.importUrl === "function" ? opts.importUrl : function (u) { return import(u); };
+  // La línea única de «no cargó» con «Recargar la página», del arranque. Sin
+  // él (una página vieja que llega a este archivo por el alias sin huella,
+  // static_fingerprint._LEGACY_ASSET_ALIASES): la línea de antes, nunca el
+  // esqueleto vacío.
+  function loadFailed(error) {
+    pendingUploadFile = null;
+    if (typeof opts.loadFailed === "function") return opts.loadFailed(error);
+    if (typeof opts.uploadUnavailable === "function") opts.uploadUnavailable();
+    if (typeof console !== "undefined" && console.error) console.error("[turnos] module load:", error);
+    var h = document.getElementById("svc-form-host") || document.getElementById("svc-gate-host");
+    if (h) h.innerHTML = '<div class="sec"><p class="svc-alert" role="alert">' +
+      // no esc(): this runs before the logic module is there (L unset), and the text holds no markup
+      String(T("upload.result.load_error", null, "No pudimos cargar esta pantalla. Recargá para intentar de nuevo.")).replace(/[&<>"]/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+      }) + "</p></div>";
+  }
   pendingUploadFile = (opts && opts.pendingFile) || null;
   function takePendingUploadFile() {
     var queued = typeof opts.takePendingFile === "function"
@@ -44,23 +85,71 @@ export function boot(opts) {
   }
   var I18n = null;
     var i18nReady = (typeof window !== "undefined" && window.SANA_STATIC && window.SANA_STATIC["platform/i18n.mjs"])
-      ? import(window.SANA_STATIC["platform/i18n.mjs"]).then(function (m) { I18n = m; return m; })
+      ? importUrl(window.SANA_STATIC["platform/i18n.mjs"], "platform/i18n.mjs").then(function (m) { I18n = m; return m; })
       : Promise.resolve(null);
     function T(key, vars, fallback) {
     return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
   }
-  var $ = function (s, r) { return (r || document).querySelector(s); };
-  function esc(s) {
-    return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
-    });
+  // Number agreement through i18n.mjs tn() — «1 día más», never «1 días más».
+  function Tn(key, n, vars, one, other) {
+    if (I18n && I18n.tn) return I18n.tn(key, n, vars, one, other);
+    var all = Object.assign({ n: n }, vars), text = Number(n) === 1 ? one : other;
+    return Object.keys(all).reduce(function (s, k) { return s.split("{" + k + "}").join(String(all[k])); }, text);
   }
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  function esc(s) { return L.esc(s); }
 
   var raw = $("#svc-data");
   if (!raw) { uploadUnavailable(); return; }
   var data = {};
   try { data = JSON.parse(raw.textContent); } catch (e) { uploadUnavailable(); return; }
   var servicio = data.servicio || {};
+  // The chat opened on this page answers for this page's service, and knows
+  // the request just made here: the widget posts both with each message
+  // (chat-widget.mjs cuerpoDelMensaje, usability round 39, D1).
+  function paginaDelChat(solicitudId) {
+    var raiz = document.documentElement;
+    if (!raiz) return;
+    if (servicio.id) raiz.setAttribute("data-chat-servicio", String(servicio.id));
+    if (solicitudId) raiz.setAttribute("data-chat-solicitud", String(solicitudId));
+    else if (solicitudId === null) raiz.removeAttribute("data-chat-solicitud");
+  }
+  paginaDelChat();
+  // How the steps name the service: a group's sub-type by the sub-type alone
+  // (the server resolves it against the page's center list). After
+  // setServicioCentro moves to another center's service, whose list may
+  // shorten it differently, the full name is the safe one.
+  function servicioNombre() {
+    return (data.servicio_corto && servicio.id === (data.servicio || {}).id
+      ? data.servicio_corto : servicio.nombre) || "";
+  }
+  // Portrait of each doctor the schedule names (medico_id → inline style), for
+  // the turn card: the booking reads as an appointment WITH that person
+  // (product owner, 2026-11-19). Seeded from the doctor a ?slot=&medico= link
+  // names, filled from every /api/service-slots block; no portrait, no entry.
+  var MEDICO_FOTO = {};
+  if (data.medico && data.medico.id && data.medico.avatar) MEDICO_FOTO[data.medico.id] = data.medico.avatar;
+  // Who sees patients in a service whose grid names nobody (server
+  // `profesionales`): Confirmá offers the choice for a time that came in a
+  // ?slot= link too, not only the grid (usability study 2026-11-28, J118).
+  var PROFESIONALES = [];
+  // The one person who sees patients in the service (server
+  // `profesional_unico`): a time from the unnamed grid is theirs (round 10 J8).
+  var UNICO = null;
+  function conocerFotos(d) {
+    // a grid of another service or center that offers no choice clears the
+    // previous list (code review of round 20)
+    if (d && Array.isArray(d.profesionales)) PROFESIONALES = d.profesionales;
+    else if (d && d.medicos) PROFESIONALES = [];
+    // every grid answer says it again: a grid that names nobody clears it
+    if (d && d.medicos) UNICO = d.profesional_unico && d.profesional_unico.id ? d.profesional_unico : null;
+    ((d && d.medicos) || []).forEach(function (m) {
+      if (m && m.medico_id && m.avatar) MEDICO_FOTO[m.medico_id] = m.avatar;
+    });
+  }
+  // The tab says what the H1 says: «Turno con <médico> · <servicio> | marca»
+  // once a doctor is chosen, the server's «Sacar turno · …» otherwise.
+  var TAB_TAIL = data.tab_tail || "";
   // Anonymous step counter (platform/analytics.mjs, only when the installation turns the stream on): the
   // step name and the public service slug, nothing the patient typed. Never throws.
   function evStep(name) {
@@ -86,7 +175,7 @@ export function boot(opts) {
   }
   function importStatic(name) {
     var u = staticUrl(name);
-    return u ? import(u) : Promise.reject(new Error("[static] " + name + " is not in window.SANA_STATIC"));
+    return u ? importUrl(u, name) : Promise.reject(new Error("[static] " + name + " is not in window.SANA_STATIC"));
   }
   // UNA sola promesa de módulo de edad, arrancada con la evaluación de ESTE
   // script. Antes el UMD se cargaba con `defer` ANTES de service.js, así que
@@ -168,6 +257,13 @@ export function boot(opts) {
   var TS = null;
   var tsLista = importStatic("platform/turnstile.mjs").then(function (m) { TS = m; })
     .catch(function () { /* fail-open: sin widget no hay token */ });
+  // THE card of a patient's appointment (platform/appointment-card.mjs, the
+  // one «Mis turnos» draws): Confirmá shows the turno about to be asked for
+  // with it, the receipt the turno just asked for. Its stylesheet goes in
+  // once, with the wizard's. Without it the turno is said in one line.
+  var Cards = null;
+  var cardLista = importStatic("platform/appointment-card.mjs").then(function (m) { Cards = m; })
+    .catch(function () { /* fail-open: the turno in one line of text */ });
 
   var IDENT_KEY = "st_identity";
   function loadIdent() {
@@ -220,6 +316,7 @@ export function boot(opts) {
     if (document.getElementById(WZ_CSS_ID)) return;
     var css =
       (Cal ? Cal.css : "") +
+      (Cards ? Cards.css : "") +
       uploadCss +
       /* contador de pasos numerado (1·2·3·4): el nombre del paso vive en el H1
          de la página (#svc-title); acá sólo el progreso — círculos + conectores
@@ -231,19 +328,14 @@ export function boot(opts) {
       ".wz-st:not(:first-child):before{content:'';position:absolute;right:100%;top:50%;transform:translateY(-50%);width:34px;height:2px;background:var(--border);}" +
       ".wz-st:not(:first-child).on:before,.wz-st:not(:first-child).done:before{background:color-mix(in oklch,var(--accent) 55%,var(--border));}" +
       ".wz-st-n{box-sizing:border-box;flex:none;width:31px;height:31px;border-radius:50%;display:flex;align-items:center;justify-content:center;" +
-        "background:var(--panel);border:2px solid var(--border);color:var(--text-3);font:700 14.5px var(--font);" +
+        "background:var(--panel);border:2px solid var(--border);color:var(--text-3);font:700 var(--fs-body) var(--font);" +
         "transition:background .15s,border-color .15s,color .15s;}" +
       ".wz-st-n svg{width:15px;height:15px;}" +
       ".wz-st.done .wz-st-n{background:color-mix(in oklch,var(--accent) 55%,var(--border));border-color:transparent;color:#fff;}" +
       ".wz-st.on .wz-st-n{background:var(--accent);border-color:var(--accent);color:#fff;}" +
-      ".wz-lead{font-size:19px;line-height:1.5;color:var(--text);margin:0 0 20px;}" +
       /* la CSS de la zona de subida vive en wz-upload.js (control compartido) */
       /* pantalla de duda: mensaje + preview (al costado en desktop, grande — hay
          que poder LEER el documento para decidir) + acciones */
-      ".wz-err{display:grid;gap:16px;margin-top:4px;}" +
-      ".wz-err-img-btn{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in;justify-self:start;}" +
-      ".wz-err-img{display:block;width:100%;max-width:100%;max-height:400px;object-fit:contain;" +
-        "border-radius:12px;border:1px solid var(--border);background:var(--bg-2);}" +
       /* La columna de 300px es PARA la foto: sin foto (un PDF no la tiene) el
          grid igual se la reservaba y el contenido quedaba en 284px, apretado
          contra el borde izquierdo (responsable del producto, 2026-07-27). Mismo idioma que
@@ -254,61 +346,71 @@ export function boot(opts) {
       /* --- texto-link secundario "no tengo la orden" --- */
       ".wz-altcard{display:inline-block;margin-top:18px;cursor:pointer;}" +
       ".wz-altcard-txt{display:inline;}" +
-      ".wz-altcard-t{font-size:16px;color:inherit;}" +
+      ".wz-altcard-t{font-size:var(--fs-body);color:inherit;}" +
       ".wz-altcard-s{display:none;}" +
       ".wz-altcard svg{display:none;}" +
+      /* --- the computer's code for the phone (order_pairing.py); the same
+         rules as site_shell's first paint, which paints the block empty so the
+         link below does not jump when the code arrives --- */
+      ".wz-pair{display:none;}" +
+      "@media(hover:hover) and (pointer:fine){.wz-pair{display:grid;grid-template-columns:148px minmax(0,1fr);gap:20px;align-items:center;margin-top:24px;}}" +
+      "@media(hover:hover) and (pointer:fine) and (max-width:559px){.wz-pair{grid-template-columns:minmax(0,1fr);}}" +
+      ".wz-pair-qr{width:148px;height:148px;box-sizing:border-box;padding:4px;background:#fff;border:1px solid var(--border);border-radius:11px;}" +
+      ".wz-pair-qr svg{display:block;width:100%;height:100%;}" +
+      ".wz-pair-txt p{margin:0 0 8px;font-size:var(--fs-body);line-height:1.5;color:var(--text);text-wrap:pretty;}" +
+      ".wz-pair-txt p:last-child{margin-bottom:0;}" +
+      ".wz-pair-url{min-height:1.5em;}" +
+      ".wz-pair-link{overflow-wrap:anywhere;}" +
+      ".wz-pair-end{margin:0;font-size:var(--fs-block);line-height:1.5;color:var(--text);text-wrap:pretty;}" +
       /* --- explicador \"cómo conseguir la orden\" --- */
-      ".wz-h2{margin:6px 0 0;font-size:27px;line-height:1.15;font-weight:700;letter-spacing:-.02em;color:var(--text);}" +
+      ".wz-h2{margin:6px 0 0;font-size:var(--fs-title);line-height:1.15;font-weight:700;letter-spacing:-.02em;color:var(--text);}" +
       ".wz-steplist{display:flex;flex-direction:column;gap:16px;margin:22px 0 4px;}" +
       ".wz-step{display:flex;gap:15px;align-items:flex-start;}" +
       ".wz-step-n{flex-shrink:0;width:38px;height:38px;border-radius:50%;background:var(--accent);color:#fff;" +
-        "font-size:19px;font-weight:700;display:flex;align-items:center;justify-content:center;}" +
-      ".wz-step-t{padding-top:5px;font-size:18px;line-height:1.45;color:var(--text);}" +
-      /* --- botones grandes (un primario por pantalla) --- */
-      ".wz-btnstack{display:flex;flex-direction:column;gap:12px;margin-top:24px;}" +
-      ".wz-cta-lg{display:flex;align-items:center;justify-content:center;width:100%;min-height:62px;" +
-        "padding:16px 20px;border:0;border-radius:var(--btn-radius,15px);background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);" +
-        "font:700 20px var(--font);letter-spacing:-.01em;cursor:pointer;text-decoration:none;" +
-        "transition:filter .12s,transform .1s,background .12s;}" +
-      ".wz-cta-lg:hover{background-image:var(--hover-fill);color:var(--btn-fg,#fff);} .wz-cta-lg:active{transform:translateY(1px);}" +
-      ".wz-cta-sec{display:flex;align-items:center;justify-content:center;width:100%;min-height:56px;" +
-        "padding:14px 20px;border:1px solid var(--btn2-bd,var(--border-strong));border-radius:var(--btn-radius,15px);background:var(--btn2-bg,var(--panel));" +
-        "color:var(--btn2-fg,var(--text));font:700 18px var(--font);cursor:pointer;text-decoration:none;" +
-        "transition:background .12s;}" +
-      ".wz-cta-sec:hover{background:var(--btn2-bg-hover,var(--hover-bg));}" +
+        "font-size:var(--fs-block);font-weight:700;display:flex;align-items:center;justify-content:center;}" +
+      ".wz-step-t{padding-top:5px;font-size:var(--fs-block);line-height:1.45;color:var(--text);}" +
       /* --- entrevista previa (modules/intake/) en el éxito: con el médico
          habilitado es LA acción primaria del flujo — botón grande (carve-out
          de patient-flow-design regla 5; responsable del producto, 2026-08-01, reemplaza el link
          de texto de la fase 2). --- */
-      ".wz-entrevista-lead{margin:18px 2px 0;font-size:17px;line-height:1.5;color:var(--text);}" +
+      ".wz-entrevista-lead{margin:18px 2px 0;font-size:var(--fs-body);line-height:1.5;color:var(--text);}" +
       /* --- tarjeta \"cómo prepararte\" (derivada de la orden) --- */
       /* Los paneles hermanos nunca se tocan: el contenedor reutilizable deja
          una separación constante, incluso si la orden trae varios estudios. */
       ".wz-panel-stack{display:flex;flex-direction:column;gap:10px;}" +
       ".wz-panel-stack>.wz-prep{margin:0;}" +
+      /* The receipt's guides sit in a wrapper that lays them straight into the
+         stack: its 10px gap only, and none for an empty one (round 51 review, R3). */
+      "#wz-success-prep{display:contents;}" +
+      "#wz-success-prep>.wz-prep{margin:0;}" +
+      // «Qué llevar: Tu DNI y la orden médica» on a receipt with no guide (round 56, J7)
+      "#wz-success-prep>.wz-bring{margin:0;font-size:var(--fs-body);line-height:1.45;color:var(--text);text-wrap:pretty;}" +
+      "#wz-confirm-prep>.wz-prep{margin:18px 0 0;}" +
       ".wz-prep{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin:2px 0 16px;}" +
-      ".wz-prep-h{font-size:19px;font-weight:700;color:var(--text);margin:0 0 12px;letter-spacing:-.01em;}" +
+      ".wz-prep-h{font-size:var(--fs-block);font-weight:700;color:var(--text);margin:0 0 12px;letter-spacing:-.01em;}" +
       /* The body is the page's own `prep-*` markup (Prep.cuerpoHtml), styled
          once in the page CSS; in a card it gets its padding, not the page's
          column gap. */
-      ".wz-prep .prep-resumen{font-size:17px;margin:0 0 14px;}" +
+      ".wz-prep .prep-resumen{font-size:var(--fs-body);margin:0 0 14px;}" +
       ".wz-prep .prep-cols{column-gap:28px;}" +
-      ".wz-prep-line{font-size:16px;line-height:1.5;color:var(--text);margin:0 0 7px;padding-left:17px;position:relative;}" +
+      /* The fasting note is a rule the patient acts on (usability round 1, J7): body ink and size. */
+      ".wz-prep .prep-nota{font-size:var(--fs-body);color:var(--text);}" +
+      ".wz-prep-line{font-size:var(--fs-body);line-height:1.5;color:var(--text);margin:0 0 7px;padding-left:17px;position:relative;}" +
       ".wz-prep-line:last-child{margin-bottom:0;}" +
       ".wz-prep-line:before{content:'';position:absolute;left:3px;top:9px;width:6px;height:6px;border-radius:50%;background:var(--accent);}" +
       ".wz-upbox{border:1.5px dashed var(--border-strong);border-radius:14px;padding:26px 20px;background:var(--bg);text-align:center;}" +
       ".wz-upbox .f-hint{margin-top:11px;}" +
-      ".wz-card{box-sizing:border-box;width:100%;min-width:0;max-width:560px;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:18px 18px 20px;margin-top:10px;}" +
       ".wz-card--slots{max-width:none;padding:22px 28px 24px;}" +
-      ".wz-warn{background:#f7f0df;border:1px solid #ecdfbd;border-radius:12px;padding:14px 16px;margin:0 0 14px;font-size:16px;line-height:1.5;color:#7a5a12;}" +
-      ".wz-warn strong{color:#5f4708;font-weight:750;}" +
-      ".wz-soft{background:var(--bg);border:1px solid var(--border);border-radius:11px;padding:12px 14px;margin:0 0 14px;font-size:16px;line-height:1.5;color:var(--text-2);}" +
+      ".wz-svc-hours,.wz-quienes{margin:0 0 12px;font-size:var(--fs-body);line-height:1.4;color:var(--text);}" +
+      ".wz-limite-aviso{margin:0 0 12px;font-size:var(--fs-body);line-height:1.4;color:var(--text);}" +
+      // A refusal of the hour the person picked is what they must read, not a hint: full text colour.
+      ".wz-horario-aviso{color:var(--text);}" +
       ".wz-k{color:var(--text-2);white-space:normal;}" +
       ".wz-v{color:var(--text);word-break:break-word;}" +
       ".wz-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px;}" +
-      ".wz-actions .stz-cta{padding:11px 18px;font-size:14px;}" +
-      ".stz-cta.ghost{background:transparent;color:var(--text-2);border:1px solid var(--border-strong);}" +
-      ".stz-cta.ghost:hover{background:var(--hover-bg);filter:none;}" +
+      ".wz-actions .stz-cta{padding:11px 18px;font-size:var(--fs-body);}" +
+      ".stz-cta.ghost{background:transparent;color:var(--text-2);border:1px solid var(--border-strong);font-weight:400;}" +
+      ".stz-cta.ghost:hover{background:var(--hover-bg);color:var(--hover-ink);filter:none;}" +
       /* --- paso Confirmá (mockup "Pinamar Turnos Confirmar Turno", 2026-07-28) ---
          El TURNO va arriba de todo, en su propia tarjeta verde: es lo que la
          persona viene a confirmar. Debajo, para quién es; después cómo la
@@ -332,30 +434,33 @@ export function boot(opts) {
       // OJO: la mezcla va `in srgb`. En oklch, mezclar un color con el blanco
       // (acromático) devuelve `hue:none` y el navegador lo pinta rosa — el
       // verde de la tarjeta salía salmón.
-      ".wz-turno{background:color-mix(in srgb,var(--accent-soft) 55%,var(--panel));" +
-        "border:1px solid var(--accent-bd);border-radius:14px;padding:15px 18px 16px;}" +
-      // "Cambiar fecha y horario" va pegado a la fecha, en la MISMA línea
-      // (responsable del producto, 2026-07-28). Sin el reloj compitiendo por el renglón entra sin
-      // pelear; `wz-line` sigue con wrap por si la fecha larga no deja lugar.
-      ".wz-line{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0;}" +
-      ".wz-cuando{font-size:26px;font-weight:700;line-height:1.2;letter-spacing:-.01em;color:var(--text);}" +
-      // Una franja no es una fecha: mismo bloque, menos voz.
-      ".wz-cuando--pref{font-size:21px;}" +
-      ".wz-hora{font-variant-numeric:tabular-nums;font-weight:700;}" +
-      ".wz-quien{font-size:17px;color:var(--text);margin-top:7px;}" +
-      ".wz-donde{font-size:16px;color:var(--text-2);}" +
-      ".wz-turno .wz-change-link,.wz-pac .wz-change-link,.wz-avisos .wz-change-link{font-size:15px;flex-shrink:0;}" +
-      ".wz-pref-note{margin:6px 0 0;font-size:14px;line-height:1.4;color:var(--text-2);}" +
-      ".wz-pac{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:24px;font-size:17px;color:var(--text);}" +
+      ".wz-limite-aviso--main{background:color-mix(in srgb,var(--accent-soft) 55%,var(--panel));" +
+        "border:1px solid var(--accent-bd);border-radius:14px;padding:15px 18px 16px;font-size:var(--fs-body);}" +
+      // The doctor's portrait beside a person's name (Autorizá); the turno
+      // card draws its own (platform/appointment-card.mjs).
+      ".wz-con-foto{display:flex;align-items:flex-start;gap:14px;}" +
+      ".wz-con-foto-body{flex:1 1 auto;min-width:0;}" +
+      ".wz-medico-foto{flex:0 0 auto;width:56px;height:56px;border-radius:50%;background-color:var(--border);background-repeat:no-repeat;}" +
+      ".wz-booking-summary .wz-medico-foto{width:48px;height:48px;margin-top:10px;}" +
+      // «Cambiar día u hora» sits right under the date, «Cambiar centro»
+      // after the place (product owner, 2026-07-28: pegado a lo que cambia).
+      ".wz-turno-card .wz-change-link,.wz-pac .wz-change-link,.wz-avisos .wz-change-link{font-size:var(--fs-body);flex-shrink:0;}" +
+      ".wz-soft.wz-sin-orden{margin:12px 0 0;padding:0;background:none;border:0;border-radius:0;color:var(--text,#111);}" +
+      ".wz-pref-note{margin:6px 0 0;font-size:var(--fs-body);line-height:1.4;color:var(--text-2);}" +
+      // what is said beside the card (who attends, the no-time note) stands clear of its frame
+      ".wz-turno-card>.req~*{margin-top:12px;}" +
+      ".wz-cambio-note{margin:10px 0 14px;font-size:var(--fs-body);line-height:1.45;color:var(--text);}" +
+      ".wz-pac{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:24px;font-size:var(--fs-body);color:var(--text);}" +
       ".wz-pac b{font-weight:700;}" +
-      ".wz-pac-dni{color:var(--text-2);}" +
+      ".wz-pac-dni{color:var(--text);}" +
       /* "¿Cómo te avisamos?" y sus datos: una sección sin recuadro, título y
          datos juntos (responsable del producto, 2026-10-27 — antes era un recuadro dentro de la
          tarjeta). */
       ".wz-avisos{margin-top:24px;}" +
       ".wz-avisos-h{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}" +
-      ".wz-sec-t{font-size:17px;font-weight:600;color:var(--text);margin:0;}" +
-      ".wz-sec-p{font-size:15px;line-height:1.5;color:var(--text-2);margin:6px 0 0;}" +
+      ".wz-sec-t{font-size:var(--fs-body);font-weight:600;color:var(--text);margin:0;}" +
+      // Round 12 (J37): what we promise to write is read, not skimmed: body size, dark ink.
+      ".wz-sec-p{font-size:var(--fs-body);line-height:1.5;color:var(--text);margin:6px 0 0;}" +
       // WhatsApp y email en UNA línea, cada uno con su ícono en vez de su
       // rótulo (responsable del producto, 2026-10-27); en el teléfono el email baja entero a la
       // línea siguiente, nunca partido. Un dato en edición es un campo con
@@ -370,79 +475,95 @@ export function boot(opts) {
       ".wz-dato{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0;}" +
       ".wz-ico{width:20px;height:20px;flex-shrink:0;align-self:center;margin-right:-2px;}" +
       ".wz-dato-col{min-width:0;}" +
-      ".wz-lab{display:block;font-size:13px;font-weight:500;color:var(--text-2);margin-bottom:4px;}" +
-      ".wz-val{font-size:16px;color:var(--text);overflow-wrap:anywhere;}" +
+      ".wz-lab{display:block;font-size:var(--fs-body);font-weight:500;color:var(--text-2);margin-bottom:4px;}" +
+      ".wz-val{font-size:var(--fs-body);color:var(--text);overflow-wrap:anywhere;}" +
       ".wz-val a{color:var(--link,var(--accent));}" +
       ".wz-val a:hover{color:var(--accent-hover);}" +
       ".wz-mono{font-variant-numeric:tabular-nums;}" +
       /* El contacto de escape entra a la tarjeta, abajo del botón (responsable del producto,
          2026-07-28): el `<p class="wizard-help">` del shell se esconde y su
          contenido se repinta acá — una sola frase, nunca dos. */
-      ".wz-ayuda{margin:16px 0 0;font-size:15px;line-height:1.45;color:var(--text-2);}" +
+      ".wz-ayuda{margin:16px 0 0;font-size:var(--fs-body);line-height:1.45;color:var(--text-2);}" +
       ".wz-ayuda a{color:var(--link,var(--accent));}" +
+      ".wz-ayuda .help-num{color:var(--text);}" +
       ".wz-ayuda a:hover{color:var(--accent-hover);}" +
       // El botón puede llevar una segunda línea (el aviso del último minuto):
       // apilado y centrado, sin que la etiqueta principal se mueva de lugar.
       ".wz-cta-send{flex-direction:column;gap:2px;line-height:1.2;margin-top:20px;}" +
-      ".wz-send-aviso{font-size:14px;font-weight:400;opacity:.92;}" +
+      ".wz-send-aviso{font-size:var(--fs-body);font-weight:400;opacity:.92;}" +
       ".wz-send-aviso:empty{display:none;}" +
-      ".wz-confirm-summary{margin:0;font-size:19px;line-height:1.48;color:var(--text);}" +
+      ".wz-confirm-summary{margin:0;font-size:var(--fs-block);line-height:1.48;color:var(--text);}" +
       ".wz-confirm-summary strong{font-weight:700;}" +
       ".wz-confirm-dni{font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap;}" +
       // Peso normal: es un link, no un rótulo que compita con el dato que
       // cambia (the product owner, 2026-07-28: "Cambiar, don't make them bold").
-      ".wz-change-link{appearance:none;padding:0;border:0;background:transparent;color:var(--accent);font:400 14px/1.35 var(--font);text-decoration:none;white-space:nowrap;cursor:pointer;}" +
+      ".wz-change-link{appearance:none;padding:0;border:0;background:transparent;color:var(--accent);font:400 var(--fs-body)/1.35 var(--font);text-decoration:none;white-space:nowrap;cursor:pointer;}" +
       ".wz-change-link:hover{color:var(--accent-hover);}" +
-      ".wz-editin{box-sizing:border-box;display:block;width:100%;max-width:none;font-size:16px;padding:9px 11px;" +
+      ".wz-editin{box-sizing:border-box;display:block;width:100%;max-width:none;font-size:var(--fs-body);padding:9px 11px;" +
         "border:1.5px solid var(--border-strong);border-radius:9px;background:var(--panel);color:var(--text);font-family:inherit;}" +
       ".wz-editin:focus{outline:none;border-color:var(--focus-border);box-shadow:0 0 0 3px var(--focus-ring);}" +
       ".wz-editin::placeholder{color:var(--text-4);}" +
       ".wz-editin--tel{width:22ch;max-width:100%;}" +
-      ".wz-contact-error{margin:8px 0 0;font-size:13px;line-height:1.35;color:var(--accent);}" +
+      ".wz-contact-error{margin:8px 0 0;font-size:var(--fs-body);line-height:1.35;color:var(--accent);}" +
       ".wz-contact-error:empty{margin:0;}" +
       // «Guardar también en mi cuenta»: la tilde se opera con el pulgar (caja
       // de 24px, fila de 44px) y se lee a 16px.
       ".wz-guardar-cuenta:not(:empty){margin-top:14px;}" +
-      ".wz-guardar-op{display:flex;align-items:center;gap:12px;min-height:44px;font-size:16px;line-height:1.35;color:var(--text);cursor:pointer;}" +
+      ".wz-guardar-op{display:flex;align-items:center;gap:12px;min-height:44px;font-size:var(--fs-body);line-height:1.35;color:var(--text);cursor:pointer;}" +
       ".wz-guardar-op input{width:24px;height:24px;margin:0;flex:0 0 auto;accent-color:var(--accent);}" +
-      ".wz-guardar-nota{font-size:16px;margin-top:2px;}" +
-      ".wz-preference{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-top:14px;font-size:16px;line-height:1.4;color:var(--text);}" +
+      ".wz-guardar-nota{font-size:var(--fs-body);margin-top:2px;}" +
+      ".wz-preference{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-top:14px;font-size:var(--fs-body);line-height:1.4;color:var(--text);}" +
       ".wz-preference>span{min-width:0;}" +
       ".wz-slot-detail{display:block;margin-top:2px;}" +
+      ".wz-sub-when{color:var(--text);}" +
       ".wz-auth-layout{display:grid;grid-template-columns:minmax(0,480px) 260px;grid-template-areas:'main summary';gap:36px;align-items:start;}" +
       ".wz-auth-main{grid-area:main;min-width:0;}" +
       ".wz-booking-summary{grid-area:summary;background:var(--panel);border:1px solid var(--border);" +
         "border-radius:14px;padding:18px 20px;box-shadow:var(--shadow-card);}" +
-      ".wz-booking-summary-k{font-size:14px;font-weight:700;color:var(--text-3);}" +
-      ".wz-booking-summary-service{display:block;margin-top:10px;font-size:18px;line-height:1.3;color:var(--text);}" +
-      ".wz-booking-summary .wz-slot-detail{font-size:15px;line-height:1.45;}" +
+      ".wz-booking-summary-k{font-size:var(--fs-body);font-weight:700;color:var(--text-3);}" +
+      ".wz-booking-summary-service{display:block;margin-top:10px;font-size:var(--fs-block);line-height:1.3;color:var(--text);}" +
+      ".wz-booking-summary .wz-slot-detail{font-size:var(--fs-body);line-height:1.45;}" +
       ".wz-booking-summary .wz-change-link{margin-top:12px;}" +
       "@media(max-width:720px){.wz-auth-layout{grid-template-columns:1fr;grid-template-areas:'summary' 'main';gap:18px;}" +
         ".wz-booking-summary{padding:15px 17px;}}" +
-      ".wz-confirm-note{margin:14px 0 0;font-size:14px;line-height:1.45;color:var(--text-2);}" +
+      ".wz-confirm-note{margin:14px 0 0;font-size:var(--fs-body);line-height:1.45;color:var(--text-2);}" +
+      /* The new-animal form: the fields spaced by the wizard's own .wz-cuenta, no box inside the step's box. */
+      ".wz-an-step{margin-top:24px;}" +
+      ".wz-an-saved{display:flex;flex-direction:column;gap:12px;margin-top:14px;}" +
+      ".wz-an-pick{gap:12px;}" +
+      ".wz-an-ico{flex:none;width:28px;height:28px;background-color:currentColor;-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:center;mask-position:center;}" +
+      ".wz-an-form{margin:18px 0 0;}.wz-an-form .wz-check{margin:0;}.wz-an-form .wz-contact-error:empty{display:none;}.wz-an-form #wz-an-guardar{margin-top:20px;}" +
       ".wz-center-picker{margin:14px 0 0;padding:14px;border:1px solid var(--border);border-radius:12px;}" +
-      ".wz-center-picker legend{padding:0 4px;font-size:14px;color:var(--text-2);}" +
-      ".wz-center-choice{display:block;width:100%;margin:8px 0 0;padding:11px 12px;border:1.5px solid var(--border-strong);border-radius:9px;background:var(--panel);color:var(--text);font:600 16px/1.35 var(--font);text-align:left;cursor:pointer;}" +
+      ".wz-center-picker legend{padding:0 4px;font-size:var(--fs-body);color:var(--text-2);}" +
+      ".wz-center-choice{display:block;width:100%;margin:8px 0 0;padding:11px 12px;border:1.5px solid var(--border-strong);border-radius:9px;background:var(--panel);color:var(--text);font:600 var(--fs-body)/1.35 var(--font);text-align:left;cursor:pointer;}" +
       ".wz-center-choice:hover{border-color:var(--hover-bd-strong);}" +
+      ".wz-center-choice.is-on{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);}" +
+      ".wz-center-choice[aria-disabled=true]{color:var(--text-2);background:var(--bg);}" +
+      ".wz-check{display:flex;align-items:center;gap:10px;margin:12px 0;font:500 var(--fs-body)/1.35 var(--font);}.wz-check input{width:22px;height:22px;}" +
       ".wz-center-cancel{margin-top:12px;}" +
       ".wz-center-otra{margin-right:18px;}" +
       ".wz-success{width:100%;max-width:680px;}" +
       ".wz-success-state{background:color-mix(in srgb,var(--accent-soft) 55%,var(--panel));" +
         "border:1px solid var(--accent-bd);border-radius:14px;padding:18px 20px;}" +
-      ".wz-success-state p{margin:0;font-size:17px;line-height:1.5;color:var(--text);}" +
+      ".wz-success-state p{margin:0;font-size:var(--fs-body);line-height:1.5;color:var(--text);}" +
       ".wz-success-state strong{font-weight:720;}" +
-      ".wz-success-summary{margin-top:14px;background:var(--panel);border:1px solid var(--border);" +
-        "border-radius:14px;padding:18px 20px;display:grid;gap:13px;}" +
-      ".wz-success-row{display:grid;grid-template-columns:118px minmax(0,1fr);gap:14px;align-items:baseline;}" +
-      ".wz-success-lab{font-size:13px;font-weight:600;color:var(--text-2);}" +
-      ".wz-success-val{min-width:0;font-size:16px;line-height:1.4;color:var(--text);overflow-wrap:anywhere;}" +
-      ".wz-success-cal{display:flex;align-items:center;gap:8px;margin-top:6px;min-height:44px;}" +
+      // the receipt's turno is THE appointment card; what only the receipt
+      // says (patient, case, order) sits under it in label/value rows
+      ".wz-success-turno{margin-top:14px;}" +
+      ".wz-success-rows{margin-top:14px;display:grid;grid-template-columns:fit-content(40%) minmax(0,1fr);" +
+        "gap:13px 14px;align-items:baseline;}" +
+      // One label column for every row, as wide as the longest label of the
+      // language on screen (capped, then it wraps): a fixed 118px ran
+      // Portuguese «Encaminhamento» into its value (usability round 22, J5).
+      ".wz-success-row{display:contents;}" +
+      ".wz-success-lab{font-size:var(--fs-body);font-weight:600;color:var(--text-2);overflow-wrap:break-word;}" +
+      ".wz-success-val{min-width:0;font-size:var(--fs-body);line-height:1.4;color:var(--text);overflow-wrap:anywhere;}" +
       ".wz-success>.wz-cta-lg{margin-top:16px;}" +
       ".wz-success .wz-btnstack{margin-top:14px;}" +
       /* Visibilidad de donación de sangre, discreta (reunión hospital
          2026-08-27): un renglón de texto después de la acción principal, no
          una pastilla ni un cartel — mismo lenguaje que .wz-confirm-note. */
-      ".wz-donate-note{margin:16px 2px 0;font-size:14.5px;line-height:1.5;color:var(--text-2);}" +
+      ".wz-donate-note{margin:16px 2px 0;font-size:var(--fs-body);line-height:1.5;color:var(--text-2);}" +
       ".wz-donate-note a{color:var(--link,var(--accent));}" +
       ".wz-donate-note a:hover{color:var(--accent-hover);}" +
       ".sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}" +
@@ -461,24 +582,21 @@ export function boot(opts) {
       ".wz-orden-doc{display:flex;align-items:center;gap:12px;margin-top:14px;padding:13px 15px;" +
         "border:1px solid var(--border);border-radius:12px;background:var(--bg-2);}" +
       ".wz-orden-doc-icon{flex:0 0 auto;width:26px;height:26px;color:var(--text-3);}" +
-      ".wz-orden-doc-name{flex:1 1 auto;min-width:0;font-size:15px;line-height:1.35;color:var(--text);overflow-wrap:anywhere;}" +
+      ".wz-orden-doc-name{flex:1 1 auto;min-width:0;font-size:var(--fs-body);line-height:1.35;color:var(--text);overflow-wrap:anywhere;}" +
       ".wz-orden-doc .wz-change-link{flex:0 0 auto;}" +
-      ".wz-spin{display:flex;align-items:center;gap:11px;color:var(--text-2);font-size:14px;padding:22px 4px;}" +
-      ".wz-spin i{width:18px;height:18px;border:2.5px solid var(--border-strong);border-top-color:var(--accent);border-radius:50%;display:inline-block;animation:wzspin .8s linear infinite;}" +
-      "@keyframes wzspin{to{transform:rotate(360deg)}}" +
       ".wz-processing{min-height:230px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:17px;padding:24px 12px;}" +
       ".wz-processing-sheet{position:relative;width:70px;height:88px;box-sizing:border-box;border:2px solid var(--border-strong);border-radius:10px;background:var(--panel);overflow:hidden;box-shadow:0 10px 30px color-mix(in oklch,var(--text) 9%,transparent);animation:wzfloat 1.8s ease-in-out infinite;}" +
       ".wz-processing-sheet:before,.wz-processing-sheet:after{content:'';position:absolute;left:14px;right:14px;height:3px;border-radius:3px;background:var(--border);}" +
       ".wz-processing-sheet:before{top:25px;box-shadow:0 13px 0 var(--border),0 26px 0 var(--border);}" +
       ".wz-processing-sheet:after{top:-8px;left:0;right:0;height:12px;background:linear-gradient(180deg,transparent,color-mix(in oklch,var(--accent) 35%,transparent),transparent);animation:wzscan 1.6s ease-in-out infinite;}" +
-      ".wz-processing-h{margin:0;font-size:26px;line-height:1.2;font-weight:720;letter-spacing:-.02em;color:var(--text);}" +
-      ".wz-processing-p{margin:0;max-width:420px;font-size:17px;line-height:1.5;color:var(--text-2);}" +
+      ".wz-processing-h{margin:0;font-size:var(--fs-title);line-height:1.2;font-weight:720;letter-spacing:-.02em;color:var(--text);}" +
+      ".wz-processing-p{margin:0;max-width:420px;font-size:var(--fs-body);line-height:1.5;color:var(--text-2);}" +
       "@keyframes wzscan{0%{transform:translateY(0)}50%,100%{transform:translateY(92px)}}" +
       "@keyframes wzfloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}" +
-      "@media(prefers-reduced-motion:reduce){.wz-processing-sheet,.wz-processing-sheet:after{animation:none}.wz-spin i{animation-duration:1.8s}}" +
+      "@media(prefers-reduced-motion:reduce){.wz-processing-sheet,.wz-processing-sheet:after{animation:none}}" +
       ".wz-opt{font-weight:400;color:var(--text-3);}" +
       ".wz-seg{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;}" +
-      ".wz-seg-opt{flex:1 1 auto;min-width:96px;padding:13px 16px;font:inherit;font-size:16px;color:var(--text);" +
+      ".wz-seg-opt{flex:1 1 auto;min-width:96px;padding:13px 16px;font:inherit;font-size:var(--fs-body);color:var(--text);" +
         "background:var(--bg);border:1.5px solid var(--border-strong);border-radius:11px;cursor:pointer;transition:border-color .12s,background .12s;}" +
       ".wz-seg-opt:hover{border-color:var(--hover-bd-strong);}" +
       ".wz-seg-opt.on{border-color:var(--accent);background:color-mix(in oklch,var(--accent) 12%,var(--bg));color:var(--text);font-weight:600;}" +
@@ -486,12 +604,12 @@ export function boot(opts) {
          cada una con su título; el texto libre copia el borde/foco de los
          campos del wizard. */
       ".wz-noslots-opt+.wz-noslots-opt{margin-top:18px;padding-top:16px;border-top:1px solid var(--border);}" +
-      ".wz-noslots-h{margin:0 0 4px;font-size:17px;font-weight:700;line-height:1.35;color:var(--text);}" +
+      ".wz-noslots-h{margin:0 0 4px;font-size:var(--fs-body);font-weight:700;line-height:1.35;color:var(--text);}" +
       ".wz-noslots-h label{font:inherit;color:inherit;}" +
-      ".wz-noslots-val{margin:0;font-size:19px;font-weight:600;line-height:1.4;color:var(--text);}" +
-      ".wz-noslots-txt{margin:0;font-size:16px;line-height:1.5;color:var(--text);text-wrap:pretty;}" +
+      ".wz-noslots-val{margin:0;font-size:var(--fs-block);font-weight:600;line-height:1.4;color:var(--text);}" +
+      ".wz-noslots-txt{margin:0;font-size:var(--fs-body);line-height:1.5;color:var(--text);text-wrap:pretty;}" +
       ".wz-noslots-urgent{margin-top:6px;font-weight:600;}" +
-      ".wz-caso{box-sizing:border-box;display:block;width:100%;margin-top:10px;min-height:7.5em;resize:vertical;font-size:16px;line-height:1.5;padding:10px 12px;" +
+      ".wz-caso{box-sizing:border-box;display:block;width:100%;margin-top:10px;min-height:7.5em;resize:vertical;font-size:var(--fs-body);line-height:1.5;padding:10px 12px;" +
         "border:1.5px solid var(--border-strong);border-radius:9px;background:var(--panel);color:var(--text);font-family:inherit;}" +
       ".wz-caso[hidden]{display:none;}" +
       ".wz-caso:focus{outline:none;border-color:var(--focus-border);box-shadow:0 0 0 3px var(--focus-ring);}" +
@@ -507,7 +625,7 @@ export function boot(opts) {
       ".wzc[hidden]{display:none;}" +
       "@media(min-width:600px){.wzc{min-height:390px;}}" +
       ".wzc-msgs{display:flex;flex-direction:column;gap:10px;margin-bottom:12px;}" +
-      ".wzc-msg{max-width:88%;padding:11px 15px;font-size:17px;line-height:1.45;white-space:pre-wrap;overflow-wrap:break-word;}" +
+      ".wzc-msg{max-width:88%;padding:11px 15px;font-size:var(--fs-body);line-height:1.45;white-space:pre-wrap;overflow-wrap:break-word;}" +
       ".wzc-msg--asst{align-self:flex-start;background:var(--bg-2);color:var(--text);border-radius:15px 15px 15px 4px;}" +
       ".wzc-msg--user{align-self:flex-end;background:var(--accent-soft);color:var(--text);border-radius:15px 15px 4px 15px;}" +
       ".wzc-typing{align-self:flex-start;padding:14px 17px;background:var(--bg-2);border-radius:15px 15px 15px 4px;display:flex;gap:5px;align-items:center;}" +
@@ -518,17 +636,17 @@ export function boot(opts) {
       "@media(prefers-reduced-motion:reduce){.wzc-typing span{animation:none;opacity:.75;}}" +
       ".wzc-chips{display:flex;flex-wrap:wrap;gap:9px;align-self:flex-start;max-width:100%;}" +
       ".wzc-chip{min-height:46px;padding:0 16px;border-radius:12px;border:1.5px solid var(--border-strong);background:var(--panel);" +
-        "color:var(--accent-hover);font:600 16px var(--font);cursor:pointer;text-align:left;}" +
+        "color:var(--accent-hover);font:600 var(--fs-body) var(--font);cursor:pointer;text-align:left;}" +
       ".wzc-chip:hover{border-color:var(--hover-bd-strong);background:var(--hover-bg-soft);}" +
       ".wzc-chip:disabled{opacity:.55;cursor:default;}" +
       ".wzc-composer{margin-top:auto;padding:9px 10px;border:1.5px solid var(--border-strong);border-radius:14px;background:var(--panel);display:flex;flex-direction:column;gap:6px;}" +
       ".wzc-composer[hidden]{display:none;}" +
       ".wzc-composer:focus-within{border-color:var(--focus-border);box-shadow:0 0 0 3px var(--focus-ring);}" +
       ".wzc-input{flex:0 0 auto;display:block;width:100%;min-width:0;min-height:28px;max-height:140px;box-sizing:border-box;padding:1px 2px;border:0;outline:0;" +
-        "background:transparent;color:var(--text);font:400 17px/1.4 var(--font);resize:none;overflow-y:auto;}" +
+        "background:transparent;color:var(--text);font:400 var(--fs-body)/1.4 var(--font);resize:none;overflow-y:auto;}" +
       ".wzc-input:disabled{opacity:.6;}" +
       ".wzc-compose-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;}" +
-      ".wzc-compose-status{order:-1;flex:1 0 100%;min-width:0;font-size:14px;line-height:1.35;color:var(--text-2);}" +
+      ".wzc-compose-status{order:-1;flex:1 0 100%;min-width:0;font-size:var(--fs-body);line-height:1.35;color:var(--text-2);}" +
       ".wzc-compose-status:empty{display:none;}" +
       ".wzc-attach,.wzc-mic{flex-shrink:0;width:44px;height:44px;border-radius:10px;border:0;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;}" +
       ".wzc-attach[hidden],.wzc-mic[hidden]{display:none;}" +
@@ -538,32 +656,45 @@ export function boot(opts) {
         "cursor:pointer;display:flex;align-items:center;justify-content:center;}" +
       ".wzc-send:disabled,.wzc-mic:disabled{opacity:.5;cursor:default;}" +
       ".wzc-send img{width:22px;height:22px;filter:brightness(0) invert(1);}" +
-      ".wz-date-echo{min-height:18px;margin-top:6px;font-size:16px;color:var(--text-2);}" +
+      ".wz-date-echo{min-height:18px;margin-top:6px;font-size:var(--fs-body);color:var(--text-2);}" +
       ".wz-date-echo.err{color:var(--accent);}" +
       ".wz-medico{padding:2px 0 14px;margin-bottom:16px;}" +
       ".wz-medico:last-child{margin-bottom:4px;}" +
       ".wz-medico-head{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:10px;row-gap:2px;margin:0 0 8px;}" +
       // Nombre + especialidad/centro comparten una línea cuando entran. Si no,
       // el bloque secundario baja entero y conserva juntos sus dos datos.
-      ".wz-medico-lugar{font-size:15.5px;color:var(--text-2);margin:0;line-height:1.35;white-space:nowrap;max-width:100%;}" +
+      ".wz-medico-lugar{font-size:var(--fs-body);color:var(--text);margin:0;line-height:1.35;white-space:nowrap;max-width:100%;}" +
       ".wz-medico-lugar a{color:var(--link,var(--accent));}" +
       ".wz-medico-lugar a:hover{color:var(--accent-hover);}" +
-      ".wz-medico-n{display:block;width:fit-content;font-weight:700;font-size:20px;line-height:1.3;color:var(--accent);margin:0;}" +
+      ".wz-medico-n{display:block;width:fit-content;font-weight:700;font-size:var(--fs-block);line-height:1.3;color:var(--accent);margin:0;}" +
       ".wz-medico-n--plain{color:var(--text);}" +
       "a.wz-medico-n:hover{color:var(--accent-hover);}" +
       ".wz-day{margin-top:10px;}" +
-      ".wz-day-head{display:flex;align-items:baseline;column-gap:12px;margin:0 0 6px;}" +
-      ".wz-day-h{font-size:16px;font-weight:600;line-height:1.35;color:var(--text-2);margin:0;}" +
+      // A day's date stays under the site's sticky header while its own hours
+      // scroll, and leaves with them (usability round 56, J6: a long day showed
+      // bare hours with no date). Opaque, so hours never read through it; the
+      // padding/margin pair keeps the at-rest geometry (site_shell .wzk-day-head).
+      ".wz-day-head{display:flex;align-items:baseline;column-gap:12px;margin:-6px 0;padding:6px 0;" +
+        "position:sticky;top:var(--stznav-h,69px);z-index:2;background:var(--panel);}" +
+      // The day of the appointment is key data: the full text ink, not the
+      // descriptive grey scale (2026-09-16 rule, ui review 2026-11-16).
+      ".wz-day-h{font-size:var(--fs-body);font-weight:600;line-height:1.35;color:var(--text);margin:0;}" +
       // "Otras fechas" comes after every visible date and time. It is the
       // fallback only once the offered slots have been considered.
       ".wz-otras-row{margin-top:16px;}" +
-      ".wz-otras{font:inherit;font-size:15px;line-height:1.35;padding:0;border:0;background:none;color:var(--accent);cursor:pointer;text-decoration:none;}" +
+      ".wz-otras{font:inherit;font-size:var(--fs-body);line-height:1.35;padding:0;border:0;background:none;color:var(--accent);cursor:pointer;text-decoration:none;}" +
       ".wz-otras:hover{color:var(--accent-hover);}" +
       // One grid of equal columns per day: every time button has the same
-      // width and every row the same count (4 on a phone, 6 from 600px), so
-      // a lone «11:40» never stretches across a row of its own.
+      // width, so a lone «11:40» never stretches across a row of its own.
+      // A phone: 4 columns. From 600px the hours fill the card up to its
+      // right edge: --wz-cols (set on the doctor's block: its fullest day,
+      // from 3 hours) equal columns across the whole row, never narrower than
+      // 100px, so 6 hours are 6 wide buttons and 20 hours wrap at 6 (768) or
+      // 9 (1440). A doctor with 1–2 hours a day has no --wz-cols: ordinary
+      // 100px buttons and the rest of the row empty (ui review 2026-11-16).
+      // The 8.5px (gap + half a pixel) keeps rounding from dropping a column.
       ".wz-day .wz-seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));}" +
-      "@media(min-width:600px){.wz-day .wz-seg{grid-template-columns:repeat(6,minmax(0,112px));}}" +
+      "@media(min-width:600px){.wz-day .wz-seg{grid-template-columns:repeat(auto-fill,minmax(max(100px,calc((100% + 8px) / var(--wz-cols,99) - 8.5px)),1fr));}}" +
       ".wz-day .wz-seg-opt{min-width:0;padding:13px 4px;text-align:center;font-variant-numeric:tabular-nums;}" +
       ".wz-calendar{margin:0 0 22px;padding:16px 16px 2px;border:1px solid var(--border);border-radius:12px;background:var(--bg);}" +
       // abierto entre la fecha y sus horarios: pegado al link que lo abrió
@@ -571,16 +702,30 @@ export function boot(opts) {
       ".wz-calendar[hidden]{display:none;}" +
       ".wz-calendar .medcal-grids{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 28px;margin-bottom:10px;}" +
       ".wz-calendar .medcal-mes{min-width:0;width:auto;max-width:none;}" +
-      ".wz-calendar .medcal-mes-h{font-size:16px;margin-bottom:10px;}" +
+      ".wz-calendar .medcal-mes-h{font-size:var(--fs-body);margin-bottom:10px;}" +
       ".wz-calendar .medcal-grid{grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;}" +
-      ".wz-calendar .medcal-dow{font-size:13px;line-height:1.8;}" +
-      ".wz-calendar .medcal-dia{height:42px;line-height:42px;font-size:15px;}" +
-      ".wz-calendar-key{margin:0 0 12px;font-size:14px;color:var(--text-2);}" +
+      ".wz-calendar .medcal-dow{font-size:var(--fs-body);line-height:1.8;}" +
+      ".wz-calendar .medcal-dia{height:42px;line-height:42px;font-size:var(--fs-body);}" +
+      ".wz-calendar-key{margin:0 0 12px;font-size:var(--fs-body);color:var(--text-2);}" +
+      ".wz-calendar-next{margin:0 0 12px;font-size:var(--fs-body);line-height:1.45;color:var(--text);text-wrap:pretty;}" +
+    ".wz-calendar-dia p{margin:0 0 12px;font-size:var(--fs-body);line-height:1.45;color:var(--text);text-wrap:pretty;}" +
+      ".wz-calendar-wl{margin:0 0 12px;}" +
       ".wz-calendar-key i{display:inline-block;width:11px;height:11px;margin-right:7px;border-radius:3px;background:var(--state-done-bg);border:1px solid color-mix(in oklch,var(--done) 35%,transparent);vertical-align:-1px;}" +
       "@media(max-width:700px){.wz-calendar .medcal-grids{grid-template-columns:minmax(0,1fr);gap:18px;}.wz-calendar .medcal-mes{max-width:420px;}}" +
-      "@media(max-width:640px){.wz-cuando{font-size:23px;}.wz-cuenta{grid-template-columns:1fr;gap:10px 24px;}" +
-        ".wz-editin--tel{width:100%;}.wz-success-row{grid-template-columns:1fr;gap:3px;}}" +
-      "@media(max-width:600px){.wz-card{border-radius:12px;padding:16px 14px 18px;}.wz-card--slots{padding:16px 12px 18px;}.wz-medico-n{font-size:19px;}.wz-confirm-summary{font-size:18px;}.wz-calendar{padding:13px 8px 2px;}}";
+      "@media(max-width:640px){.wz-cta-lg{font-size:var(--fs-body);}.wz-cuenta{grid-template-columns:1fr;gap:10px 24px;}" +
+        ".wz-editin--tel{width:100%;}.wz-success-rows{grid-template-columns:minmax(0,1fr);}" +
+        ".wz-success-row{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;}" +
+        // Phone: every contact's «Cambiar» goes under its value, the same for
+        // WhatsApp and email — the email alone never fits beside it, and one
+        // row may not differ from the other (hr-patient r2 #4).
+        ".wz-dato{display:grid;grid-template-columns:20px minmax(0,1fr);column-gap:10px;row-gap:2px;align-items:center;}" +
+        ".wz-dato .wz-change-link{grid-column:2;justify-self:start;}" +
+        // Confirmá keeps «Pedir el turno» on the first screen of a 390 x 844 phone:
+        // the turno card and the sections breathe less in height, nothing is hidden.
+        ".wz-turno-card .req{padding:12px 16px;}.wz-turno-card .wz-quienes{margin-bottom:0;}" +
+        ".wz-turno-card .pt-lugar{margin-top:2px;}" +
+        ".wz-pac{margin-top:12px;row-gap:2px;}.wz-avisos{margin-top:12px;}.wz-cuenta{row-gap:6px;}}" +
+      "@media(max-width:600px){.wz-card{border-radius:12px;padding:16px 14px 18px;}.wz-card--slots{padding:16px 12px 18px;}.wz-medico-n{font-size:var(--fs-block);}.wz-confirm-summary{font-size:var(--fs-block);}.wz-calendar{padding:13px 8px 2px;}}";
     var el = document.createElement("style");
     el.id = WZ_CSS_ID;
     el.textContent = css;
@@ -603,22 +748,28 @@ export function boot(opts) {
       .catch(function () { prepData = []; return prepData; });
     return prepPromise;
   }
-  function normTxt(s) {
-    return String(s == null ? "" : s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  /* A promise with a deadline: rejects after `ms` when it has not settled (and runs `alVencer`, which
+     aborts the request). The grid of times and the first screen never stay an empty skeleton for good
+     (owner path, round 6z: the castration grid stayed blank 16 s twice while a deploy was landing). */
+  function conPlazo(promesa, ms, alVencer) { return L.conPlazo(promesa, ms, alVencer); }
+  /* The agenda of a service: one request with a short deadline and, when it fails, hangs or the server
+     answers 5xx, ONE more a moment later with a long one (`plazo2Ms`: an agenda that is only slow still
+     arrives); a second failure rejects, and the caller shows the way out it always had. A 4xx is an
+     answer (an empty agenda), never retried. */
+  function pedirSlots(url, pedir, plazoMs, pausaMs, plazo2Ms) {
+    return L.pedirSlots(url, pedir, plazoMs, pausaMs, plazo2Ms);
   }
-  function matchPrep(text) {
-    var t = normTxt(text);
-    if (!t || !prepData) return null;
-    var best = null, bestLen = 0;
-    prepData.forEach(function (e) {
-      (e.match || []).forEach(function (kw) {
-        var k = normTxt(kw);
-        if (k && t.indexOf(k) >= 0 && k.length > bestLen) { best = e; bestLen = k.length; }
-      });
-    });
-    return best;
-  }
-  function prepCardHtml(entry, study) {
+  function normTxt(s) { return L.normTxt(s); }
+  function mismoNombre(a, b) { return L.mismoNombre(a, b); }
+  /* Preparation matching (picksUpResults, keywordIn, matchPrep, prepTitle) is service-logic.mjs, the
+     twin of site_preparation / prep_model; tests/service-prep-parity.test.mjs pins both on one fixture. */
+  function picksUpResults(text) { return L.picksUpResults(text); }
+  function matchPrep(text, animales) { return L.matchPrep(prepData, text, animales); }
+  function prepTitle(nombre) { return L.prepTitle(nombre); }
+  /* `ordenGana`: the patient sent an order but this guide is the service's own,
+     not read off it — the order's fasting wins, and the line says so (usability
+     round 5 J70). */
+  function prepCardHtml(entry, ordenGana) {
     if (!entry) {
       return '<div class="wz-prep"><div class="wz-prep-h">' + T("service.prep_heading", null, "Cómo prepararte") + '</div>' +
         '<div class="wz-prep-line">' + T("service.prep.center_confirms", null, "El centro te indica la preparación cuando confirme el turno.") + '</div></div>';
@@ -633,18 +784,19 @@ export function boot(opts) {
     // prep_model.cuerpo_html): bold section headings, a list per section
     // (the product owner 26.10: the subheadings did not even look bold).
     var P = Prep;
-    var lines = P.cuerpoHtml(entry);
+    // The order's fasting wins: said right under the hours it overrides
+    // (round 9 J122), not after «Qué llevar».
+    var gana = ordenGana ? '<p class="prep-nota prep-orden-gana">' +
+      esc(T("service.prep.order_fasting_wins", null, "Si tu orden indica otro ayuno, seguí tu orden.")) + "</p>" : "";
+    var lines = P.cuerpoHtml(entry, gana);
     if (!lines) lines = '<div class="wz-prep-line">' + esc(P.SIN_NADA) + "</div>";
-    var entryNombre = esc(entry.nombre);
+    var entryNombre = esc(prepTitle(entry.nombre));
     return '<div class="wz-prep"><div class="wz-prep-h">' +
-      T("service.prep.title_for", { nombre: entryNombre }, "Cómo prepararte · {nombre}") + "</div>" + lines + "</div>";
+      T("service.prep.title_for", { nombre: entryNombre }, "Cómo prepararte: {nombre}") + "</div>" + lines + "</div>";
   }
   /* Elige el estudio a preparar: lo que dice la orden (rule 8: gana el documento)
      y si no, el servicio de la página. */
-  function prepFor(wiz, servicio) {
-    var det = wiz && wiz.ai && wiz.ai.campos && wiz.ai.campos.especialidad && wiz.ai.campos.especialidad.valor;
-    return matchPrep(det) || matchPrep(servicio && servicio.nombre);
-  }
+  function prepFor(wiz, servicio, animales) { return L.prepFor(prepData, wiz, servicio, animales); }
 
   /* ------------------------------------------------------------------ *
    *  WIZARD                                                            *
@@ -652,8 +804,9 @@ export function boot(opts) {
   function Wizard(host, opts) {
     var wiz = { ai: null, token: null, ordenRaw: null, ordenPreview: null, ordenFilename: null, ordenNoEsFoto: null, usuario: null, paciente: null, dependientes: null, preferencia: null, slotMedico: null, slotMedicoId: null, slotCuando: null, holdToken: null, slotDia: null, slotHora: null,
       // por bloque de horarios (clave = médico): qué día quedó filtrado y si
-      // su calendario está abierto — ver renderSlots
-      slotFilterDia: {}, calendarOpen: {} };
+      // su calendario está abierto — ver renderSlots; and the greyed days
+      // its calendar explains, by date (usability round 33, J3)
+      slotFilterDia: {}, calendarOpen: {}, diasGrises: {}, diaGrisAbierto: {} };
     // Soft-lock del turno elegido (2026-07-16, ver reservas.py): el token del
     // hold en curso se guarda para que un F5 a mitad del wizard no se
     // autoconflictúe pidiendo un token nuevo por el MISMO slot. Vive en
@@ -688,12 +841,29 @@ export function boot(opts) {
     // después ya es viejo — no guarda el token ni la hora y suelta lo que
     // volvió a tomar, en vez de retener un horario que el paciente dejó.
     var holdGen = 0;
-    function holdTomar(dia, hora) {
+    var holdMotivo = "taken", holdAviso = "";
+    // The doctor the booking will ask for at this time (`slot_medico_id`):
+    // the one the time was picked with, the service's one person, else in
+    // «Cambiar día» the approved turno's own doctor (`_moved_to_doctor` keeps
+    // it while it holds the minute). The hold sends the same preference, so
+    // the doctor it names is the one the booking resolves (code review of
+    // usability round 22). "" = no preference.
+    function medicoDelTurnoPedido(medicoId) {
+      if (medicoId) return String(medicoId);
+      if (UNICO && UNICO.id) return String(UNICO.id);
+      if (!cambio || cambio.estado !== "aprobada") return "";
+      // stored by name only: the id the grid gives that name (medicoFijoDelCambio)
+      return String(cambio.medico_asignado_id || medicoFijoDelCambio() || "");
+    }
+    // `renovar`: a keep-alive of the time already held — the server names no
+    // doctor then, and the one the take named stays.
+    function holdTomar(dia, hora, medicoId, renovar) {
       var g = holdGen;
       return fetch("/api/slot-hold", {
         method: "POST", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ servicio_id: servicio.id, dia: dia, hora: hora, token: wiz.holdToken || undefined })
+        body: JSON.stringify({ servicio_id: servicio.id, dia: dia, hora: hora, token: wiz.holdToken || undefined,
+          medico_id: medicoDelTurnoPedido(medicoId) || undefined, renovar: renovar ? true : undefined })
       }).then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (j) { return { status: r.status, j: j }; });
       }).then(function (res) {
@@ -705,8 +875,18 @@ export function boot(opts) {
           }
           return true;
         }
+        // Why it was refused decides the notice: only turno_tomado was taken by
+        // another person. A time that already passed, or a day whose agenda is
+        // not open yet, was taken by nobody: the server's sentence says why and
+        // names the next free time.
+        holdMotivo = res.status === 409 && res.j && res.j.error && res.j.error !== "turno_tomado" ? "gone" : "taken";
+        holdAviso = holdMotivo === "gone" ? avisoDelServidor(res.j) : "";
         if (res.status === 409) return false;
         if (res.j && res.j.token) saveHoldToken(res.j.token);
+        // The doctor a turno that confirms itself will carry at this time:
+        // Confirmá names them, as the receipt will (usability round 22, J6).
+        var med = res.j && res.j.medico;
+        if (!renovar) wiz.holdMedico = med && med.nombre ? { dia: dia, hora: hora, nombre: String(med.nombre), id: med.id ? String(med.id) : null } : null;
         // Hasta cuándo lo tenemos guardado: Confirmá lo muestra como cuenta
         // regresiva ("Te reservamos el horario 12:04"). El TTL lo dice el
         // servidor — nunca hardcodear 15 acá y prometer un minuto que no es.
@@ -719,6 +899,7 @@ export function boot(opts) {
       if (!wiz.holdToken) return;
       var t = wiz.holdToken;
       wiz.holdHasta = null;
+      wiz.holdMedico = null;
       saveHoldToken(null);
       fetch("/api/slot-hold/" + encodeURIComponent(t), { method: "DELETE", credentials: "include" }).catch(function () {});
     }
@@ -726,12 +907,31 @@ export function boot(opts) {
     var MODE = (opts && opts.mode) || "orden";
     var TURNOS = (opts && opts.turnos) || null;
     var PREFERRED_MEDICO = "";
+    // The account inside /api/account/me's answer ({usuario: {...}}): the one
+    // reader of that shape in the wizard.
+    function usuarioDe(j) { return (j && (j.usuario || j.user || (j.dni ? j : null))) || null; }
     try { PREFERRED_MEDICO = new URLSearchParams(window.location.search).get("medico") || ""; } catch (e) {}
     // "Más horarios" (?slots=1): el paciente viene a ELEGIR el turno, así
     // que "Cuándo" pasa al frente y la orden se sube después. Sin el flag ese
     // link caía en "Subí tu orden" — lo contrario de lo que prometía
     // (the product owner, 2026-07-15).
     var ELEGIR_PRIMERO = MODE === "orden" && /[?&]slots=1(?:&|$)/.test(window.location.search);
+    /* «Cambiar día» (Mis turnos and the confirmation email, ?change=<id>,
+       usability finding 35): the same grid picks the new time of a turno the
+       person already has. Two steps — the time, then one confirmation — and
+       no referral, account or patient: they come with the request. The move
+       itself is the server's (POST /api/requests/<id>/reprogramar): the old
+       time stays theirs until the new one is written. */
+    var CAMBIO = (/[?&]change=(\d+)(?:&|$)/.exec(window.location.search) || [])[1] || "";
+    var cambio = null;  // the request being moved, once read
+    /* «Sacale una foto con el celular» (order_pairing.py, usability finding 19).
+       PAIR: this is the phone, opened from the computer's code (/photo/<code>
+       → ?pair=<code>). It only uploads the order through the same zone and
+       hands its token back: no hold, no login, no other step. PAIR_DESK: a
+       computer on «Subí tu orden», which shows the code and waits for it. */
+    var PAIR = MODE === "orden" ? ((/[?&]pair=([A-Za-z0-9-]+)/.exec(window.location.search) || [])[1] || "") : "";
+    var PAIR_DESK = !PAIR && MODE === "orden" && !!(window.matchMedia &&
+      window.matchMedia("(hover:hover) and (pointer:fine)").matches);
     // La orden puede llegar YA analizada desde "Subí tu orden" (upload-order.js:
     // subís la orden ahí, elegimos a qué turno te lleva, y el link al wizard
     // lleva ?order=<token> + el handoff en sessionStorage st_order_pending —
@@ -782,13 +982,28 @@ export function boot(opts) {
     }
 
     var ordenPrecargada = null;
-    if (MODE === "orden") {
+    if (MODE === "orden" && !PAIR) {
       var mOrden = /[?&]order=([^&]+)/.exec(window.location.search);
       if (mOrden) {
         try {
           var pendRaw = sessionStorage.getItem("st_order_pending");
           var pend = pendRaw ? JSON.parse(pendRaw) : null;
           if (pend && pend.token && pend.token === decodeURIComponent(mOrden[1])) ordenPrecargada = pend;
+        } catch (e) {}
+      } else {
+        // «Subí tu orden» read the order and recognised nothing, so it sent the
+        // person to search; the service they then picked gets that same order
+        // instead of asking for the photo again (usability round 2, J21). Only
+        // that page stamps `ts`; only an unrecognised reading, half an hour.
+        try {
+          var sub = JSON.parse(sessionStorage.getItem("st_order_pending") || "null");
+          var leido = (sub && sub.ai && sub.ai.campos) || {};
+          var nada = !((leido.practicas && leido.practicas.valor) || []).length &&
+            !(leido.especialidad && leido.especialidad.valor);
+          if (sub && sub.token && sub.ts && nada && Date.now() - sub.ts < 30 * 60 * 1000) {
+            ordenPrecargada = sub;
+            ponerOrdenEnUrl(sub.token);
+          }
         } catch (e) {}
       }
     }
@@ -822,6 +1037,9 @@ export function boot(opts) {
       ? data.pasos_estimados.filter(function (key) { return STEP_ORDER.indexOf(key) >= 0; })
       : STEP_ORDER.slice();
     if (STEP_KEYS.indexOf("confirm") < 0) STEP_KEYS.push("confirm");
+    // The phone has one screen to do: no counter.
+    if (PAIR) STEP_KEYS = ["orden"];
+    if (CAMBIO) { STEP_ORDER = ["horario", "confirm"]; STEP_KEYS = STEP_ORDER.slice(); }
     /* The server estimates the happy path before first paint. If that estimate
        becomes stale (session expired, slot disappeared), restore the newly
        necessary step in its natural position instead of lying in the counter. */
@@ -839,14 +1057,30 @@ export function boot(opts) {
     // repite (the product owner 2026-07-12).
     var STEP_TITLE = {
       orden: T("page.wizard.upload_order", null, "Subí tu orden"),
-      horario: MODE === "turno"
-        ? T("page.wizard.pick_slot", null, "Elegí un turno")
-        : T("service.step.pick_time", null, "Elegí un horario"),
-      cuenta: T("page.wizard.authorize", null, "Autorizá"),
-      confirm: T("page.wizard.confirm", null, "Confirmá tu solicitud")
+      horario: CAMBIO
+        ? T("page.wizard.change_pick", null, "Elegí el nuevo día y horario")
+        : MODE === "turno"
+          ? T("page.wizard.pick_slot", null, "Elegí un turno")
+          : T("service.step.pick_time", null, "Elegí un horario"),
+      // Titled by what the visitor does there (usability round 47, J7), not «Autorizá».
+      cuenta: T("page.wizard.authorize", null, "Creá tu cuenta o ingresá"),
+      confirm: CAMBIO
+        ? T("page.wizard.confirm_change", null, "Confirmá el cambio")
+        : T("page.wizard.confirm", null, "Confirmá tu solicitud")
     };
     var TITLE_EL = document.getElementById("svc-title");
     function setTitle(t) { if (TITLE_EL && t) TITLE_EL.textContent = t; }
+    // Once a time with a doctor is chosen, the account step and Confirmá are titled
+    // with that person (product owner, 2026-11-19: «as if you were
+    // signing up with him»); the server paints the same H1 on the first frame
+    // (site_page_service._h1_wizard).
+    function turnoConTitulo(key) {
+      if ((key !== "cuenta" && key !== "confirm") || !wiz.slotMedico || !wiz.slotCuando) return "";
+      return T("page.wizard.turno_con", { nombre: wiz.slotMedico }, "Turno con " + wiz.slotMedico);
+    }
+    function setTab(head) {
+      if (TAB_TAIL && (head || data.titulo)) document.title = (head || data.titulo) + TAB_TAIL;
+    }
     // El contador de pasos sigue inmediatamente al título (#svc-steps); el
     // subtítulo queda debajo, en la misma columna.
     var STEPS_EL = document.getElementById("svc-steps");
@@ -862,13 +1096,26 @@ export function boot(opts) {
     }
 
     function slotIntro() {
-      return T("service.slots.pick_lede", null, "Elegí el turno que mejor te queda. ") +
-        (MODE === "turno"
-          ? T("service.slots.pick_note_account", null, "Lo pedís con tu cuenta y el hospital te lo confirma.")
-          : T("service.slots.pick_note_order", null, "El hospital lo confirma con tu orden."));
+      // One line under the H1: what happens after the pick, never the H1
+      // again in other words (hr-patient r2 #6).
+      // A service that confirms on its own does not promise a confirmation
+      // step, with or without an order (usability study 2026-11-26); same
+      // rule as booking_create._step_auto_confirmation.
+      // «Cambiar día»: the line names the turno being moved instead.
+      if (CAMBIO && cambio && cambioAntes()) {
+        return T("service.change.intro", { when: cambioAntes() }, "Tu turno ahora: {when}.");
+      }
+      if (servicio.auto_confirmar || servicio.apertura_mismo_dia) {
+        return T("service.slots.pick_note_auto", null, "Lo pedís con tu cuenta y queda confirmado.");
+      }
+      return MODE === "turno"
+        ? T("service.slots.pick_note_account", null, "Lo pedís con tu cuenta y te lo confirmamos.")
+        : T("service.slots.pick_note_order", null, "Te lo confirmamos con tu orden.");
     }
     function finishScheduleBoot() {
-      host.classList.remove("svc-form-host--schedule-boot", "svc-form-host--schedule-fallback", "svc-form-host--schedule-recovery");
+      host.classList.remove("svc-form-host--schedule-boot", "svc-form-host--schedule-fallback",
+        "svc-form-host--schedule-recovery");
+      host.removeAttribute("data-skel");
     }
     // An empty agenda is a real next step, not an empty loading region.  Keep
     // the measured first-screen geometry while its actual preference form is
@@ -876,10 +1123,17 @@ export function boot(opts) {
     function settleScheduleFallback() {
       if (host.classList.contains("svc-form-host--schedule-boot")) {
         host.classList.remove("svc-form-host--schedule-boot");
+        host.removeAttribute("data-skel");
         host.classList.add("svc-form-host--schedule-fallback");
       } else {
         finishScheduleBoot();
       }
+    }
+    // The server paints the first grid as a skeleton of the same size
+    // (site_page_service._schedule_skeleton): while it is on the page the
+    // wizard keeps it instead of a spinner, and the grid replaces it in place.
+    function hasScheduleSkeleton() {
+      return host.hasAttribute("data-skel") && !!host.querySelector(".svc-first-schedule[data-skel]");
     }
     // Los pasos con una foto de la orden al costado (pantalla de duda, confirmá)
     // necesitan más ancho que el resto del wizard para que la foto se lea de
@@ -905,7 +1159,8 @@ export function boot(opts) {
        pantalla de espera y el título de la página no cambia; el primer paso
        que de verdad necesita a la persona la reemplaza. Todo paso que pinta
        pasa por stepHeader(), así que ahí se apaga el modo espera. */
-    var avanzandoSolo = !!slotParam() && (MODE === "turno" || ELEGIR_PRIMERO || !!ordenPrecargada);
+    // a move with its time chosen (J34) confirms straight away too
+    var avanzandoSolo = !!slotParam() && (MODE === "turno" || ELEGIR_PRIMERO || !!ordenPrecargada || !!CAMBIO);
     function pantallaEspera() {
       if (!avanzandoSolo) return false;
       if (!host.querySelector(".wz-boot")) {
@@ -966,17 +1221,19 @@ export function boot(opts) {
           case "orden": stepOrden(); break;
           case "no-orden": stepNoOrden(); break;
           case "doc-dudoso": stepDocDudoso(); break;
-          case "slots": if (wiz.turnosData) renderSlots(wiz.turnosData); else stepHorario(); break;
+          case "slots": if (wiz.turnosData && !grillaVencida(wiz.turnosData)) renderSlots(wiz.turnosData); else stepHorario(); break;
           case "franja": stepFranja(); break;
           case "auth": mountAuth(); break;
           case "paciente-agregar":
             stepAgregarPaciente(function (dep) { if (dep) wiz.paciente = dep; stepConfirm(); });
             break;
           case "paciente-elegir":
-            stepElegirPaciente(wiz.dependientes || [], function (dep) { wiz.paciente = dep; stepConfirm(); });
+            stepElegirPaciente(wiz.dependientes || [], function (dep) { elegirPaciente(dep); stepConfirm(); });
             break;
           case "ofrecer-hijo": stepOfrecerHijo(); break;
           case "confirm": stepConfirm(); break;
+          case "cambio": if (cambio && wiz.slotDia && wiz.slotHora) stepCambio(); else stepHorario(); break;
+          case "sin-horarios": sinHorariosCambio(); break;
           case "success": renderSuccess(); break;
           default: break;
         }
@@ -988,14 +1245,25 @@ export function boot(opts) {
       if (st && st.wzStep) replayStep(st.wzStep);
     });
 
+    var pasoPintado = null;
     function stepHeader(key) {
       var title = KEY_TITLE[key];
       var n = STEP_KEYS.indexOf(key) + 1;
       avanzandoSolo = false;  // esta pantalla la mira una persona: se acabó la espera
+      // A new step opens at its title: «Continuar» at the foot of the long
+      // case chat opened the upload step at the chat's offset, its title and
+      // «Seguir sin la orden» above the screen (usability round 17, J3). A
+      // repaint of the same step keeps the place.
+      if (key !== pasoPintado && typeof window !== "undefined" && typeof window.scrollTo === "function") {
+        window.scrollTo(0, 0);
+      }
+      pasoPintado = key;
       // El reloj del hold vive sólo en Confirmá: cualquier pintura lo apaga y
       // Confirmá lo vuelve a prender (si no, tickea contra un nodo que ya no está).
       holdTickerStop();
-      setTitle(STEP_TITLE[key] || title);
+      var conMedico = turnoConTitulo(key);
+      setTitle(conMedico || STEP_TITLE[key] || title);
+      setTab(conMedico);
       setSub("");  // el paso que tenga subtítulo lo re-pone después
       // El contacto de escape vive adentro de la tarjeta sólo en Confirmá.
       ayudaEnShell(key !== "confirm");
@@ -1017,23 +1285,8 @@ export function boot(opts) {
     }
 
     /* ---------- utilidades de nombre / teléfono / dni ---------- */
-    function splitNombre(full) {
-      full = String(full || "").trim();
-      if (!full) return { nombre: "", apellido: "" };
-      if (full.indexOf(",") >= 0) { // "APELLIDO, Nombre" (forma más común en órdenes AR)
-        var p = full.split(",");
-        return { apellido: p[0].trim(), nombre: p.slice(1).join(",").trim() };
-      }
-      var t = full.split(/\s+/);
-      if (t.length === 1) return { nombre: t[0], apellido: "" };
-      return { nombre: t[0], apellido: t.slice(1).join(" ") }; // "Nombre Apellido"
-    }
-    function normPhone(s) {
-      s = String(s || "").trim();
-      if (!s) return "";
-      var plus = s.charAt(0) === "+" ? "+" : "";
-      return plus + s.replace(/[^\d]/g, "");
-    }
+    function splitNombre(full) { return L.splitNombre(full); }
+    function normPhone(s) { return L.normPhone(s); }
     function onlyDigits(s) { return Format.digits(s); }
     function formatDni(s) {
       return Format.dni(s);
@@ -1046,10 +1299,7 @@ export function boot(opts) {
       return Format.telTexto(s);
     }
 
-    function ageSignature(s) {
-      var e = (s && s.edad) || {};
-      return String(e.min == null ? "" : e.min) + ":" + String(e.max == null ? "" : e.max);
-    }
+    function ageSignature(s) { return L.ageSignature(s); }
     function equivalentCentros() {
       return Promise.all([fetchServicios(), fetchCentros()]).then(function (all) {
         var servicios = all[0], centros = all[1], bySlug = {}, seen = {};
@@ -1066,16 +1316,22 @@ export function boot(opts) {
     }
     function setServicioCentro(nextServicio, nextCentro) {
       servicio = nextServicio;
+      paginaDelChat(null);
       centro = nextCentro || {};
       centroNombre = centro.name || "";
+      // the room read for the first service is not the other center's room
+      data.consultorio = "";
       var crumb = document.querySelector(".svc-crumb"), serviceHref = "/service/" + encodeURIComponent(servicio.id), centroHref = "/center/" + encodeURIComponent(centro.slug || servicio.centro || "");
       var cluster = data.cluster || {}, clusterHref = "/d/" + encodeURIComponent(servicio.cluster || cluster.id || "");
+      // an area named like its center is said once (site_page_service._service_breadcrumb)
+      var areaIsCenter = mismoNombre(cluster.nombre, centroNombre);
+      var areaNombre = areaIsCenter ? "" : cluster.nombre;
       if (crumb) {
         crumb.innerHTML = (centroNombre ? '<a href="' + esc(centroHref) + '">' + esc(centroNombre) + "</a>" : "") +
           (centroNombre ? ' <span class="svc-crumb-sep">›</span> ' : "") +
-          (cluster.nombre ? '<a href="' + esc(clusterHref) + '">' + esc(cluster.nombre) + "</a>" : "") +
-          (cluster.nombre ? ' <span class="svc-crumb-sep">›</span> ' : "") +
-          '<a href="' + esc(serviceHref) + '">' + esc(servicio.nombre) + "</a>";
+          (areaNombre ? '<a href="' + esc(clusterHref) + '">' + esc(areaNombre) + "</a>" : "") +
+          (areaNombre ? ' <span class="svc-crumb-sep">›</span> ' : "") +
+          '<a href="' + esc(serviceHref) + '">' + esc(servicioNombre()) + "</a>";
       }
       // replaceState con state:null pisaría el wzStep de la entrada actual
       // (quedaría un back-stop mudo, sin pantalla que reproducir al volver) —
@@ -1125,15 +1381,31 @@ export function boot(opts) {
         catch (e) { return Promise.resolve(false); }
       }
       var turnstileReady = mountTurnstile();
-      function showTurnstileMountError() {
+      var tickWait = 0;
+      function showTurnstileMountError(msg) {
         var result = $("#wz-result", host);
         if (!result) {
           result = document.createElement("div");
           result.id = "wz-result";
           host.appendChild(result);
         }
-        result.innerHTML = '<div class="wz-soft" style="color:var(--accent)">' +
-          esc(T("service.analyze.turnstile_fail", null, "No pudimos verificar que sos una persona. Volvé a subir la orden.")) + "</div>";
+        result.innerHTML = '<div class="wz-warn" role="alert">' +
+          esc(msg || T("service.analyze.turnstile_fail", null, "No pudimos verificar que sos una persona. Volvé a subir la orden.")) + "</div>";
+      }
+      // Round 21 J6: Cloudflare asked for its checkbox and the patient read
+      // «subí la orden de nuevo». The file stays chosen: once the box is
+      // ticked, the order is read with no second upload.
+      function waitForTick(file) {
+        var mine = ++tickWait;
+        showTurnstileMountError(T("service.analyze.turnstile_tick", null,
+          "Marcá la casilla de verificación para confirmar que sos una persona. Tu orden ya está cargada."));
+        TS.token(180000).then(function (t) {
+          if (mine !== tickWait || !uploadStepIsCurrent()) return;
+          if (t) { analyze(file, t); return; }
+          // The box was never ticked: the usual error, and a fresh widget to try again.
+          showTurnstileMountError();
+          TS.reset();
+        });
       }
       function analyzeWhenReady(file) {
         if (!file || !uploadStepIsCurrent()) return;
@@ -1141,6 +1413,7 @@ export function boot(opts) {
         // Turnstile finishes mounting. One analysis is enough: the newest
         // file is the user's current choice.
         pendingAtMount = file;
+        tickWait++;
         if (mountPending) return;
         mountPending = true;
         if (mountFailed) {
@@ -1165,13 +1438,19 @@ export function boot(opts) {
             }}) : "";
             if (uploadStepIsCurrent()) analyze(pendingAtMount || currentFile, tsToken);
           } catch (e) {
-            if (uploadStepIsCurrent()) showTurnstileMountError();
-            if (TS) TS.reset();
+            var waiting = pendingAtMount || currentFile;
+            if (TS && mounted && uploadStepIsCurrent()) waitForTick(waiting);
+            else {
+              if (uploadStepIsCurrent()) showTurnstileMountError();
+              if (TS) TS.reset();
+            }
           } finally { mountPending = false; pendingAtMount = null; }
         });
       }
       wireUploadControl(host, analyzeWhenReady);
-      var queued = takePendingUploadFile();
+      // A file the patient chose anew wins: the one kept for the retry is dropped with it.
+      var retryFile = takeTurnstileRetry();
+      var queued = takePendingUploadFile() || retryFile;
       if (queued) analyzeWhenReady(queued);
     }
     var TS_BOX = '<div id="wz-ts" style="margin-top:16px;display:none;"></div>';
@@ -1180,6 +1459,9 @@ export function boot(opts) {
       ensureStep("orden");
       setStep("orden");
       widenHost(0);
+      // The server may have painted the schedule first (?order= that this
+      // browser cannot prove): its reservation is not the upload's.
+      finishScheduleBoot();
       // A chooser the patient already opened on the server-painted input
       // answers to that node: carry it into the zone rendered below.
       var paintedInput = $("#wz-file[data-first-paint]", host);
@@ -1187,21 +1469,195 @@ export function boot(opts) {
         '<div class="sec">' + stepHeader("orden") +
         uploadZoneHtml() +
         TS_BOX +
-        '<a class="wz-altcard" id="wz-noorden" href="#" role="button">' +
+        (PAIR_DESK ? pairShellHtml() : "") +
+        (PAIR ? "" : casoSinOrden()
+          // the case is already written: going on without the paper sends it
+          // as it is (round 14, J5), never the «you need an order» remedy
+          ? '<a class="wz-altcard" id="wz-sinorden" href="#" role="button">' +
+              '<span class="wz-altcard-txt">' +
+                '<span class="wz-altcard-t">' + T("service.order.case_skip", null, "Seguir sin la orden") + "</span>" +
+              "</span>" + SVG_CHEV +
+            "</a>"
+          : '<a class="wz-altcard" id="wz-noorden" href="#" role="button">' +
           '<span class="wz-altcard-txt">' +
             '<span class="wz-altcard-t">' + T("service.order.dont_have", null, "No tengo la orden todavía") + '</span>' +
             '<span class="wz-altcard-s">' + T("service.order.explain", null, "Te explico cómo conseguirla") + '</span>' +
           "</span>" + SVG_CHEV +
-        "</a>" +
-        '<div id="wz-result"></div></div>';
-      setSub(T("service.order.upload_sub", null, "El hospital la revisa y te confirma el turno."));
+        "</a>") +
+        '<div id="wz-result"></div>' +
+        (PAIR ? "" : '<div id="wz-orden-prep" style="margin-top:24px;"></div>') + '</div>';
+      setSub(PAIR ? T("service.pair.phone_sub", null, "Después seguís en la computadora.") : subOrden());
       adoptPaintedInput(host, paintedInput);
       wireUploadZone();
-      $("#wz-noorden", host).addEventListener("click", function (e) { e.preventDefault(); stepNoOrden(); });
+      var sinOrden = $("#wz-sinorden", host);
+      if (sinOrden) sinOrden.addEventListener("click", function (e) { e.preventDefault(); stepCuenta(); });
+      var noOrden = $("#wz-noorden", host);
+      if (noOrden) noOrden.addEventListener("click", function (e) { e.preventDefault(); stepNoOrden(); });
+      if (PAIR_DESK) pairStart();
+      if (!PAIR) ordenPrep();
+    }
+    /* «Cómo prepararte» of this service under the upload, when the service has
+       a guide: the patient reads the fasting before looking for the paper, not
+       only after sending. No guide, no card (never the "the center will tell
+       you" line here), and the phone half of a pairing only takes the photo. */
+    function ordenPrep() {
+      loadPrep().then(function () {
+        var box = $("#wz-orden-prep", host);
+        if (!box || currentStep !== "orden") return;
+        var entry = prepFor(null, servicio, centroAnimales());
+        // Shown under the upload of an order: the order's fasting wins (round 8 J104).
+        if (entry) box.innerHTML = prepCardHtml(Prep ? Prep.paraModo(entry, servicio && servicio.modo, servicio) : entry, true);
+      });
+    }
+
+    /* ---- The computer's code: the phone takes the photo, the computer goes on ----
+       One pairing per visit, reused while it has more than a minute left; a
+       quiet poll while this step is on screen; an expired code is replaced
+       without a word; a code that cannot be made simply is not shown. */
+    var pairTimer = null;
+    function pairRemove() {
+      var el = $("#wz-pair", host);
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    }
+    // The same markup as the first paint (site_page_service._phone_pair_shell):
+    // the code and the link fill fixed boxes, so nothing below moves.
+    function pairShellHtml() {
+      return '<div class="wz-pair" id="wz-pair"><div class="wz-pair-qr" aria-hidden="true"></div>' +
+        '<div class="wz-pair-txt">' +
+          "<p>" + esc(T("service.pair.desk_lead", null, "Si la tenés en papel, sacale una foto con el celular: apuntá la cámara a este código.")) + "</p>" +
+          "<p>" + esc(T("service.pair.desk_link", null, "O abrí este enlace en el celular:")) + "</p>" +
+          '<p class="wz-pair-url"><a class="wz-pair-link"></a></p>' +
+        "</div></div>";
+    }
+    function pairPaint(el, p) {
+      var qr = $(".wz-pair-qr", el), link = $(".wz-pair-link", el);
+      if (qr) qr.innerHTML = p.qr_svg;  // server-made SVG (segno), never patient input
+      if (link) { link.setAttribute("href", p.link); link.textContent = p.link_text; }
+    }
+    // What the server holds for this computer's code: {state: waiting|ready|expired}.
+    function pairAsk(p) {
+      return fetch("/api/order-pairing/" + encodeURIComponent(p.code) + "/status", {
+        method: "POST", credentials: "include", headers: analyzeHeaders(),
+        body: JSON.stringify({ desk: p.desk })
+      }).then(function (r) { return r.ok ? r.json() : {}; });
+    }
+    function pairStart() {
+      var el = $("#wz-pair", host);
+      if (!el) return;
+      var p = wiz.pair;
+      // The phone's order came while this step was off screen: it is taken now.
+      if (p && p.ready) { wiz.pair = null; pairAdopt(p.ready); return; }
+      if (p && p.until - Date.now() > 60000) { pairPaint(el, p); pairPoll(); return; }
+      // A code about to expire may already carry the order: ask before replacing it.
+      if (p) {
+        pairAsk(p).then(function (j) {
+          if (wiz.pair !== p) return;
+          if (j && j.state === "ready") p.ready = j; else wiz.pair = null;
+          pairStart();
+        }).catch(function () { if (wiz.pair === p) { wiz.pair = null; pairStart(); } });
+        return;
+      }
+      fetch("/api/order-pairing", {
+        method: "POST", credentials: "include", headers: analyzeHeaders(),
+        body: JSON.stringify({ servicio_id: servicio.id })
+      }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+        var now = $("#wz-pair", host);
+        if (!now) return;
+        if (!j || !j.ok || !j.code || !j.qr_svg) { pairRemove(); return; }
+        wiz.pair = { code: j.code, desk: j.desk, link: j.link, link_text: j.link_text, qr_svg: j.qr_svg,
+          until: Date.now() + (j.expires_in || 0) * 1000 };
+        pairPaint(now, wiz.pair);
+        pairPoll();
+      }).catch(pairRemove);
+    }
+    function pairPoll() {
+      if (pairTimer) clearTimeout(pairTimer);
+      pairTimer = setTimeout(pairTick, 3000);
+    }
+    function pairTick() {
+      pairTimer = null;
+      var p = wiz.pair;
+      if (!p || !$("#wz-pair", host)) return;  // the step was left: stop
+      if (document.hidden) { pairPoll(); return; }
+      pairAsk(p).then(function (j) {
+        if (wiz.pair !== p) return;
+        // An answer that finds the step gone keeps the order for the next entry.
+        if (j && j.state === "ready") {
+          p.ready = j;
+          if ($("#wz-pair", host)) { wiz.pair = null; pairAdopt(j); }
+          return;
+        }
+        if (!$("#wz-pair", host)) return;
+        if ((j && j.state === "expired") || p.until <= Date.now()) { wiz.pair = null; pairStart(); return; }
+        pairPoll();
+      }).catch(pairPoll);
+    }
+    // The phone's order becomes this computer's exactly as its own upload would.
+    function pairAdopt(j) {
+      wiz.token = j.token || null;
+      wiz.ai = j.ai || null;
+      wiz.ordenFilename = j.filename || null;
+      wiz.ordenRaw = null; wiz.ordenPreview = null; wiz.ordenNoEsFoto = null;
+      var ai = wiz.ai || {};
+      if (!j.confirmed && ai.documento && ai.documento.es_orden === false) stepDocDudoso();
+      else { guardarOrdenHandoff(); afterOrden(); }
+    }
+
+    /* An accepted order: the computer goes on; the phone hands it back. */
+    function ordenAceptada(confirmed) {
+      if (PAIR) { pairAttach(!!confirmed); return; }
+      wiz.pair = null;  // this computer's own order: the phone's code is over
+      guardarOrdenHandoff();
+      afterOrden();
+    }
+    /* The phone has nothing to hand back without the stored order's token. It
+       is missing when /api/analyze-order answered without one — a file over
+       the size limit (413), one that is not an image or a PDF (400), a save
+       that failed or a gateway error — or when the request never arrived. The
+       computer goes on regardless (it sends the file again with the request);
+       the phone says what to do next. */
+    function pairSinGuardar(status) {
+      if (status === 413) return T("service.pair.too_large", null, "Esa foto pesa demasiado. Sacala de nuevo con la cámara del celular, sin zoom.");
+      if (status === 400) return T("service.analyze.cant_read", null, "No pudimos leer el archivo. Probá con otra foto.");
+      return T("service.pair.order_missing", null, "No pudimos guardar la foto. Sacala de nuevo.");
+    }
+    function pairSinConexion() {
+      return T("service.pair.no_connection", null, "El celular no tiene conexión. Revisá el wifi o los datos y sacá la foto de nuevo.");
+    }
+    function pairAttach(confirmed) {
+      var missing = pairSinGuardar(0);
+      if (!wiz.token) { showUploadError(missing); return; }
+      fetch("/api/order-pairing/" + encodeURIComponent(PAIR) + "/order", {
+        method: "POST", credentials: "include", headers: analyzeHeaders(),
+        body: JSON.stringify({ token: wiz.token, confirmed: confirmed })
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j || {} }; });
+      }).then(function (res) {
+        if (res.ok && res.j.ok) {
+          pairEnd(T("service.pair.done_title", null, "Listo — seguí en la computadora"),
+            T("service.pair.done_text", null, "La orden ya está en la computadora. Podés cerrar esta página."));
+          return;
+        }
+        if (res.j.error === "pair_expired" || res.j.error === "pair_used") {
+          pairEnd(T("service.pair.expired_title", null, "Ese código venció"),
+            T("service.pair.expired_next", null, "Volvé a la computadora y escaneá el nuevo."));
+          return;
+        }
+        showUploadError(res.j.mensaje || missing);
+      }).catch(function () { showUploadError(pairSinConexion()); });
+    }
+    function pairEnd(title, text) {
+      setTitle(title);
+      setTab(title);
+      setSteps("");
+      setSub("");
+      host.innerHTML = '<div class="sec"><p class="wz-pair-end">' + esc(text) + "</p></div>";
     }
 
     /* ---- Explicador: "No tengo la orden todavía" → cómo pedir la derivación ---- */
     function stepNoOrden() {
+      // The time taken on arrival goes back to the agenda: nobody is booking it.
+      if (slotPrevio) { slotPrevio = false; olvidarSlot(); holdLiberar(); }
       setStep("no-orden");
       widenHost(0);
       var svc = servicio.nombre || T("service.order.generic_study", null, "el estudio");
@@ -1213,17 +1669,35 @@ export function boot(opts) {
       setTitle(T("service.order.need_title", null, "Necesitás una orden médica"));
       setSteps("");
       var svcEsc = esc(svcLow);
-      setSub(T("service.order.need_sub", { svc: svcEsc },
-        "Para hacerte la {svc}, primero un médico de Medicina General tiene que darte la orden de derivación. Es rápido:"));
+      // One whole phrase with the service's name as the catalog writes it:
+      // «Para hacerte la {svc}» glued an article to any name («hacerte la
+      // dermatología», usability round 38, J11).
+      setSub(servicio.nombre
+        ? T("service.order.need_sub_book", { service: esc(servicio.nombre) },
+          "Para pedir un turno de {service}, primero un médico de Medicina General tiene que darte la orden de derivación. Es rápido:")
+        : T("service.order.need_sub_this", null,
+          "Para pedir este turno, primero un médico de Medicina General tiene que darte la orden de derivación. Es rápido:"));
+      // A service of the same need at this centre that asks for no order
+      // comes first, Medicina General stays below it (usability round 46, J4:
+      // Ginecología y Obstetricia sent a pregnant patient for a referral while
+      // Control prenatal, there, needed none). site_page_service.no_order_sibling.
+      var sib = data.sin_orden && data.sin_orden.href ? data.sin_orden : null;
+      // its line and its button together, above the steps toward the order
+      var sibHtml = sib
+        ? '<p>' + T("service.order.sibling_line", { service: "<b>" + esc(sib.nombre) + "</b>" },
+            "{service}, en este mismo centro, no pide orden.") + "</p>" +
+          '<div class="wz-btnstack"><a class="wz-cta-lg" href="' + esc(sib.href) + '">' +
+            T("service.order.book_sibling", { service: esc(sib.nombre) }, "Sacar turno de {service}") + "</a></div>"
+        : "";
       host.innerHTML =
-        '<div class="sec">' +
+        '<div class="sec">' + sibHtml +
         '<div class="wz-steplist">' +
           step(1, T("service.order.step1", null, "Sacá un turno con <b>Medicina General</b>.")) +
           step(2, T("service.order.step2", { svc: svcEsc }, "Pedile la <b>orden para {svc}</b>.")) +
           step(3, T("service.order.step3", null, "Volvé acá y <b>subí la orden</b>.")) +
         "</div>" +
         '<div class="wz-btnstack">' +
-          '<a class="wz-cta-lg" href="' + esc(clinicoHref) + '">' + T("service.order.book_general", null, "Sacar turno con Medicina General") + '</a>' +
+          '<a class="' + (sib ? "wz-cta-sec" : "wz-cta-lg") + '" href="' + esc(clinicoHref) + '">' + T("service.order.book_general", null, "Sacar turno con Medicina General") + '</a>' +
           '<button type="button" class="wz-cta-sec" id="wz-hasorden">' + T("service.order.have_it", null, "Ya tengo la orden") + '</button>' +
         "</div></div>";
       $("#wz-hasorden", host).addEventListener("click", stepOrden);
@@ -1261,9 +1735,13 @@ export function boot(opts) {
         // lo viera (docs/solutions/ai/turnstile-mata-el-analisis-de-orden.md).
         if (res.status === 403 && res.j && res.j.error === "turnstile") {
           if (TS) TS.reset();
+          // One automatic second try with the same file and a fresh token; a
+          // second refusal asks for a new upload, never a loop.
+          if (!turnstileRetried) { turnstileRetried = true; turnstileRetryFile = file; }
           showUploadError(T("service.analyze.turnstile_fail", null, "No pudimos verificar que sos una persona. Volvé a subir la orden."));
           return;
         }
+        turnstileRetried = false;
         if (res.status === 429) {
           showUploadError((res.j && res.j.mensaje) || T("service.analyze.rate_limited", null, "Hiciste varias consultas seguidas. Esperá un rato y volvé a intentar."));
           return;
@@ -1277,6 +1755,9 @@ export function boot(opts) {
           // paciente — la orden se guarda igual y una persona la revisa.
           wiz.token = null; wiz.ai = null;
         }
+        // The phone only exists to hand the stored order back: without it, it
+        // stays on the upload with the next thing to do.
+        if (PAIR && !wiz.token) { showUploadError(pairSinGuardar(res.status)); return; }
         // Orden válida (o análisis no disponible) → DERECHO al paso siguiente
         // (wizard-design regla 4: sin pantalla intermedia de "esto leímos").
         // Sólo frenamos cuando el modelo SÍ leyó y no parece una orden médica.
@@ -1285,13 +1766,26 @@ export function boot(opts) {
         // la orden de nadie, y persistirlo haría que un refresh se la atribuya.
         var ai = wiz.ai || {};
         if (ai.documento && ai.documento.es_orden === false) stepDocDudoso();
-        else { guardarOrdenHandoff(); afterOrden(); }
-      }).catch(function () { wiz.token = null; wiz.ai = null; afterOrden(); });
+        else ordenAceptada(false);
+      }).catch(function () {
+        wiz.token = null; wiz.ai = null;
+        // The phone has nothing to hand back without its token: it tries again here.
+        if (PAIR) showUploadError(pairSinConexion());
+        else afterOrden();
+      });
     }
 
     function showUploadError(msg) {
+      var retry = !!turnstileRetryFile;
       stepOrden(); // mismo control para reintentar
-      $("#wz-result", host).innerHTML = '<div class="wz-soft" style="color:var(--accent)">' + esc(msg) + "</div>";
+      var result = $("#wz-result", host);
+      if (result && !retry) result.innerHTML = '<div class="wz-warn" role="alert">' + esc(msg) + "</div>";
+    }
+    var turnstileRetryFile = null, turnstileRetried = false;
+    function takeTurnstileRetry() {
+      var f = turnstileRetryFile;
+      turnstileRetryFile = null;
+      return f;
     }
 
     /* ---- Pantalla de duda: el documento no parece una orden médica ----
@@ -1320,16 +1814,15 @@ export function boot(opts) {
           uploadZoneHtml() + TS_BOX +
           '<div class="wz-btnstack">' +
             '<button type="button" class="wz-cta-sec" id="wz-seguro">' + T("service.doc.confirm_yes", null, "Estoy seguro: es la orden correcta") + '</button>' +
-            '<button type="button" class="wz-cta-sec" id="wz-sinorden">' + T("service.doc.dont_have", null, "Todavía no tengo la orden") + '</button>' +
+            (PAIR ? "" : '<button type="button" class="wz-cta-sec" id="wz-sinorden">' + T("service.doc.dont_have", null, "Todavía no tengo la orden") + '</button>') +
           "</div>" +
         "</div></div></div>";
       wireUploadZone();
       // "Estoy seguro": recién ahí ese documento pasa a ser SU orden.
       $("#wz-seguro", host).addEventListener("click", function () {
-        guardarOrdenHandoff();
-        afterOrden();
+        ordenAceptada(true);
       });
-      $("#wz-sinorden", host).addEventListener("click", function () {
+      if (!PAIR) $("#wz-sinorden", host).addEventListener("click", function () {
         wiz.ai = null; wiz.token = null; wiz.ordenRaw = null; wiz.ordenPreview = null; wiz.ordenFilename = null; wiz.ordenNoEsFoto = null; olvidarOrdenHandoff();
         stepNoOrden();
       });
@@ -1339,17 +1832,12 @@ export function boot(opts) {
        miércoles 11" / "Martes 14 de julio" para MOSTRAR (mañana con su día:
        sobre las horas de la mañana «Mañana» solo se leía «a la mañana»);
        `larga` (siempre absoluta) para el texto que se GUARDA como
-       preferencia — lo relativo se pudre en el admin. */
+       preferencia — lo relativo se pudre en el admin. Un día de los próximos
+       seis va sin el mes («Viernes 20»), como el botón de la banda (una sola
+       regla del mes en todo el sitio, 2026-11-16). */
     var F = Dates;
-    function friendlyDia(iso) {
-      if (F) { var d = F.diaFechado(iso); if (d) return d; }
-      var p = String(iso || "").split("-");
-      return p.length === 3 ? p[2] + "/" + p[1] : (iso || "");
-    }
-    function slotGuardado(iso, hora) {
-      if (F) { var d = F.larga(iso, hora); if (d) return d; }
-      return String(iso || "") + (hora ? " " + hora : "");
-    }
+    function friendlyDia(iso) { return L.friendlyDia(F, iso); }
+    function slotGuardado(iso, hora) { return L.slotGuardado(F, iso, hora); }
 
     /* La agenda real (Mi Salud Digital) decide si mostramos turnos concretos o
        la preferencia por franja. Sin agenda online → franja (solicitud c/orden). */
@@ -1362,10 +1850,239 @@ export function boot(opts) {
     // to the first day of the agenda.
     var diaPerdido = "";
     var DIAS_VISIBLES = 2;
-    function perdido(dia, hora, motivo) {
+    /* The booking limit, said over the grid BEFORE the person fills in the
+       rest (usability round 5, J73): a signed-in patient who already holds
+       as many open turnos of this service as one person may (`limite_turnos`,
+       null when a doctor sets its own number) reads it here, with the way
+       out — «Cambiar día» of the one they hold, «Mis turnos» — instead of
+       finding out on Confirmar. It never blocks: the turno may be for a
+       person in their care, and the server still decides. Read once. */
+    var limiteLectura = null;
+    function turnosAbiertos() {
+      if (limiteLectura) return limiteLectura;
+      var limite = Number(data.limite_turnos) || 0;
+      if (!limite || CAMBIO || PAIR) return (limiteLectura = Promise.resolve(null));
+      var dni = "";
+      // The list only once a session with a DNI is known: an anonymous
+      // visitor costs no request at all.
+      limiteLectura = Promise.resolve(sesionPrefetch || fetchSesion())
+        .then(function (j) {
+          // /api/account/me answers {usuario: {...}}: one reader for it
+          // (round 6 J82 — a top-level `dni` never existed, so the notice
+          // never showed).
+          var u = usuarioDe(j);
+          dni = u && u.dni ? onlyDigits(u.dni) : "";
+          if (!dni) return null;
+          return fetch("/api/requests", { credentials: "same-origin" })
+            .then(function (r) { return r.ok ? r.json() : null; });
+        })
+        .then(function (j) {
+          return L.turnosAbiertosDe(j, dni, servicio.id, limite, onlyDigits);
+        }).catch(function () { return null; });
+      return limiteLectura;
+    }
+    /* A grid that names nobody, in a service two or more people attend: who
+       they are, each a link to that person's own grid (usability study
+       2026-11-28, J91 — a patient who wants a woman could not choose her).
+       The rest of the query (an order token, a change) stays on the link. */
+    function quienLink(medicoId, texto) {
+      var q;
+      try { q = new URLSearchParams(window.location.search); } catch (e) { q = null; }
+      if (!q) return "";
+      q.set("slots", "1");
+      // «Cualquiera» on a move keeps an empty medico=, so the move does not
+      // put the request's own doctor back on the grid (cambio flow below).
+      if (medicoId) q.set("medico", medicoId); else if (q.has("change")) q.set("medico", ""); else q.delete("medico");
+      q.delete("slot");
+      return '<a class="stz-link" href="/service/' + encodeURIComponent(servicio.id) + "/book?" + esc(q.toString()) + '">' +
+        esc(texto) + "</a>";
+    }
+    /* The days someone else attends and the marked person does not: the
+       calendar of one person's grid greys them, and «Cualquiera» says how
+       many it opens (usability round 28, J20 — a change of day opened on its
+       doctor, whose calendar was mostly off, with no word that others attend
+       the other days). From each person's days of the whole window (`dias`,
+       what the calendar is drawn over), or their first days' hours in an
+       older answer; 0 when they came without either. */
+    function quienesHtml(gente, elegido) {
+      if (!Array.isArray(gente) || gente.length < 2) return "";
+      var enlace = quienLink;
+      function diasDeMas() {
+        var suyos = {}, otros = {};
+        gente.forEach(function (p) {
+          (Array.isArray(p.dias) ? p.dias : Array.isArray(p.horas) ? p.horas : []).forEach(function (h) {
+            var dia = String(h).slice(0, 10);
+            if (dia) (p.id === elegido ? suyos : otros)[dia] = true;
+          });
+        });
+        return Object.keys(otros).filter(function (dia) { return !suyos[dia]; }).length;
+      }
+      // The grid opened for one person (search, «Más horarios», a move) marks
+      // them and keeps the others and «Cualquiera» in reach (round 8 J108).
+      var hayElegido = !!elegido && gente.some(function (p) { return p.id === elegido; });
+      var links = gente.map(function (p) {
+        if (hayElegido && p.id === elegido) return '<strong aria-current="true">' + esc(p.nombre) + "</strong>";
+        return enlace(p.id, p.nombre);
+      }).filter(Boolean);
+      // With nobody chosen the grid is everyone's: «Cualquiera» is marked
+      // from the first render, so the line says whose hours these are
+      // (round 9, J123).
+      var mas = hayElegido ? diasDeMas() : 0;
+      if (hayElegido) {
+        links.push(enlace("", mas
+          ? Tn("service.slots.pick_any_more", mas, null, "Cualquiera ({n} día más)", "Cualquiera ({n} días más)")
+          : T("service.slots.pick_any", null, "Cualquiera")));
+      } else if (links.length) links.push('<strong aria-current="true">' + esc(T("service.slots.pick_any", null, "Cualquiera")) + "</strong>");
+      links = links.filter(Boolean);
+      if (!links.length) return "";
+      return '<p class="wz-quienes">' + esc(T("service.slots.pick_doctor", null, "Podés elegir quién te atiende:")) + " " + links.join(", ") + "</p>";
+    }
+    /* «Cambiar día»: is the turno held to its own doctor? The screen offers
+       exactly what the server takes (`booking_patient._reschedule_core`): a
+       request, and a confirmed turno not yet in the EMR, move to any doctor
+       who holds the new time; only a confirmed turno already in the EMR
+       (`mismo_profesional` on the row, or the server's 409 of that name)
+       stays with its own (usability round 24, J1 — the grid used to hold
+       every confirmed turno to its doctor). Held is held whether the row
+       names the doctor by id or by name only. */
+    function cambioFijo() { return L.cambioFijo(cambio); }
+    function mismaPersona(a, b) { return L.mismaPersona(a, b); }
+    // Is this person the doctor of the turno being moved? By id; a turno
+    // stored by name only compares names, as `_moved_to_doctor` does.
+    function esSuMedico(id, nombre) { return L.esSuMedico(cambio, id, nombre); }
+    /* The id of the doctor a held turno stays with, "" when the turno is not
+       held or nobody of the grid is that doctor. A row with the name only
+       gets the id the grid gives that name: the server keeps such a turno
+       with the holder of the minute who bears the name, and the id sent
+       with the hold and the move makes it pick that holder among several. */
+    function medicoFijoDelCambio(d) { return L.medicoFijoDelCambio(cambio, d || wiz.turnosData || {}); }
+    /* The blocks of a grid «Cambiar día» offers. A held turno gets only the
+       minutes its own doctor really holds — the ones the server accepts:
+       that doctor's named block, else the times of the unnamed grid that
+       are theirs (the one person of the service, or the person's own
+       `horas` in `profesionales`). A minute nobody is known to hold is not
+       offered: the server would give it to whoever holds it and refuse. */
+    function bloquesDelCambio(d) { return L.bloquesDelCambio(cambio, d, wiz.turnosData || {}); }
+    // A held turno's grid is asked for its own doctor, whatever `medico=` the
+    // link carried (by name when the row has no id: the server resolves both).
+    // true = the grid on hand was someone else's.
+    function fijarEnSuMedico() {
+      var suyo = String(cambio.medico_asignado_id || cambio.medico_asignado || "");
+      var otro = PREFERRED_MEDICO !== suyo;
+      PREFERRED_MEDICO = suyo;
+      ponerEnUrl("medico", null);
+      return otro;
+    }
+    // Whose times a held turno moves among: the one sentence of the grid's
+    // line and of the notice after the server's 409. "" = no name to say.
+    function fraseSuMedico() {
+      return cambio && cambio.medico_asignado
+        ? T("service.change.same_doctor", { medico: cambio.medico_asignado },
+            "Este turno se cambia solo a otro horario con {medico}.")
+        : "";
+    }
+    // In the picker's place on such a turno, where the service has someone else.
+    function soloSuMedicoHtml(gente) {
+      var frase = fraseSuMedico();
+      if (!Array.isArray(gente) || gente.length < 2 || !frase) return "";
+      return '<p class="wz-quienes">' + esc(frase) + "</p>";
+    }
+    // The people whose own hours hold the picked time (server
+    // `profesionales[].horas`); one without `horas` is taken to hold any.
+    function quienesTienenLaHora() { return L.quienesTienenLaHora(PROFESIONALES, wiz.slotDia, wiz.slotHora); }
+    /* Who a confirmed turno will be with after the move, when that is not its
+       own doctor — what `_moved_to_doctor` will do. { nombre, id }: the block
+       the time was picked in, else the one holder of an unnamed time
+       (`wiz.slotUnico`, set by the card), else the doctor the slot hold named.
+       { centro: true }: several hold the time, its own doctor is not one of
+       them and nobody is named (a service the desk confirms: the hold names
+       nobody) — the server gives it to one of them. null: it keeps its own
+       (a held turno always; an unnamed time its own doctor holds too). */
+    function medicoNuevoDelCambio() { return L.medicoNuevoDelCambio(cambio, wiz, PROFESIONALES); }
+    // «Jueves 3, 08:00» of a held turno, in the installation's time: the
+    // approved time, else the one asked for, else the hold; "" when none.
+    function cuandoDe(it) { return L.cuandoDe(Dates, it); }
+    function paredDe(it) { return L.paredDe(Dates, it); }
+    function limiteAvisoHtml(info, enBoton) {
+      var nombre = servicioNombre();
+      var uno = info.abiertas.length === 1 ? info.abiertas[0] : null;
+      // The notice names the turno she holds (round 7 J95): day, time and
+      // who attends — not a generic «tu turno». A request not yet confirmed
+      // says what she asked for, never «tu turno».
+      var cuando = info.limite === 1 ? cuandoDe(uno) : "";
+      var texto = L.limiteTexto(info, nombre, cuando, T);
+      var links = [];
+      // The same turno «Mis turnos» offers to move: ahead, with a day and a
+      // time. On Confirmá it is the main button instead (round 9, J120).
+      var cambio = cambioDelLimite(info);
+      // enBoton: the href the main button already carries — not repeated.
+      if (cambio && cambio !== enBoton) {
+        links.push('<a class="stz-link" href="' + esc(cambio) + '">' + esc(T("service.slots.limit_change_day", null, "Cambiar día u hora")) + "</a>");
+      }
+      if (enBoton !== "/account#turnos") {
+        links.push('<a class="stz-link" href="/account#turnos">' + esc(T("service.slots.limit_my_turnos", null, "Mis turnos")) + "</a>");
+      }
+      return esc(texto) + (links.length ? " " + links.join(", ") : "");
+    }
+    // Where «Cambiar día» of the one held turno leads, or "" (several held,
+    // one imported from HSI, one past, one with no day yet).
+    function cambioDelLimite(info) { return L.cambioDelLimite(info, servicio.id); }
+    // The main button names the turno it moves: «Cambiar tu turno del lunes
+    // 30», not a bare «Cambiar día» under a time she cannot ask for (J2).
+    function textoCambioDelLimite(info) { return L.textoCambioDelLimite(Dates, info, T); }
+    // On Confirmá the time she just chose is where the held turno moves: the
+    // button names it and the change screen opens on it, with the same doctor
+    // (usability round 11, J16) — not a grid that forgot both.
+    function elegidoDelLimite() { return L.elegidoDelLimite(wiz); }
+    function cambioAlElegido(cambio, el) { return L.cambioAlElegido(cambio, el); }
+    function textoMoverAlElegido(el) { return L.textoMoverAlElegido(Dates, el, T); }
+    function mostrarLimite(dest) {
+      // The notice says the held turno's day: the dates module first.
+      Promise.all([turnosAbiertos(), datesLista]).then(function (r) {
+        var info = r[0];
+        if (!info || !dest || dest.isConnected === false || $(".wz-limite-aviso", dest)) return;
+        // Over the grid; on Confirmá when the time came picked from a doctor's
+        // page or a search row, which skip the grid (usability round 8 J107).
+        var card = $(".wz-card--slots", dest) || $(".wz-confirm-main", dest);
+        if (!card) return;
+        var enConfirma = /\bwz-confirm-main\b/.test(String(card.className || ""));
+        // On Confirmá a send that the limit refuses is not offered: the main
+        // button moves the turno she holds, or opens her turnos (round 9, J120).
+        var envio = enConfirma ? $("#wz-send", dest) : null;
+        var cambio = cambioDelLimite(info);
+        var elegido = envio && cambio ? elegidoDelLimite() : null;
+        var destino = elegido ? cambioAlElegido(cambio, elegido) : cambio;
+        var p = document.createElement("p");
+        p.className = "wz-limite-aviso";
+        // With the chosen time on the button, «Cambiar día» stays as the way
+        // to another day; without it the button already is that link.
+        p.innerHTML = limiteAvisoHtml(info, envio ? (destino || "/account#turnos") : "");
+        // On Confirmá the turno she holds is the main card: the time the
+        // limit refuses is not shown as if it could be asked for (round 10, J2).
+        var bloqueado = enConfirma ? $(".wz-turno-card", card) : null;
+        if (bloqueado && bloqueado.parentNode) {
+          p.className += " wz-limite-aviso--main";
+          bloqueado.parentNode.replaceChild(p, bloqueado);
+        } else if (enConfirma) card.insertBefore(p, card.firstChild || null);
+        else card.parentNode.insertBefore(p, card);
+        if (envio && envio.parentNode) {
+          var a = document.createElement("a");
+          a.className = "wz-cta-lg wz-cta-send";
+          a.id = "wz-limit-cta";
+          a.href = destino || "/account#turnos";
+          a.innerHTML = "<span>" + esc(elegido ? textoMoverAlElegido(elegido) : cambio ? textoCambioDelLimite(info)
+            : T("service.slots.limit_my_turnos", null, "Mis turnos")) + "</span>";
+          envio.parentNode.replaceChild(a, envio);
+        }
+      });
+    }
+    function perdido(dia, hora, motivo, texto) {
       diaPerdido = dia || "";
       var when = dia ? slotGuardado(dia, hora) : "";
-      if (motivo === "taken") {
+      // The server's own answer (a time that passed names the next free one).
+      if (texto) {
+        horarioNotice = texto;
+      } else if (motivo === "taken") {
         horarioNotice = when
           ? T("service.slots.notice_taken_when", { when: when }, "{when}: otra persona acaba de tomar ese turno. Elegí otro horario de ese día o de los siguientes.")
           : T("service.slots.notice_taken", null, "Ese horario lo acaba de tomar otra persona. Elegí otro.");
@@ -1375,24 +2092,81 @@ export function boot(opts) {
           : T("service.slots.notice_gone", null, "El horario que habías elegido ya no está disponible. Elegí otro.");
       }
     }
+    /* A refusal from the server (a time that passed, a day the agenda does
+       not open yet) that names the next free time keeps it apart: `proximo`
+       {dia, hora, cuando}, `detalle_corto` without that sentence, `accion.url`
+       the link that picks it (booking_horizon._offer_next). */
+    function avisoDelServidor(j) {
+      j = j || {};
+      if (!j.proximo || !j.detalle_corto) return j.detalle || "";
+      return { texto: j.detalle || "", corto: j.detalle_corto, proximo: j.proximo, url: (j.accion || {}).url || "" };
+    }
+    function chipVisible(raiz, dia, hora) {
+      if (!dia || !hora) return false;
+      return Array.prototype.some.call(raiz.querySelectorAll(".wz-seg-opt[data-slot]"), function (b) {
+        return b.getAttribute("data-dia") === dia && b.getAttribute("data-hora") === hora && !b.closest("[hidden]");
+      });
+    }
+    // When the next free hour is already a chip of the grid right under the
+    // message, «El próximo libre: …» would repeat the first button: the message
+    // stops before it (ui review, 2026-11-16). Otherwise the hour is a plain
+    // link — its look comes from the theme's base rule, nothing of its own.
+    function avisoHtml(aviso, raiz) {
+      if (!aviso || typeof aviso === "string") return esc(aviso || "");
+      var p = aviso.proximo || {};
+      if (chipVisible(raiz, p.dia, p.hora)) return esc(aviso.corto);
+      var texto = aviso.texto, i = p.cuando && aviso.url ? texto.indexOf(p.cuando) : -1;
+      if (i < 0) return esc(texto);
+      return esc(texto.slice(0, i)) + '<a href="' + esc(aviso.url) + '">' + esc(p.cuando) + "</a>" +
+        esc(texto.slice(i + p.cuando.length));
+    }
+    function slotsUrl() {
+      // ?hold=<token>: si este cliente ya tiene un slot tomado, que la grilla
+      // se lo siga mostrando a ÉL (soft-lock, 2026-07-16).
+      return L.slotsUrl(servicio.id, wiz.holdToken, PREFERRED_MEDICO);
+    }
+    /* A grid is true until its earliest hour comes: the server says how long
+       (`refrescar_en`, seconds, from booking_horizon.elapsed — the one test of
+       «already passed»). While the grid stays on screen it is re-read then,
+       quietly; «Atrás» to a grid past that moment reads it again. The wizard
+       never compares clocks itself. */
+    var grillaTimer = null, tomandoHorario = false, refrescando = false;
+    function grillaVencida(d) { return L.grillaVencida(d, Date.now()); }
+    function refrescarGrilla(d, card) {
+      clearTimeout(grillaTimer); grillaTimer = null;
+      if (!d || !d.refrescar_en) return;
+      if (!d.venceEn) d.venceEn = Date.now() + d.refrescar_en * 1000;
+      var vigente = function () { return currentStep === "slots" && wiz.turnosData === d && host.contains(card) && !tomandoHorario; };
+      grillaTimer = setTimeout(function () {
+        grillaTimer = null;
+        if (!vigente()) return;
+        fetch(slotsUrl(), { credentials: "include" })
+          .then(function (r) { return r.ok ? r.json().catch(function () { return null; }) : null; })
+          .then(function (nd) {
+            // A failed read (a deploy's 502, a 429) keeps the grid on screen.
+            if (!nd || !vigente()) return;
+            refrescando = true;
+            try { if (nd.medicos && nd.medicos.length) renderSlots(nd); else stepFranja(nd); }
+            finally { refrescando = false; }
+          })
+          .catch(function () {});
+      }, Math.max(0, d.venceEn - Date.now()));
+      if (grillaTimer && grillaTimer.unref) grillaTimer.unref();
+    }
     function stepHorario() {
       // Slot selection ends at 1000px on desktop. Keep that geometry from
       // the server-owned shell through the API-backed grid.
       widenHost("full");
       if (!pantallaEspera()) {
-        host.innerHTML = '<div class="sec">' + stepHeader("horario") +
-          '<div class="wz-card"><div class="wz-spin"><i></i> ' + T("service.slots.loading", null, "Buscando turnos disponibles…") + '</div></div></div>';
+        if (hasScheduleSkeleton()) {
+          stepHeader("horario");
+        } else {
+          host.innerHTML = '<div class="sec">' + stepHeader("horario") +
+            '<div class="wz-card"><div class="wz-spin"><i></i> ' + T("service.slots.loading", null, "Buscando turnos disponibles…") + '</div></div></div>';
+        }
         setSub(slotIntro());
       }
-      // ?hold=<token>: si este cliente ya tiene un slot tomado, que la grilla
-      // se lo siga mostrando a ÉL (soft-lock, 2026-07-16).
-      var query = [];
-      if (wiz.holdToken) query.push("hold=" + encodeURIComponent(wiz.holdToken));
-      if (PREFERRED_MEDICO) query.push("prefer_medico=" + encodeURIComponent(PREFERRED_MEDICO));
-      var url = "/api/service-slots/" + encodeURIComponent(servicio.id) +
-        (query.length ? "?" + query.join("&") : "");
-      fetch(url, { credentials: "include" })
-        .then(function (r) { return r.ok ? r.json().catch(function () { return {}; }) : {}; })
+      pedirSlots(slotsUrl(), function (u, o) { return fetch(u, o); }, 8000, 1200, 30000)
         .then(function (d) {
           if (d && d.medicos && d.medicos.length) {
             // Turno ya elegido en el listado (?slot=) y todavía libre → lo
@@ -1409,18 +2183,13 @@ export function boot(opts) {
             }
             if (pre) {
               slotSaltado = true;
-              holdTomar(pre.dia, pre.hora).then(function (ok) {
+              holdTomar(pre.dia, pre.hora, pre.medico_id).then(function (ok) {
                 if (!ok) {
-                  perdido(pre.dia, pre.hora, "taken");
+                  perdido(pre.dia, pre.hora, holdMotivo, holdAviso);
                   renderSlots(d);
                   return;
                 }
-                wiz.preferencia = pre.preferencia; wiz.sinTurno = false;
-                wiz.slotMedico = pre.medico;
-                wiz.slotMedicoId = pre.medico_id || null;
-                wiz.slotCuando = pre.cuando;
-                wiz.slotDia = pre.dia;
-                wiz.slotHora = pre.hora;
+                anotarSlot(pre);
                 afterHorario();
               });
               return;
@@ -1438,31 +2207,52 @@ export function boot(opts) {
        comportamiento 2026-07-12 de mostrar la grilla igual). La grilla queda
        para "más horarios" / "Cambiar". Si el slot ya no existe (la agenda
        cambió), se muestra la grilla normal sin preselección. */
-    function slotParam() {
-      try {
-        var m = /[?&]slot=([^&]+)/.exec(window.location.search);
-        return m ? decodeURIComponent(m[1]) : "";
-      } catch (e) { return ""; }
-    }
+    // «Mis turnos» from a receipt opens on that request's card (round 12, J36).
+    function misTurnosHref(id) { return L.misTurnosHref(id); }
+    function slotParam() { return L.slotParam(window.location.search); }
 
     // ¿el ?slot= sigue libre en la agenda? Devuelve los datos del turno o null.
     function slotEnAgenda(d, want) {
       if (!want || !d || !d.medicos) return null;
-      for (var i = 0; i < d.medicos.length; i++) {
-        var m = d.medicos[i], ts = m.turnos || [];
-        for (var j = 0; j < ts.length; j++) {
-          if (ts[j].dia + "T" + ts[j].hora === want) {
-            var medico = m.medico || "";
-            var cuando = slotGuardado(ts[j].dia, ts[j].hora);
-            return { preferencia: medico ? medico + " · " + cuando : cuando,
-                     medico: medico, medico_id: m.medico_id || "",
-                     cuando: cuando, dia: ts[j].dia, hora: ts[j].hora };
-          }
-        }
-      }
-      return null;
+      conocerFotos(d);
+      // The same minute in a named block and in the shared one is that
+      // person's: the named block wins, wherever it sits (round 9, J118).
+      // a held turno («Cambiar día»): only among its own doctor's minutes
+      return L.slotEnAgenda(bloquesDelCambio(d), want, slotGuardado);
     }
     var slotSaltado = false; // el ?slot= salta la grilla UNA sola vez ("Cambiar" sí la muestra)
+    // What the wizard records of a held time that came in ?slot=.
+    function anotarSlot(pre) {
+      wiz.preferencia = pre.preferencia; wiz.sinTurno = false;
+      wiz.slotMedico = pre.medico;
+      wiz.slotMedicoId = pre.medico_id || null;
+      wiz.slotCuando = pre.cuando;
+      wiz.slotDia = pre.dia;
+      wiz.slotHora = pre.hora;
+      nombrarUnico();
+    }
+    // A time from the unnamed grid of a service one person attends is that
+    // person's: named in Confirmá, sent as the slot's doctor, so the receipt
+    // and «Mis turnos» name them too (usability round 10, J8).
+    function nombrarUnico() {
+      // every caller has just picked a time of the grid
+      if (wiz.slotMedico || !UNICO) return;
+      wiz.slotMedico = UNICO.nombre;
+      wiz.slotMedicoId = UNICO.id;
+    }
+    function olvidarSlot() {
+      wiz.preferencia = null; wiz.slotMedico = null; wiz.slotMedicoId = null;
+      wiz.slotCuando = null; wiz.slotDia = null; wiz.slotHora = null;
+      wiz.holdMedico = null;
+    }
+    // Who sees the patient at the chosen time — the ONE answer Confirmá and
+    // the receipt both give (usability round 22, J6): the doctor the time was
+    // picked with, the one the server put on a confirmed turno, the one person
+    // whose own hours hold the time, else the one a turno that confirms
+    // itself will carry (the slot hold names them, from the same server
+    // resolution as the confirmation). A request still waiting for the desk
+    // names nobody from the hold: the desk may assign anyone. "" = nobody known.
+    function profesionalDelTurno(respuesta) { return L.profesionalDelTurno(wiz, respuesta); }
 
     /* Con ?slots=1 los pasos se invierten, así que "qué sigue" depende de
        qué FALTA, no de un orden fijo: tras elegir el turno falta la orden si
@@ -1471,12 +2261,104 @@ export function boot(opts) {
       // The first-paint reservation belongs only to the schedule, including
       // its empty-agenda fallback. Later steps own their natural geometry.
       finishScheduleBoot();
+      if (CAMBIO) { stepCambio(); return; }
       if (MODE === "orden" && !wiz.token && !wiz.ordenRaw) stepOrden();
       else stepCuenta();
     }
     function afterOrden() {
+      // The time chosen in the listing is still being taken: wait for it, so
+      // the step after the referral is the account, not the grid again — but
+      // never longer than a few seconds: a stalled agenda request must not
+      // hold a referral that was already read. Past that, the grid.
+      if (holdPrevio && !holdPrevioListo) {
+        var seguir = function () {
+          if (!seguir) return;
+          seguir = null;
+          if (!holdPrevioListo) { holdPrevioListo = true; slotSaltado = true; }
+          afterOrden();
+        };
+        holdPrevio.then(function () { if (seguir) seguir(); });
+        var espera = setTimeout(function () { if (seguir) seguir(); }, 6000);
+        if (espera && espera.unref) espera.unref();
+        return;
+      }
+      // Looking for the paper can outlast the hold: take it again before
+      // skipping the grid, and say so there if someone else has the time now.
+      if (wiz.preferencia && slotPrevio && wiz.slotDia && wiz.slotHora) {
+        slotPrevio = false;
+        var dia = wiz.slotDia, hora = wiz.slotHora;
+        holdTomar(dia, hora, wiz.slotMedicoId).then(function (ok) {
+          if (ok) { stepCuenta(); return; }
+          olvidarSlot();
+          perdido(dia, hora, holdMotivo, holdAviso);
+          stepHorario();
+        });
+        return;
+      }
       if (wiz.preferencia) stepCuenta();
       else stepHorario();
+    }
+
+    /* A «con orden» row offers its TIME, like every other row (the product
+       owner, 2026-11-16: first the time, then the referral as the next
+       step). The patient lands on «Subí tu orden» with ?slot= already chosen,
+       so that time is taken (held) while they look for the paper, the step
+       names it, and after the upload the wizard goes straight to the account
+       and Confirmá. A time that is gone by then is said on the grid that
+       follows the upload (perdido), never by swapping the screen under a
+       person who is choosing a file. No agenda answer (network, a service
+       without online times) leaves the old path: the grid after the upload. */
+    var holdPrevio = null, holdPrevioListo = false, slotPrevio = false;
+    function tomarSlotElegido() {
+      if (holdPrevio || MODE !== "orden" || ELEGIR_PRIMERO || ordenPrecargada || !slotParam()) return;
+      holdPrevio = fetch(slotsUrl(), { credentials: "include" })
+        .then(function (r) { return r.ok ? r.json().catch(function () { return {}; }) : {}; })
+        .then(function (d) {
+          if (holdPrevioListo || slotSaltado || wiz.preferencia || !(d && d.medicos && d.medicos.length)) return null;
+          var want = slotParam();
+          var pre = slotEnAgenda(d, want);
+          slotSaltado = true;
+          if (!pre) {
+            perdido(String(want).split("T")[0], String(want).split("T")[1] || "", "gone");
+            return null;
+          }
+          return holdTomar(pre.dia, pre.hora, pre.medico_id).then(function (ok) {
+            if (!ok) { perdido(pre.dia, pre.hora, holdMotivo, holdAviso); return; }
+            // The wait ran out and the grid is on screen, or the person left
+            // for «No tengo la orden»: that time is not theirs any more.
+            if (holdPrevioListo || currentStep === "no-orden") { holdLiberar(); return; }
+            anotarSlot(pre);
+            slotPrevio = true;
+          });
+        })
+        .catch(function () {})
+        .then(function () {
+          holdPrevioListo = true;
+          if (currentStep === "orden") setSub(subOrden());
+        });
+    }
+    // The line under «Subí tu orden»: with a time already chosen it says
+    // which one, so the upload reads as the next step of THAT appointment.
+    // The date and time are key data: they read dark, like the time in the
+    // «Tu turno» card of the next step, not in the line's grey (2026-11-16;
+    // key data never light grey, decision of 2026-09-16).
+    // The request is the patient's case with no time (written before the
+    // referral, ?slots=1 from «Contanos tu caso»): the referral may follow.
+    function casoSinOrden() {
+      return MODE === "orden" && !!wiz.sinTurno && !!wiz.caso && !wiz.token && !wiz.ordenRaw;
+    }
+    // After «Contanos tu caso» the order is an attachment, not the door
+    // (usability round 14, J5): the hospital reads the case either way.
+    function subOrden() {
+      var cuando = wiz.slotCuando || "";
+      if (!cuando && holdPrevio && !holdPrevioListo && !slotSaltado && slotParam()) {
+        var p = String(slotParam()).split("T");
+        cuando = slotGuardado(p[0], p[1] || "");
+      }
+      if (casoSinOrden()) return T("service.order.case_sub", null, "Si ya la tenés, subila: nos ayuda a evaluar tu caso.");
+      return cuando
+        ? T("service.order.upload_sub_when", { when: '<span class="wz-sub-when">' + esc(cuando) + "</span>" }, "Turno elegido: {when}. Revisamos la orden y te lo confirmamos.")
+        : T("service.order.upload_sub", null, "La revisamos y te confirmamos el turno.");
     }
 
     /* Qué es y dónde atiende, bajo el nombre: "Médico general · CAPS Pinamar"
@@ -1485,38 +2367,106 @@ export function boot(opts) {
        linkeadas a su página, como en los listados: revierte la decisión del
        2026-07-27 de dejar el lugar como texto suelto. La sede queda texto:
        no tiene página propia. */
-    function quienDonde(m) {
-      var partes = [];
-      if (m.especialidad) {
-        partes.push(m.esp_href
-          ? '<a href="' + esc(m.esp_href) + '">' + esc(m.especialidad) + "</a>"
-          : esc(m.especialidad));
-      }
-      if (m.sede) partes.push(esc(m.sede));
-      if (m.centro_nombre) {
-        partes.push(m.centro_href
-          ? '<a href="' + esc(m.centro_href) + '">' + esc(m.centro_nombre) + "</a>"
-          : esc(m.centro_nombre));
-      } else if (!partes.length && m.lugar) {
-        partes.push(esc(m.lugar));
-      }
-      return partes.length
-        ? '<div class="wz-medico-lugar">' + partes.join(" · ") + "</div>"
-        : "";
+    function quienDonde(m) { return L.quienDonde(m, centro); }
+
+    // The days of one block's calendar (usability round 33, J3: «Otras fechas»
+    // greyed every day but one without a word): the free days green, and each
+    // day the server explains (`dias_grises` — full, or when it opens) a live
+    // day that carries its reason as its name and says it when touched. A day
+    // the block offers is never one of them. A holiday or a day with no time
+    // to ask for (round 35, F6) is its own kind: grey, yet it answers a tap.
+    function diasDelCalendario(libres, grises) { return L.diasDelCalendario(libres, grises, T); }
+    // The greyed days the calendar draws: the explained ones the block does
+    // not offer. Only these answer a touch with their reason (review of round
+    // 33): a day drawn green filters the slots, whatever the server listed.
+    function grisesDibujados(libres, grises) { return L.grisesDibujados(libres, grises); }
+    // A re-render (a refresh of the grid, another date picked) rebuilds the
+    // calendar: the greyed day the person had open says why again, with its
+    // waitlist toggle; a day no longer grey is forgotten.
+    function restaurarDiasGrises(host) {
+      var abiertos = wiz.diaGrisAbierto || {};
+      Array.prototype.forEach.call(host.querySelectorAll(".wz-medico[data-key]"), function (bloque) {
+        var key = bloque.getAttribute("data-key");
+        var dia = abiertos[key];
+        if (!dia) return;
+        var gris = (wiz.diasGrises[key] || {})[dia];
+        var day = gris && bloque.querySelector('[data-slot-date="' + dia + '"]');
+        if (!day) {
+          delete abiertos[key];
+          return;
+        }
+        mostrarDiaGris(day, gris);
+      });
+    }
+    // What a touched greyed day says, inside the calendar: its reason, and for
+    // a full day the waitlist where the wizard offers it — a move to an
+    // earlier day mounts the turno's own «Avisame si se libera un turno
+    // antes» (`data-wl`); a new booking is told the receipt offers it.
+    function diaGrisHtml(gris, turnoDia) { return L.diaGrisHtml(gris, turnoDia, T); }
+    // `tocado`: the patient's own touch of the day; a re-render
+    // (`restaurarDiasGrises`) puts the reason back without moving the page
+    function mostrarDiaGris(day, gris, tocado) {
+      var panel = day.closest(".wz-calendar");
+      var caja = panel && panel.querySelector(".wz-calendar-dia");
+      if (!caja) return;
+      var turnoDia = CAMBIO && cambio ? String(cambio.turno_dt || cambio.turno_pedido || "").slice(0, 10) : "";
+      caja.innerHTML = diaGrisHtml(gris, turnoDia);
+      // the reason is said once (round 34, J10): while the box says when the day opens, the line under
+      // the calendar carrying the same sentence steps aside; any other touched day brings it back
+      var dicho = gris && gris.estado === "abre" && gris.texto ? String(gris.texto) : "";
+      Array.prototype.forEach.call(panel.querySelectorAll(".wz-calendar-next"), function (p) {
+        p.hidden = !!dicho && String(p.textContent || "").indexOf(dicho) >= 0;
+      });
+      // on a phone the box sits under the fold: bring it into view after the touch, only the touch
+      // (review of round 34, finding 10: a re-render scrolled the page under the patient)
+      if (tocado === true && typeof caja.scrollIntoView === "function") caja.scrollIntoView({ block: "nearest" });
+      var wl = caja.querySelector("[data-wl]");
+      if (!wl) return;
+      // one state for the turno's waitlist across touches: the toggle writes it back
+      var it = wiz.cambioEspera || (wiz.cambioEspera = { id: Number(CAMBIO), lista_espera_activo: !!cambio.lista_espera_activo });
+      importStatic("platform/account-requests.mjs").then(function (m) {
+        if (!wl.isConnected) return;
+        m.waitlistToggle(wl, it, { T: T, alive: function () { return wl.isConnected; } });
+      }).catch(function () { wl.remove(); });
     }
 
+    /* A date picked under «Otras fechas» redraws its block with that one day,
+       but the calendar sits below the times: the day's heading was off screen
+       above and the page looked unchanged (usability round 44, C). It comes
+       back under the site's sticky header; already in view, nothing moves. */
+    function mostrarDiaElegido(key) {
+      if (!key || typeof window.scrollTo !== "function") return;
+      var cajas = host.querySelectorAll(".wz-medico"), head = null;
+      for (var i = 0; i < cajas.length; i++) {
+        if (cajas[i].getAttribute("data-key") === key) head = cajas[i].querySelector(".wz-day-h");
+      }
+      if (!head || !head.getBoundingClientRect) return;
+      var nav = document.getElementById("stznav");
+      var tope = (nav && nav.getBoundingClientRect ? Math.max(0, nav.getBoundingClientRect().bottom) : 0) + 16;
+      var caja = head.getBoundingClientRect();
+      if (caja.top >= tope && caja.bottom <= (window.innerHeight || 0)) return;
+      window.scrollTo(0, Math.max(0, (window.pageYOffset || 0) + caja.top - tope));
+    }
     function renderSlots(d) {
       ensureStep("horario");
-      evStep("slots_shown");
+      // A turno held to its doctor (cambioFijo) is offered only the minutes
+      // that doctor holds (bloquesDelCambio); none of them: the turno stays.
+      var soloMedico = cambioFijo();
+      var medicos = bloquesDelCambio(d);
+      if (soloMedico && !medicos.length) {
+        sinHorariosCambio();
+        return;
+      }
+      if (!refrescando) evStep("slots_shown"); // a silent refresh is not a new visit of the step
       setStep("slots");
       widenHost("full");
       finishScheduleBoot();
       wiz.turnosData = d; // cache: el back button reproduce este paso sin volver a pedirlo al servidor
+      conocerFotos(d);
       var want = slotParam(), picked = false;  // dos médicos pueden tener el MISMO horario: preselecciona uno solo
       // Volver acá con "Atrás" después de haber elegido un turno (wiz.slotCuando
       // ya cargado) tiene que resaltar ESE turno, no sólo el de ?slot= inicial.
       var wantMedico = wiz.slotMedico, wantCuando = wiz.slotCuando;
-      var medicos = (d.medicos || []).slice();
       if (PREFERRED_MEDICO) {
         var preferidoExiste = medicos.some(function (m) { return m.medico_id === PREFERRED_MEDICO; });
         // Entrar desde la página de una persona significa ver SUS horarios.
@@ -1560,26 +2510,45 @@ export function boot(opts) {
         if (!visibleDays.length) visibleDays = allDays.slice(0, DIAS_VISIBLES);
         var abierto = !!wiz.calendarOpen[key];
         var calId = "wz-calendar-" + idx;
+        // only the days the calendar draws grey answer with a reason
+        var grises = Cal && allDays.length ? grisesDibujados(allDays, m.dias_grises) : [];
+        wiz.diasGrises[key] = {};
+        grises.forEach(function (g) { wiz.diasGrises[key][g.dia] = g; });
         var calendar = Cal && allDays.length
-          ? Cal.gridHtml(allDays.map(function (dia) {
-              return { dia: dia, className: "medcal-libre", title: T("service.slots.available_title", null, "Hay turnos disponibles") };
-            }), {
+          ? Cal.gridHtml(diasDelCalendario(allDays, grises), {
               selected: filtro || wiz.slotDia || "",
               dateAttr: "data-slot-date",
-              disableMissing: true
+              trimLeading: true,
+              fromToday: true,
+              disableMissing: true,
+              // ends on the last day it can explain (usability round 36, J10)
+              trimTrailing: true
             })
           : "";
         // The calendar follows its trigger at the end of the offered slots.
         var calendarPanel = calendar
           ? '<div class="wz-calendar" id="' + calId + '"' + (abierto ? "" : " hidden") + ">" +
-              calendar + '<p class="wz-calendar-key"><i></i>' + T("service.slots.calendar_key", null, "Verde: hay turnos disponibles.") + '</p></div>'
+              // what a touched greyed day says, right under the days (round 33, J3)
+              calendar + '<div class="wz-calendar-dia" role="status"></div>' +
+              '<p class="wz-calendar-key"><i></i>' + T("service.slots.calendar_key", null, "Verde: hay turnos disponibles.") + "</p>" +
+              // the greyed days past the window say when they open (usability round 14, J2)
+              (m.siguiente && m.siguiente.texto ? '<p class="wz-calendar-next">' + esc(m.siguiente.texto) +
+                // the later days of the other people, one tap away (round 19, J2)
+                // never on a turno held to its doctor: the server would refuse them
+                (m.siguiente.otros && !soloMedico ? " " + quienLink("", T("service.slots.see_any", null, "Ver con cualquiera")) : "") +
+                "</p>" +
+                // the other people's opening date is its own sentence, on its own line (round 20, J4)
+                (m.siguiente.despues ? '<p class="wz-calendar-next">' + esc(m.siguiente.despues) + "</p>" : "") : "") +
+              "</div>"
           : "";
         var days = visibleDays.map(function (dia) {
           var chips = byDay[dia].map(function (t) {
             var cuando = slotGuardado(dia, t.hora);
             var slot = medico ? medico + " · " + cuando : cuando;
             var preQuery = !picked && want && want === dia + "T" + t.hora;
-            var prePrev = !picked && !want && wantCuando && cuando === wantCuando && medico === (wantMedico || "");
+            // a time of the unnamed grid named after its one person (J8) is still that chip
+            var prePrev = !picked && !want && wantCuando && cuando === wantCuando &&
+              (medico === (wantMedico || "") || (!medico && UNICO && wantMedico === UNICO.nombre));
             var pre = preQuery || prePrev;
             if (pre) {
               picked = true;
@@ -1587,6 +2556,7 @@ export function boot(opts) {
               wiz.slotMedico = medico;
               wiz.slotMedicoId = m.medico_id || null;
               wiz.slotCuando = cuando;
+              nombrarUnico();
             }
             return '<button type="button" class="wz-seg-opt' + (pre ? " on" : "") + '" data-slot="' + esc(slot) +
               '" data-medico="' + esc(medico) + '" data-medico-id="' + esc(m.medico_id || "") +
@@ -1607,18 +2577,55 @@ export function boot(opts) {
             ? '<a class="wz-medico-n" href="' + esc(m.medico_href) + '">' + esc(medico) + "</a>"
             : '<div class="wz-medico-n wz-medico-n--plain">' + esc(medico) + "</div>")
           : "";
-        return '<div class="wz-medico" data-key="' + esc(key) + '"><div class="wz-medico-head">' + nombre +
+        // From 600px a doctor's days share one column count: the fullest of
+        // its first DIAS_VISIBLES agenda days, from 3 hours up (1–2 hours keep
+        // ordinary buttons). Those fixed days, not the visible ones: picking a
+        // date in «Otras fechas» or an anchored ?slot= keeps the button width,
+        // and the server skeleton (site_page_service) shows the same days. Not
+        // the whole agenda: one long day further on left the first screen's
+        // rows half empty (live demo, 2026-11-17).
+        var cols = Math.max.apply(null, allDays.slice(0, DIAS_VISIBLES).map(function (dia) { return byDay[dia].length; }));
+        var colsStyle = cols >= 3 ? ' style="--wz-cols:' + cols + '"' : "";
+        return '<div class="wz-medico" data-key="' + esc(key) + '"' + colsStyle + '><div class="wz-medico-head">' + nombre +
           quienDonde(m) + "</div>" + days + otras + calendarPanel + "</div>";
       }).filter(Boolean).join("");
 
-      var notice = horarioNotice
-        ? '<div class="wz-soft" style="color:var(--accent)">' + esc(horarioNotice) + "</div>" : "";
+      var aviso = horarioNotice;
       horarioNotice = null;  // se muestra una sola vez
-      host.innerHTML = '<div class="sec">' + stepHeader("horario") + notice +
+      host.innerHTML = '<div class="sec">' + stepHeader("horario") +
+        (aviso ? '<div class="wz-soft wz-horario-aviso"></div>' : "") +
+        // The service's declared days and hours, one line over the grid (round 4 J48);
+        // not over one doctor's grid, whose own hours may be fewer.
+        (data.horario_linea && !PREFERRED_MEDICO && !soloMedico ? '<p class="wz-svc-hours">' + esc(data.horario_linea) + "</p>" : "") +
+        // «Cambiar día» of a confirmed turno offers the same people as a new
+        // booking, opening on its own doctor (usability round 24, J1); a held
+        // one says whose times these are, once (the 409's notice says it too)
+        (soloMedico ? (aviso && aviso === fraseSuMedico() ? "" : soloSuMedicoHtml(d.profesionales))
+          : quienesHtml(d.profesionales, PREFERRED_MEDICO)) +
         '<div class="wz-card wz-card--slots">' +
           '<div class="wz-slot-blocks">' + blocks + "</div>" +
         "</div></div>";
+      restaurarDiasGrises(host);
+      // Filled once the grid is on the page: whether the next free hour is
+      // already a chip under the message decides what the message says.
+      var avisoEl = $(".wz-horario-aviso", host);
+      if (avisoEl) {
+        avisoEl.innerHTML = avisoHtml(aviso, host);
+        // The hour in the message is a real link (new tab, no JS), but a plain
+        // click stays in this wizard: reloading the page would drop what the
+        // person already filled in. It takes the hour the way ?slot= does.
+        var avisoLink = avisoEl.querySelector("a");
+        if (avisoLink) avisoLink.addEventListener("click", function (e) {
+          var p = aviso.proximo || {};
+          if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !p.dia || !p.hora) return;
+          e.preventDefault();
+          recordarSlotEnUrl(p.dia, p.hora);
+          slotSaltado = false;
+          stepHorario();
+        });
+      }
       setSub(slotIntro());
+      mostrarLimite(host);
 
       // Elegir un horario ES la acción del paso: al tocarlo se avanza solo,
       // sin un "Continuar" de más (wizard-design regla 4, responsable del producto 2026-07-15).
@@ -1626,6 +2633,7 @@ export function boot(opts) {
       // otra persona lo tomó justo antes, NO se avanza — se avisa y se
       // refresca la grilla con los horarios que sigan libres.
       var card = $(".wz-card", host);
+      refrescarGrilla(d, card);
       card.addEventListener("click", function (e) {
         // "Otras fechas" abre (o cierra) el calendario de ESE médico.
         var trigger = e.target.closest(".wz-otras");
@@ -1649,11 +2657,20 @@ export function boot(opts) {
           if (day.disabled) return;
           var caja = day.closest(".wz-medico");
           var dkey = caja ? caja.getAttribute("data-key") : "";
+          // a greyed day answers why, and stays on this calendar
+          var gris = dkey && (wiz.diasGrises[dkey] || {})[day.getAttribute("data-slot-date")];
+          if (gris) {
+            wiz.diaGrisAbierto[dkey] = gris.dia;
+            mostrarDiaGris(day, gris, true);
+            return;
+          }
           if (dkey) {
+            delete wiz.diaGrisAbierto[dkey];
             wiz.slotFilterDia[dkey] = day.getAttribute("data-slot-date");
             wiz.calendarOpen[dkey] = false;
           }
           renderSlots(d);
+          mostrarDiaElegido(dkey);
           return;
         }
         var b = e.target.closest("[data-slot]"); if (!b || b.disabled) return;
@@ -1662,9 +2679,11 @@ export function boot(opts) {
             medicoId = b.getAttribute("data-medico-id"),
             cuando = b.getAttribute("data-cuando");
         b.disabled = true;
-        holdTomar(dia, hora).then(function (ok) {
+        tomandoHorario = true;
+        holdTomar(dia, hora, medicoId).then(function (ok) {
+          tomandoHorario = false;
           if (!ok) {
-            perdido(dia, hora, "taken");
+            perdido(dia, hora, holdMotivo, holdAviso);
             stepHorario();  // grilla fresca (?hold= sigue mostrando lo que este cliente ya tenga)
             return;
           }
@@ -1674,7 +2693,11 @@ export function boot(opts) {
           wiz.slotCuando = cuando;
           wiz.slotDia = dia;
           wiz.slotHora = hora; diaPerdido = "";
+          nombrarUnico();
           recordarSlotEnUrl(dia, hora);
+          // the server titles a reload / SSO return from ?medico=: it names
+          // whoever holds THIS time, not the doctor the link first named
+          ponerEnUrl("medico", medicoId || null);
           card.querySelectorAll(".wz-seg-opt").forEach(function (el) { el.classList.toggle("on", el === b); });
           b.disabled = false;
           afterHorario();
@@ -1696,7 +2719,31 @@ export function boot(opts) {
        a este paso retoma la misma conversación. Sin IA, sin base o sin red
        el server dice `disponible:false` y queda el campo de siempre
        (`sinChat`): la solicitud se manda igual. */
-    function casoChatStart(host, casoMsg, sinChat) {
+    // The timing answers of the case chat, the same words as
+    // intake/case_chat._TIMING (accents stripped before the test).
+    var PLAZO_RE = /^\W*(esta semana|hoy|manana|ya mismo|cuanto antes|urgente|este mes|proximo mes|en unas semanas|puede esperar|no es urgente|sin apuro|this week|today|asap|this month|can wait|no rush)\W*$/i;
+    // The same timings inside a typed sentence; «no es urgente» before
+    // «urgente», the label is what the card prints after «Pediste».
+    // «antes de fin de año, en estas dos semanas» (round 18, J2) said
+    // nothing the list knew, so the card fell back to «Cualquier horario».
+    var PLAZO_LIBRE_RE = /\b(esta semana|cuanto antes|lo antes posible|no es urgente|este mes|fin de mes|proximo mes|en unas semanas|dos semanas|fin de ano|puede esperar|sin apuro|this week|as soon as possible|asap|this month|two weeks|end of the year|can wait|no rush)\b/g;
+    var PLAZO_ETIQUETA = {
+      "fin de mes": "Este mes", "dos semanas": "En dos semanas", "fin de ano": "Antes de fin de año",
+      "two weeks": "In two weeks", "end of the year": "Before the end of the year",
+      "esta semana": "Esta semana", "cuanto antes": "Cuanto antes", "lo antes posible": "Cuanto antes",
+      "no es urgente": "Puede esperar", "este mes": "Este mes", "proximo mes": "El próximo mes",
+      "en unas semanas": "En unas semanas", "puede esperar": "Puede esperar", "sin apuro": "Puede esperar",
+      "this week": "This week", "as soon as possible": "ASAP", "asap": "ASAP", "this month": "This month",
+      "can wait": "Can wait", "no rush": "Can wait"
+    };
+    var PLAZO_CUENTA_RE = /\b(en|dentro de|within|in)(?: (?:las|los|unas|unos|the|next))*(?: (?:proximas|proximos|next))? (\d{1,2}|un|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|quince|veinte|treinta|a|one|two|three|four|five|six|seven|eight|nine|ten|fifteen) (dias?|semanas?|mes|meses|days?|weeks?|months?)\b/g;
+    function plazoCuenta(hit) {
+      var en = /^(within|in)$/.test(hit[1]);
+      var n = /^(a|un|una)$/.test(hit[2]) ? (en ? "a" : hit[3] === "semana" || hit[3] === "semanas" ? "una" : "un") : hit[2];
+      return (en ? "In " : "En ") + n + " " + hit[3].replace(/^dia/, "día");
+    }
+    function casoChatStart(host, casoMsg, sinChat, alCambiar) {
+      alCambiar = alCambiar || function () {};
       var box = $("#wz-casochat", host), msgs = $("#wz-casochat-msgs", host), form = $("#wz-casochat-form", host);
       var lista = null, comp = null, activo = false, ocupado = false;
       function apagar() { activo = false; box.hidden = true; box.classList.remove("wzc--cargando"); sinChat(); }
@@ -1710,6 +2757,9 @@ export function boot(opts) {
         if (j.fin) {
           wiz.casoChatFin = true;
           form.hidden = true;
+          // the last answer pushed the way on below the fold (round 18, J4)
+          var sigue = $("#wz-horario-next", host);
+          if (sigue && sigue.scrollIntoView) sigue.scrollIntoView({ block: "nearest", behavior: "smooth" });
         } else {
           opciones(j.opciones);
         }
@@ -1722,6 +2772,7 @@ export function boot(opts) {
         msgs.querySelectorAll(".wzc-chips").forEach(function (r) { r.remove(); });
         lista.addBubble("user", texto);
         wiz.casoChatLog.push({ role: "user", texto: texto });
+        alCambiar();
         if (comp) { comp.setValue(""); comp.setDisabled(true); }
         lista.setTyping(true);
         fetch("/api/intake/case/" + encodeURIComponent(wiz.casoChatToken) + "/message", {
@@ -1737,7 +2788,7 @@ export function boot(opts) {
           respuesta(res.j);
         }).catch(function () {
           lista.setTyping(false);
-          casoMsg.textContent = T("service.noslots.case_chat_error", null, "No se pudo enviar. Probá de nuevo o tocá Continuar.");
+          casoMsg.textContent = T("service.noslots.case_chat_retry", null, "No se pudo enviar. Probá de nuevo.");
         }).then(function () {
           ocupado = false;
           if (comp) { comp.setDisabled(false); if (!wiz.casoChatFin) comp.focus(); }
@@ -1798,14 +2849,48 @@ export function boot(opts) {
           return (wiz.casoChatLog || []).filter(function (m) { return m.role === "user"; })
             .map(function (m) { return m.texto; }).join(" · ").slice(0, 1000);
         },
+        // The timing option the person tapped («Esta semana»): the account
+        // card says it after «Pediste», as the receipt does (round 15, J2).
+        plazo: function () {
+          var log = wiz.casoChatLog || [], out = null;
+          log.forEach(function (m, i) {
+            var prev = log[i - 1];
+            if (m.role !== "user" || !prev || !Array.isArray(prev.opciones)) return;
+            if (prev.opciones.indexOf(m.texto) === -1) return;
+            if (PLAZO_RE.test(String(m.texto || "").normalize("NFD").replace(/[̀-ͯ]/g, ""))) out = m.texto;
+          });
+          if (out) return out;
+          // Typed instead of tapped («lo necesito esta semana»): the same
+          // timing, said in a sentence (round 16, J3: the card said
+          // «Pediste: Cualquier horario»). Only unambiguous phrases — «hoy»
+          // in a sentence is usually when the pain started.
+          var cuenta = null;
+          log.forEach(function (m, i) {
+            if (m.role !== "user") return;
+            var txt = String(m.texto || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, ""), hit;
+            PLAZO_LIBRE_RE.lastIndex = 0;
+            while ((hit = PLAZO_LIBRE_RE.exec(txt))) out = PLAZO_ETIQUETA[hit[1]] || out;
+            // «dentro de las proximas 3 semanas» said a count the list
+            // above never knew, and the card said no timing at all (round
+            // 19, J6). Only after «en / dentro de / within» («hace 3
+            // semanas» is when it started) and only in the answer to the
+            // timing question, the one that offered the timing options:
+            // «bajé 5 kilos en 2 meses» elsewhere is the story, not a
+            // deadline, and a named timing anywhere wins over a count.
+            var prev = log[i - 1];
+            var preguntaPlazo = prev && prev.role === "assistant" && Array.isArray(prev.opciones) &&
+              prev.opciones.some(function (o) { return PLAZO_RE.test(String(o || "").normalize("NFD").replace(/[̀-ͯ]/g, "")); });
+            if (!preguntaPlazo) return;
+            PLAZO_CUENTA_RE.lastIndex = 0;
+            hit = PLAZO_CUENTA_RE.exec(txt);
+            if (hit) cuenta = plazoCuenta(hit);
+          });
+          return out || cuenta;
+        },
         // La síntesis se calcula una vez al cerrar; Confirmá la espera un
         // rato (casoChatListo) antes de mandar la solicitud.
         terminar: function () {
-          var t = wiz.casoChatToken;
-          wiz.casoChatFinish = fetch("/api/intake/case/" + encodeURIComponent(t) + "/finish", {
-            method: "POST", credentials: "include",
-            headers: { "Content-Type": "application/json" }, body: "{}"
-          }).catch(function () {});
+          wiz.casoChatFinish = pedirSintesisCaso(wiz.casoChatToken, Date.now() + CASO_SINTESIS_TOPE_MS).catch(function () {});
         }
       };
     }
@@ -1814,12 +2899,30 @@ export function boot(opts) {
       if (!chatUiPromise) chatUiPromise = importStatic("platform/chat-ui.mjs").catch(function () { return null; });
       return chatUiPromise;
     }
+    var CASO_SINTESIS_TOPE_MS = 15000, CASO_SINTESIS_CADA_MS = 2000;
+    // Where the server writes the summary in the background it answers «preparando»: ask again until it is
+    // stored, within the same 15 s Confirmá waits (casoChatListo) — after that the request takes the
+    // deterministic summary, as before.
+    function pedirSintesisCaso(t, hasta) {
+      return fetch("/api/intake/case/" + encodeURIComponent(t) + "/finish", {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json" }, body: "{}"
+      }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (j) {
+        if (!(j && j.estado === "preparando") || Date.now() >= hasta) return j;
+        return new Promise(function (ok) { setTimeout(ok, CASO_SINTESIS_CADA_MS); }).then(function () {
+          return pedirSintesisCaso(t, hasta);
+        });
+      });
+    }
     function casoChatListo() {
       if (!wiz.casoChat || !wiz.casoChatFinish) return Promise.resolve();
-      return Promise.race([wiz.casoChatFinish, new Promise(function (ok) { setTimeout(ok, 15000); })]);
+      return Promise.race([wiz.casoChatFinish, new Promise(function (ok) { setTimeout(ok, CASO_SINTESIS_TOPE_MS); })]);
     }
 
     function stepFranja(d) {
+      // Moving a turno needs a free time to move it to: no request without one.
+      // A failed load is not «no free time»: it says so and offers the retry.
+      if (CAMBIO) { sinHorariosCambio(d instanceof Error); return; }
       ensureStep("horario");
       setStep("franja");
       settleScheduleFallback();
@@ -1828,7 +2931,18 @@ export function boot(opts) {
       var opciones = [];
       var ap = info.apertura || null;
       if (ap && ap.estado === "fecha" && ap.dia) {
-        var cuando = (Dates && Dates.amigable(ap.dia, ap.hora)) || ap.dia;
+        // The whole date with its month (round 15, J6: «Martes 1, 08:00» read
+        // as a week's shorthand): this is a value line, not a button label.
+        // Today and tomorrow keep their word in front («Mañana, martes 1 de
+        // diciembre, 08:00»), as the server line under the calendar says it.
+        var cuando = (Dates && Dates.larga && Dates.larga(ap.dia, ap.hora)) || ap.dia;
+        var relDia = Dates && Dates.dia ? Dates.dia(ap.dia) : "";
+        if (relDia && cuando.indexOf(relDia) !== 0) {
+          // a weekday mid-sentence is lowercase except where the language capitalises it
+          var docLang = (typeof document !== "undefined" && document.documentElement &&
+            String(document.documentElement.lang || "")) || "es";
+          cuando = relDia + ", " + (/^(en|de)/i.test(docLang) ? cuando : cuando.charAt(0).toLowerCase() + cuando.slice(1));
+        }
         // Contraparte técnica, 19/10: «Cuándo vuelve» se leía como la fecha del turno;
         // es la fecha en que se HABILITA la carga — cero ambigüedad.
         // The lead above the card (setSub below) already says there are no
@@ -1839,12 +2953,14 @@ export function boot(opts) {
       }
       // Con la orden ya subida, la solicitud se sostiene sola: el caso suma
       // contexto pero no es obligatorio. Sin orden, el caso ES la solicitud.
+      // Before the referral (?slots=1, «Contanos tu caso» on a band) a
+      // written case makes the referral optional (round 14, J5, casoSinOrden).
       var casoOpcional = MODE === "orden";
       opciones.push('<div class="wz-noslots-opt" id="wz-noslots-case">' +
         '<h3 class="wz-noslots-h"><label for="wz-caso">' + T("service.noslots.case_label", null, "Contanos tu caso") +
           (casoOpcional ? ' <span class="wz-opt">' + T("service.common.optional", null, "(opcional)") + "</span>" : "") +
         "</label></h3>" +
-        '<p class="wz-noslots-txt">' + T("service.noslots.case_hint", null, "Si necesitás un sobreturno, contanos qué te pasa y por qué no podés esperar al próximo turno disponible. El hospital lo lee y te contacta para evaluarlo.") + "</p>" +
+        '<p class="wz-noslots-txt">' + T("service.noslots.case_hint", null, "Si necesitás un sobreturno, contanos qué te pasa y por qué no podés esperar al próximo turno disponible. Lo leemos y te contactamos para evaluarlo.") + "</p>" +
         '<p class="wz-noslots-txt wz-noslots-urgent">' + T("service.noslots.urgency", null, "Si es una urgencia, llamá al 107 o acercate a la guardia.") + "</p>" +
         // La conversación (responsable del producto, 2026-11-07): el hospital pregunta en vez de
         // dejar un papel en blanco. Sin IA el campo de siempre (casoChatStart).
@@ -1853,7 +2969,13 @@ export function boot(opts) {
         '<textarea id="wz-caso" class="wz-caso" rows="4" maxlength="1000" hidden></textarea>' +
         '<div class="wz-date-echo err" id="wz-caso-msg" aria-live="polite"></div>' +
         '<div class="wz-btnstack">' +
-          '<button type="button" class="wz-cta-lg" id="wz-horario-next">' + T("service.common.continue", null, "Continuar →") + "</button>" +
+          // Round 12 (J31): without a free time the button goes on towards a
+          // request for an extra appointment, so it says so (the request is
+          // sent on Confirmá, not here); until the case has words it rests in
+          // the off look (aria-disabled, still clickable to say why).
+          '<button type="button" class="wz-cta-lg" id="wz-horario-next">' + (casoOpcional
+            ? T("service.common.continue", null, "Continuar →")
+            : T("service.noslots.continue_extra", null, "Seguir con el sobreturno →")) + "</button>" +
         "</div></div>");
       var subAlto = SUB_EL ? SUB_EL.offsetHeight : 0;
       host.innerHTML = '<div class="sec">' + stepHeader("horario") +
@@ -1862,16 +2984,24 @@ export function boot(opts) {
 
       var caso = $("#wz-caso", host), casoMsg = $("#wz-caso-msg", host);
       caso.value = wiz.caso || "";
-      caso.addEventListener("input", function () { casoMsg.textContent = ""; });
-      var chat = casoChatStart(host, casoMsg, function () { caso.hidden = false; });
       var nextBtn = $("#wz-horario-next", host);
+      var chat = null;
+      function pintarListo() {
+        if (casoOpcional || !chat) return;
+        var texto = chat.activo() ? chat.palabras() : String(caso.value || "").trim();
+        if (texto) nextBtn.removeAttribute("aria-disabled");
+        else nextBtn.setAttribute("aria-disabled", "true");
+      }
+      caso.addEventListener("input", function () { casoMsg.textContent = ""; pintarListo(); });
+      chat = casoChatStart(host, casoMsg, function () { caso.hidden = false; pintarListo(); }, pintarListo);
+      pintarListo();
       nextBtn.addEventListener("click", function () {
         var enChat = chat.activo();
         var texto = enChat ? chat.palabras() : String(caso.value || "").trim();
         if (!texto && !casoOpcional) {
           casoMsg.textContent = enChat
-            ? T("service.noslots.case_chat_required", null, "Contestá en la conversación para que el hospital evalúe tu caso.")
-            : T("service.noslots.case_required", null, "Escribí tu caso para que el hospital lo evalúe.");
+            ? T("service.noslots.case_chat_required", null, "Contestá en la conversación para que podamos evaluar tu caso.")
+            : T("service.noslots.case_required", null, "Escribí tu caso para que lo podamos evaluar.");
           if (enChat) chat.focus(); else caso.focus();
           return;
         }
@@ -1881,7 +3011,12 @@ export function boot(opts) {
         wiz.sinTurno = true;
         // El contrato de la solicitud sin horario no cambia: la mesa sigue
         // recibiendo «Cualquier horario» y el caso viaja aparte, entero.
-        wiz.preferencia = T("service.time.any_time", null, "Cualquier horario");
+        // The tapped timing answer goes after « · », the segment the desk's
+        // band parser already skips (reports._band_from_preference).
+        var plazo = enChat && texto && chat.plazo ? chat.plazo() : null;
+        wiz.preferencia = T("service.time.any_time", null, "Cualquier horario") + (plazo ? " · " + plazo : "");
+        // no time, so no «Turno con <médico>»: the hospital calls back
+        wiz.slotMedico = null; wiz.slotMedicoId = null; wiz.slotCuando = null;
         afterHorario();
       });
     }
@@ -1892,50 +3027,76 @@ export function boot(opts) {
     // horario por tardar en escribir. Fire-and-forget: si falla (alguien más
     // lo tomó justo en el medio, rarísimo) el 409 de submit() lo atrapa igual.
     function holdRenovar() {
-      if (wiz.slotDia && wiz.slotHora) holdTomar(wiz.slotDia, wiz.slotHora);
+      if (wiz.slotDia && wiz.slotHora) holdTomar(wiz.slotDia, wiz.slotHora, wiz.slotMedicoId, true);
     }
 
     /* =================== PASO 3 · Tu cuenta =================== */
+    // La espera de la sesión ya es la pantalla de ingreso: el turno elegido
+    // a un costado y el aviso en el lugar del formulario, que lo reemplaza
+    // en su sitio. Antes pasaba por tres pantallas distintas (aviso solo →
+    // resumen con el formulario vacío → formulario) (no-flash, 2026-11-19).
     function stepCuenta() {
       holdRenovar();
-      widenHost(0);
       if (!pantallaEspera()) {
-        host.innerHTML = '<div class="sec">' + stepHeader("cuenta") + '<div class="wz-spin"><i></i> ' +
-          T("service.auth.checking_session", null, "Verificando tu sesión…") + '</div></div>';
+        widenHost(840);
+        host.innerHTML = authLayoutHtml('<div class="wz-spin"><i></i> ' +
+          T("service.auth.checking_session", null, "Verificando tu sesión…") + '</div>');
+        wireAuthChange();
       }
+      var espera = host.firstElementChild;
       var pedido = sesionPrefetch || fetchSesion();
       sesionPrefetch = null;  // una sesión recién creada no puede salir del cache
+      // El formulario viaja EN PARALELO con la sesión y mountAuth() pinta
+      // cuando llegó (o falló: entonces muestra su recuperación sin volver a
+      // pedirlo). Si mientras tanto la persona cambió de horario o volvió
+      // atrás, la espera ya no está y no se pinta nada encima.
+      var formulario = loadAccountForm();
+      formulario.catch(function () {});  // con sesión abierta nadie lo espera
+      function ingresar() {
+        function pintar() { if (host.firstElementChild === espera) mountAuth(formulario); }
+        formulario.then(pintar, pintar);
+      }
       pedido
         .then(function (j) {
-          var u = j && (j.usuario || j.user || (j.dni ? j : null));
+          // «Cambiar horario» works on the wait screen too: once it was used
+          // the answer no longer owns the host.
+          if (host.firstElementChild !== espera) return;
+          var u = usuarioDe(j);
           if (u && u.dni) { wiz.usuario = u; if (wiz.paciente) stepConfirm(); else afterCuenta(false); return; }
-          mountAuth();
+          ingresar();
         })
-        .catch(function () { mountAuth(); });
+        .catch(ingresar);
     }
 
-    function mountAuth() {
-      ensureStep("cuenta");
-      setStep("auth");
-      widenHost(840);
-      // El turno elegido queda como resumen lateral en desktop (patrón de
-      // checkout) y arriba del formulario en mobile. No duplica datos dentro
-      // del formulario de autorización.
+    // El turno elegido queda como resumen lateral en desktop (patrón de
+    // checkout) y arriba del formulario en mobile. No duplica datos dentro
+    // del formulario de autorización. `inner` va en el lugar del formulario.
+    function authLayoutHtml(inner) {
       var authAria = esc(T("service.auth.chosen_aria", null, "Turno elegido"));
       var authK = T("service.auth.your_appointment", null, "Tu turno");
+      // Titled «Turno con <médico>» (turnoConTitulo): the summary drops the
+      // name line and shows the portrait beside what was chosen.
+      var conH1 = !!turnoConTitulo("cuenta");
+      var fotoAuth = conH1 && wiz.slotMedicoId ? MEDICO_FOTO[wiz.slotMedicoId] : "";
+      var resumen = '<strong class="wz-booking-summary-service">' + esc(servicioNombre()) + "</strong>" +
+          '<span class="wz-slot-detail">' + esc(wiz.slotCuando || "") + "</span>" +
+          (wiz.slotMedico && !conH1 ? '<span class="wz-slot-detail">' + esc(wiz.slotMedico) + "</span>" : "") +
+          (centroNombre ? '<span class="wz-slot-detail">' + esc(centroNombre) + "</span>" : "");
       var turnoElegido = wiz.slotCuando
         ? '<aside class="wz-booking-summary" aria-label="' + authAria + '">' +
           '<div class="wz-booking-summary-k">' + authK + "</div>" +
-          '<strong class="wz-booking-summary-service">' + esc(servicio.nombre) + "</strong>" +
-          '<span class="wz-slot-detail">' + esc(wiz.slotCuando) + "</span>" +
-          (wiz.slotMedico ? '<span class="wz-slot-detail">' + esc(wiz.slotMedico) + "</span>" : "") +
-          (centroNombre ? '<span class="wz-slot-detail">' + esc(centroNombre) + "</span>" : "") +
+          (fotoAuth
+            ? '<div class="wz-con-foto"><span class="wz-medico-foto" aria-hidden="true" style="' + esc(fotoAuth) + '"></span>' +
+                '<div class="wz-con-foto-body">' + resumen + "</div></div>"
+            : resumen) +
           '<button type="button" class="wz-change-link" id="wz-auth-change-time">' + T("service.auth.change_time", null, "Cambiar horario") + '</button></aside>'
         : '<aside class="wz-booking-summary" aria-label="' + authAria + '"><div class="wz-booking-summary-k">' + authK + "</div>" +
-          '<strong class="wz-booking-summary-service">' + esc(servicio.nombre) + "</strong></aside>";
-      host.innerHTML = '<div class="sec">' + stepHeader("cuenta") +
-        '<div class="wz-auth-layout"><div class="wz-auth-main" id="wz-auth"></div>' + turnoElegido + "</div></div>";
-      setSub(T("service.auth.sub", null, "Ingresá para autorizar el turno con tu identidad."));
+          '<strong class="wz-booking-summary-service">' + esc(servicioNombre()) + "</strong></aside>";
+      return '<div class="sec">' + stepHeader("cuenta") +
+        '<div class="wz-auth-layout"><div class="wz-auth-main" id="wz-auth">' + inner + "</div>" + turnoElegido + "</div></div>";
+    }
+
+    function wireAuthChange() {
       var cambio = $("#wz-auth-change-time", host);
       if (cambio) cambio.addEventListener("click", function () {
         // "Cambiar horario" means choose again, not immediately reuse the
@@ -1946,8 +3107,53 @@ export function boot(opts) {
         wiz.slotDia = null; wiz.slotHora = null; recordarSlotEnUrl(null, null);
         stepHorario();
       });
+    }
+
+    // Usability round 51, J6: after the order upload the sign-in step opened
+    // with no word on the order, and the patient wondered what became of it.
+    // With an order the server stored (its token) the step's line starts with
+    // one short receipt of it; a file only read in the browser, its upload
+    // failed, is not received (round 51 review, R2).
+    function conOrdenRecibida(linea) {
+      if (!wiz.token) return linea;
+      var ok = T("service.order.received", null, "Recibimos tu orden.");
+      return linea ? ok + " " + linea : ok;
+    }
+
+    // The step's line. On a children-only service — the rule is the one of
+    // dependents.mjs, SD, never a copy of it — the account is of whoever asks:
+    // say whose details these are and that the child's come next (usability
+    // round 25, J4). Nobody's age is known before the sign-in and plan() gives
+    // the turno to a holder the service attends, so the line never calls the
+    // reader an adult. Without the module, the plain line.
+    function authSub(SD) {
+      return SD && SD.esPediatrico(servicio)
+        ? T("service.auth.sub_minor", null, "Ingresá con tus datos. Si el turno es para un menor, los suyos van después.")
+        : T("service.auth.sub", null, "Ingresá para autorizar el turno con tu identidad.");
+    }
+
+    // formulario: el import que stepCuenta() ya esperó (llegado o fallado), así
+    // un módulo que no llegó no se vuelve a pedir antes de la recuperación.
+    function mountAuth(formulario) {
+      ensureStep("cuenta");
+      setStep("auth");
+      widenHost(840);
+      // The form paints once the account module and its settings arrive; until
+      // then a line holds its place, never an empty step (usability round 4
+      // J49: a patient took the blank step for a dead end and left the turn).
+      host.innerHTML = authLayoutHtml('<div class="wz-spin"><i></i> ' +
+        T("service.auth.loading_form", null, "Cargando el formulario…") + '</div>');
+      // Only a service with a top age can be a children's one: for it the
+      // line waits for the module that knows (the next step needs it anyway).
+      var conTope = !!servicio && !!servicio.edad && servicio.edad.max != null;
+      setSub(conOrdenRecibida(conTope && !Dependents ? "" : authSub(Dependents)));
+      if (conTope && !Dependents) {
+        loadDependents().then(function (SD) { if (currentStep === "auth") setSub(conOrdenRecibida(authSub(SD))); },
+          function () { if (currentStep === "auth") setSub(conOrdenRecibida(authSub(null))); });
+      }
+      wireAuthChange();
       var authHost = $("#wz-auth", host);
-      loadAccountForm().then(function (mod) {
+      (formulario || loadAccountForm()).then(function (mod) {
         // The user can choose another time while the module is still loading.
         // Never resurrect an auth screen into that now-detached host, and never
         // advance the wizard from callbacks owned by that stale step.
@@ -1956,6 +3162,8 @@ export function boot(opts) {
           prefill: buildPrefill(),
           defaultMode: "registro",
           heading: false,
+          // an animal has no coverage: its sign-up asks none (round 35, F10)
+          sinCobertura: centroAnimales(),
           // el booleano marca "vino de crear cuenta / loguearse ACÁ mismo" vs "ya
           // tenía sesión abierta" — sólo se ofrece el nudge de stepOfrecerHijo()
           // cuando pasó por esta pantalla DENTRO del wizard, nunca con sesión ya
@@ -2005,6 +3213,9 @@ export function boot(opts) {
     }
 
     function afterCuenta(viaAuth) {
+      // A pets center (Zoonosis): the person who asks is the account holder and the one who is
+      // attended is the animal, chosen in Confirmá — never a person in their care.
+      if (centroAnimales()) { wiz.paciente = wiz.usuario; wiz.dependientes = []; stepConfirm(); return; }
       // Quien acaba de crear la cuenta o loguearse ACÁ no puede leer el prefetch
       // (se pidió sin sesión, o con la de otra persona): sólo vale cuando la
       // sesión ya estaba abierta al entrar.
@@ -2020,16 +3231,18 @@ export function boot(opts) {
           var pediatrico = SD.esPediatrico(servicio);
           if (p.paso === "agregar") {
             if (pediatrico) {
-              // Paediatric service: go directly to form with reason
-              stepAgregarPaciente(function (dep) { wiz.paciente = dep || wiz.usuario; stepConfirm(); }, T("service.who.pediatric_lede", null, "Pediatría atiende a menores: agregalo para pedir el turno."));
+              // Paediatric service, a holder of known age and nobody to pick:
+              // the form with the reason, the service page as its way out
+              // (a holder of unknown age gets the question instead).
+              stepAgregarPaciente(function (dep) { wiz.paciente = dep || wiz.usuario; stepConfirm(); }, T("service.who.pediatric_lede", { servicio: servicioNombre() }, "{servicio} atiende a menores: agregalo para pedir el turno."), true);
             } else {
               // Non-paediatric service: ask first, then go to form
-              stepOfrecerHijoParaFormulario(function (dep) { wiz.paciente = dep || wiz.usuario; stepConfirm(); });
+              stepOfrecerHijo(pacienteElegido);
             }
             return;
           }
           if (p.paso === "elegir") {
-            stepElegirPaciente(deps, function (dep) { wiz.paciente = dep; stepConfirm(); });
+            stepElegirPaciente(deps, function (dep) { elegirPaciente(dep); stepConfirm(); });
             return;
           }
           wiz.paciente = p.paciente || wiz.usuario;
@@ -2090,19 +3303,25 @@ export function boot(opts) {
           saveIdent(usuario);
           wiz.dependientes = deps;
           var edadTitular = Edad.edadDesde(usuario.nacimiento);
-          if (Edad.aptoPorEdad(servicio, edadTitular).ok) {
+          // An unknown age stops nobody, except on a children-only service
+          // (the limit Dependents.esPediatrico reads): there the holder
+          // answers «¿Para quién es la atención?» first (round 9 J121, round
+          // 26 J3). Everywhere else she goes straight on, with no module to
+          // wait for and none whose failure could block her.
+          var soloChicos = limites.max != null && Number(limites.max) < 18;
+          if (edadTitular == null ? !soloChicos : Edad.aptoPorEdad(servicio, edadTitular).ok) {
             wiz.paciente = usuario;
             stepOrden();
             return;
           }
           loadDependents().then(function (SD) {
             if (stillHere && !host.contains(stillHere)) return;
-            var aptos = SD.aptosPorEdad(deps, servicio);
-            if (aptos.length === 1) {
-              wiz.paciente = aptos[0];
+            var p = SD.plan(deps, servicio, usuario);
+            if (p.paciente) {
+              wiz.paciente = p.paciente;
               stepOrden();
-            } else if (aptos.length > 1) {
-              stepElegirPaciente(deps, function (dep) { wiz.paciente = dep; stepOrden(); });
+            } else if (p.paso === "elegir") {
+              stepElegirPaciente(deps, function (dep) { elegirPaciente(dep); stepOrden(); });
             } else {
               stepEdadAntesDeOrden(usuario, deps);
             }
@@ -2114,7 +3333,10 @@ export function boot(opts) {
       }).catch(stepOrden);
     }
 
-    function stepAgregarPaciente(onDone, customLede) {
+    /* The form always keeps «Cancelar». `salida`: nobody of this account can
+       be picked instead, so it also names the page of the service — the way
+       out that does not end in a turno (review of usability round 26). */
+    function stepAgregarPaciente(onDone, customLede, salida) {
       ensureStep("cuenta");
       widenHost(0);
       host.innerHTML = '<div class="sec">' + stepHeader("cuenta") + '<div id="wz-paciente"></div></div>';
@@ -2130,7 +3352,8 @@ export function boot(opts) {
         SD.renderAgregar(pacHost, {
           lede: customLede || T("service.who.add_lede", null, "Agregalo una vez para pedir turnos a su nombre."),
           onAdded: function (dep) { wiz.dependientes = (wiz.dependientes || []).concat([dep]); onDone(dep); },
-          onCancel: function () { onDone(null); }
+          onCancel: function () { onDone(null); },
+          salida: salida ? { href: "/service/" + encodeURIComponent(servicio.id), texto: servicioNombre() } : null
         });
       }).catch(function () {
         if (currentStep !== "paciente-agregar" || !host.contains(pacHost) || $("#wz-paciente", host) !== pacHost) return;
@@ -2139,8 +3362,9 @@ export function boot(opts) {
     }
 
     /* `deps` son las personas a cargo SIN filtrar: el filtro por edad lo hace
-       el propio módulo (aptosPorEdad) cuando ya cargó — es su decisión, no la
-       de este paso. */
+       el propio módulo (pacientesAptos) cuando ya cargó — es su decisión, no
+       la de este paso. The holder is in the list whenever the module cannot
+       say she does not fit. */
     function stepElegirPaciente(deps, onDone) {
       ensureStep("cuenta");
       widenHost(0);
@@ -2151,7 +3375,8 @@ export function boot(opts) {
       loadDependents().then(function (SD) {
         if (currentStep !== "paciente-elegir" || !host.contains(pacHost) || $("#wz-paciente", host) !== pacHost) return;
         SD.renderElegir(pacHost, {
-          aptos: SD.aptosPorEdad(deps || [], servicio),
+          aptos: SD.pacientesAptos(wiz.usuario, deps || [], servicio),
+          sinNombre: T("service.patient.myself", null, "Yo"),
           lede: T("service.who.choose_lede", null, "Elegí quién va a recibir la atención."),
           onSelect: function (dep) { onDone(dep); }
         });
@@ -2161,58 +3386,90 @@ export function boot(opts) {
       });
     }
 
-    function stepOfrecerHijoParaFormulario(onDone) {
+    /* The person answered «¿Para quién es la atención?»: the one writer of
+       who the turno is for once somebody chose. `titularElegido` is the
+       holder's own word — what lets Confirmá be drawn in her name on a
+       children's service that cannot be shown to attend her. */
+    function elegirPaciente(p) {
+      wiz.paciente = p || wiz.usuario;
+      wiz.titularElegido = p === wiz.usuario;
+    }
+
+    /* The patient of this turno, once «¿El turno es para otra persona?» is
+       answered: the person just added, or the holder. */
+    function pacienteElegido(dep) {
+      wiz.paciente = dep || wiz.usuario;
+      stepConfirm();
+    }
+
+    /* «¿El turno es para otra persona?» — one screen for both ways in (the
+       holder the service can't attend, and the nudge right after signing up).
+       `onDone(dep)` gets the person added, or null for «No, es para mí».
+       Whoever she just added is who this turno is for (usability round 5
+       J68: a mother added her baby and Confirmá still said "Para" her). A
+       person the service cannot attend by age never becomes the patient, and
+       the turno never silently goes in the holder's name instead (review of
+       round 23 J7): the question comes back with one line saying so, its two
+       answers being the way forward. */
+    function stepOfrecerHijo(onDone, aviso) {
+      onDone = onDone || pacienteElegido;
       ensureStep("cuenta");
       setStep("ofrecer-hijo");
       widenHost(0);
       host.innerHTML = '<div class="sec">' + stepHeader("cuenta") +
+        (aviso ? '<p class="wz-hijo-edad" role="status">' + aviso + "</p>" : "") +
         '<div class="wz-btnstack">' +
-          '<button type="button" class="wz-cta-lg" id="wz-hijo-si">' + T("service.dependent.add_child", null, "Agregar un hijo o persona a cargo") + '</button>' +
-          '<button type="button" class="wz-cta-sec" id="wz-hijo-no">' + T("service.common.not_now", null, "Ahora no") + '</button>' +
+          '<button type="button" class="wz-cta-lg" id="wz-hijo-si">' + T("service.dependent.ask_other", null, "Sí, para un hijo u otra persona") + '</button>' +
+          '<button type="button" class="wz-cta-sec" id="wz-hijo-no">' + T("service.dependent.ask_self", null, "No, es para mí") + '</button>' +
         "</div></div>";
-      setTitle(T("service.dependent.ask_title", null, "¿Sacás turnos para tus hijos?"));
-      setSub(T("service.dependent.ask_sub", null, "Agregalos una vez y la próxima vez el turno sale directo, sin volver a cargar sus datos."));
-      $("#wz-hijo-no", host).addEventListener("click", function () {
-        onDone(null);
-      });
+      // Usability round 23 J7: the old question about booking for children,
+      // answered «Ahora no», hid that it books the turno in the holder's name.
+      setTitle(T("service.dependent.ask_title", null, "¿El turno es para otra persona?"));
+      setSub(T("service.dependent.ask_sub", null, "Agregala una vez y la próxima vez el turno sale directo, sin volver a cargar sus datos."));
+      $("#wz-hijo-no", host).addEventListener("click", function () { onDone(null); });
       $("#wz-hijo-si", host).addEventListener("click", function () {
-        stepAgregarPaciente(onDone);
+        stepAgregarPaciente(function (dep) {
+          var fuera = dep && Dependents && typeof Dependents.aptosPorEdad === "function" &&
+            !Dependents.aptosPorEdad([dep], servicio).length;
+          if (fuera) { stepOfrecerHijo(onDone, edadNoAtiende(dep)); return; }
+          onDone(dep);
+        });
       });
     }
 
-    function stepOfrecerHijo() {
-      ensureStep("cuenta");
-      setStep("ofrecer-hijo");
-      widenHost(0);
-      host.innerHTML = '<div class="sec">' + stepHeader("cuenta") +
-        '<div class="wz-btnstack">' +
-          '<button type="button" class="wz-cta-lg" id="wz-hijo-si">' + T("service.dependent.add_child", null, "Agregar un hijo o persona a cargo") + '</button>' +
-          '<button type="button" class="wz-cta-sec" id="wz-hijo-no">' + T("service.common.not_now", null, "Ahora no") + '</button>' +
-        "</div></div>";
-      setTitle(T("service.dependent.ask_title", null, "¿Sacás turnos para tus hijos?"));
-      setSub(T("service.dependent.ask_sub", null, "Agregalos una vez y la próxima vez el turno sale directo, sin volver a cargar sus datos."));
-      $("#wz-hijo-no", host).addEventListener("click", stepConfirm);
-      $("#wz-hijo-si", host).addEventListener("click", function () {
-        // el titular sigue siendo el paciente de ESTE turno; alta pura, sin
-        // reemplazar wiz.paciente.
-        stepAgregarPaciente(function () { stepConfirm(); });
-      });
+    /* One short line: this service does not attend that person's age. */
+    function edadNoAtiende(dep) {
+      return T("service.dependent.age_out", { servicio: esc(servicioNombre()), name: esc(personName(dep || {})) },
+        "{servicio} no atiende a {name} por su edad.");
     }
 
     /* =================== PASO 4 · Confirmá =================== */
     /* Vacío si la persona no tiene nombre (una cuenta del portal todavía no lo
        tiene): quien lo dibuja decide qué decir en su lugar, nunca un guion. */
-    function personName(u) {
-      return [u.nombre, u.apellido].filter(Boolean).join(" ").trim();
+    function personName(u) { return L.personName(u); }
+    /* A dependent's relationship («Madre», «Pareja»), with the one label
+       dependents.mjs owns; "" for «otro» or while that module is not loaded. */
+    function vinculoDe(p) {
+      if (!p || !Dependents || typeof Dependents.vinculoMeta !== "function") return "";
+      return Dependents.vinculoMeta(p.vinculo);
     }
     /* El paciente del turno. Cuando es el titular, siempre es la cuenta de
        AHORA: la sesión se vuelve a leer (o se guarda el nombre que acaba de
        escribir) y wiz.usuario pasa a ser otro objeto, mientras wiz.paciente
        seguía siendo la copia vieja, todavía sin nombre. */
     function pacienteDelTurno() {
-      var p = wiz.paciente, u = wiz.usuario;
-      if (p && u && p !== u && p.dni && String(p.dni) === String(u.dni)) wiz.paciente = p = u;
-      return p || u || {};
+      var r = L.pacienteDelTurno(wiz);
+      if (r.adopta) wiz.paciente = r.paciente;
+      return r.paciente;
+    }
+    /* The given name of the person the turno is for when that is not the
+       account holder (a son), "" otherwise — «Qué llevar» then names whose
+       DNI (usability round 48, J5). One rule with the mail: Prep.paraQuien,
+       twin of send._para_quien (its code review, N1). */
+    function paraQuien() {
+      var u = wiz.usuario;
+      if (!Prep || typeof Prep.paraQuien !== "function") return "";
+      return Prep.paraQuien(wiz.paciente, u && u.dni, Format && Format.nombre);
     }
     /* El contacto de escape ("¿Te trabás en algún paso? Escribile a…") entra a
        la tarjeta, abajo del botón (responsable del producto, 2026-07-28: "make it below Enviar
@@ -2231,7 +3488,7 @@ export function boot(opts) {
 
     /* La tarjeta del turno: arriba de todo, porque ES lo que se viene a
        confirmar. Fecha y hora grandes (la hora en mono, se lee de un vistazo)
-       con su "Cambiar fecha y horario" pegado al lado, y debajo qué es y dónde
+       con su "Cambiar día u hora" pegado al lado, y debajo qué es y dónde
        — cada dato con su "Cambiar" junto al dato que cambia. */
 
     /* NO hay reloj a la vista (responsable del producto, 2026-07-28: "don't show this ticker
@@ -2240,40 +3497,16 @@ export function boot(opts) {
        arriba de la pantalla sólo apura a quien no necesita apurarse. El aviso
        aparece SÓLO en el último minuto, y aparece en el botón — el único lugar
        donde ya se está mirando cuando queda algo por hacer. */
-    var AVISO_SEG = 60;
-    var UNIDADES = ["cero", "un", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho",
-      "nueve", "diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete",
-      "dieciocho", "diecinueve", "veinte", "veintiún", "veintidós", "veintitrés", "veinticuatro",
-      "veinticinco", "veintiséis", "veintisiete", "veintiocho", "veintinueve"];
-    var DECENAS = { 30: "treinta", 40: "cuarenta", 50: "cincuenta", 60: "sesenta" };
-    // En letras, no en dígitos: es una frase que se lee, no un cronómetro.
-    function enLetras(n) {
-      if (n < 30) return UNIDADES[n] || String(n);
-      var d = Math.floor(n / 10) * 10, u = n % 10;
-      var base = DECENAS[d] || String(d);
-      return u ? base + " y " + UNIDADES[u] : base;
-    }
-    function segundosTexto(n) {
-      return enLetras(n) + (n === 1 ? " segundo" : " segundos");
-    }
-    function holdRestante() {
-      if (!wiz.holdHasta || !wiz.slotDia || !wiz.slotHora) return null;
-      return Math.max(0, Math.round((wiz.holdHasta - Date.now()) / 1000));
-    }
+    function enLetras(n) { return L.enLetras(n); }
+    function segundosTexto(n) { return L.segundosTexto(n); }
+    function holdRestante() { return L.holdRestante(wiz, Date.now()); }
     // Segunda línea del botón Enviar. Vacía casi siempre; en el último minuto
     // dice cuánto le queda guardado el horario, y al vencerse lo dice también
     // en vez de callarse — el envío se intenta igual, porque la palabra final
     // es el 409 de /api/requests, que sabe volver a la grilla sin perder nada.
     function holdAvisoTexto() {
-      var left = holdRestante();
-      if (left == null || left > AVISO_SEG) return "";
-      if (left <= 0) return T("service.hold.expired", null, "Se venció la reserva del horario — probá igual");
-      // segundosTexto() deletrea el número en castellano (UNIDADES arriba): un
-      // número en letras en inglés es un módulo aparte que no entra en esta
-      // pasada de traducción — la frase se traduce, la cantidad queda en
-      // castellano hasta que exista ese módulo (lang-coupled algorithm).
-      var seg = segundosTexto(left);
-      return T("service.hold.remaining", { seg: seg }, "Te guardamos el horario {seg} más");
+      // the number is spelled in Spanish (lang-coupled algorithm, see service-logic.mjs)
+      return L.holdAvisoTexto(holdRestante(), T);
     }
     var holdTicker = null;
     function holdTickerStop() { if (holdTicker) { clearInterval(holdTicker); holdTicker = null; } }
@@ -2288,46 +3521,131 @@ export function boot(opts) {
         if (holdRestante() <= 0) holdTickerStop();
       }, 1000);
     }
-    /* «Agregar al calendario» vive en la pantalla de éxito (el archivo de la
-       solicitud ya guardada, /api/appointment/<id>.ics) y en «Mis turnos»;
-       antes de enviar no hay nada que agendar (plan 2026-11-10). */
-    var CAL_ICO = "/static/icons/calendar-plus-sf-regular.svg";
+    /* The turno is drawn by THE appointment card (platform/appointment-card.mjs,
+       the one «Mis turnos» draws), the same on Confirmá (state `draft`: nothing
+       sent yet, names as text) and on the receipt (the request just saved).
+       What only one of them says stays beside the card: who attends when the
+       time names nobody, «Tu caso», the patient, the order. «Al calendario»
+       lives after sending (the saved request's file) and in «Mis turnos»;
+       before sending there is nothing to put in a calendar (plan 2026-11-10). */
+    var cardApi = null;
+    function Card() {
+      if (!Cards) return null;
+      if (!cardApi) {
+        cardApi = Cards.create({
+          T: T, esc: esc,
+          dates: function () { return Dates; },
+          prep: function () { return Prep; },
+          serviceName: function () { return servicioNombre(); },
+          center: function () {
+            return { name: centroNombre || centro.name || "", address: String(centro.address || "").trim() };
+          },
+        });
+      }
+      return cardApi;
+    }
+    // The turno as the card reads it (the server's PatientRequest shape),
+    // from what the wizard holds: service, center, room, the doctor of the
+    // picked time and that doctor's portrait.
+    function turnoFila(extra) {
+      var fila = {
+        servicio_id: servicio.id, servicio_nombre: servicioNombre(), centro_slug: servicio.centro,
+        consultorio: data.consultorio || "",
+        medico_asignado: wiz.slotMedico || null, medico_asignado_id: wiz.slotMedicoId || null,
+        medico_foto_style: (wiz.slotMedicoId && MEDICO_FOTO[wiz.slotMedicoId]) || "",
+      };
+      Object.keys(extra || {}).forEach(function (k) { fila[k] = extra[k]; });
+      return fila;
+    }
     function turnoCardHtml() {
       if (!wiz.preferencia) return "";
-      var quien = esc(servicio.nombre) +
-        (wiz.slotMedico ? " con " + esc(wiz.slotMedico) : "");
-      var direccion = String(centro.address || "").trim();
-      var donde = centroNombre
-        ? '<div class="wz-line" style="margin-top:2px;">' +
-            '<div class="wz-donde">' + esc(centroNombre) +
-              (direccion ? " — " + esc(direccion) : "") + "</div>" +
-            (data.puede_cambiar_centro
-              ? '<button type="button" class="wz-change-link wz-change-centro" id="wz-change-centro">' + T("service.common.change_center", null, "Cambiar centro") + '</button>'
-              : "") +
-          "</div>"
+      // The doctor is the H1 («Turno con …», turnoConTitulo): the card does
+      // not repeat the name, it keeps the person's portrait next to the time.
+      var conH1 = !!turnoConTitulo("confirm");
+      var conHora = !!(wiz.slotDia && wiz.slotHora);
+      // Sin turno real: el rótulo no puede sonar a horario confirmado (responsable del producto
+      // 2026-07-11: "no overpromise") — dice lo que pasa después.
+      var cuando = conHora ? friendlyDia(wiz.slotDia) + ", " + wiz.slotHora
+        : T("service.noslots.card_head", null, "Te contactamos");
+      // "Cambiar día u hora" (one name with Mis turnos, usability round 26 J6) va pegado a la fecha (responsable del producto, 2026-07-28).
+      var cambiar = '<button type="button" class="wz-change-link" id="wz-change-time">' + (conHora
+        ? T("service.common.change_datetime", null, "Cambiar día u hora")
+        : T("service.common.change", null, "Cambiar")) + "</button>";
+      var cambiarCentro = data.puede_cambiar_centro && !CAMBIO
+        ? '<button type="button" class="wz-change-link wz-change-centro" id="wz-change-centro">' + T("service.common.change_center", null, "Cambiar centro") + "</button>"
         : "";
-      var cabecera;
-      if (wiz.slotDia && wiz.slotHora) {
-        cabecera = '<div class="wz-cuando">' + esc(friendlyDia(wiz.slotDia)) +
-          ', <span class="wz-hora">' + esc(wiz.slotHora) + "</span></div>" +
-          '<button type="button" class="wz-change-link" id="wz-change-time">' + T("service.common.change_datetime", null, "Cambiar fecha y horario") + '</button>';
-      } else {
-        // Sin turno real: el rótulo no puede sonar a horario confirmado (responsable del producto
-        // 2026-07-11: "no overpromise") — dice lo que pasa después.
-        cabecera = '<div class="wz-cuando wz-cuando--pref">' +
-            T("service.noslots.card_head", null, "El hospital te contacta") + "</div>" +
-          '<button type="button" class="wz-change-link" id="wz-change-time">' + T("service.common.change", null, "Cambiar") + '</button>';
-      }
-      var nota = (wiz.slotDia && wiz.slotHora) ? ""
+      var nota = conHora ? ""
         : (wiz.caso
           ? '<p class="wz-pref-note wz-caso-echo">' + esc(T("service.noslots.card_case", { texto: wiz.caso }, "Tu caso: {texto}")) + "</p>"
           : "") +
           '<p class="wz-pref-note">' + (wiz.caso
-            ? T("service.noslots.card_note_case", null, "El hospital lee tu caso y te contacta para darte la fecha.")
-            : T("service.noslots.card_note", null, "El hospital te contacta para darte la fecha.")) + "</p>";
-      return '<div class="wz-turno">' +
-        '<div class="wz-line">' + cabecera + "</div>" +
-        '<div class="wz-quien">' + quien + "</div>" + donde + nota + "</div>";
+            ? T("service.noslots.card_note_case", null, "Leemos tu caso y te contactamos para darte la fecha.")
+            : T("service.noslots.card_note", null, "Te contactamos para darte la fecha.")) + "</p>";
+      // A time taken from the service's shared agenda names nobody: the card
+      // says who decides, instead of leaving the patient to guess which of the
+      // service's doctors it is (usability round 2, J24). A turno that confirms
+      // itself gets its doctor from the server on sending, so «lo asigna el
+      // centro» is never said here (round 3, J33); the hold names that doctor
+      // in advance when it knows them (round 22, J6, below).
+      var confirmaAlEnviar = !!(servicio.auto_confirmar || servicio.apertura_mismo_dia);
+      // A time that names nobody, in a service two or more people attend
+      // with their own hours: the choice of who attends, each one opening
+      // that person's grid, instead of «lo asigna el centro» (round 9, J118).
+      // An animal's turno says nothing of who sees it: nobody wonders (Ivan, 2026-11-28).
+      // Only the people whose own hours hold the time picked: one of them is
+      // named, not offered with the others (usability round 20, J3 — «Podés
+      // elegir…» listed three cardiologists for a time only one of them had).
+      // The one person is kept on the wizard: the request carries them and
+      // the receipt names them as Confirmá did (code review of round 20).
+      // A turno that confirms itself names the doctor the server will put on
+      // it (the slot hold says who, usability round 22, J6), through the same
+      // `profesionalDelTurno` the receipt reads, so the two never disagree.
+      // «Cambiar día» of a confirmed turno says what the server will do with
+      // an unnamed time: a held turno stays with its own doctor and offers
+      // nobody else; one free to move stays with its own doctor while that
+      // doctor holds the time too (`_moved_to_doctor`; code review of round 24).
+      var elegir = "";
+      wiz.slotUnico = null;
+      if (conHora && !wiz.slotMedico && !centroAnimales()) {
+        var conHoraDe = quienesTienenLaHora();
+        var fijo = cambioFijo();
+        var suyo = cambio && cambio.estado === "aprobada"
+          ? conHoraDe.filter(function (p) { return esSuMedico(p.id, p.nombre); })[0] : null;
+        // its own doctor among the holders: sent with the move, so the server
+        // keeps the turno with them and not with another holder of the minute
+        if (suyo) wiz.slotUnico = suyo;
+        else if (conHoraDe.length === 1 && !fijo) wiz.slotUnico = conHoraDe[0];
+        var nombrado = fijo ? String(cambio.medico_asignado || "")
+          : conHoraDe.length > 1 ? (suyo ? suyo.nombre : "") : profesionalDelTurno();
+        elegir = nombrado
+          ? '<p class="wz-pref-note">' + T("service.slots.attended_by", { name: "<strong>" + esc(nombrado) + "</strong>" },
+              "Te atiende {name}.") + "</p>"
+          : fijo ? "" : quienesHtml(conHoraDe, "");
+      }
+      var asigna = elegir || ((conHora && !wiz.slotMedico && !confirmaAlEnviar && !centroAnimales())
+        ? '<p class="wz-pref-note">' + T("service.assigned_by_center", null, "El profesional lo asigna el centro.") + "</p>"
+        : "");
+      var C = Card();
+      var borrador = C ? turnoFila(conHora ? { turno_dt: wiz.slotDia + "T" + wiz.slotHora } : {}) : null;
+      var tarjeta = C
+        ? C.cardHtml(borrador, {
+            state: "draft", when: cuando, whenAction: cambiar, placeAction: cambiarCentro,
+            // who attends when the time names nobody is said beside the card
+            whom: false, doctorNamed: conH1, assignedByCenter: false,
+          })
+        // without the card module: the turno in one line, its «Cambiar» buttons beside it
+        : '<p class="wz-pref-note">' + esc([servicioNombre(), cuando].filter(Boolean).join(", ")) + " " + cambiar +
+          (cambiarCentro ? " " + cambiarCentro : "") + "</p>";
+      // the receipt's icons travel while the person reads Confirmá (round 25, J6)
+      if (C) C.warmReceipt(borrador);
+      return '<div class="wz-turno-card mt-wrap">' + tarjeta + asigna + nota + "</div>";
+    }
+    function sinOrdenNota() {
+      if (wiz.ordenPreview || wiz.token || wiz.ordenFilename) return "";
+      return servicio.modo === "solicitud" && !centroAnimales()
+        ? '<div class="wz-soft wz-sin-orden">' + esc(T("service.success.no_order", null,
+            "Este turno no pide orden. Si tenés una derivación, llevala el día del turno.")) + "</div>"
+        : "";
     }
     function ordenSummary() {
       // Con foto al costado no hace falta esta fila — la preview alcanza
@@ -2342,7 +3660,15 @@ export function boot(opts) {
       // pelado.
       if (wiz.ordenPreview) return "";
       if (wiz.token && !wiz.ordenNoEsFoto) return "";
-      if (!wiz.ordenFilename && !wiz.token) return "";
+      if (!wiz.ordenFilename && !wiz.token) {
+        // No order and none needed: the receipt's line, said before sending
+        // too — a patient who lost the paper could not tell he would be
+        // seen until the request was sent (usability round 17, J5)
+        // On Confirmá it stands under «Pedir el turno» (sinOrdenNota): it is
+        // not needed to decide, and over the button it pushed it off the
+        // first screen of a phone.
+        return "";
+      }
       var nombre = wiz.ordenFilename ? esc(wiz.ordenFilename) : T("service.order.uploaded_fallback", null, "Orden subida");
       return '<div class="wz-orden-doc">' +
         '<svg class="wz-orden-doc-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
@@ -2369,7 +3695,7 @@ export function boot(opts) {
       var sesDni = u.dni ? onlyDigits(u.dni) : "";
       if (ordenDni && sesDni && ordenDni !== sesDni) {
         var dniEsc = esc(formatDni(ordenDni));
-        return '<div class="wz-soft">' + T("service.order.dni_mismatch", { dni: dniEsc }, "La orden trae otro DNI ({dni}) — la revisa el hospital.") + "</div>";
+        return '<div class="wz-soft">' + T("service.order.dni_mismatch", { dni: dniEsc }, "La orden trae otro DNI ({dni}) — la revisa una persona.") + "</div>";
       }
       return "";
     }
@@ -2393,32 +3719,14 @@ export function boot(opts) {
        El responsable del producto, hub, 2026-10-23: el teléfono de la cuenta no se pisa sin el
        consentimiento del paciente. La cuenta es siempre la de quien saca el
        turno (`u`), también cuando el paciente es un hijo. */
-    function telefonoDelTurno(u) {
-      return wiz.contactoTurno == null ? String((u && u.contacto) || "") : wiz.contactoTurno;
-    }
-    function mismoTelefono(a, b) {
-      var na = Format.telNacional(a), nb = Format.telNacional(b);
-      return na && nb ? na === nb : normPhone(a) === normPhone(b);
-    }
-    function ofreceGuardarTelefono(u) {
-      var turno = normPhone(telefonoDelTurno(u)), cuenta = normPhone((u && u.contacto) || "");
-      return !!turno && !!cuenta && !mismoTelefono(turno, cuenta);
-    }
-    function telefonoParaCuenta(u, guardar) {
-      var turno = normPhone(telefonoDelTurno(u)), cuenta = normPhone((u && u.contacto) || "");
-      return (!cuenta || (guardar && ofreceGuardarTelefono(u))) ? turno : cuenta;
-    }
+    function telefonoDelTurno(u) { return L.telefonoDelTurno(wiz, u); }
+    function mismoTelefono(a, b) { return L.mismoTelefono(Format, a, b); }
+    function ofreceGuardarTelefono(u) { return L.ofreceGuardarTelefono(Format, wiz, u); }
+    function telefonoParaCuenta(u, guardar) { return L.telefonoParaCuenta(Format, wiz, u, guardar); }
     /* Lo que Confirmá le manda a la cuenta, o null si el paso no cambia nada
        de ella (el número del turno solo no es un cambio de la cuenta). */
     function cuentaAActualizar(u, nombre, apellido, email, guardarTel) {
-      var contacto = telefonoParaCuenta(u, guardarTel);
-      var igual = contacto === normPhone((u && u.contacto) || "") &&
-        email === String((u && u.email) || "").trim() &&
-        nombre === String((u && u.nombre) || "").trim() &&
-        apellido === String((u && u.apellido) || "").trim();
-      if (igual) return null;
-      return { nombre: nombre, apellido: apellido, nacimiento: u.nacimiento || "", sexo: u.sexo || "",
-        contacto: contacto, email: email };
+      return L.cuentaAActualizar(Format, wiz, u, nombre, apellido, email, guardarTel);
     }
     function guardarTelefonoHtml(u) {
       if (!ofreceGuardarTelefono(u)) return "";
@@ -2436,7 +3744,14 @@ export function boot(opts) {
         '<input class="wz-editin' + (isTel ? " wz-editin--tel" : "") + '" id="wz-contact-' + kind + '" type="' +
         (isTel ? "tel" : "email") + '" inputmode="' + (isTel ? "tel" : "email") + '" autocomplete="' +
         (isTel ? "tel" : "email") + '" value="' + esc(display) + '" placeholder="' +
-        (isTel ? "2254 55-0713" : esc(T("service.contact.email_placeholder", null, "vos@ejemplo.com"))) + '"></div>';
+        (isTel ? esc(telPista()) : esc(T("service.contact.email_placeholder", null, "vos@ejemplo.com"))) + '"></div>';
+    }
+    // The phone field's example is the installation's own (window.SANA_PHONE_HINT,
+    // site_identity.phone_hint via the page's boot script); none → no example,
+    // never another installation's area code (usability round 55).
+    function telPista() {
+      var h = typeof window !== "undefined" ? window.SANA_PHONE_HINT : "";
+      return typeof h === "string" ? h : "";
     }
     /* El dato, linkeado, y su "Cambiar" a 10px — nunca contra el margen
        derecho (responsable del producto, 2026-07-28). El teléfono va a WhatsApp y el mail a
@@ -2465,8 +3780,14 @@ export function boot(opts) {
       var editEmail = editando("email") || !email;
       return '<div class="wz-avisos">' +
         '<div class="wz-avisos-h"><div class="wz-sec-t">' + T("service.contact.how_title", null, "¿Cómo te avisamos?") + "</div></div>" +
-        '<p class="wz-sec-p">' + T("service.contact.notice_when", null,
-            "Te escribimos cuando el hospital confirma el turno, y si algo cambia.") + "</p>" +
+        // A service that confirms by itself has nobody left to confirm it
+        // (usability study 2026-11-26): the promise is only «if it changes».
+        // Same rule as the server (booking_create._step_auto_confirmation):
+        // only a concrete time confirms by itself; band-only stays pending.
+        '<p class="wz-sec-p">' + ((servicio.auto_confirmar || servicio.apertura_mismo_dia) && wiz.slotDia && wiz.slotHora
+          ? T("service.contact.notice_auto", null, "Te escribimos si algo cambia.")
+          : T("service.contact.notice_when", null,
+            "Te escribimos cuando te confirmemos el turno, y si algo cambia.")) + "</p>" +
         '<div class="wz-cuenta" id="wz-cuenta">' +
           (editTel ? contactField("tel", tel) : contactValue("tel", tel)) +
           (editEmail ? contactField("email", email) : contactValue("email", email)) +
@@ -2481,14 +3802,20 @@ export function boot(opts) {
     function faltaNombre(u) {
       return !String(u.nombre || "").trim() || !String(u.apellido || "").trim();
     }
-    function nombreSection(u) {
+    /* `paraOtro`: the turno is for a person in care. Right under «Para Lucía
+       Prueba · Hijo/a» a bare «¿Cómo te llamás?» read as asking the
+       daughter's name (usability round 7, #46): the title then says it is
+       the holder's own. */
+    function nombreSection(u, paraOtro) {
       function campo(key, label, auto) {
         return '<div class="wz-dato-col wz-dato-col--edit"><label class="wz-lab" for="wz-name-' + key + '">' + label + "</label>" +
           '<input class="wz-editin" id="wz-name-' + key + '" type="text" autocomplete="' + auto + '" value="' +
           esc(u[key] || "") + '"></div>';
       }
       return '<div class="wz-avisos">' +
-        '<div class="wz-avisos-h"><div class="wz-sec-t">' + T("service.confirm.name_title", null, "¿Cómo te llamás?") + "</div></div>" +
+        '<div class="wz-avisos-h"><div class="wz-sec-t">' + (paraOtro
+          ? T("service.confirm.name_title_holder", null, "Y vos, ¿cómo te llamás?")
+          : T("service.confirm.name_title", null, "¿Cómo te llamás?")) + "</div></div>" +
         '<div class="wz-cuenta wz-cuenta--par">' +
           campo("nombre", T("service.confirm.first_name", null, "Nombre"), "given-name") +
           campo("apellido", T("service.confirm.last_name", null, "Apellido"), "family-name") +
@@ -2496,8 +3823,232 @@ export function boot(opts) {
         '<p class="wz-contact-error" id="wz-name-error" aria-live="polite"></p></div>';
     }
 
+    /* ---- Animals (Zoonosis): «¿Para qué animal?» in Confirmá --------------------------------
+       The animals belong to the account (/api/account/animals), apart from the people. The person
+       picks one of theirs or adds one; the castration service never takes one already neutered. */
+    function centroAnimales() { return !!(data.centro && data.centro.animales); }
+    function esCastracion() { return !!servicio.castracion; }
+    function fetchAnimales() {
+      return fetch("/api/account/animals", { credentials: "include" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) { if (j && j.preguntas) wiz.preguntas = j.preguntas; return j && j.animales ? j.animales : null; })
+        .catch(function () { return null; });
+    }
+    /* The species the service is for, read from the catalog field `especie` and from nothing else (never
+       guessed from the service's name); "" when the catalog does not say. */
+    function especieDelServicio() { return L.especieDelServicio(servicio); }
+    /* The new-animal form of the step. Only what can be booked here is asked: a service for one species
+       takes that species without a question, and the castration service has no «Ya está castrado» box. */
+    function animalFormHtml(F, Tiles) {
+      return '<div class="wz-an-form" id="wz-an-form">' +
+        F.formHtml({ prefix: "wz-an", T: T, Tiles: Tiles, especie: especieDelServicio(),
+          castrado: esCastracion() ? "" : '<label class="wz-check"><input type="checkbox" id="wz-an-castrado"> <span id="wz-an-castrado-text">' +
+            T("account.animals.neutered", null, "Ya está castrado") + "</span></label>" }) +
+        '<p class="wz-contact-error" id="wz-an-error" aria-live="polite"></p>' +
+        // Secondary on purpose: «Pedir el turno» stays the one filled button of the screen.
+        '<button type="button" class="wz-cta-sec" id="wz-an-guardar"><span>' + T("account.animals.save", null, "Guardar el animal") + "</span></button>" +
+        "</div>";
+    }
+    /* The questions of the castration service, asked for the chosen animal (Zoonosis). Radio buttons, one
+       question at a time apart from the others, the options as large as the rest of the wizard; the answers
+       are kept in `wiz.respuestas` and travel with the request, nothing is refused here. */
+    function preguntasDe(a) {
+      return L.preguntasDe(esCastracion(), wiz.preguntas, a);
+    }
+    function preguntasHtml(a) {
+      var qs = preguntasDe(a);
+      if (!qs.length) return "";
+      return '<div class="wz-an-questions">' + qs.map(function (q) {
+        return '<fieldset class="wz-center-picker wz-an-q" data-q="' + esc(q.id) + '"><legend>' + esc(q.texto) + "</legend>" +
+          q.opciones.map(function (o) {
+            return '<label class="wz-check"><input type="radio" name="wz-q-' + esc(q.id) + '" value="' + esc(o) + '"' +
+              (wiz.respuestas && wiz.respuestas[q.id] === o ? " checked" : "") + "> " + esc(o) + "</label>";
+          }).join("") + "</fieldset>";
+      }).join("") + "</div>";
+    }
+    /* The first required question without an answer, or null when all are answered. */
+    function preguntaFaltante() {
+      return L.preguntaFaltante(preguntasDe(wiz.animalSel), wiz.respuestas);
+    }
+    /* The unanswered question says so itself and comes into view with its first option focused: the
+       message next to the button is off screen once the page scrolls up to the question (usability
+       round 3, J37: «Pedir el turno» looked like it did nothing). */
+    function marcarPreguntaFaltante(q, texto) {
+      var cajas = host.querySelectorAll(".wz-an-q"), caja = null;
+      for (var i = 0; i < cajas.length; i++) if (cajas[i].getAttribute("data-q") === String(q.id)) caja = cajas[i];
+      if (!caja) return;
+      var nota = caja.querySelector(".wz-an-q-falta");
+      if (!nota) {
+        nota = document.createElement("p");
+        nota.className = "wz-pref-note wz-an-q-falta";
+        nota.style.color = "var(--accent)";
+        caja.appendChild(nota);
+      }
+      nota.textContent = texto;
+      if (caja.scrollIntoView) caja.scrollIntoView({ block: "center" });
+      var primera = caja.querySelector("input[type=radio]");
+      if (primera && primera.focus) primera.focus({ preventScroll: true });
+    }
+    /* `?animal=<id>`: the animal «Mis animales» sent here («Pedir turno de …»).
+       Chosen once in Confirmá when it can still be booked for this service; otherwise the usual choice. */
+    var animalPedidoLeido = false;
+    function animalPedido() {
+      if (animalPedidoLeido) return "";
+      animalPedidoLeido = true;
+      try { return L.animalParam(window.location.search); } catch (e) { return ""; }
+    }
+    /* The saved animals the step offers: those that can still be booked for the service — its species
+       when the catalog names one; castration: not neutered yet; no open booking of its own. The others
+       are simply not offered, with no sentence about them: nobody needs to be told that a neutered cat
+       is not booked for castration (Ivan, 2026-11-28). */
+    function animalesDelPaso(animales, servicioId, castra, especie) {
+      return L.animalesDelPaso(animales, servicioId, castra, especie);
+    }
+    /* After an animal is chosen the step gets much shorter: bring its start back under the site's sticky
+       header — the title too when the animal's box still fits below it, else the box alone. */
+    function mostrarPasoAnimal(box) {
+      if (!box || !box.getBoundingClientRect || typeof window.scrollTo !== "function") return;
+      var nav = document.getElementById("stznav");
+      var tope = (nav && nav.getBoundingClientRect ? Math.max(0, nav.getBoundingClientRect().bottom) : 0) + 16;
+      var caja = box.getBoundingClientRect();
+      var titulo = TITLE_EL && TITLE_EL.getBoundingClientRect ? TITLE_EL.getBoundingClientRect() : null;
+      var alto = window.innerHeight || 0;
+      var desde = titulo && caja.bottom - titulo.top <= alto - tope ? titulo.top : caja.top;
+      if (desde >= tope && caja.bottom <= alto) return;  // already in full view: nothing moves
+      window.scrollTo(0, Math.max(0, (window.pageYOffset || 0) + desde - tope));
+    }
+    /* «Elegí tu animal…» / «Falta responder…» under the send button are about the animal step: once the
+       person chooses the animal or answers, the line goes away (it stayed in red on the phone, where the
+       step is a screen above the button). A message of the send itself is not touched. */
+    function avisoAnimal(texto) {
+      var aviso = $("#wz-msg", host);
+      aviso.style.display = "block"; aviso.style.color = "var(--accent)";
+      aviso.textContent = texto;
+      aviso.setAttribute("data-animal-msg", "1");
+      var caja = $("#wz-animal", host);
+      if (caja && caja.scrollIntoView) caja.scrollIntoView({ block: "center" });
+    }
+    function limpiarAvisoAnimal() {
+      var aviso = $("#wz-msg", host);
+      if (!aviso || !aviso.getAttribute("data-animal-msg")) return;
+      aviso.textContent = ""; aviso.style.display = "none";
+      aviso.removeAttribute("data-animal-msg");
+    }
+    function mountAnimal(animales) {
+      var box = $("#wz-animal", host);
+      if (!box) return;
+      // «Continuar con Toby»: a saved animal that can still be booked for this service — it fills the
+      // animal and its earlier answers. No candidate: the new-animal form alone, as for an account
+      // with no animals.
+      var candidatos = animalesDelPaso(animales, servicio.id, esCastracion(), especieDelServicio());
+      var pedidoId = wiz.animalId ? "" : animalPedido();
+      if (pedidoId) {
+        var pedido = candidatos.filter(function (x) { return String(x.id) === pedidoId; })[0];
+        if (pedido) { wiz.animalId = pedido.id; wiz.respuestas = Object.assign({}, pedido.respuestas || {}); }
+      }
+      var elegido = wiz.animalId ? animales.filter(function (x) { return x.id === wiz.animalId; })[0] : null;
+      wiz.animalSel = elegido || null;
+      if (elegido) limpiarAvisoAnimal();
+      // «Continuar con Toby» and «Agregar otro animal»: equal big buttons; the form only after the second
+      // (Ivan, 2026-11-28). No saved animal that fits: the form at once.
+      var formAbierto = !elegido && (wiz.animalNuevo || !candidatos.length);
+      function ico(file) { return '<span class="wz-an-ico" aria-hidden="true" style="-webkit-mask-image:url(/static/icons/' + file + ');mask-image:url(/static/icons/' + file + ')"></span>'; }
+      var continuar = !elegido && candidatos.length
+        ? '<div class="wz-an-saved">' + candidatos.map(function (a) {
+            return '<button type="button" class="wz-cta-sec wz-an-pick" data-animal="' + a.id + '">' +
+              ico(a.especie === "gato" ? "cat-sf-regular.svg" : a.especie === "otro" ? "paw-sf-regular.svg" : "dog-sf-regular.svg") + "<span>" +
+              T("service.animal.continue_with", { nombre: esc(a.nombre) }, "Continuar con {nombre}") + "</span></button>";
+          }).join("") +
+          (formAbierto ? "" : '<button type="button" class="wz-cta-sec wz-an-pick" id="wz-an-agregar">' + ico("plus-sf-regular.svg") + "<span>" +
+            T("service.animal.add_new", null, "Agregar otro animal") + "</span></button>") + "</div>"
+        : "";
+      var elegidoHtml = elegido
+        ? '<p class="wz-an-chosen"><span>' + T("service.animal.for", { nombre: "<b>" + esc(elegido.nombre) + "</b>" }, "Para {nombre}") + "</span> " +
+          '<button type="button" class="wz-change-link" id="wz-an-nuevo">' + T("service.animal.change", null, "Cambiar") + "</button></p>" + preguntasHtml(elegido)
+        : "";
+      // A section of the step like «¿Cómo te avisamos?»: its title, no frame (little room on a phone).
+      box.innerHTML = '<div class="wz-an-step"><div class="wz-sec-t">' + T("service.animal.title", null, "¿Para qué animal es el turno?") + "</div>" +
+        continuar + elegidoHtml + '<div id="wz-an-slot"></div></div>';
+      var agregar = $("#wz-an-agregar", box);
+      // «Agregar» opens the form for this mount only: coming back to the step later shows the two
+      // choices again instead of an empty form that grabs the focus.
+      if (agregar) agregar.addEventListener("click", function () { wiz.animalNuevo = true; mountAnimal(animales); wiz.animalNuevo = false; });
+      box.querySelectorAll("[data-animal]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var a = animales.filter(function (x) { return String(x.id) === b.getAttribute("data-animal"); })[0];
+          if (!a) return;
+          wiz.animalId = a.id;
+          wiz.respuestas = Object.assign({}, a.respuestas || {});
+          wiz.animalNuevo = false;
+          mountAnimal(animales);
+          mostrarPasoAnimal($("#wz-animal", host));
+        });
+      });
+      box.querySelectorAll(".wz-an-q input[type=radio]").forEach(function (r) {
+        r.addEventListener("change", function () {
+          wiz.respuestas = wiz.respuestas || {};
+          wiz.respuestas[r.closest(".wz-an-q").getAttribute("data-q")] = r.value;
+          var faltaba = r.closest(".wz-an-q").querySelector(".wz-an-q-falta");
+          if (faltaba) faltaba.remove();
+          limpiarAvisoAnimal();
+        });
+      });
+      function abrirForm(enfocar) {
+        var slot = $("#wz-an-slot", box);
+        // The form is the shared animal form on the shared big buttons; the breed list is a convenience.
+        Promise.all([importStatic("platform/animal-form.mjs"), importStatic("platform/choice-tiles.mjs"),
+          importStatic("platform/animal-breeds.mjs").catch(function () { return null; })]).then(function (mods) {
+          var F = mods[0], Tiles = mods[1];
+          if (!slot.isConnected) return;
+          Tiles.injectStyle(document); F.injectStyle(document);
+          slot.innerHTML = animalFormHtml(F, Tiles);
+          F.wire(slot, "wz-an", { Tiles: Tiles, Breeds: mods[2], T: T, onSex: function (sexo) {
+            var t = $("#wz-an-castrado-text", slot);
+            if (t) t.textContent = sexo === "hembra" ? T("account.animals.neutered_f", null, "Ya está castrada") : T("account.animals.neutered", null, "Ya está castrado");
+          } });
+          var nombre = $("#wz-an-nombre", slot);
+          if (enfocar && nombre && nombre.focus) nombre.focus({ preventScroll: true });
+          $("#wz-an-guardar", slot).addEventListener("click", function () { guardar(F); });
+        }).catch(function () { if (slot.isConnected) slot.textContent = T("account.error.formulario", null, "No se pudo cargar el formulario. Recargá la página."); });
+        function guardar(F) {
+          var err = $("#wz-an-error", slot), g = $("#wz-an-guardar", slot);
+          var datos = F.read(slot, "wz-an", T);
+          if (datos.error) { err.textContent = datos.error; return; }
+          datos.castrado = !!($("#wz-an-castrado", slot) || {}).checked;
+          g.disabled = true;
+          fetch("/api/account/animals", {
+            method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(datos)
+          }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; }); })
+            .then(function (res) {
+              g.disabled = false;
+              if (!res.ok || !res.j.animal) { err.textContent = (res.j && res.j.error) || T("service.animal.save_error", null, "No pudimos guardar el animal. Probá de nuevo."); return; }
+              var nuevo = res.j.animal;
+              var todos = animales.concat([nuevo]);
+              wiz.animalId = nuevo.id;
+              wiz.respuestas = {};
+              wiz.animalNuevo = false;
+              mountAnimal(todos);
+              mostrarPasoAnimal($("#wz-animal", host));
+            }).catch(function () { g.disabled = false; err.textContent = T("service.submit.network_error", null, "Error de red. Probá de nuevo."); });
+        }
+      }
+      var cambiar = $("#wz-an-nuevo", box);
+      if (cambiar) cambiar.addEventListener("click", function () { wiz.animalId = null; wiz.respuestas = {}; wiz.animalNuevo = false; mountAnimal(animales); });
+      // The form opens by itself only when there is no saved animal to continue with (no focus grab, the
+      // page is still being read); after «Agregar otro animal» it takes the focus.
+      if (formAbierto) abrirForm(!!wiz.animalNuevo);
+    }
+
+    /* Who «Cambiar paciente» offers: only the people the service attends by
+       age, holder included (usability round 26, J3). The rule is the one of
+       dependents.mjs; without that module, the ages that are known. */
+    function conLimiteDeEdad() { return L.conLimiteDeEdad(servicio); }
     function pacienteOptions(u, deps) {
-      return [u].concat(deps || []);
+      if (Dependents && typeof Dependents.pacientesAptos === "function") return Dependents.pacientesAptos(u, deps, servicio);
+      return [u].concat(deps || []).filter(function (p) {
+        return !Edad || Edad.aptoPorEdad(servicio, Edad.edadDesde(p && p.nacimiento)).ok;
+      });
     }
 
     /* "Para" pasa a poder cambiarse desde Confirmá (Yo / cada hijo / alta
@@ -2511,10 +4062,14 @@ export function boot(opts) {
       // PARA QUIÉN es, que es el otro dato que se puede haber elegido mal.
       // Sin nombre (cuenta del portal): «Para vos» si es el titular; de otra
       // persona sin nombre no hay nada que decir, queda sólo su DNI.
+      if (centroAnimales()) return "";  // the animal is asked right below, not a person
       var pacienteNombreHtml = "<b>" + esc(personName(paciente)) + "</b>";
       var paraHtml = personName(paciente)
         ? T("service.patient.for_label", { nombre: pacienteNombreHtml }, "Para {nombre}")
         : (paciente === wiz.usuario ? T("service.patient.for_you", null, "Para vos") : "");
+      // «Para Rosa Prueba · Madre»: a dependent carries the relationship.
+      var relHtml = paraHtml && paciente !== wiz.usuario ? vinculoDe(paciente) : "";
+      if (relHtml) paraHtml += ", " + esc(relHtml);
       // La clave sintética (alta sin DNI del visitante no hispanohablante)
       // jamás se muestra: no es el documento de nadie.
       var mostrarDni = !!paciente.dni && paciente.identity_kind !== "synthetic";
@@ -2528,6 +4083,23 @@ export function boot(opts) {
       if (!change) return;
       change.addEventListener("click", function () {
         var picker = $("#wz-paciente-picker", host);
+        if (!picker) return;
+        // The relationship label and the age rule belong to dependents.mjs:
+        // with a dependent to list or an age limit to keep, wait for that
+        // module (already cached on most paths); if it cannot load, the
+        // picker still paints, names only.
+        if (Dependents || (!(deps || []).length && !conLimiteDeEdad())) { paintPicker(picker); return; }
+        // The person may leave Confirmá (or re-render it) while the module is
+        // in flight: never paint over a step that is gone (same staleness
+        // guard as stepAgregarPaciente / stepElegirPaciente).
+        var step = currentStep;
+        function paintIfStillHere() {
+          if (currentStep !== step || !host.contains(picker) || $("#wz-paciente-picker", host) !== picker) return;
+          paintPicker(picker);
+        }
+        loadDependents().then(paintIfStillHere, paintIfStillHere);
+      });
+      function paintPicker(picker) {
         var opciones = pacienteOptions(u, deps);
         picker.innerHTML = '<fieldset class="wz-center-picker"><legend>' + T("service.who.title", null, "¿Para quién es la atención?") + '</legend>' +
           opciones.map(function (p, i) {
@@ -2535,8 +4107,9 @@ export function boot(opts) {
             // computer (family, a phone-both PC) "Me" does not say WHOSE
             // session is open, and the name gives away "this is not my account".
             var nom = personName(p);
-            if (!nom) nom = i === 0 ? T("service.patient.myself", null, "Yo") : "DNI " + formatDni(p.dni);
-            return '<button type="button" class="wz-center-choice" data-i="' + i + '">' + esc(nom) + "</button>";
+            if (!nom) nom = p === u ? T("service.patient.myself", null, "Yo") : "DNI " + formatDni(p.dni);
+            var rel = p === u ? "" : vinculoDe(p);
+            return '<button type="button" class="wz-center-choice" data-i="' + i + '">' + esc(nom) + (rel ? ", " + esc(rel) : "") + "</button>";
           }).join("") +
           '<button type="button" class="wz-center-choice" id="wz-paciente-agregar">' + T("service.dependent.add_child_ellipsis", null, "Agregar un hijo o persona a cargo…") + '</button>' +
           // A portal session is the portal's: our logout could not switch it.
@@ -2544,7 +4117,7 @@ export function boot(opts) {
             '<button type="button" class="wz-change-link wz-center-cancel wz-center-otra" id="wz-paciente-otra-cuenta">' + T("service.patient.switch_account", null, "Ingresá con otra cuenta") + '</button>') +
           '<button type="button" class="wz-change-link wz-center-cancel" id="wz-paciente-cancel">' + T("service.common.cancel", null, "Cancelar") + '</button></fieldset>';
         picker.querySelectorAll("[data-i]").forEach(function (b) {
-          b.addEventListener("click", function () { wiz.paciente = opciones[+b.dataset.i]; stepConfirm(); });
+          b.addEventListener("click", function () { elegirPaciente(opciones[+b.dataset.i]); stepConfirm(); });
         });
         $("#wz-paciente-agregar", picker).addEventListener("click", function () {
           stepAgregarPaciente(function (dep) { if (dep) wiz.paciente = dep; stepConfirm(); });
@@ -2571,10 +4144,224 @@ export function boot(opts) {
             .catch(function () { otra.disabled = false; });
         });
         $("#wz-paciente-cancel", picker).addEventListener("click", function () { picker.innerHTML = ""; });
+      }
+    }
+
+    /* =================== «Cambiar día» (?change=<id>) =================== */
+    var MIS_TURNOS = "/my-requests";
+    // What Mis turnos says once, after the move («Tu turno pasó al …»).
+    var CAMBIO_AVISO_KEY = "st_turno_cambiado";
+    function startCambio() {
+      fetch("/api/requests/" + encodeURIComponent(CAMBIO), { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json().catch(function () { return null; }) : null; })
+        .catch(function () { return null; })
+        .then(function (j) {
+          var s = j && j.solicitud;
+          // Not theirs, no session, already past or decided: Mis turnos shows
+          // what there is (and asks for the login when there is none).
+          if (!s || s.turno_pasado || ["pendiente", "aprobada"].indexOf(s.estado) < 0 ||
+              String(s.servicio_id) !== String(servicio.id)) {
+            window.location.replace(MIS_TURNOS);
+            return;
+          }
+          cambio = s;
+          // The doctor the patient picked stays the one the grid offers:
+          // moving the day is not choosing someone else (usability round 6 J81).
+          // A turno booked with «Cualquiera» keeps any doctor: the one the
+          // system assigned was never the patient's choice (round 44, A).
+          var suMedico = s.cualquiera ? "" : (s.estado === "aprobada" && s.medico_asignado_id) || s.medico_pedido_id;
+          var medicoEnUrl = false;
+          try { medicoEnUrl = new URLSearchParams(window.location.search).has("medico"); } catch (e) {}
+          // A held turno opens on its own doctor whatever the link says; the
+          // page's grid, drawn for someone else, is read again.
+          var otraGrilla = cambioFijo() && fijarEnSuMedico();
+          if (!PREFERRED_MEDICO && !medicoEnUrl && suMedico) PREFERRED_MEDICO = String(suMedico);
+          // A time already chosen (the limit's «Mover tu turno al …», J16) is
+          // taken and confirmed directly, as a listing's ?slot= is.
+          if (TURNOS && !slotParam() && !otraGrilla) renderSlots(TURNOS); else stepHorario();
+        });
+    }
+    /* A time taken from the any-doctor grid: the request says the patient
+       took «Cualquiera», so a later change keeps every doctor of the service
+       open (usability round 44, A). The one holder of the minute
+       (`wiz.slotUnico`) still travels as `slot_medico_id`: it is who holds
+       the time, not whom the patient chose. */
+    function eligioCualquiera() {
+      return !!(wiz.slotDia && wiz.slotHora && !wiz.slotMedicoId);
+    }
+    function cambioAntes() {
+      var antes = String((cambio && (cambio.turno_dt || cambio.turno_pedido)) || "");
+      return antes.length >= 16 ? slotGuardado(antes.slice(0, 10), antes.slice(11, 16)) : "";
+    }
+    // No free time to move to: the turno stays, and the screen says so.
+    function sinHorariosCambio(fallo) {
+      setStep("sin-horarios");
+      finishScheduleBoot();
+      widenHost(680);
+      var antes = cambioAntes();
+      var texto = fallo
+        ? T("service.change.load_failed", null, "No pudimos cargar los horarios. Tu turno sigue como estaba.")
+        : antes
+          ? T("service.change.none_when", { when: antes }, "No hay otro horario libre por ahora. Tu turno sigue igual: {when}.")
+          : T("service.change.none", null, "No hay otro horario libre por ahora. Tu turno sigue como estaba.");
+      host.innerHTML = '<div class="sec">' + stepHeader("horario") +
+        '<div class="wz-card"><p class="wz-cambio-note">' + esc(texto) + "</p>" +
+        (fallo
+          ? '<a class="wz-cta-lg" href="' + esc(window.location.pathname + window.location.search) + '">' +
+            T("service.change.retry", null, "Probar de nuevo") + "</a>"
+          : '<a class="wz-cta-lg" href="' + MIS_TURNOS + '">' + T("service.change.back", null, "Volver a Mis turnos") + "</a>") +
+        "</div></div>";
+    }
+    function stepCambio() {
+      holdRenovar();
+      setStep("cambio");
+      widenHost(680);
+      var antes = cambioAntes();
+      // The card first: it finds the one holder of an unnamed time (wiz.slotUnico).
+      var tarjeta = turnoCardHtml();
+      // The new time is another doctor's: say so before they confirm (usability round 2, J24).
+      // Several hold it and nobody is named: the center decides, in the card's own words,
+      // once (the card says it itself where the desk confirms and nobody can be picked).
+      var nuevo = medicoNuevoDelCambio();
+      var loAsigna = T("service.assigned_by_center", null, "El profesional lo asigna el centro.");
+      var otroMedico = !nuevo ? ""
+        : nuevo.nombre
+          ? '<p class="wz-cambio-note">' + esc(T("service.change.other_doctor",
+              { medico: nuevo.nombre, antes: cambio.medico_asignado },
+              "El nuevo horario es con {medico}; el turno anterior era con {antes}.")) + "</p>"
+          : tarjeta.indexOf(loAsigna) === -1 ? '<p class="wz-cambio-note">' + loAsigna + "</p>" : "";
+      host.innerHTML = '<div class="sec">' + stepHeader("confirm") +
+        '<div class="wz-card wz-card--confirm" id="wz-confirm"><div class="wz-confirm-main">' +
+          tarjeta +
+          (antes ? '<p class="wz-cambio-note">' + esc(T("service.change.replaces", { when: antes }, "Reemplaza al turno anterior: {when}.")) + "</p>" : "") +
+          otroMedico +
+          '<button type="button" class="wz-cta-lg wz-cta-send" id="wz-send"><span>' +
+            T("service.change.send", null, "Cambiar el turno") + "</span></button>" +
+          '<div class="f-msg" id="wz-msg" aria-live="polite"></div>' +
+        "</div></div></div>";
+      window.scrollTo(0, 0);
+      var btn = $("#wz-send", host), msg = $("#wz-msg", host);
+      function elegirOtro() {
+        wiz.preferencia = null; wiz.slotMedico = null; wiz.slotMedicoId = null; wiz.slotCuando = null;
+        wiz.slotDia = null; wiz.slotHora = null; recordarSlotEnUrl(null, null);
+        stepHorario();
+      }
+      var otro = $("#wz-change-time", host);
+      if (otro) otro.addEventListener("click", function () { holdLiberar(); elegirOtro(); });
+      btn.addEventListener("click", function () {
+        var dia = wiz.slotDia, hora = wiz.slotHora;
+        btn.disabled = true;
+        msg.style.display = "none";
+        fetch("/api/requests/" + encodeURIComponent(CAMBIO) + "/reprogramar", {
+          method: "POST", credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dia: dia, hora: hora, hold_token: wiz.holdToken || undefined, preferencia: wiz.preferencia || undefined,
+            // the doctor the card showed, as a new booking sends it; a held
+            // turno stored by name sends the id the grid gave that name
+            slot_medico_id: wiz.slotMedicoId || (wiz.slotUnico && wiz.slotUnico.id) || medicoFijoDelCambio() || undefined })
+        }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (j) { return { status: r.status, j: j || {} }; });
+        }).then(function (res) {
+          if (res.status === 200) {
+            // The server already let go of the hold on the new time: only the
+            // browser's token goes, nothing to release.
+            holdGen++;
+            saveHoldToken(null);
+            try { window.sessionStorage.setItem(CAMBIO_AVISO_KEY, slotGuardado(dia, hora)); } catch (e) {}
+            window.location.assign(MIS_TURNOS);
+            return;
+          }
+          var error = res.j.error || "";
+          // No session, or the turno is no longer hers to move (the desk decided it, it passed,
+          // it is gone): Mis turnos shows what there is; a retry here would never succeed.
+          if (res.status === 401 || res.status === 404 || error === "no_reprogramable" || error === "turno_pasado") {
+            holdLiberar();
+            window.location.assign(MIS_TURNOS);
+            return;
+          }
+          if (res.status === 409 && error === "mismo_horario") {
+            btn.disabled = false;
+            msg.style.display = "block";
+            msg.textContent = T("service.change.same", null, "Ese es el horario que ya tenés. Elegí otro.");
+            return;
+          }
+          if (res.status === 409 && error === "mismo_profesional") {
+            // A turno already loaded in the hospital's system keeps its professional (it got
+            // there while this screen was open): from here on it is a held turno. The grid
+            // opens again on its own doctor, whatever medico= the URL had, and its notice says
+            // whose times to pick (usability round 21, J1; code review of round 24).
+            cambio.mismo_profesional = true;
+            fijarEnSuMedico();
+            perdido(dia, hora, "gone", fraseSuMedico());
+            holdLiberar();
+            elegirOtro();
+            return;
+          }
+          if (res.status === 409) {
+            // Someone else took it, or the agenda changed: the turno is where
+            // it was, and the grid opens on that day.
+            perdido(dia, hora, error === "turno_tomado" || error === "turno_medico_tomado" ? "taken" : "gone", avisoDelServidor(res.j));
+            holdLiberar();
+            elegirOtro();
+            return;
+          }
+          btn.disabled = false;
+          msg.style.display = "block";
+          msg.textContent = T("service.change.failed", null, "No pudimos cambiar el turno. Sigue como estaba: probá de nuevo o miralo en Mis turnos.");
+        }).catch(function () {
+          btn.disabled = false;
+          msg.style.display = "block";
+          msg.textContent = T("service.change.failed", null, "No pudimos cambiar el turno. Sigue como estaba: probá de nuevo o miralo en Mis turnos.");
+        });
       });
     }
 
+    /* The guide of this turno, the same one Confirmá and the receipt show.
+       R4: preferí el match del server (preparacion.match_estudios contra lo
+       que el modelo leyó de LA ORDEN, puede traer más de un estudio); si el
+       ai_json no lo trae (cache viejo, ruta legacy), el match local de un
+       solo texto sigue de respaldo. */
+    function prepDelTurnoHtml() {
+      var hayDelServer = !!(wiz.ai && Array.isArray(wiz.ai.preparacion) && wiz.ai.preparacion.length);
+      var prepEntries = hayDelServer
+        ? wiz.ai.preparacion
+        : (function () { var pe = prepFor(wiz, servicio, centroAnimales()); return pe ? [pe] : []; })();
+      // Every guide is the catalog's, even one matched off the order: the
+      // order's own fasting wins whenever one was sent (round 8 J104).
+      var ordenGana = !!(wiz.token || wiz.ordenRaw || (wiz.ai && wiz.ai.preparacion_de_servicio));
+      // «Qué llevar» says the order is required on a service that asks for one,
+      // and the guide is read for this service: its arrival time, its species,
+      // the owner's DNI once for the whole list (usability round 47, J3 + J4,
+      // and its code review, R6). A turno for someone else names whose DNI:
+      // «DNI de Benjamín y el tuyo» (usability round 48, J5).
+      var guias = Prep ? Prep.paraLista(prepEntries, servicio && servicio.modo, servicio, paraQuien()) : prepEntries;
+      return guias.map(function (e) { return prepCardHtml(e, ordenGana); }).join("");
+    }
+    // Confirmá keeps the guide the patient read under the upload, «Qué llevar»
+    // included: sending is when it matters (usability round 11, J18). No
+    // guide, no card.
+    function confirmPrep() {
+      loadPrep().then(function () {
+        var box = $("#wz-confirm-prep", host);
+        if (!box || currentStep !== "confirm") return;
+        box.innerHTML = prepDelTurnoHtml();
+      });
+    }
+    /* The holder is about to be the patient of a children's service that
+       cannot be shown to attend her (no birth date) without having said so:
+       Confirmá is never drawn in her name by a default — the question «¿Para
+       quién es la atención?» comes first, her among the answers (usability
+       round 26, J3 and its review). Once she answered it for herself
+       (`titularElegido`) Confirmá is hers. A turno being moved keeps its
+       patient; a pets center has none. */
+    function titularSinLugar() {
+      if (cambio || centroAnimales() || !wiz.usuario || wiz.titularElegido) return false;
+      if (!Dependents || typeof Dependents.titularSinEdad !== "function") return false;
+      return pacienteDelTurno() === wiz.usuario && Dependents.titularSinEdad(wiz.usuario, servicio);
+    }
+
     function stepConfirm() {
+      if (titularSinLugar()) { wiz.paciente = null; afterCuenta(false); return; }
       holdRenovar();
       setStep("confirm");
       // Certeza (bytes en memoria) vs. "probemos" (sólo token: no sabemos si
@@ -2595,7 +4382,8 @@ export function boot(opts) {
       var g = gateHtml(edadNum);
 
       var restHtml = g ? "" : (
-        (faltaNombre(u) ? nombreSection(u) : "") +
+        (centroAnimales() ? '<div id="wz-animal"></div>' : "") +
+        (faltaNombre(u) ? nombreSection(u, paciente !== wiz.usuario) : "") +
         contactoSection(u) +
         ordenSummary() +
         dniMismatchNote(paciente) +
@@ -2604,6 +4392,8 @@ export function boot(opts) {
           '<span class="wz-send-aviso" id="wz-send-aviso" aria-live="polite">' + esc(holdAvisoTexto()) + "</span>" +
         "</button>" +
         '<div class="f-msg" id="wz-msg"></div>' +
+        sinOrdenNota() +
+        '<div id="wz-confirm-prep"></div>' +
         ayudaHtml()
       );
 
@@ -2642,6 +4432,23 @@ export function boot(opts) {
       }
 
       wirePacienteChange(u, deps);
+      if (!g) confirmPrep();
+      // The limit before «Pedir el turno», when the turno is for the person
+      // signed in (the grid's notice reads their own turnos; usability round 8 J107).
+      if (!g && !centroAnimales() && (paciente === u || (paciente.dni && String(paciente.dni) === String(u.dni)))) mostrarLimite(host);
+      if (centroAnimales() && !g) {
+        var stillConfirm = host.firstElementChild;
+        fetchAnimales().then(function (animales) {
+          if (stillConfirm && !host.contains(stillConfirm)) return;
+          // The list could not be read: say so, never open a form that would add a duplicate.
+          if (animales === null) {
+            var caja = $("#wz-animal", host);
+            if (caja) caja.innerHTML = '<p class="wz-err" role="alert">' + T("account.animals.load_error", null, "No pudimos mostrar tus animales ahora. Volvé a intentar en un rato.") + "</p>";
+            return;
+          }
+          mountAnimal(animales);
+        });
+      }
       // Con el gate por edad no se pinta la tarjeta completa (ni el botón, ni
       // el contacto de escape): la frase del shell tiene que seguir visible.
       if (g) { ayudaEnShell(true); return; }
@@ -2798,6 +4605,16 @@ export function boot(opts) {
       });
 
       $("#wz-send", host).addEventListener("click", function () {
+        if (centroAnimales() && !wiz.animalId) {
+          avisoAnimal(T("service.animal.required", null, "Elegí tu animal, o agregalo, para pedir el turno."));
+          return;
+        }
+        var falta = centroAnimales() ? preguntaFaltante() : null;
+        if (falta) {
+          avisoAnimal(T("service.animal.question_required", { pregunta: falta.texto }, "Falta responder: {pregunta}"));
+          marcarPreguntaFaltante(falta, T("service.animal.pick_option", null, "Elegí una opción."));
+          return;
+        }
         guardarContactos().then(function (ok) { if (ok) submit(u, paciente); });
       });
     }
@@ -2809,54 +4626,128 @@ export function boot(opts) {
       var lead = lowercase
         ? T("service.success.notify_lower", null, "te avisamos")
         : T("service.success.notify_cap", null, "Te avisamos");
+      // The channels the confirmation will actually use come with the server's answer (`avisos`, the
+      // notices' own rule): WhatsApp only where the installation's notices reach it, both named when both
+      // write — never «por email» alone to someone who typed a WhatsApp that will be written to (round 7z,
+      // 72). An answer without it (an older server) keeps email first.
+      var avisos = (wiz.successResp || {}).avisos;
+      if (Array.isArray(avisos)) {
+        if (avisos.indexOf("email") < 0) email = "";
+        if (avisos.indexOf("whatsapp") < 0) tel = "";
+      } else if (email) {
+        tel = "";
+      }
+      // «Mis turnos» is the place itself, so it is a link to it (usability round 1, J6) — and every
+      // variant carries it: with a notice on its way the patient still changes the day from there (round 2).
+      // Round 12 (J36): the link lands on the new turno's card.
+      var misTurnos = '<a href="' + misTurnosHref((wiz.successResp || {}).id) + '">' + T("nav.my_appointments", null, "Mis turnos") + "</a>";
+      function seguir(action) {
+        return T("service.time.follow_status", { action: action, link: misTurnos }, "{action} el estado desde {link}.");
+      }
+      var tambien = " " + seguir(T("service.success.can_follow_cap", null, "Podés seguir"));
+      if (email && tel) {
+        return T("service.success.notify_both", { lead: lead, tel: Format.telHtml(tel), email: Format.emailHtml(email) },
+          "{lead} por WhatsApp al {tel} y por email a {email}.") + tambien;
+      }
       if (email) {
         var emailHtml = Format.emailHtml(email);
-        return T("service.success.notify_email", { lead: lead, email: emailHtml }, "{lead} por email a {email}.");
+        return T("service.success.notify_email", { lead: lead, email: emailHtml }, "{lead} por email a {email}.") + tambien;
       }
       if (tel) {
         var telHtml = Format.telHtml(tel);
-        return T("service.success.notify_whatsapp", { lead: lead, tel: telHtml }, "{lead} por WhatsApp al {tel}.");
+        return T("service.success.notify_whatsapp", { lead: lead, tel: telHtml }, "{lead} por WhatsApp al {tel}.") + tambien;
       }
-      var action = lowercase
+      return seguir(lowercase
         ? T("service.success.can_follow_lower", null, "podés seguir")
-        : T("service.success.can_follow_cap", null, "Podés seguir");
-      return T("service.time.follow_status", { action: action }, "{action} el estado desde Mis turnos.");
+        : T("service.success.can_follow_cap", null, "Podés seguir"));
     }
 
+    // The receipt: the turno just asked for, drawn by THE appointment card as
+    // «Mis turnos» will show it (a pending request says «Pediste: …» with «Al
+    // calendario», a confirmed one its date), then what only the receipt says.
     function successSummaryHtml() {
-      var F2 = Dates;
+      var respuesta = wiz.successResp || {};
       var paciente = pacienteDelTurno();
-      var cuando = "";
-      if (wiz.slotDia) {
-        cuando = (F2 && F2.larga(wiz.slotDia, wiz.slotHora)) ||
-          (wiz.slotDia + (wiz.slotHora ? ", " + wiz.slotHora : ""));
-      } else if (wiz.sinTurno) {
-        cuando = T("service.noslots.success_when", null, "El hospital te contacta para darte la fecha");
-      } else {
-        cuando = wiz.preferencia || T("service.success.center_confirms_date", null, "El centro confirma la fecha");
+      var conHora = !!(wiz.slotDia && wiz.slotHora);
+      var aprobada = respuesta.estado === "aprobada";
+      var sid = Number(respuesta.id);
+      // Who sees them: the person Confirmá named, by the same function
+      // (usability round 22, J6) — the doctor of the chosen time, the one
+      // person who holds it, the one the slot hold named for a turno that
+      // confirms itself; a confirmed turno names only the doctor the server
+      // put on it, as «Mis turnos» does (round 3, J33). Nobody named: the
+      // center assigns one (usability round 2, J24), said only of a request
+      // still waiting; a confirmed turno with nobody names nobody, and an
+      // animal's turno never says it.
+      var atiende = profesionalDelTurno(respuesta);
+      var unico = wiz.slotDia && !wiz.slotMedico ? wiz.slotUnico : null;
+      var hold = wiz.holdMedico;
+      var atiendeId = !atiende ? null
+        : aprobada || (!wiz.slotMedico && respuesta.medico_asignado) ? (respuesta.medico_asignado_id || null)
+        : wiz.slotMedico ? (wiz.slotMedicoId || null)
+        : unico && unico.nombre === atiende ? (unico.id || null)
+        : hold && hold.nombre === atiende ? (hold.id || null)
+        : null;
+      var fila = turnoFila({
+        id: Number.isSafeInteger(sid) && sid > 0 ? sid : null,
+        estado: aprobada ? "aprobada" : "pendiente",
+        medico_asignado: atiende || null, medico_asignado_id: atiendeId,
+        medico_foto_style: (atiendeId && MEDICO_FOTO[atiendeId]) || "",
+        turno_pasado: false,
+        preferencia_horario: aprobada ? "" : (wiz.preferencia || ""),
+      });
+      // A turno the server confirmed without a time picked here (after a
+      // reload, or a same-day opening) carries its date in the response.
+      var delServidor = aprobada && !wiz.slotDia && respuesta.turno_dt ? String(respuesta.turno_dt) : "";
+      if (conHora && aprobada) fila.turno_dt = wiz.slotDia + "T" + wiz.slotHora;
+      else if (conHora) fila.hold = { dia: wiz.slotDia, hora: wiz.slotHora };
+      else if (delServidor) fila.turno_dt = delServidor;
+      // A confirmed turno says its whole date: the receipt is read again days
+      // later. A request still waiting says «Pediste: …» like «Mis turnos»;
+      // with no time at all, what happens next (no overpromise).
+      var fecha = wiz.slotDia && Dates ? Dates.larga(wiz.slotDia, wiz.slotHora || "") : "";
+      var cuando = null;
+      if (aprobada && fecha) cuando = fecha;
+      else if (delServidor) cuando = null; // the card says the row's own date
+      else if (!conHora && fecha) cuando = fecha;
+      else if (!conHora && wiz.sinTurno) cuando = T("service.noslots.success_when", null, "Te contactamos para darte la fecha");
+      else if (!conHora) cuando = T("service.success.center_confirms_date", null, "El centro confirma la fecha");
+      var C = Card();
+      var tarjeta = C
+        ? C.receiptHtml(fila, {
+            assignedByCenter: conHora && !aprobada && !atiende && !centroAnimales(),
+            when: cuando,
+          })
+        // without the card module: the turno in one line
+        : '<p class="wz-pref-note">' + esc([servicioNombre(), cuando || fecha || wiz.preferencia || ""].filter(Boolean).join(", ")) + "</p>";
+      var rows = [];
+      if (centroAnimales()) {
+        // After a reload the wizard no longer holds the chosen animal: the saved request names it.
+        var animalNombre = (wiz.animalSel && wiz.animalSel.nombre) || respuesta.animal_nombre || "";
+        if (animalNombre) rows.push([T("service.success.row_animal", null, "Animal"), animalNombre]);
+      } else if (personName(paciente)) {
+        // «Elsa Prueba · Madre»: the receipt names a person in care the way
+        // Confirmá did (usability round 6, #41).
+        var relacion = paciente !== wiz.usuario ? vinculoDe(paciente) : "";
+        // the one name formatter: «ELSA PRUEBA» reads «Elsa Prueba»
+        var quien = Format && typeof Format.nombre === "function" ? Format.nombre(personName(paciente)) : personName(paciente);
+        rows.push([T("service.success.row_patient", null, "Paciente"), quien + (relacion ? ", " + relacion : "")]);
       }
-      var rows = [
-        [T("service.success.row_datetime", null, "Fecha y hora"), cuando],
-        [T("service.success.row_service", null, "Atención"), servicio.nombre || "—"],
-        [T("service.success.row_center", null, "Centro"), centroNombre || centro.name || "—"],
-      ];
-      if (personName(paciente)) rows.push([T("service.success.row_patient", null, "Paciente"), personName(paciente)]);
       if (!wiz.slotDia && wiz.sinTurno && wiz.caso) {
         rows.push([T("service.noslots.success_row_case", null, "Tu caso"), wiz.caso]);
       }
-      // El turno ya es una solicitud guardada: «Agregar al calendario» baja el
-      // archivo de ESA solicitud (/api/appointment/<id>.ics, con sesión), pegado
-      // a la fecha que cuenta. Sin fecha real (sin turnos libres) no hay evento.
-      var sid = Number((wiz.successResp || {}).id);
-      var calLink = (wiz.slotDia && Number.isSafeInteger(sid) && sid > 0)
-        ? '<a class="wz-success-cal" href="/api/appointment/' + sid + '.ics">' +
-          '<img class="wz-ico" src="' + CAL_ICO + '" alt="" width="20" height="20">' +
-          esc(T("service.calendar.add", null, "Agregar al calendario")) + "</a>"
-        : "";
-      return '<div class="wz-success-summary">' + rows.map(function (row, i) {
-        return '<div class="wz-success-row"><div class="wz-success-lab">' + esc(row[0]) +
-          '</div><div class="wz-success-val">' + esc(row[1]) + (i === 0 ? calLink : "") + "</div></div>";
-      }).join("") + "</div>";
+      // A service booked without an order says so: a patient holding a
+      // referral looked for where to attach it and left unsure whether to
+      // bring it (usability round 3, J34).
+      if (servicio.modo === "solicitud" && !centroAnimales()) {
+        rows.push([T("service.success.row_order", null, "Orden"),
+          T("service.success.no_order", null, "Este turno no pide orden. Si tenés una derivación, llevala el día del turno.")]);
+      }
+      return '<div class="wz-success-turno mt-wrap">' + tarjeta +
+        (rows.length ? '<div class="wz-success-rows">' + rows.map(function (row) {
+          return '<div class="wz-success-row"><div class="wz-success-lab">' + esc(row[0]) +
+            '</div><div class="wz-success-val">' + esc(row[1]) + "</div></div>";
+        }).join("") + "</div>" : "") + "</div>";
     }
 
     function successHtml(confirmado) {
@@ -2866,11 +4757,11 @@ export function boot(opts) {
       var intro = confirmado
         ? "<strong>" + T("service.success.confirmed_title", null, "Listo, el turno ya está confirmado.") + "</strong> " + successContactHtml(false)
         : porCaso
-        ? "<strong>" + T("service.noslots.success_title", null, "El hospital te va a contactar para evaluar tu caso.") + "</strong> " + successContactHtml(false)
+        ? "<strong>" + T("service.noslots.success_title", null, "Te vamos a contactar para evaluar tu caso.") + "</strong> " + successContactHtml(false)
         : (MODE === "turno"
-          ? "<strong>" + T("service.success.pending_title_turno", null, "Ahora el hospital confirma el turno.") + "</strong> " + successContactHtml(false)
-          : "<strong>" + T("service.success.pending_title_orden", null, "Ahora el hospital revisa tu orden.") + "</strong> " +
-            T("service.success.when_approved_prefix", null, "Cuando la apruebe, ") +
+          ? "<strong>" + T("service.success.pending_title_turno", null, "Falta que te confirmemos el turno.") + "</strong> " + successContactHtml(false)
+          : "<strong>" + T("service.success.pending_title_orden", null, "Ahora revisamos tu orden.") + "</strong> " +
+            T("service.success.when_approved_prefix", null, "Cuando la aprobemos, ") +
             successContactHtml(true));
       // wiz.successResp: la misma respuesta del server que renderSuccess ya
       // guardó ahí (nunca un parámetro nuevo acá — un test de contrato fija
@@ -2899,11 +4790,12 @@ export function boot(opts) {
         { link: '<a href="/blood-donation">' +
             T("service.success.donate_cta", null, "sumate como donante") + '</a>' },
         "Ya que estás: el hospital necesita donantes de sangre — {link}.") + "</p>";
+      // An animal's appointment is not the hospital's: no blood-donation line there.
       return '<div class="wz-success">' +
         '<div class="wz-success-state"><p>' + intro + "</p></div>" +
         successSummaryHtml() +
         acciones +
-        donateHtml +
+        (centroAnimales() ? "" : donateHtml) +
         "</div>";
     }
 
@@ -2912,8 +4804,22 @@ export function boot(opts) {
        botón Enviar habilitado — reaparecería lista para un doble envío). */
     function mountSuccessCoverage(resp) {
       if (!resp || !Number.isSafeInteger(Number(resp.id)) || Number(resp.id) <= 0) return;
+      var resumen = host.querySelector(".wz-success-turno");
+      // «Avisame si se libera un turno antes» in the card's own place for it,
+      // the same checkbox as the Mis turnos card (round 21 J5: «no encontré
+      // cómo activar un aviso»); the card leaves that place only for a
+      // concrete time still ahead — nothing to bring forward otherwise.
+      var wl = resumen && resumen.querySelector("[data-wl]");
+      if (wl) {
+        importStatic("platform/account-requests.mjs").then(function (m) {
+          if (currentStep !== "success" || !wl.isConnected) return;
+          m.waitlistToggle(wl, { id: Number(resp.id), lista_espera_activo: false },
+            { T: T, alive: function () { return currentStep === "success" && wl.isConnected; } });
+        }).catch(function () { wl.remove(); });
+      }
+      if (centroAnimales() || !resumen) return;  // an animal has no coverage: no insurer step
       var mount = document.createElement("section");
-      host.querySelector(".wz-success-summary").insertAdjacentElement("afterend", mount);
+      resumen.insertAdjacentElement("afterend", mount);
       loadAccountForm().then(function (mod) {
         if (currentStep !== "success" || !mount.isConnected || !host.contains(mount)) return;
         coverageDispose = mod.renderPostbookingCoverage(mount, { requestId: Number(resp.id), userKey: wiz.usuario && wiz.usuario.dni });
@@ -2924,6 +4830,7 @@ export function boot(opts) {
       disposeCoverage();
       if (resp) wiz.successResp = resp;
       resp = resp || wiz.successResp || {};
+      if (resp.id) paginaDelChat(resp.id);
       markSuccess();
       widenHost(0);
       holdTickerStop();
@@ -2933,33 +4840,108 @@ export function boot(opts) {
       // aprobó el turno — no hay revisión, el mensaje dice CONFIRMADO y repite
       // el horario elegido. `resp.estado` sólo viene "aprobada" en servicios
       // con auto_confirmar.
-      if (resp && resp.estado === "aprobada") {
-        setTitle(T("service.success.title_confirmed", null, "Turno confirmado"));
-        setSteps(""); setSub("");
-        host.innerHTML = '<div class="sec">' + successHtml(true) + "</div>";
-        mountSuccessCoverage(resp);
-        window.scrollTo({ top: 0, behavior: "smooth" });
-        return;
-      }
-      // R4: preferí el match del server (preparacion.match_estudios contra lo
-      // que el modelo leyó de LA ORDEN, puede traer más de un estudio); si el
-      // ai_json no lo trae (cache viejo, ruta legacy), el match local de un
-      // solo texto sigue de respaldo.
-      var prepEntries = (wiz.ai && Array.isArray(wiz.ai.preparacion) && wiz.ai.preparacion.length)
-        ? wiz.ai.preparacion
-        : (function () { var pe = prepFor(wiz, servicio); return pe ? [pe] : []; })();
-      var prepHtml = prepEntries.map(function (e) { return prepCardHtml(e); }).join("");
-      setTitle(T("service.success.title_sent", null, "Solicitud enviada"));
+      var confirmado = !!(resp && resp.estado === "aprobada");
+      setTitle(confirmado ? T("service.success.title_confirmed", null, "Turno confirmado")
+        : T("service.success.title_sent", null, "Solicitud enviada"));
       setSteps(""); setSub("");
-      host.innerHTML =
-        '<div class="sec wz-panel-stack">' + successHtml(false) + prepHtml + "</div>";
+      host.innerHTML = reciboHtml(confirmado);
+      reciboPrep();
       mountSuccessCoverage(resp);
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
+    /* The receipt's body, ONE for both endings: a confirmed turno carries the
+       same «Cómo prepararte / Qué llevar» the sent request does (usability
+       round 51, J2: «Turno confirmado» had no bring-list at all). */
+    function reciboHtml(confirmado) {
+      return '<div class="sec wz-panel-stack">' + successHtml(confirmado) +
+        '<div id="wz-success-prep">' + (prepDelTurnoHtml() || reciboBringHtml()) + "</div></div>";
+    }
+    // With no guide — a service with nothing to prepare — the one line
+    // «Qué llevar: Tu DNI y la orden médica» the Mis turnos card of this same
+    // request shows, from the list the server's answer carries (`llevar`,
+    // send.bring_items; usability round 56, J7: a pending «Solicitud enviada»
+    // said nothing of what to bring).
+    function reciboBringHtml() {
+      var texto = Prep && Prep.llevarTexto
+        ? Prep.llevarTexto((wiz.successResp || {}).llevar, document.documentElement.lang || "es") : "";
+      return texto ? '<p class="wz-bring"><strong>' + esc(T("upload.prep.section.traer", null, "Qué llevar")) +
+        ":</strong> " + esc(texto) + "</p>" : "";
+    }
+    // A receipt drawn before the guides arrived (a reload straight onto it)
+    // gets them once they are here, like Confirmá (`confirmPrep`).
+    function reciboPrep() {
+      loadPrep().then(function () {
+        var box = $("#wz-success-prep", host);
+        if (!box || currentStep !== "success" || box.querySelector(".wz-prep")) return;
+        var html = prepDelTurnoHtml() || reciboBringHtml();
+        if (html !== box.innerHTML) box.innerHTML = html;
+      });
+    }
+
+    // The day and hour a request row holds, as the receipt reads them: the
+    // turno's own time, else the slot hold's (reload restore and the chat's
+    // change alike).
+    function turnoDelPedido(request) {
+      var when = request && request.turno_dt, hold = request && request.hold;
+      return {
+        slotDia: when ? String(when).slice(0, 10) : (hold && hold.dia) || null,
+        slotHora: when ? String(when).slice(11, 16) : (hold && hold.hora) || null,
+        preferencia: (request && request.preferencia_horario) || null,
+      };
+    }
+
+    // The chat beside the receipt moved or cancelled this very turno
+    // (usability round 38, J3): the receipt reads the request again and
+    // redraws from the server's row, so the old day, hour and doctor never
+    // stay on screen. Only while the receipt is what the page shows.
+    function reciboTrasElChat() {
+      var antes = wiz.successResp, id = antes ? Number(antes.id) : 0;
+      if (currentStep !== "success" || !(id > 0)) return;
+      fetch("/api/requests/" + id, { credentials: "same-origin" }).then(function (r) {
+        if (!r.ok) throw new Error("unavailable");
+        return r.json();
+      }).then(function (data) {
+        var request = data && data.solicitud;
+        if (currentStep !== "success" || wiz.successResp !== antes || !request || Number(request.id) !== id) return;
+        // the chat speaks of ANY turno it moved or cancelled: this receipt
+        // redraws only when its own request changed day, hour or state
+        var t = turnoDelPedido(request);
+        var otraHora = t.slotDia !== wiz.slotDia || t.slotHora !== wiz.slotHora;
+        if (!otraHora && request.estado === antes.estado) return;
+        var volver = ' <a href="' + MIS_TURNOS + '">' + T("service.change.back", null, "Volver a Mis turnos") + "</a></p></div>";
+        if (["cancelada", "cancelado"].indexOf(request.estado) >= 0) {
+          disposeCoverage();
+          setTitle(T("service.success.title_cancelled", null, "Turno cancelado"));
+          setSteps(""); setSub("");
+          host.innerHTML = '<div class="sec"><p>' +
+            T("service.success.cancelled_in_chat", null, "Lo cancelaste desde el chat.") + volver;
+          return;
+        }
+        if (["rechazada", "rechazado"].indexOf(request.estado) >= 0) {
+          disposeCoverage();
+          setTitle(T("account.mine.requests.status_rejected", null, "Rechazada"));
+          setSteps(""); setSub("");
+          host.innerHTML = '<div class="sec"><p><strong>' +
+            T("account.mine.requests.rejected_label", null, "Rechazada:") + "</strong> " +
+            esc(request.motivo_rechazo || "") + volver;
+          return;
+        }
+        // any other state is not the chat's doing: the receipt stays
+        if (["pendiente", "aprobada"].indexOf(request.estado) < 0) return;
+        wiz.slotDia = t.slotDia; wiz.slotHora = t.slotHora; wiz.preferencia = t.preferencia;
+        // a new time is the server's doctor's: the one picked in the wizard was
+        // the old time's; the same time keeps it
+        if (otraHora) { wiz.slotMedico = null; wiz.slotMedicoId = null; wiz.slotUnico = null; wiz.holdMedico = null; }
+        renderSuccess(Object.assign({}, antes, request));
+      }).catch(function () { /* the receipt stays; «Mis turnos» has the truth */ });
+    }
+    window.addEventListener("stz:turnos-changed", reciboTrasElChat);
+
     function submit(u, paciente) {
       var btn = $("#wz-send", host), msg = $("#wz-msg", host);
       function show(t, kind) {
+        if (msg.removeAttribute) msg.removeAttribute("data-animal-msg");  // the send's own message: the animal step never clears it
         msg.style.display = "block";
         msg.style.color = kind === "err" ? "var(--accent)" : "var(--text-2)";
         msg.textContent = t;
@@ -2970,6 +4952,10 @@ export function boot(opts) {
       saveIdent({ contacto: normPhone((u && u.contacto) || "") });
       var payload = { servicio_id: servicio.id, centro_slug: servicio.centro, contacto: contacto };
       if (paciente && paciente.dni && onlyDigits(paciente.dni) !== onlyDigits(u && u.dni)) payload.paciente_dni = onlyDigits(paciente.dni);
+      if (centroAnimales() && wiz.animalId) {
+        payload.animal_id = wiz.animalId;
+        if (esCastracion() && wiz.respuestas) payload.respuestas = wiz.respuestas;
+      }
       if (wiz.preferencia) payload.preferencia = wiz.preferencia;
       if (!wiz.slotDia && wiz.sinTurno && wiz.caso) payload.caso = wiz.caso;
       if (!wiz.slotDia && wiz.sinTurno && wiz.casoChat) payload.caso_chat = wiz.casoChat;
@@ -2994,6 +4980,8 @@ export function boot(opts) {
         // entrevista previa (su override puede estar ON con el default del
         // sistema OFF) — la asignación real la sigue haciendo el hospital.
         if (wiz.slotMedicoId) payload.slot_medico_id = wiz.slotMedicoId;
+        else if (wiz.slotUnico && wiz.slotUnico.id) payload.slot_medico_id = wiz.slotUnico.id;
+        if (eligioCualquiera()) payload.cualquiera = true;
       }
 
       btn.disabled = true;
@@ -3020,7 +5008,11 @@ export function boot(opts) {
         if (res.status === 401) { show(T("service.submit.session_expired", null, "Se cerró tu sesión. Ingresá de nuevo."), "err"); stepCuenta(); return; }
         var medicoFuera = res.status === 400 && res.j &&
           (res.j.codigo === "medico_inexistente" || res.j.codigo === "medico_no_atiende_servicio");
-        if ((res.status === 409 && res.j && res.j.error === "turno_tomado") || medicoFuera) {
+        // A passed time or a day whose agenda is not open yet: back to the grid
+        // with the server's sentence (when it opens, the next free time).
+        var yaPaso = res.status === 409 && res.j &&
+          (res.j.error === "turno_ya_paso" || res.j.error === "turno_fuera_de_anticipacion");
+        if ((res.status === 409 && res.j && res.j.error === "turno_tomado") || yaPaso || medicoFuera) {
           // Justo se lo llevaron mientras completaba el resto (o el médico de
           // ese horario dejó el catálogo): se elige de nuevo el horario, todo
           // lo demás (orden/cuenta/paciente) queda cargado — nunca hacer
@@ -3029,27 +5021,51 @@ export function boot(opts) {
           wiz.preferencia = null; wiz.slotMedico = null; wiz.slotMedicoId = null; wiz.slotCuando = null;
           wiz.slotDia = null; wiz.slotHora = null; recordarSlotEnUrl(null, null); saveHoldToken(null);
           if (medicoFuera) { horarioNotice = res.j.error; diaPerdido = perdidoDia || ""; }
-          else if (perdidoDia) perdido(perdidoDia, perdidoHora, "taken");
+          else if (perdidoDia) perdido(perdidoDia, perdidoHora, yaPaso ? "gone" : "taken", yaPaso ? avisoDelServidor(res.j) : "");
           else horarioNotice = T("service.submit.slot_taken", null, "Justo alguien tomó ese horario. Elegí otro — el resto ya queda cargado.");
           stepHorario();
           return;
         }
         if (res.status === 403 && res.j && res.j.error === "bloqueado_por_ausencias") {
           // The server's text names the installation's main center (the product owner 23.10).
-          show(res.j.detalle || T("service.submit.blocked_absences", null, "Por tus ausencias recientes, este turno no se puede pedir por la web. Acercate al hospital o al centro de salud para que te ayudemos."), "err");
+          show(res.j.detalle || T("service.submit.blocked_absences", null, "Por tus ausencias recientes, este turno no se puede pedir por la web. Acercate al centro de salud para que te ayudemos."), "err");
           return;
         }
         if (res.j && res.j.detalle && res.j.accion &&
-            ((res.status === 409 && res.j.error === "limite_turnos_activos") || res.j.outcome === "unknown")) {
+            ((res.status === 409 && (res.j.error === "limite_turnos_activos" || res.j.error === "animal_ya_castrado" || res.j.error === "animal_con_turno")) ||
+             (res.status === 400 && (res.j.error === "animal_requerido" || res.j.error === "animal_otra_especie")) || res.j.outcome === "unknown" ||
+             (res.status === 403 && res.j.error === "paciente_no_vinculado"))) {
           // The way out lives where the patient can take it (TASK-49): the
           // server's sentence and the link to «Mis turnos» — where the one they
           // already hold is cancelled, or where a request whose save the
-          // database left unknown shows up if it landed. A page link, not a button.
+          // database left unknown shows up if it landed; «Mi cuenta», where a
+          // person in the account's care is added. A page link, not a button.
           // Unknown outcome: the request may already exist, so «Enviar» stays
           // off — the check is «Mis turnos», not a second send.
           if (res.j.outcome === "unknown") btn.disabled = true;
           show(res.j.detalle, "err");
+          // a way out, not an error: the sentence dark, only its link in the accent (round 5 J73)
+          msg.style.color = "var(--text)";
           var salida = res.j.accion;
+          if (salida.texto && salida.url === "/service/" + encodeURIComponent(servicio.id) &&
+              (res.j.error === "animal_ya_castrado" || res.j.error === "animal_otra_especie")) {
+            // «Mishi ya está castrado.» + «Elegir otro animal» (a list gone stale in another tab): the
+            // step reads the animals again — the refused one is no longer offered there — with no page
+            // change, the rest of the form stays.
+            msg.innerHTML = esc(res.j.detalle) + ' <button type="button" class="wz-change-link" id="wz-an-otro">' +
+              esc(salida.texto) + "</button>";
+            $("#wz-an-otro", host).addEventListener("click", function () {
+              // the choice is dropped only once the fresh list is here: a failed read keeps the
+              // refusal and its button on screen, never a step that still shows the refused animal
+              fetchAnimales().then(function (animales) {
+                if (!animales) return;
+                wiz.animalId = null; wiz.respuestas = {}; wiz.animalSel = null;
+                msg.textContent = ""; msg.style.display = "none";
+                mountAnimal(animales); mostrarPasoAnimal($("#wz-animal", host));
+              });
+            });
+            return;
+          }
           if (salida.url && salida.texto && /^\/(?!\/)/.test(salida.url)) {
             msg.innerHTML = esc(res.j.detalle) + ' <a class="stz-link" href="' + esc(salida.url) + '">' + esc(salida.texto) + "</a>";
           }
@@ -3068,7 +5084,8 @@ export function boot(opts) {
     if (Number.isSafeInteger(completedId) && completedId > 0) {
       currentStep = "success";
       setTitle(T("service.success.restore_title", null, "Tu solicitud")); setSteps(""); setSub("");
-      host.innerHTML = '<p role="status">' + T("service.success.restoring", null, "Consultando tu solicitud…") + '</p><a href="/my-requests">' + T("service.success.view_requests", null, "Ver mis turnos") + '</a>';
+      host.removeAttribute("data-skel");  // the receipt takes the boot reservation, not the grid's height
+      host.innerHTML = '<p role="status">' + T("service.success.restoring", null, "Consultando tu solicitud…") + '</p><a href="' + misTurnosHref(completedId) + '">' + T("service.success.view_requests", null, "Ver mis turnos") + '</a>';
       var restoreHost = host.firstChild, restoreRoute = location.href;
       var restoreController = null, restoreGeneration = 0, restoreStopped = false, restoreSuspended = false;
       // A reloaded receipt has no wizard state to replay. BFCache traversal
@@ -3144,12 +5161,13 @@ export function boot(opts) {
           var request = data[0].solicitud, user = data[1].usuario;
           if (!request || !user || request.turno_pasado || Number(request.id) !== completedId || String(request.servicio_id) !== String(servicio.id) || request.centro_slug !== servicio.centro || ["pendiente", "aprobada"].indexOf(request.estado) < 0) throw new Error("unavailable");
           wiz.usuario = user;
-          wiz.paciente = { dni: request.paciente_dni, nombre: request.paciente_nombre || "" };
-          wiz.preferencia = request.preferencia_horario || null;
-          wiz.ai = { preparacion: request.preparacion || [] };
-          var when = request.turno_dt;
-          wiz.slotDia = when ? when.slice(0, 10) : (request.hold && request.hold.dia) || null;
-          wiz.slotHora = when ? when.slice(11, 16) : (request.hold && request.hold.hora) || null;
+          wiz.paciente = { dni: request.paciente_dni, nombre: request.paciente_nombre || "", vinculo: request.paciente_vinculo || null };
+          // The stand-in guide stays the service's after a reload (round 6 J83).
+          wiz.ai = { preparacion: request.preparacion || [], preparacion_de_servicio: !!request.prep_de_servicio };
+          var delPedido = turnoDelPedido(request);
+          wiz.preferencia = delPedido.preferencia;
+          wiz.slotDia = delPedido.slotDia;
+          wiz.slotHora = delPedido.slotHora;
           stopRestore();
           renderSuccess(request);
         }).catch(function () {
@@ -3166,9 +5184,11 @@ export function boot(opts) {
     // falta la sesión y las personas a cargo: se piden junto con los turnos,
     // no uno después del otro.
     if (avanzandoSolo) { sesionPrefetch = fetchSesion(); depsPrefetch = fetchDependientes(); }
-    if (MODE === "turno") { if (TURNOS) renderSlots(TURNOS); else stepHorario(); }
+    if (CAMBIO) startCambio();
+    else if (MODE === "turno") { if (TURNOS) renderSlots(TURNOS); else stepHorario(); }
+    else if (PAIR) stepOrden();
     else if (ELEGIR_PRIMERO || ordenPrecargada) stepHorario();
-    else startOrdenConEdad();
+    else { tomarSlotElegido(); startOrdenConEdad(); }
   }
 
   /* --- entrada del formulario (modos solicitud_con_orden / solicitud) --- */
@@ -3200,20 +5220,12 @@ export function boot(opts) {
     // camino que consulta la edad. Los catch de edadLista/calLista resuelven
     // igual, así que una falla sigue fail-open. tsLista entra acá porque el
     // primer paso del wizard (subir la orden) monta el widget de Turnstile.
-    Promise.all([i18nReady, edadLista, calLista, datesLista, formatLista, prepLista, tsLista]).then(function () {
+    Promise.all([i18nReady, edadLista, calLista, datesLista, formatLista, prepLista, tsLista, cardLista]).then(function () {
       renderForm(formHost, servicio.modo === "solicitud" ? "turno" : "orden");
     }).catch(function (error) {
-      console.error("[service] canonical module load:", error);
-      uploadUnavailable();
-      // The server already rendered the honest first task. Preserve that
-      // geometry while replacing it with the usable recovery message.
-      if (formHost.classList.contains("svc-form-host--schedule-boot")) {
-        formHost.classList.remove("svc-form-host--schedule-boot");
-        formHost.classList.add("svc-form-host--schedule-recovery");
-      } else {
-        formHost.classList.remove("svc-form-host--schedule-fallback", "svc-form-host--schedule-recovery");
-      }
-      formHost.innerHTML = '<div class="sec"><p class="svc-sub">' + esc(T("service.submit.network_error", null, "No pudimos cargar esta pantalla. Recargá para intentar de nuevo.")) + "</p></div>";
+      // The page's one recovery line replaces the server's first task in
+      // its geometry (site_listing._TURNOS_BOOT_JS showLoadError).
+      loadFailed(error);
     });
   } else {
     uploadUnavailable();
@@ -3231,10 +5243,6 @@ export function boot(opts) {
       // cartel "No necesitás turno"). El modo turno del Wizard queda reservado
       // para un futuro modo "turno programado sin orden" (web/147).
       renderGateOnly(gateHost);
-    }).catch(function (error) {
-      console.error("[service] canonical module load:", error);
-      var gateHost = document.getElementById("svc-gate-host");
-      if (gateHost) gateHost.innerHTML = '<div class="sec"><p class="svc-sub">' + esc(T("service.submit.network_error", null, "No pudimos cargar esta pantalla. Recargá para intentar de nuevo.")) + "</p></div>";
-    });
+    }).catch(loadFailed);
   }
 }

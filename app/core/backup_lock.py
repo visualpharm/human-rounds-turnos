@@ -153,3 +153,4 @@ def check_s3_request(method, query=None, extra=None, exists=None):
     if new_object:
         if exists is None or exists():
             refuse("S3 upload onto an existing object name (overwrite)")
+    # An existing key is never replaced, whichever client asks.

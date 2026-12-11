@@ -23,11 +23,13 @@ from app.auth import password_hashing
 from app.core import db
 from app.core import db_wire
 from app.core import db_locks
+from app.core import db_patient_changes
 from app.core import db_values
 from app.core import feed_tokens
 from app.core import ids
 from app.core import schema_model as sm
 from app.core import sqlcore
+from app.core import text_fold
 from app.core import tz as _tz
 
 
@@ -219,13 +221,14 @@ class ClaimError(Exception):
 # `test_dni_claims_resolve` pins that every column of `DNI_MOVED_COLUMNS` is either here or in
 # `CLAIM_HOLDER_STAYS`, so a new column with a DNI forces the decision.
 CLAIM_HOLDER_CASCADES = (("users", "dni"), ("sessions", "dni"), ("reset_tokens", "dni"),
-                         ("dependents", "adult_dni"), ("patient_lab_uploads", "uploaded_by_dni"))
+                         ("dependents", "adult_dni"), ("patient_lab_uploads", "uploaded_by_dni"),
+                         ("patient_animals", "owner_dni"))
 CLAIM_HOLDER_MOVES = (("dni_claims", "claimant_key"), ("ai_costs", "user_dni"))
 CLAIM_HOLDER_STAYS = (
     ("booking_requests", "dni"), ("booking_requests", "requester_dni"), ("waitlist", "dni"),
     ("attendance_events", "dni"), ("interviews", "dni"), ("patient_health_profile", "dni"),
     ("patient_summaries", "dni"), ("clinical_history_records", "dni"), ("lab_report_analysis", "dni"),
-    ("patient_lab_uploads", "dni"),
+    ("patient_lab_uploads", "dni"), ("patient_data_changes", "dni"),
 )
 
 
@@ -366,7 +369,88 @@ def _con_nombre_o_con_pedidos(tab):
                   sa.exists().where(b.c.dni == tab.c.dni))
 
 
-def users_admin_list(q="", limit=200, offset=0, recientes=False):
+_PLEGAR_DE = _CON_ACENTO + "Ññ" + "-'.,"
+_PLEGAR_A = _SIN_ACENTO + "Nn" +"    "
+
+
+def _plegado(col):
+    """`col` in lowercase, without accents (ñ included) and with hyphens, apostrophes and dots as spaces."""
+    return sa.func.translate(
+        sa.func.lower(sa.func.coalesce(col, sa.literal_column("''"))),
+        sa.literal(_PLEGAR_DE, sa.Text), sa.literal(_PLEGAR_A, sa.Text))
+
+
+_LIKE_ESCAPE = "!"
+
+
+def _like_text(w):
+    """`w` as literal text inside a LIKE pattern: «%», «_» and the escape character are not wildcards."""
+    return w.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+
+
+def _search_conditions(t, q):
+    """(conditions, rank) of the patient search shared by «Sacar turno», Pacientes and the queue's new
+    turno: every word typed is the START of some word of the name (first name, surname, compound
+    surname), in any order, without accents or case — «mar per», «perez maria», «m p» find María Pérez.
+    A word of digits also matches the DNI wherever it sits; a single word keeps matching inside a word
+    («itez» finds Benitez), ranked after the prefixes. `rank` sums, per word, 0 for a whole word, 1 for
+    a prefix, 2 for the rest: exact matches first."""
+    dni_digits = ids.dni_query(q)
+    if dni_digits:
+        return [t.c.dni.ilike(f"%{_like_text(dni_digits)}%", escape=_LIKE_ESCAPE)], None
+    words = text_fold.plain(q).translate(str.maketrans(_PLEGAR_DE, _PLEGAR_A)).split()
+    if not words:
+        return [], None
+    space = sa.literal_column("' '")
+    hay = space.op("||")(_plegado(t.c.first_name)).op("||")(space).op("||")(_plegado(t.c.last_name))
+    conditions, rank = [], sa.literal(0)
+    for w in words:
+        lit = _like_text(w)
+        inicio = hay.ilike(f"% {lit}%", escape=_LIKE_ESCAPE)
+        options = [inicio]
+        if w.isdigit():
+            options.append(t.c.dni.ilike(f"%{lit}%", escape=_LIKE_ESCAPE))
+        if len(words) == 1:
+            options.append(hay.ilike(f"%{lit}%", escape=_LIKE_ESCAPE))
+        conditions.append(sa.or_(*options))
+        rank = rank + sa.case((hay.op("||")(space).ilike(f"% {lit} %", escape=_LIKE_ESCAPE), 0), (inicio, 1), else_=2)
+    return conditions, rank
+
+
+def zoo_person_condition(tab, zoo_ids, mode):
+    """Separates the Zoonosis program's people from the hospital's (2026-11-26).
+
+    A Zoonosis person is one with a request at a Zoonosis center or with
+    animals on the account. mode "only": just those; mode "hide": everyone
+    except those with NO request outside Zoonosis (a person who is both stays
+    visible to the hospital through the hospital side of their record)."""
+    b = sm.booking_requests
+    a = sm.patient_animals
+    zoo_ids = list(zoo_ids)
+    in_zoo = sa.or_(
+        sa.exists().where(b.c.dni == tab.c.dni, b.c.center_slug.in_(zoo_ids)),
+        sa.exists().where(a.c.owner_dni == tab.c.dni))
+    if mode == "only":
+        return in_zoo
+    outside = sa.exists().where(
+        b.c.dni == tab.c.dni,
+        sa.or_(b.c.center_slug.is_(None), b.c.center_slug.not_in(zoo_ids)))
+    return sa.or_(sa.not_(in_zoo), outside)
+
+
+def dnis_in_zoo_scope(dnis, zoo):
+    """The DNIs, among `dnis`, that the Zoonosis scope `zoo` = (mode, ids) lets through."""
+    dnis = {str(d) for d in dnis if d}
+    if not dnis:
+        return set()
+    t = sm.users
+    with db._connect() as conn, conn.cursor() as cur:
+        rows = sqlcore.run(cur, sa.select(t.c.dni).where(
+            t.c.dni.in_(sorted(dnis)), zoo_person_condition(t, zoo[1], zoo[0]))).fetchall()
+    return {str(r["dni"]) for r in rows}
+
+
+def users_admin_list(q="", limit=200, offset=0, recientes=False, zoo=None):
     """Pacientes para la consola admin (admin_patients.py): búsqueda por DNI
     o nombre/apellido (ILIKE, sin ranking — la mesa busca un dato exacto),
     archivados incluidos (la UI los distingue por `activo`). Sin pass_hash.
@@ -399,22 +483,18 @@ def users_admin_list(q="", limit=200, offset=0, recientes=False):
     # mesa pide. La FICHA sigue siendo la única que trae personas a cargo:
     # eso sí es una consulta por paciente.
     conditions = []
+    rank = None
     if q:
-        like = f"%{q}%"
-        space = sa.literal_column("' '")
-        # «30.009.042» como lo muestra la cola: el DNI guardado es sólo dígitos.
-        dni_digits = ids.dni_query(q)
-        dni_like = f"%{dni_digits}%" if dni_digits else like
-        conditions = [sa.or_(
-            t.c.dni.ilike(dni_like), t.c.first_name.ilike(like), t.c.last_name.ilike(like),
-            t.c.first_name.op("||")(space).op("||")(t.c.last_name).ilike(like),
-            t.c.last_name.op("||")(space).op("||")(t.c.first_name).ilike(like))]
+        conditions, rank = _search_conditions(t, q)
     solo_recientes = recientes and not q
     if solo_recientes:
         # Salud (30.10: «hay gente registrada sin nombre, es mucha»): una cuenta
         # sin nombre que nunca pidió un turno es ruido en «recientes»; el DNI
         # la encuentra igual en la búsqueda, que recorre el padrón entero.
         conditions = [_con_nombre_o_con_pedidos(t)]
+    conditions = list(conditions)
+    if zoo:
+        conditions.append(zoo_person_condition(t, zoo[1], zoo[0]))
     with db._connect() as conn, conn.cursor() as cur:
         total = sqlcore.run(cur, sa.select(sa.func.count().label("n")).select_from(t).where(
             *conditions)).fetchone()["n"]
@@ -426,6 +506,7 @@ def users_admin_list(q="", limit=200, offset=0, recientes=False):
                 # Las cuentas sin nombre al final: en el orden alfabético
                 # abrían la lista (apellido vacío ordena primero) y tapaban a
                 # los pacientes con nombre.
+                *([rank.asc()] if rank is not None else []),
                 _sin_nombre(t).asc(),
                 t.c.last_name.is_(None).asc(), _clave_alfabetica(t.c.last_name),
                 _clave_alfabetica(t.c.first_name), t.c.dni
@@ -449,14 +530,19 @@ def users_admin_list(q="", limit=200, offset=0, recientes=False):
                 u.c.dni, u.c.first_name, u.c.last_name, u.c.birth_date, u.c.sex, u.c.contact,
                 u.c.email, u.c.active, u.c.created, u.c.coverage, u.c.address, ultimo_contacto
             ).select_from(u.outerjoin(last_contact, last_contact.c.dni == u.c.dni)).where(
-                _con_nombre_o_con_pedidos(u)
+                _con_nombre_o_con_pedidos(u),
+                *([zoo_person_condition(u, zoo[1], zoo[0])] if zoo else [])
             ).order_by(sa.desc(ultimo_contacto), u.c.dni).limit(limit).offset(offset)
         items = [_user_public(db_wire._wire(r, "users")) for r in sqlcore.run(cur, stmt).fetchall()]
         return items, total
 
 
-def user_admin_update(dni, campos):
-    """Actualización PARCIAL de un paciente desde la consola admin: sólo las
+def user_admin_update(dni, campos, actor=None, restores_id=None):
+    """`actor` is the operator who edits: every field of name, surname, birth date, sex, phone or email
+    that really changes leaves a row in `patient_data_changes`, written in this same transaction
+    (`restores_id` names the row a restore undoes).
+
+    Actualización PARCIAL de un paciente desde la consola admin: sólo las
     claves presentes en `campos` se tocan (a diferencia de update_user,
     que reescribe todo el perfil — ese es el contrato de la cuenta propia).
     Claves permitidas: nombre, apellido, nacimiento, sexo, contacto, email,
@@ -488,10 +574,19 @@ def user_admin_update(dni, campos):
         return get_user(dni)
     sets["updated"] = sa.func.now()
     with db._connect() as conn, conn.cursor() as cur:
-        row = db_wire._wire(sqlcore.run(cur, sa.update(t).where(t.c.dni == dni).values(**sets)
-                                   .returning(*t.c)).fetchone(), "users")
+        antes = sqlcore.run(cur, sa.select(*t.c).where(t.c.dni == dni).with_for_update()).fetchone()
+        if restores_id is not None and antes is not None:
+            db_patient_changes.guard_restore(cur, restores_id, dict(antes))
+        crudo = sqlcore.run(cur, sa.update(t).where(t.c.dni == dni).values(**sets)
+                            .returning(*t.c)).fetchone()
+        row = db_wire._wire(crudo, "users")
         if row:
             _sync_identity_copies(cur, dni, **identidad)
+            # Only the six logged columns travel: the row also holds the password hash and tokens.
+            cols = db_patient_changes.FIELD_COLUMNS.values()
+            db_patient_changes.record_diff(
+                cur, dni, "cuenta", None, {c: antes[c] for c in cols if c in antes},
+                {c: crudo[c] for c in cols if c in crudo}, actor, restores_id)
     return _user_public(row) if row else None
 
 
@@ -601,10 +696,12 @@ DNI_MOVED_COLUMNS = (
     ("sessions", "dni"),
     ("reset_tokens", "dni"),
     ("dependents", "adult_dni"),
+    ("patient_animals", "owner_dni"),
     ("booking_requests", "dni"),
     ("booking_requests", "requester_dni"),
     ("waitlist", "dni"),
     ("attendance_events", "dni"),
+    ("patient_data_changes", "dni"),
     ("interviews", "dni"),
     ("patient_health_profile", "dni"),
     ("patient_summaries", "dni"),
@@ -627,6 +724,9 @@ DNI_KEPT_COLUMNS = {
     # DNI sigue teniéndolo en HSI. Reescribirlo afirmaría algo que el sistema
     # de registro no dice, y el próximo sync entrante lo pisaría igual.
     ("hsi_patients", "dni"): "espejo de HSI, el sistema de registro",
+    # «Tu opinión» es del personal: la columna quedó de la versión para
+    # pacientes, ya no se escribe (siempre vacía) y no identifica a nadie.
+    ("feedback_messages", "dni"): "columna heredada, vacía: las opiniones son del personal",
     # Registro de accesos (K10): sólo se agrega, nunca se reescribe — un
     # acceso hecho bajo el DNI viejo queda registrado bajo el hash del viejo.
     # Guarda un HMAC, no el DNI, y el trigger rechaza el UPDATE de todos modos.
@@ -669,9 +769,12 @@ DNI_ON_ARCHIVE = {
     ("booking_requests", "requester_dni"): "quedan: son turnos de otra persona (su dependiente)",
     ("waitlist", "dni"): "se desactiva y sus ofertas vivas vencen (el lugar pasa al siguiente)",
     ("dependents", "adult_dni"): "queda: el vínculo vuelve al restaurar",
+    ("patient_animals", "owner_dni"): "quedan: sus animales vuelven con la cuenta al restaurar",
     ("dependents", "dni"): "queda: lo declaró otra cuenta",
     ("hsi_patients", "dni"): "queda: espejo de HSI",
+    ("feedback_messages", "dni"): "queda: columna heredada y vacía, las opiniones son del personal",
     ("attendance_events", "dni"): "queda: historia",
+    ("patient_data_changes", "dni"): "queda: historia de las correcciones",
     ("interviews", "dni"): "queda: historia clínica",
     ("patient_health_profile", "dni"): "queda: historia clínica",
     ("patient_summaries", "dni"): "queda: historia clínica",
@@ -720,6 +823,7 @@ FOREIGN_KEYS = (
     ("fk_dependents_adult_dni", "dependents", "adult_dni", "users", "dni", "CASCADE"),
     ("fk_patient_lab_uploads_uploaded_by", "patient_lab_uploads", "uploaded_by_dni",
      "users", "dni", "CASCADE"),
+    ("fk_patient_animals_owner_dni", "patient_animals", "owner_dni", "users", "dni", "CASCADE"),
 )
 
 
@@ -1003,9 +1107,18 @@ def user_claim_portal(portal_user_id, dni, email=None, nombre=None, apellido=Non
     account with this DNI, creating it (active, no password) when there is
     none, and return it.
 
-    None — and nothing written — when that account is disabled or already
-    bound to another portal account, or when a concurrent request won the
-    DNI or the account id (the next request finds the winner). The portal
+    An account bound to ANOTHER portal account moves to this one: the portal
+    holds one validated CUIT per portal account and this one holds the
+    account's DNI now, so the old binding is stale (a validation corrected on
+    the portal, 2026-11-18). The assistant and the calendar link issued under
+    the old binding stop working, the phone goes and the portal email
+    (verified, one per portal account) replaces the account's email
+    (`_LEFT_BY_A_BINDING`); the move is a `rebound` row
+    in `portal_binding_events`, the first binding a `bound` row.
+
+    None — and nothing written — when that account is disabled, or when a
+    concurrent request won the DNI or the account id (the next request finds
+    the winner). The portal
     email and the name it asserted (`nombre`/`apellido`, when it sends one)
     fill empty fields only: what the person saved stays. An account created
     with no name asserted shows «—» in the patients list until the person
@@ -1016,6 +1129,7 @@ def user_claim_portal(portal_user_id, dni, email=None, nombre=None, apellido=Non
     nombre, apellido = _blank_to_none(nombre), _blank_to_none(apellido)
     if not portal_user_id or not dni.isdigit():
         return None
+    from app.core import portal_binding
     t = sm.users
     try:
         with db._connect() as conn, conn.cursor() as cur:
@@ -1026,20 +1140,66 @@ def user_claim_portal(portal_user_id, dni, email=None, nombre=None, apellido=Non
                     dni=dni, email=email, portal_user_id=portal_user_id,
                     first_name=nombre, last_name=apellido
                 ).on_conflict_do_nothing(index_elements=[t.c.dni]).returning(*t.c)).fetchone()
+                if created is not None:
+                    portal_binding.record(cur, portal_binding.PATIENT, "bound", dni=dni,
+                                          portal_user_id=portal_user_id)
                 return _user_public(db_wire._wire(created, "users"))
-            if row.get("portal_user_id") or row.get("activo") is False:
+            if row.get("activo") is False:
                 return None
-            bound = sqlcore.run(cur, sa.update(t).where(
-                t.c.id == row["id"], t.c.portal_user_id.is_(None)
-            ).values(
-                portal_user_id=portal_user_id,
-                email=_fill_if_blank(t.c.email, email),
-                first_name=_fill_if_blank(t.c.first_name, nombre),
-                last_name=_fill_if_blank(t.c.last_name, apellido),
-            ).returning(*t.c)).fetchone()
+            previous = str(row.get("portal_user_id") or "")
+            if previous == portal_user_id:
+                return _user_public(row)
+            values = dict(portal_user_id=portal_user_id,
+                          email=_fill_if_blank(t.c.email, email),
+                          first_name=_fill_if_blank(t.c.first_name, nombre),
+                          last_name=_fill_if_blank(t.c.last_name, apellido))
+            if previous:
+                # Whoever held the stale binding keeps nothing and leaves no contact behind;
+                # the owner's verified portal email takes the email's place.
+                values.update(_LEFT_BY_A_BINDING, email=email)
+            bound = sqlcore.run(cur, sa.update(t).where(t.c.id == row["id"]).values(
+                **values).returning(*t.c)).fetchone()
+            portal_binding.record(cur, portal_binding.PATIENT, "rebound" if previous else "bound",
+                                  dni=dni, portal_user_id=portal_user_id,
+                                  previous=portal_binding.portal_hash(previous) if previous else "")
             return _user_public(db_wire._wire(bound, "users"))
     except UniqueViolation:
         return None
+
+
+# The assistant's token: what mcp_token_revoke clears.
+_MCP_TOKEN_CLEARED = dict(mcp_token=None, mcp_token_hint=None, mcp_token_at=None, mcp_token_used=None)
+
+# What a person who loses a portal binding must not keep, nor leave behind: the assistant's token and
+# the calendar link (both open the account's appointments without the portal), and the email and the
+# phone the reminders go to — whoever held the stale binding may have saved theirs, and nothing tells
+# whose they are (2026-11-18). The owner's verified portal email fills the email again on their first
+# portal request; the phone they save again.
+_LEFT_BY_A_BINDING = dict(_MCP_TOKEN_CLEARED, feed_token=None, feed_token_hint=None, email=None, contact=None)
+
+
+def user_release_portal(dni, portal_user_id):
+    """The portal account bound to the account with this DNI now holds another
+    person's CUIT (a validation corrected on the portal): let the account go,
+    so that portal account can open the one of its new CUIT and the account's
+    real owner can bind theirs. The assistant, the calendar link, the email
+    and the phone go with the binding (`_LEFT_BY_A_BINDING`); an `unbound` row
+    records it. The DNI and everything else of the account stay. True when it
+    was bound and is not."""
+    portal_user_id = str(portal_user_id or "")
+    if not dni or not portal_user_id:
+        return False
+    from app.core import portal_binding
+    t = sm.users
+    with db._connect() as conn, conn.cursor() as cur:
+        row = sqlcore.run(cur, sa.update(t).where(
+            t.c.dni == dni, t.c.portal_user_id == portal_user_id
+        ).values(portal_user_id=None, **_LEFT_BY_A_BINDING).returning(t.c.id)).fetchone()
+        if row is None:
+            return False
+        portal_binding.record(cur, portal_binding.PATIENT, "unbound", dni=dni,
+                              portal_user_id=portal_user_id)
+        return True
 
 
 def user_fill_name(dni, nombre=None, apellido=None):
@@ -1290,8 +1450,7 @@ def mcp_token_revoke(dni, only_if_set=False):
         cond.append(t.c.mcp_token.isnot(None))
     with db._connect() as conn, conn.cursor() as cur:
         row = sqlcore.run(cur, sa.update(t).where(*cond).values(
-            mcp_token=None, mcp_token_hint=None, mcp_token_at=None, mcp_token_used=None,
-        ).returning(t.c.id)).fetchone()
+            **_MCP_TOKEN_CLEARED).returning(t.c.id)).fetchone()
         return row is not None
 
 

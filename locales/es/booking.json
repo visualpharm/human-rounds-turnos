@@ -1,0 +1,12 @@
+{
+  "booking.error.animal_required": "Elegí tu animal, o agregalo en tu cuenta, para pedir este turno.",
+  "booking.error.animal_required_action": "Agregar mi animal",
+  "booking.error.animal_neutered": "{nombre} ya está castrado.",
+  "booking.error.animal_has_booking": "{nombre} ya tiene un turno pedido para este servicio. Para cambiarlo, cancelalo en Mis turnos y pedí uno nuevo.",
+  "booking.error.question_unanswered": "Falta responder: {pregunta}",
+  "booking.error.question_unanswered_action": "Volver a las preguntas",
+  "booking.error.animal_neutered_f": "{nombre} ya está castrada.",
+  "booking.error.animal_wrong_species": "{servicio} no es para {nombre}.",
+  "booking.error.animal_wrong_species_action": "Pedir {servicio}",
+  "booking.error.animal_choose_other_action": "Elegir otro animal"
+}

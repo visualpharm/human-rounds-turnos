@@ -38,10 +38,14 @@ SQLAlchemy to `SQLALCHEMY_VERIFIED`, and `tests/test_dependency_pins.py` checks
 both the pin and the shape of each of those names on the installed release, so
 an upgrade that moves them is a red test, not a wrong query.
 """
+import time
+
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import psycopg as _psycopg_dialect
 from sqlalchemy.engine.interfaces import BindTyping
 from sqlalchemy.util import LRUCache
+
+from app.core import server_timing
 
 # The SQLAlchemy release the private calls below were checked on; `requirements.txt` pins the same one
 # (tests/test_dependency_pins.py). Moving the pin means re-running that test on the new release first.
@@ -122,8 +126,7 @@ class Prepared:
 
     def run(self, cur, **values):
         sql, params = self.render(**values)
-        cur.execute(sql, params)
-        return cur
+        return _execute(cur, sql, params)
 
     def run_many(self, cur, rows):
         """`cursor.executemany` of the statement over `rows` (one dict of its bind values each): a
@@ -138,8 +141,23 @@ class Prepared:
         return _executemany(cur, sql, [params for _, params in rendered])
 
 
+def _execute(cur, sql, params):
+    """The one `cursor.execute` of a statement with parameters; its time goes to the
+    request's `Server-Timing` (core/server_timing.py)."""
+    started = time.perf_counter()
+    try:
+        cur.execute(sql, params)
+    finally:
+        server_timing.db_query(time.perf_counter() - started)
+    return cur
+
+
 def _executemany(cur, sql, params_list):
-    cur.executemany(sql, params_list)
+    started = time.perf_counter()
+    try:
+        cur.executemany(sql, params_list)
+    finally:
+        server_timing.db_query(time.perf_counter() - started, count=len(params_list))
     return cur
 
 
@@ -165,15 +183,18 @@ def run(cur, stmt):
     cursor, so a caller chains `.fetchone()`, `.fetchall()` or reads `.rowcount`
     exactly as after a `cur.execute(...)`."""
     sql, params = compile_statement(stmt)
-    cur.execute(sql, params)
-    return cur
+    return _execute(cur, sql, params)
 
 
 async def run_async(conn, stmt):
     """`run` for a psycopg `AsyncConnection` (the one place that has no cursor to hold: the
     `LISTEN` connection of the day-queue stream). Awaits the execution and returns the cursor."""
     sql, params = compile_statement(stmt)
-    return await conn.execute(sql, params)
+    started = time.perf_counter()
+    try:
+        return await conn.execute(sql, params)
+    finally:
+        server_timing.db_query(time.perf_counter() - started)
 
 
 def run_many(cur, stmts):
@@ -193,5 +214,4 @@ def run_ddl(cur, ddl):
     on the psycopg cursor `cur`, compiled for the same dialect as `run`. DDL carries
     no parameters and is not cached; it is for the boot-time helpers that create
     optional objects. Returns the cursor."""
-    cur.execute(str(ddl.compile(dialect=_DIALECT)))
-    return cur
+    return _execute(cur, str(ddl.compile(dialect=_DIALECT)), None)

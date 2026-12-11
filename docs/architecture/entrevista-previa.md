@@ -117,6 +117,11 @@ preselected, and choosing a diagnosis does not select its suggested studies.
 The clinician can add diagnoses, studies and medications manually with no AI
 output. Suggested items are labelled; raw model percentages are not shown.
 The advisory says suggestions are not diagnoses or prescribing recommendations.
+Chosen items are chips with a remove cross whose 44px tap box hangs 8px above
+and below the 30px pill; rows of chips stand 16px apart (`admin-consult.mjs`
+`.cst-chip`), so a cross never covers the chip of the next row (usability round
+55, J1: at 8px a tap on one chip's cross removed the chip above;
+`tests/usability-round55-taps.test.mjs`).
 A review card shows the patient identity and current choices; cancel returns
 to editing without a write. Confirming submits `patient_reviewed` (name/DNI)
 and `choices_reviewed` (the displayed diagnosis lines including codes, study
@@ -142,7 +147,7 @@ choices; persisted printables remain available through their existing tokens.
 
 `static/platform/intake-explainer.mjs` (CLIENT_LOADED, owns its css) is the
 ONE text that explains the feature and shows a sample of what reaches the
-doctor; every place that switches it on paints it: the doctor's «Síntomas»
+doctor; every place that switches it on paints it: the doctor's «Entrevista previa»
 tab (open, with the one toggle button), Sistema › Captura de síntomas (above
 the table, open while no doctor has it on) and the doctor's own «Pacientes de
 hoy» (folded under the switch while it is off). Its claims are inventory
@@ -162,7 +167,10 @@ API remains compatible for existing clients.
 Active doctors expose `/api/admin/intake/door/<id>?format=pdf`, an authenticated
 PDF attachment using the existing token. Inactive requests return 404 without
 creating a token; doctor sessions retain their own-doctor scope. The old HTML
-poster remains available to existing clients. PDF layout and batch behavior
+poster remains available to existing clients. Both are the same sheet since
+2026-11-29: one headline in the interface language (25 mm type, taller than
+the QR) and the 88 mm QR under it, nothing else — no name, specialty, small
+print or address; the doctor's name stays in the page title. PDF layout and batch behavior
 are covered by real database-backed tests, not only static source assertions.
 
 `intake_admin.enabled_for(doctor_doc)`: a doctor's own override
@@ -212,7 +220,7 @@ catalog or override. See `tests/test_intake_settings.py`.
 `analysis.py:analyze_interview(interview)` runs best-effort right when
 `interview_agent._close` flips the interview to `done` — inside a try/except,
 so a broken analysis can never break the chat closing for the patient. One
-Gemini 3 Flash read (`ai_client.call`, JSON object response, temperature 0.15)
+GLM 5.3 Flash read (`ai_client.call`, JSON object response, temperature 0.15)
 over the transcript produces `{one_liner, triage, brief, differential,
 suggested_exams}`, constrained to the doctor's specialty's own catalog ids
 (`intake_catalog.py`) — an id outside that catalog is dropped, never invented.
@@ -228,6 +236,23 @@ triage, it can never lower one the rule-based scan already raised. With
 `_deterministic_result()` (rule scan only) is both the fake path AND the
 fallback — one function, two callers, so "no real AI available" degrades to
 exactly what "the AI ran and said nothing useful" degrades to.
+
+The same scanner is the chat's immediate gate (`dialogue.urgent_now`, before
+model availability, the turn cap and the scripted `TURNOS_FAKE_AI` path): a
+patient message that trips a ROJO or NARANJA rule gets the emergency answer
+(`urgent_home` / `urgent_qr`) and closes the interview with a red floor. The
+phrases are Spanish and English (2026-11-27) and match whole words (the last
+word of a phrase is a prefix unless written with a closing `$`: «pain$» is
+not «painted»). The rules themselves leave a denied finding out
+(`redflags._denied`: a denial word reaches to the end of its clause, through
+a plain comma list, never past «pero»/«y»/«but»/«and»; «no puedo», «can't»
+are impairments, not denials) — so the doctor's triage floor ignores «no tuve
+dolor de pecho, falta de aire ni desmayos» too. `urgent_now` reads each
+clause, then each whole sentence alone and joined with the next one («Chest
+pain. Can't breathe.»), after dropping clauses that only tell history («el
+año pasado», «years ago»). The scripted replies of the fake path are
+catalog strings (`intake.dialogue.stub_*`) in the language of the
+conversation.
 
 The public demo keeps that fake-mode contract for any visitor-provided health
 text. Its daily seed is the narrow exception: it writes the curated fictional

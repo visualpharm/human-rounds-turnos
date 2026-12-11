@@ -153,6 +153,18 @@
    ]
   },
   {
+   "path": "/admin/demo-zoonosis-access",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/admin/demo-vet-access",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
    "path": "/admin/demo-access",
    "methods": [
     "GET"
@@ -705,6 +717,18 @@
    ]
   },
   {
+   "path": "/modules/turnos/service-logic.mjs",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/modules/turnos/service-logic.mjs/",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
    "path": "/modules/turnos/service.mjs",
    "methods": [
     "GET"
@@ -784,6 +808,18 @@
   },
   {
    "path": "/services/",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/static/modules/turnos/service-logic.mjs",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/static/modules/turnos/service-logic.mjs/",
    "methods": [
     "GET"
    ]
@@ -888,6 +924,24 @@
    "path": "/api/admin/table-export",
    "methods": [
     "POST"
+   ]
+  },
+  {
+   "path": "/api/admin/support-chat",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/api/admin/trabajos/{lectura}/archivo",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/api/admin/trabajos/{lectura}",
+   "methods": [
+    "GET"
    ]
   },
   {
@@ -1096,6 +1150,12 @@
    "path": "/api/chat/transcribe",
    "methods": [
     "POST"
+   ]
+  },
+  {
+   "path": "/api/chat/transcribe/{lectura}",
+   "methods": [
+    "GET"
    ]
   },
   {
@@ -1638,6 +1698,12 @@
    ]
   },
   {
+   "path": "/api/requests/{req_id}/order",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
    "path": "/api/requests/{req_id}/reprogramar",
    "methods": [
     "POST"
@@ -1656,7 +1722,37 @@
    ]
   },
   {
+   "path": "/api/analyze-order/{token}",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
    "path": "/api/orden-preview/{token}",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/api/order-pairing",
+   "methods": [
+    "POST"
+   ]
+  },
+  {
+   "path": "/api/order-pairing/{code}/order",
+   "methods": [
+    "POST"
+   ]
+  },
+  {
+   "path": "/api/order-pairing/{code}/status",
+   "methods": [
+    "POST"
+   ]
+  },
+  {
+   "path": "/photo/{code}",
    "methods": [
     "GET"
    ]
@@ -1684,6 +1780,24 @@
   },
   {
    "path": "/api/admin/requests",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/api/admin/requests/group-reschedule",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/api/admin/requests/group-reschedule",
+   "methods": [
+    "POST"
+   ]
+  },
+  {
+   "path": "/api/admin/requests/{req_id}",
    "methods": [
     "GET"
    ]
@@ -1719,6 +1833,12 @@
    ]
   },
   {
+   "path": "/api/admin/order/{req_id}/masked",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
    "path": "/api/admin/refeps",
    "methods": [
     "GET"
@@ -1734,6 +1854,12 @@
    "path": "/api/admin/requests/{req_id}/assign",
    "methods": [
     "POST"
+   ]
+  },
+  {
+   "path": "/api/admin/requests/{req_id}/assign-options",
+   "methods": [
+    "GET"
    ]
   },
   {
@@ -1755,6 +1881,12 @@
    ]
   },
   {
+   "path": "/api/admin/requests/{req_id}/reschedule",
+   "methods": [
+    "POST"
+   ]
+  },
+  {
    "path": "/api/admin/requests/{req_id}/restore",
    "methods": [
     "POST"
@@ -1768,6 +1900,18 @@
   },
   {
    "path": "/api/admin/requests/{req_id}/patient-data",
+   "methods": [
+    "POST"
+   ]
+  },
+  {
+   "path": "/api/admin/requests/{req_id}/changes",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/api/admin/requests/{req_id}/changes/{change_id}/restore",
    "methods": [
     "POST"
    ]
@@ -1853,6 +1997,18 @@
    ]
   },
   {
+   "path": "/api/admin/patients/{dni}/changes",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/api/admin/patients/{dni}/changes/{change_id}/restore",
+   "methods": [
+    "POST"
+   ]
+  },
+  {
    "path": "/api/admin/patients",
    "methods": [
     "GET",
@@ -1895,6 +2051,18 @@
    "path": "/api/admin/patients/{dni}/temp-password",
    "methods": [
     "POST"
+   ]
+  },
+  {
+   "path": "/api/admin/dni-photo",
+   "methods": [
+    "POST"
+   ]
+  },
+  {
+   "path": "/api/admin/dni-photo/{lectura}",
+   "methods": [
+    "GET"
    ]
   },
   {
@@ -1976,6 +2144,12 @@
    ]
   },
   {
+   "path": "/api/admin/my-appointments/{req_id}/order/masked",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
    "path": "/api/admin/day-queue",
    "methods": [
     "GET"
@@ -2009,6 +2183,19 @@
    "path": "/api/admin/doctor-patients",
    "methods": [
     "GET"
+   ]
+  },
+  {
+   "path": "/api/admin/animals",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/api/admin/animal-questions",
+   "methods": [
+    "GET",
+    "PUT"
    ]
   },
   {
@@ -2090,6 +2277,18 @@
    ]
   },
   {
+   "path": "/api/admin/reports/desk-count",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/api/admin/reports/desk-count.csv",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
    "path": "/api/admin/reports/capacity",
    "methods": [
     "GET"
@@ -2115,7 +2314,19 @@
    ]
   },
   {
+   "path": "/api/admin/patient-summary/estado/{lectura}",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
    "path": "/api/account/lab-results",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/api/account/lab-results/status",
    "methods": [
     "GET"
    ]
@@ -2193,6 +2404,19 @@
    ]
   },
   {
+   "path": "/api/account/animals",
+   "methods": [
+    "GET",
+    "POST"
+   ]
+  },
+  {
+   "path": "/api/account/animals/delete",
+   "methods": [
+    "POST"
+   ]
+  },
+  {
    "path": "/api/admin/costs",
    "methods": [
     "GET"
@@ -2208,6 +2432,12 @@
    "path": "/api/ocr-dni",
    "methods": [
     "POST"
+   ]
+  },
+  {
+   "path": "/api/ocr-dni/{lectura}",
+   "methods": [
+    "GET"
    ]
   },
   {
@@ -2249,6 +2479,12 @@
   },
   {
    "path": "/api/ev",
+   "methods": [
+    "POST"
+   ]
+  },
+  {
+   "path": "/api/admin/opinion",
    "methods": [
     "POST"
    ]
@@ -2392,6 +2628,12 @@
    ]
   },
   {
+   "path": "/admin/animales",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
    "path": "/admin/reportes",
    "methods": [
     "GET"
@@ -2446,6 +2688,18 @@
    ]
   },
   {
+   "path": "/admin/novedades",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
+   "path": "/admin/opinion",
+   "methods": [
+    "GET"
+   ]
+  },
+  {
    "path": "/admin/onboarding",
    "methods": [
     "GET"
@@ -2472,7 +2726,9 @@
  ],
  "middleware": [
   "Middleware(SecurityHeadersMiddleware)",
+  "Middleware(ServerTimingMiddleware)",
   "Middleware(HostRedirectMiddleware)",
+  "Middleware(DemoTabRoleMiddleware)",
   "Middleware(SiteAuthMiddleware)",
   "Middleware(AdminLastScreenMiddleware)",
   "Middleware(I18nMiddleware)",

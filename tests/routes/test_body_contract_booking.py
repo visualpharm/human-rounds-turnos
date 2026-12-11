@@ -22,6 +22,7 @@ for _p in (_ROOT, _HERE, _TEST_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import _clock  # noqa: E402
 import _env  # noqa: E402
 from _routes_fixture import RouteTestCase  # noqa: E402
 import _body_contract as bc  # noqa: E402
@@ -156,6 +157,18 @@ class TestBookingBodyContract(RouteTestCase):
                   docs=(t.AnalyzeOrderIn, t.AnalyzeOrderOut))
 
     def test_slot_hold(self):
+        # A day the window does not reach yet answers WHEN it opens and the next
+        # free slot; the next free slot moves with the day the battery runs, so
+        # it is a fixed one here (the golden file holds no calendar day of today),
+        # and so is today: the slot reads «de 2029» only when run in another year.
+        _clock.freeze(self, "2026-11-16T15:00:00Z")
+        from unittest.mock import patch
+        from app.modules.turnos import remedies
+        nearest = [{"dia": "2029-12-20", "hora": "09:00", "cuando": "Jueves 20 de diciembre, 09:00"}]
+        with patch.object(remedies, "slots_for", return_value=nearest):
+            self._slot_hold()
+
+    def _slot_hold(self):
         self._pin("/api/slot-hold",
                   {"servicio_id": _SERVICIO, "dia": "2030-01-07", "hora": "10:00",
                    "token": "hold-1"},

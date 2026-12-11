@@ -52,12 +52,15 @@ async function abrirConfirma(page, app, { paciente } = {}) {
   await page.goto(app.baseUrl + `/service/${SERVICE_ID}/book`, { waitUntil: "load", timeout: 20_000 });
   await expect(page.locator(".wz-seg-opt").first()).toBeVisible({ timeout: 15_000 });
   await page.locator(".wz-seg-opt").first().click();
-  await expect(page.locator("#wz-send")).toBeVisible({ timeout: 10_000 });
   if (paciente) {
+    // Quien saca el turno para otra persona no depende de lo que la cuenta ya pidió antes: si el
+    // titular ya tiene un turno de este servicio, Confirmá muestra «Ya pediste…» y no hay «Pedir
+    // el turno» hasta elegir al otro paciente.
     await page.locator("#wz-change-paciente").click();
     await page.locator(".wz-center-choice", { hasText: paciente }).click();
     await expect(page.locator(".wz-pac", { hasText: paciente })).toBeVisible({ timeout: 5_000 });
   }
+  await expect(page.locator("#wz-send")).toBeVisible({ timeout: 10_000 });
   return page;
 }
 
@@ -112,25 +115,26 @@ test("Confirmá: página blanca, un solo recuadro y el contacto en una línea co
   const [a, b] = [await stableBox(tel, "WhatsApp icon"), await stableBox(mail, "email icon")];
   expect(Math.abs(a.y - b.y), "WhatsApp y email en la misma línea").toBeLessThan(4);
   // Al volver a otro paso la página recupera su fondo.
-  await page.locator(".wz-turno .wz-change-link").first().click();
+  // (la tarjeta lleva primero «Cambiar centro», que abre el selector y se queda en Confirmá)
+  await page.locator("#wz-change-time").click();
   await expect.poll(() => page.evaluate(() => document.body.classList.contains("wz-pagina-blanca"))).toBe(false);
 });
 
 // «Agregar al calendario» vive solo después de enviar (plan 2026-11-10): en Confirmá
 // todavía no hay nada que agendar, y el bloque empujaba «Pedir el turno» fuera de la
-// primera pantalla del teléfono. La pantalla de éxito lo lleva pegado a la fecha y baja
-// el archivo de la solicitud guardada, sin ningún dato personal del contacto.
-test("«Agregar al calendario» no está en Confirmá y sí en la pantalla de éxito", async ({ page, context, app }) => {
+// primera pantalla del teléfono. La pantalla de éxito lo lleva en la tarjeta del turno,
+// la misma de «Mis turnos», y baja el archivo de la solicitud guardada, sin ningún dato
+// personal del contacto.
+test("«Al calendario» no está en Confirmá y sí en la pantalla de éxito", async ({ page, context, app }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const alta = await context.request.post(app.baseUrl + "/api/account/dependents", { data: CUARTO });
   expect(alta.status(), await alta.text()).toBe(200);
   await abrirConfirma(page, app, { paciente: CUARTO.nombre });
-  await expect(page.locator("#wz-cal")).toHaveCount(0);
-  await expect(page.locator("#wz-confirm")).not.toContainText("Agregar al calendario");
+  await expect(page.locator("#wz-confirm .pt-calendar-link")).toHaveCount(0);
+  await expect(page.locator("#wz-confirm")).not.toContainText("Al calendario");
   await enviar(page);
-  const fila = page.locator(".wz-success-row").filter({ hasText: "Fecha y hora" });
-  const enlace = fila.locator('a[href$=".ics"]');
-  await expect(enlace).toHaveText("Agregar al calendario");
+  const enlace = page.locator(".wz-success-turno .pt-calendar-link");
+  await expect(enlace).toHaveText("Al calendario");
   expect(await enlace.getAttribute("href")).toMatch(/^\/api\/appointment\/\d+\.ics$/);
   const archivo = await page.request.get(app.baseUrl + (await enlace.getAttribute("href")));
   expect(archivo.status(), "con la sesión de la cuenta el archivo se baja").toBe(200);

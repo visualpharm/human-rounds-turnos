@@ -148,8 +148,15 @@ async function capture(env, page, record, width, phase, validate = true) {
   const geometry = await page.evaluate(() => {
     const viewport = document.documentElement.clientWidth;
     const visible = (element) => { const b = element.getBoundingClientRect(), s = getComputedStyle(element); return b.width > 0 && b.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+    // A tab in a sliding tab row (the doctor's tabs since 2026-11-15) is reached by
+    // scrolling the row: what has to fit is the row. Any other control must fit itself.
+    const scroller = (element) => {
+      const row = element.closest('[role="tablist"]');
+      return row && /auto|scroll/.test(getComputedStyle(row).overflowX) && row.scrollWidth > row.clientWidth ? row : null;
+    };
     const escaped = [...document.querySelectorAll("button,input,select,textarea,a")].filter(visible).map((element) => {
-      const b = element.getBoundingClientRect(); return { tag: element.tagName, id: element.id, left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+      const b = (scroller(element) || element).getBoundingClientRect();
+      return { tag: element.tagName, id: element.id, left: b.left, right: b.right, top: b.top, bottom: b.bottom };
     }).filter((b) => b.left < -1 || b.right > viewport + 1);
     const pending = window.__catalogShiftObserver.takeRecords().map((entry) => ({ value: entry.value, startTime: entry.startTime, hadRecentInput: entry.hadRecentInput }));
     window.__catalogShifts.push(...pending);
@@ -222,12 +229,14 @@ async function exercise(env, page, id, kind, action, record, width) {
     await open(env, page, kind);
     // Catalog preferences persist server-side across fresh browser contexts.
     await page.locator(".cnt-search").fill("");
-    const other = page.locator('a[href="/admin/services?item=demanda-espontanea-riverside-clinic"]');
+    const other = page.locator('a[href="/admin/services?item=curaciones-riverside-clinic"]');
     await expect(other).toBeVisible();
     await page.locator(".cnt-search").fill("Medicina general");
     await expect(page.locator('a[href="/admin/services?item=medicina-general-riverside-clinic"]')).toBeVisible();
+    // A subtype is found by its group too (2026-11-26): «Demanda espontánea» belongs to «Medicina general».
+    await expect(page.locator('a[href="/admin/services?item=demanda-espontanea-riverside-clinic"]')).toBeVisible();
     await expect(other).toBeHidden();
-    await expect(page.locator("#cnt-tbody-servicios tr")).toHaveCount(3);
+    await expect(page.locator("#cnt-tbody-servicios tr")).toHaveCount(5);
     return;
   }
   if (action === "nomatch") {

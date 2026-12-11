@@ -198,6 +198,46 @@ class ColaDiaTestCase(unittest.TestCase):
             db_clinical.interview_set_status(fila["id"], "done")
         return fila["id"]
 
+    def test_la_cola_solo_lee_columnas_que_el_trigger_anuncia(self):
+        # Alembic 0049: the trigger fires only on UPDATE OF the columns the day
+        # queue reads. Every key of a turno row the queue touches must be one of
+        # them, or a write of it would reach no other desk.
+        import importlib.util
+        from app.core import db_slots, db_wire
+        spec = importlib.util.spec_from_file_location("rev0066", os.path.join(
+            ROOT, "alembic", "versions", "0066_day_queue_referral_key.py"))
+        rev = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rev)
+        back = {wire: col for col, wire in db_wire._WIRE_BACK["booking_requests"].items()}
+        leidas = set()
+
+        class Fila(dict):
+            def __getitem__(self, k):
+                leidas.add(k)
+                return dict.__getitem__(self, k)
+
+            def get(self, k, default=None):
+                leidas.add(k)
+                return dict.get(self, k, default)
+
+        hoy = _hoy_art()
+        sid = self._seed("40777791", "Paciente", "Leida", _dt_art(hoy, 9), medico_asignado="Dr X",
+                         medico_asignado_id="med-1", ai_json={"triage": "VERDE"}, orden=True,
+                         asistencia="presente")
+        self._crear_entrevista("med-1", request_id=sid)
+        real = db_slots.list_approved_day
+        with mock.patch.object(db_slots, "list_approved_day",
+                               side_effect=lambda dia: [Fila(r) for r in real(dia)]):
+            for headers in (_admin_headers(), _operador_headers()):
+                h = _CLIENT.request("GET", "/api/admin/day-queue", headers=headers)
+                self.assertEqual(h.status_code, 200, h.json())
+                self.assertEqual(h.json()["total"], 1)
+        from app.core import schema_model
+        de_la_tabla = {c.name for c in schema_model.booking_requests.c} - {"id"}
+        columnas = {back.get(k, k) for k in leidas} & de_la_tabla
+        self.assertTrue(columnas, "the probe saw the queue read the rows")
+        self.assertEqual(columnas - set(rev.QUEUE_COLUMNS), set())
+
     # ---- auth / rol -----------------------------------------------------
 
     def test_401_sin_sesion(self):
@@ -224,6 +264,40 @@ class ColaDiaTestCase(unittest.TestCase):
         # El gate por default lo rechaza: sólo day-queue y asistencia le abren.
         h = _CLIENT.request("GET", "/api/admin/requests", headers=_cookie("mesa-1", "admisionista"))
         self.assertEqual(h.status_code, 200)
+
+    # ---- names in the panel's language (2026-11-18) ----------------------
+
+    def test_servicio_y_especialidad_en_el_idioma_del_panel(self):
+        # The demo's panel in English showed every service under the doctors in
+        # Spanish: the translation was in the cache, the day queue never read it.
+        # It travels in `*_vista`; `servicio`/`especialidad` stay the pack's words,
+        # which the filters compare and the HSI extension matches against HSI.
+        from app.core import pack_l10n, translate
+        en = {pack_l10n.key("servicios", "serv-cardio", "nombre"): "Cardiology",
+              pack_l10n.key("especialidades", "Cardiología", "nombre"): "Cardiology",
+              pack_l10n.key("especialidades", "Pediatría", "nombre"): "Pediatrics"}
+        hoy = _hoy_art()
+        self._seed("40777781", "Paciente", "Uno", _dt_art(hoy, 9), medico_asignado_id="med-1")
+        with mock.patch.object(translate, "cached_text",
+                               side_effect=lambda key, text, lang, pack_lang=None: en.get(key, text)):
+            h = _CLIENT.request("GET", "/api/admin/day-queue", headers=_admin_headers())
+        self.assertEqual(h.status_code, 200, h.json())
+        grupos = {g["medico_id"]: g for g in h.json()["grupos"]}
+        turno = grupos["med-1"]["turnos"][0]
+        self.assertEqual((turno["servicio"], turno["servicio_vista"]), ("Cardiología", "Cardiology"))
+        self.assertEqual((grupos["med-1"]["especialidad"], grupos["med-1"]["especialidad_vista"]),
+                         ("Cardiología", "Cardiology"))
+
+    def test_sin_traduccion_no_hay_campos_vista(self):
+        # The pack's own language (or a cache miss): the payload is what it was.
+        hoy = _hoy_art()
+        self._seed("40777782", "Paciente", "Dos", _dt_art(hoy, 9), medico_asignado_id="med-1")
+        h = _CLIENT.request("GET", "/api/admin/day-queue", headers=_admin_headers())
+        self.assertEqual(h.status_code, 200, h.json())
+        for g in h.json()["grupos"]:
+            self.assertNotIn("especialidad_vista", g)
+            for t in g["turnos"]:
+                self.assertNotIn("servicio_vista", t)
 
     # ---- alcance por rol --------------------------------------------------
 
@@ -342,7 +416,7 @@ class ColaDiaTestCase(unittest.TestCase):
                    medico_asignado_id="med-1")
         h = _CLIENT.request("GET", "/api/admin/day-queue", headers=_admin_headers())
         t = h.json()["grupos"][0]["turnos"][0]
-        self.assertEqual(t["cobertura"], "OSDE · Swiss Medical")
+        self.assertEqual(t["cobertura"], "OSDE, Swiss Medical")
 
     def test_sexo_del_paciente_viaja_con_el_dni(self):
         # HSI busca al paciente por documento Y sexo: la extensión de la mesa
@@ -415,6 +489,17 @@ class ColaDiaTestCase(unittest.TestCase):
         self.assertEqual(t["asistencia"], "presente")
         self.assertEqual(t["asistencia_por"], "dr-fernandez")
         self.assertEqual(t["id"], sid)
+
+    def test_demanda_viaja_en_el_modelo_de_respuesta(self):
+        # `demanda` (servicio por orden de llegada) is built by the queue and read by the screen:
+        # it must be a declared field of the response model, not silently dropped.
+        hoy = _hoy_art()
+        self._seed("41055571", "Con", "Agenda", _dt_art(hoy, 9), medico_asignado_id="med-1")
+        self._seed("41055572", "Por", "Llegada", _dt_art(hoy, 10), servicio_id="serv-lab")
+        h = _CLIENT.request("GET", "/api/admin/day-queue?dia=%s" % hoy.isoformat(), headers=_admin_headers())
+        por_dni = {t["dni"]: t for g in h.json()["grupos"] for t in g["turnos"]}
+        self.assertIs(por_dni["41055571"]["demanda"], False)
+        self.assertIs(por_dni["41055572"]["demanda"], True)
 
     def test_elegible_asistencia_hoy_true_y_dia_futuro_false(self):
         hoy = _hoy_art()
@@ -1015,6 +1100,41 @@ class AsistenciaMedicoTestCase(unittest.TestCase):
         h = self._post_asistencia(sid, "presente", _cookie("mesa-1", "admisionista"))
         self.assertEqual(h.status_code, 200, h.json())
         self.assertEqual(h.json()["solicitud"]["asistencia"], "presente")
+
+    def test_la_lectura_del_dia_y_cada_escritura_dicen_la_revision_del_dia(self):
+        # Alembic 0047: the desk drops a day read below the revision it already
+        # showed or wrote — so the read and the answer of every desk write of
+        # an appointment of that day carry the same counter, from the database.
+        hoy = _hoy_art()
+        sid = self._seed("41188888", _dt_art(hoy, 9), medico_asignado_id="med-1")
+        # still ahead whenever the test runs (a past turno is marked, not cancelled: 409)
+        otro = self._seed("41199999", _dt_art(hoy, 23, 59), medico_asignado_id="med-1")
+        leer = lambda: _CLIENT.request("GET", "/api/admin/day-queue", headers=_admin_headers()).json()["revision"]
+        antes = leer()
+        self.assertIsInstance(antes, int)
+        marca = self._post_asistencia(sid, "presente", _admin_headers())
+        self.assertEqual(marca.status_code, 200, marca.json())
+        self.assertGreater(marca.json()["revision"], antes)
+        self.assertEqual(leer(), marca.json()["revision"])
+        cancel = _CLIENT.request("POST", "/api/admin/requests/%s/cancel" % otro, json={}, headers=_admin_headers())
+        self.assertEqual(cancel.status_code, 200, cancel.json())
+        self.assertGreater(cancel.json()["revision"], marca.json()["revision"])
+        self.assertEqual(leer(), cancel.json()["revision"])
+        # each answer names the day its revision counts: the turno's own
+        self.assertEqual(marca.json()["revision_dia"], hoy.isoformat())
+        self.assertEqual(cancel.json()["revision_dia"], marca.json()["revision_dia"])
+
+    def test_la_respuesta_dice_el_dia_del_turno_no_el_de_la_pantalla(self):
+        # Another desk moved the turno to tomorrow before this desk marked it:
+        # the answer's revision counts tomorrow, and says so — the screen of
+        # today must not take tomorrow's counter as its floor.
+        hoy = _hoy_art()
+        sid = self._seed("41166666", _dt_art(hoy, 9), medico_asignado_id="med-1")
+        manana = _dt_art(hoy, 9) + timedelta(days=1)
+        db_booking.reassign_appointment(sid, manana, actor="otra-mesa")
+        cancel = _CLIENT.request("POST", "/api/admin/requests/%s/cancel" % sid, json={}, headers=_admin_headers())
+        self.assertEqual(cancel.status_code, 200, cancel.json())
+        self.assertEqual(cancel.json()["revision_dia"], manana.date().isoformat())
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@
   "home.meta.description": "Find services, doctors, studies, vaccination and groups from the {{sitio.network}}. Check hours and book appointments online.",
   "home.meta.title": "Appointments and public services in {{sitio.city}} | {{sitio.brand}}",
   "home.results.empty": "Nothing found for “{q}”. Try another word.",
+  "home.results.empty_guide": "Nothing found for “{q}”. If you are not sure which specialty you need, start with general medicine: they will guide and refer you.",
   "home.results.unavailable": "We couldn't search for appointments right now. Reload to try again.",
   "home.results.description": "Description",
   "home.results.info": "Information",

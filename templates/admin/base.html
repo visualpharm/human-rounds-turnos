@@ -55,10 +55,77 @@
       if (!ev || !ev.message) return;  // a failed <img>/<link> load, not a script error
       report("error", ev.message, ev.filename, ev.lineno, ev.colno, ev.error && ev.error.stack);
     });
+    // A rejection a later listener handles (admin-shell.js marks a module
+    // that did not load handled and reports it itself, kind "load") is not
+    // sent as unhandled: the check waits for every listener to have run.
     window.addEventListener("unhandledrejection", function(ev){
       var r = ev && ev.reason;
-      report("unhandledrejection", r && r.message ? r.message : String(r), "", null, null, r && r.stack);
+      setTimeout(function(){
+        if (ev.defaultPrevented) return;
+        report("unhandledrejection", r && r.message ? r.message : String(r), "", null, null, r && r.stack);
+      }, 0);
     });
+    window.sanaClientError = report;
+  })();
+</script>
+<script id="hold-clicks">
+  // A press on a title-band button whose screen is still loading is held, not
+  // lost (2026-11-16: «Crear turno» pressed right after /admin/cola loaded did
+  // nothing until the queue's module arrived). Such a button says
+  // data-hold-click="<id of the screen's host>"; static/platform/screen-boot.mjs
+  // arms that key when the load starts and releases it once the screen is
+  // ready — the held press then runs — or drops the press when the load fails.
+  // The host itself may name controls of its server-drawn content the same
+  // way: data-hold-inside="<selector>" on the host holds a press on any of
+  // them (2026-11-27: a patient's name pressed in the first second of
+  // /admin/cola opened nothing, for every role). The controller redraws those
+  // rows as it mounts, so the held press runs on the control that took the
+  // pressed one's place: same tag, same data-* values.
+  (function(){
+    var released = {}, held = {};
+    function twin(b){
+      var host = b.__holdHost, sel = b.tagName.toLowerCase(), i, a;
+      if (!host || !host.isConnected) return null;
+      for (i = 0; i < b.attributes.length; i++) {
+        a = b.attributes[i];
+        if (a.name.indexOf("data-") === 0) sel += "[" + a.name + '="' + String(a.value).replace(/["\\]/g, "\\$&") + '"]';
+      }
+      try { return host.querySelector(sel); } catch (e) { return null; }
+    }
+    document.addEventListener("click", function(ev){
+      var t = ev.target && ev.target.closest ? ev.target : null;
+      var b = t ? t.closest("[data-hold-click]") : null, k, host;
+      if (b) k = b.getAttribute("data-hold-click");
+      else if (t && (host = t.closest("[data-hold-inside]")) && host.id) {
+        try { b = t.closest(host.getAttribute("data-hold-inside")); } catch (e) { b = null; }
+        if (b && host.contains(b)) { k = host.id; b.__holdHost = host; } else b = null;
+      }
+      if (!b) return;
+      if (released[k]) return;
+      if (ev.metaKey || ev.ctrlKey || ev.button) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (held[k] && held[k] !== b) held[k].removeAttribute("aria-busy");
+      held[k] = b;
+      b.setAttribute("aria-busy", "true");
+      // a screen whose loader never starts (its module failed to arrive)
+      // gives the button back after a while instead of holding it for good
+      if (released[k] === undefined) setTimeout(function(){
+        if (released[k] === undefined) window.sanaHoldClicks.release(k, false);
+      }, 15000);
+    }, true);
+    window.sanaHoldClicks = {
+      arm: function(k){ released[k] = false; },
+      release: function(k, replay){
+        released[k] = true;
+        var b = held[k];
+        delete held[k];
+        if (!b) return;
+        b.removeAttribute("aria-busy");
+        if (!b.isConnected && b.__holdHost) b = twin(b) || b;
+        if (replay && b.isConnected && b.getClientRects().length && !b.disabled) b.click();
+      }
+    };
   })();
 </script>
 {{ '{{i18n_bootstrap}}' }}
@@ -74,92 +141,129 @@
 <link rel="stylesheet" href="{{ static('admin-direct.css') }}">
 {{ static_manifest() }}
 <script>window.SANA_COUNTRY_PHONE={{ country_phone_json() }};</script>
+<script>window.SANA_PHONE_HINT={{ phone_hint_json() }};</script>
 {% block head %}{% endblock %}
 </head>
 <body>
 <div class="adm5-shell">
-  {# A doctor has a handful of screens and works from a phone between
-     patients: at compact width the panel shows them as one row of tabs
-     (Cuenta as an icon at the header's right) instead of the «Menú»
-     disclosure every other role keeps (demo check 07.11). The disclosure
-     stays in the markup, always open, so desktop and the tests read one
-     structure. #}
-  {% set nav_tabs = screen_rol() == 'medico' %}
-  {# On the phone the four tabs carry a one-word label so the whole row fits
-     390px without scrolling (audit 08.11: «Mis agendas» sat past the edge);
-     the link keeps its full name for screen readers and the desktop sidebar. #}
+  {# The side column: ONE component for every role (the product owner,
+     2026-11-29: «a normal design», one text size). The brand on top, the
+     screens in a list that scrolls on its own, «Novedades» and Account
+     pinned at the foot. «Tu opinión» stays out (the floating «Feedback»
+     button opens it at every width) and sign-out is on the Account page.
+     At ≤900px the same column opens as a drawer from the menu button.
+     A doctor's handful of screens is one untitled group, each by its one
+     word (Hoy · Turnos · Pacientes · Agendas), at every width; the link
+     keeps its full name for screen readers. #}
   {% set tab_shorts = {
     'cola': t('admin.shell.nav.tab.cola', 'Hoy'),
     'mis-turnos': t('admin.shell.nav.tab.mis_turnos', 'Turnos'),
     'mis-pacientes': t('admin.shell.nav.tab.mis_pacientes', 'Pacientes'),
     'my-schedules': t('admin.shell.nav.tab.my_schedules', 'Agendas'),
-  } if nav_tabs else {} %}
-  <aside class="adm5-side{% if nav_tabs %} adm5-side--tabs{% endif %}" aria-label="{{ t('admin.shell.nav.admin_aria', 'Administración') }}">
-    <a class="adm5-brand" href="/admin/solicitudes">{{ sitio('brand') }}</a>
+  } if screen_rol() == 'medico' else {} %}
+  {% set foot_ids = ['novedades', 'cuenta'] %}
+  {% set off_ids = ['opinion'] %}
+  {# The unread count of Novedades, one markup wherever it shows. #}
+  {% macro news_badge() %}{% set unread = staff_news_unread() %}{% if unread %}<span class="adm5-badge" role="img" aria-label="{{ t('admin.shell.nav.news_unread', '{n} sin leer', n=unread) }}">{{ unread }}</span>{% endif %}{% endmacro %}
+  <aside class="adm5-side" aria-label="{{ t('admin.shell.nav.admin_aria', 'Administración') }}">
     <details class="adm5-menu" open>
-    <summary>{{ t('admin.shell.nav.menu', 'Menú') }}</summary>
+    <summary aria-controls="adm5-drawer"><span class="adm5-menu-icon" aria-hidden="true"></span><span class="adm5-menu-label">{{ t('admin.shell.nav.menu', 'Menú') }}</span>{{ news_badge() }}</summary>
+    <div class="adm5-drawer" id="adm5-drawer" aria-label="{{ t('admin.shell.nav.menu', 'Menú') }}">
+    <div class="adm5-drawer-head">
+      <a class="adm5-brand" href="/admin/solicitudes"><span>{{ admin_brand() }}</span></a>
+      <button class="adm5-close hr-x" type="button" data-modal-close aria-label="{{ t('admin.shell.nav.close_menu', 'Cerrar menú') }}"></button>
+    </div>
     <nav class="adm5-nav" id="adm-nav" aria-label="{{ t('admin.shell.nav.sections_aria', 'Secciones de administración') }}">
-      {% for item in nav_items %}
-      {% if loop.changed(item.group) %}
+      <div class="adm5-list">
+      {% for item in nav_items if item.id not in foot_ids and item.id not in off_ids %}
+      {% if loop.changed(item.group if not tab_shorts else 'doctor') %}
+      {% set group_label = item.group_label if not tab_shorts else None %}
       {% if not loop.first %}</div>{% endif %}
-      <div class="adm5-nav-group{% if not item.group_label %} adm5-nav-group--standalone{% endif %}"{% if item.group_label %} role="group" aria-labelledby="adm-nav-group-{{ item.group }}"{% endif %}>
-      {% if item.group_label %}<span class="adm5-nav-group-title" id="adm-nav-group-{{ item.group }}">{{ item.group_label }}</span>{% endif %}
+      <div class="adm5-nav-group"{% if group_label %} role="group" aria-labelledby="adm-nav-group-{{ item.group }}"{% endif %}>
+      {% if group_label %}<span class="adm5-nav-group-title" id="adm-nav-group-{{ item.group }}">{{ group_label }}</span>{% endif %}
       {% endif %}
-      {% set tab_icon = nav_tabs and item.id == 'cuenta' %}
-      {% set tab_short = tab_shorts.get(item.id) if nav_tabs else None %}
-      {% set nav_class = (['on'] if item.id == active_section else []) + (['adm5-tab-account'] if tab_icon else []) %}
-      <a href="{{ item.href }}" data-nav="{{ item.id }}"{% if nav_class %} class="{{ nav_class|join(' ') }}"{% endif %}{% if item.id == active_section %} aria-current="page"{% endif %}{% if tab_icon %} title="{{ item.label }}"><span class="adm5-tab-icon" aria-hidden="true"></span><span class="adm5-tab-label">{{ item.label }}</span></a>{% elif tab_short %} aria-label="{{ item.label }}"><span class="adm5-tab-full">{{ item.label }}</span><span class="adm5-tab-short" aria-hidden="true">{{ tab_short }}</span></a>{% else %}>{{ item.label }}</a>{% endif %}
+      {% set short = tab_shorts.get(item.id) %}
+      <a href="{{ item.href }}" data-nav="{{ item.id }}"{% if item.id == active_section %} class="on" aria-current="page"{% endif %}{% if short %} aria-label="{{ item.label }}">{{ short }}</a>{% else %}>{{ item.label }}</a>{% endif %}
       {% if loop.last %}</div>{% endif %}
       {% endfor %}
+      </div>
+      {% set foot = nav_items | selectattr('id', 'in', foot_ids) | list %}
+      {% if foot %}
+      <div class="adm5-foot">
+      {% for item in foot %}
+      {% if item.id == 'cuenta' %}
+      {% set who = staff_name() %}{% set photo = staff_photo_style() %}
+      <a href="{{ item.href }}" data-nav="{{ item.id }}"{% if item.id == active_section %} class="on" aria-current="page"{% endif %}{% if who %} aria-label="{{ t('admin.shell.nav.account_aria', 'Cuenta: {name}', name=who) }}"{% endif %}>{% if photo %}<span class="adm5-avatar" style="{{ photo }}" aria-hidden="true"></span>{% else %}<span class="adm5-avatar adm5-avatar--icon" aria-hidden="true"></span>{% endif %}<span class="adm5-nav-label">{{ who or item.label }}</span></a>
+      {% else %}
+      <a href="{{ item.href }}" data-nav="{{ item.id }}"{% if item.id == active_section %} class="on" aria-current="page"{% endif %}><span class="adm5-nav-label">{{ item.label }}</span>{{ news_badge() }}</a>
+      {% endif %}
+      {% endfor %}
+      </div>
+      {% endif %}
     </nav>
+    </div>
+    <div class="adm5-scrim" aria-hidden="true"></div>
     </details>
-    {# The legacy sidebar footer (#adm-2fa-note + #adm-logout): empty on
-       every screen except the direct Account screen, which carries the
-       controller that owns both. Rendered before the script below, which
-       moves it into the menu at compact widths. #}
-    {% block nav_footer %}{% endblock %}
+    <a class="adm5-brand adm5-brand--bar" href="/admin/solicitudes"><span>{{ admin_brand() }}</span></a>
     <script>
-      // Desktop keeps the full sidebar; compact widths start with one native
-      // disclosure instead of an off-screen horizontal strip of destinations.
-      // The viewport can change after load (rotation, split-screen and the
-      // responsive test matrix), so entering compact mode closes it and
-      // returning to desktop reopens the native disclosure.
-      // A doctor's row of tabs never closes; at compact width the current
-      // tab scrolls into view when the row is wider than the screen.
-      // At compact width «Cerrar sesión» is one more item of the menu, not a
-      // second line of the header (one screen header, product owner 2026-11-08); the
-      // desktop sidebar keeps it under the menu. A doctor's row of tabs has
-      // no room for it (audit 08.11: the row grew to 601px on Cuenta), so
-      // there it closes the Account screen, after its last block.
+      // Desktop: the column, always open. At ≤900px the menu button opens it
+      // as a drawer over the page: a modal dialog, the page behind inert and
+      // still; the close button, Escape, the scrim or a followed link close
+      // it and focus returns to the button. The width can change after load
+      // (rotation, split screen), so each change re-applies the mode.
       (function () {
         var menu = document.querySelector(".adm5-menu");
-        var tabs = !!menu.closest(".adm5-side--tabs");
+        var button = menu.querySelector("summary");
+        var drawer = document.getElementById("adm5-drawer");
         var compact = window.matchMedia("(max-width:900px)");
-        var footer = document.querySelector(".adm5-side > .adm-nav-footer");
-        var nav = menu.querySelector(".adm5-nav");
-        function placeFooter() {
-          var home = !compact.matches ? null : tabs ? document.querySelector(".adm5-main") : nav;
-          if (home) { if (footer.parentNode !== home) home.appendChild(footer); }
-          else if (footer.parentNode !== menu.parentNode) menu.parentNode.insertBefore(footer, menu.nextSibling);
+        var held = [];
+        var wasModal = false;
+        function behind() {
+          var list = Array.prototype.filter.call(document.body.children, function (el) {
+            return !el.contains(menu) && el.tagName !== "SCRIPT";
+          });
+          return list.concat(Array.prototype.slice.call(document.querySelectorAll(".adm5-main, .adm5-brand--bar")));
         }
-        function syncMenu() {
-          if (compact.matches && !tabs) menu.removeAttribute("open");
+        function sync() {
+          var modal = compact.matches && menu.open;
+          button.setAttribute("aria-expanded", modal ? "true" : "false");
+          if (modal === wasModal) return;
+          wasModal = modal;
+          document.documentElement.classList.toggle("adm5-drawer-open", modal);
+          if (modal) {
+            drawer.setAttribute("role", "dialog");
+            drawer.setAttribute("aria-modal", "true");
+            held = behind().filter(function (el) { return !el.hasAttribute("inert"); });
+            held.forEach(function (el) { el.setAttribute("inert", ""); });
+            drawer.querySelector(".adm5-close").focus();
+          } else {
+            drawer.removeAttribute("role");
+            drawer.removeAttribute("aria-modal");
+            held.forEach(function (el) { el.removeAttribute("inert"); });
+            held = [];
+            if (compact.matches) button.focus();
+          }
+        }
+        function close() { if (compact.matches) menu.removeAttribute("open"); }
+        function mode() {
+          if (compact.matches) menu.removeAttribute("open");
           else menu.setAttribute("open", "");
-          if (footer && nav) {
-            placeFooter();
-            // <main> comes after this script: place it again once it exists.
-            if (tabs && compact.matches && document.readyState === "loading") document.addEventListener("DOMContentLoaded", placeFooter);
-          }
-          var on = tabs && compact.matches && menu.querySelector(".adm5-nav a.on:not(.adm5-tab-account)");
-          if (on) {
-            var row = on.closest(".adm5-nav");
-            var left = on.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft;
-            row.scrollLeft = Math.max(0, left - (row.clientWidth - on.offsetWidth) / 2);
-          }
+          sync();
         }
-        syncMenu();
-        if (compact.addEventListener) compact.addEventListener("change", syncMenu);
-        else compact.addListener(syncMenu);
+        menu.addEventListener("toggle", function () {
+          if (!compact.matches && !menu.open) menu.setAttribute("open", "");
+          sync();
+        });
+        drawer.addEventListener("click", function (e) {
+          if (e.target.closest(".adm5-close, a[href]")) close();
+        });
+        menu.querySelector(".adm5-scrim").addEventListener("click", close);
+        document.addEventListener("keydown", function (e) {
+          if ((e.key === "Escape" || e.key === "Esc") && wasModal) { e.preventDefault(); close(); }
+        });
+        mode();
+        if (compact.addEventListener) compact.addEventListener("change", mode);
+        else compact.addListener(mode);
       })();
     </script>
   </aside>
@@ -174,8 +278,8 @@
     {% set dos_pasos = screen_2fa() %}
     {% if dos_pasos and active_section != 'cuenta' %}
     <div class="adm-2fa-nudge" role="status">
-      <span>{{ t('admin.shell.nudge_2fa.text', 'El panel va a pedir verificación en 2 pasos desde el {fecha}. Configurala antes para no perder acceso.', fecha=dos_pasos.fecha) }}</span>
-      <a class="btn btn-ok" href="/admin/account?setup=2fa">{{ t('admin.shell.nudge_2fa.cta', 'Configurar ahora') }}</a>
+      <span>{{ t('admin.shell.nudge_2fa.text', '2 pasos obligatorios: {fecha}.', fecha=dos_pasos.fecha) }}</span>
+      <a href="/admin/account?setup=2fa">{{ t('admin.shell.nudge_2fa.cta', 'Configurar ahora') }}</a>
     </div>
     {% endif %}
     {# The shared title band (2026-08-31): the one screen element the triage
@@ -269,6 +373,82 @@
   })();
 </script>
 <script type="module" src="{{ static('platform/print-head.mjs') }}"></script>
+{# The shared keyboard layer (platform/a11y.mjs): «Saltar al contenido» as the
+   first Tab stop, and Tab kept inside every role="dialog" aria-modal window. #}
+<script type="module" src="{{ static('platform/a11y.mjs') }}"></script>
+{# The staff's «Ayuda» (staff round 5 H2, platform/admin-help.mjs): a window
+   beside the screen, not over it, that shows the «Consejos de uso» first —
+   the login's tips (auth/panel_login.tips) — and then «Escribir a soporte»,
+   the support desk's Chatwoot inbox (admin_panel/support_chat.py). The chat
+   exists only when this installation has its Chatwoot settings and is not
+   the municipal one; without it «Ayuda» is the tips alone. The Chatwoot
+   script loads on the press of «Escribir a soporte», never with the page. #}
+{% set _tips = help_tips() %}
+{% set _chat = support_chat_on() %}
+{# «Tu opinión» beside it (2026-11-29): the staff's one form (admin/opinion.html,
+   platform/admin-opinion.mjs) in a window of the same kind, on every screen but
+   its own. It reports the screen it is open on and, unless unticked, a picture
+   of it (platform/screen-shot.mjs). Both buttons sit in one row, bottom right. #}
+{% set _feedback = active_section != 'opinion' %}
+{% if _tips or _chat or _feedback %}
+<div class="adm-float">
+  {% if _feedback %}
+  <button type="button" class="adm-support-btn adm-feedback-btn" data-feedback-open aria-expanded="false" aria-controls="adm-feedback">
+    <span class="adm-icon" aria-hidden="true"></span><span>{{ t('admin.opinion.button', 'Tu opinión') }}</span>
+  </button>
+  {% endif %}
+  {% if _tips or _chat %}
+  <button type="button" class="adm-support-btn" data-help-open aria-expanded="false" aria-controls="adm-help">
+    <span class="adm-icon adm-icon-chat" aria-hidden="true"></span><span>{{ t('admin.shell.support.button', 'Ayuda') }}</span>
+  </button>
+  {% endif %}
+</div>
+{% endif %}
+{% if _feedback %}
+<section class="adm-help adm-feedback" id="adm-feedback" data-feedback role="dialog" aria-modal="false" aria-labelledby="adm-feedback-h" tabindex="-1" hidden
+         data-form="{{ static('platform/admin-opinion.mjs') }}" data-shot="{{ static('platform/screen-shot.mjs') }}"
+         data-failed="{{ t('admin.system.common.load_error_retry', 'No se pudo cargar. Reintentá.') }}">
+  <div class="adm-help-head">
+    <h2 id="adm-feedback-h">{{ t('admin.opinion.title', 'Tu opinión') }}</h2>
+    <button type="button" class="adm-help-close" data-help-close>{{ t('admin.shell.support.close', 'Cerrar') }}</button>
+  </div>
+  <div data-feedback-form></div>
+  <p class="cnt-save-msg" data-feedback-status role="status" aria-live="polite" hidden></p>
+</section>
+{% endif %}
+{% if _tips or _chat %}
+<section class="adm-help" id="adm-help" data-help role="dialog" aria-modal="false" aria-labelledby="adm-help-h" tabindex="-1" hidden>
+  <div class="adm-help-head">
+    <h2 id="adm-help-h">{{ t('admin.shell.gate.tab_tips', 'Consejos de uso') }}</h2>
+    <button type="button" class="adm-help-close" data-help-close>{{ t('admin.shell.support.close', 'Cerrar') }}</button>
+  </div>
+  {% if _tips %}
+  <ol class="adm-help-tips">
+    {% for tip in _tips %}
+    <li><h3>{{ tip.titulo }}</h3><p>{{ tip.texto | safe }}</p>{% if tip.donde %}<p class="adm-help-where">{{ tip.donde }}</p>{% endif %}</li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+  {% if _chat %}
+  <button type="button" class="btn adm-help-chat" data-support-chat hidden
+          data-connecting="{{ t('admin.shell.support.connecting', 'Conectando…') }}"
+          data-error="{{ t('admin.shell.support.error', 'No se pudo abrir el chat de ayuda. Probá de nuevo en un momento.') }}">{{ t('admin.shell.support.write', 'Escribir a soporte') }}</button>
+  {% endif %}
+</section>
+{% if _chat %}<script type="module" src="{{ static('platform/support-chat.mjs') }}"></script>{% endif %}
+{% endif %}
+{% if _tips or _chat or _feedback %}<script type="module" src="{{ static('platform/admin-help.mjs') }}"></script>{% endif %}
+<template id="sana-wa-notice">{% include "admin/partials/wa_notice.html" %}</template>
+<script>
+  // The one «WhatsApp notices do not work» line (partials/wa_notice.html): "" when they work.
+  // `text` gives the plain sentence for a confirm() box.
+  window.sanaWaNotice = function (text) {
+    var tpl = document.getElementById("sana-wa-notice");
+    var p = tpl && tpl.content && tpl.content.querySelector(".adm-wa-notice");
+    if (!p) return "";
+    return text ? (p.firstChild && p.firstChild.textContent || "").trim() : p.outerHTML;
+  };
+</script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

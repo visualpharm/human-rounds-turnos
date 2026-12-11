@@ -329,17 +329,22 @@ single metadata row, not a schema rollback) → [../UPGRADING.md](../UPGRADING.m
 
 Skip this unless you have a reason. With `TURNOS_QUEUE_WORKER` **unset** (the
 default), background jobs run as daemon threads inside the web container. If you
-later want to move that work out of the web process, one opt-in,
+later want to move that work out of the web process, two opt-ins,
 documented in [../architecture/deploy.md](../architecture/deploy.md):
 
 - **`TURNOS_QUEUE_WORKER=1`** — the web container also spawns and supervises
-  `python3 worker.py` as a child process in the same container. The web app's
-  `/health` never depends on the worker. The worker exposes its own
-  `/health` + `/ready` on `TURNOS_WORKER_HEALTH_PORT` (default `7710`, loopback
-  of the container). A down worker never makes the web app unhealthy.
+  the worker's processes (`worker.py`, one per group of `TURNOS_WORKER_GROUPS`)
+  as children in the same container. The web app's `/health` never depends on
+  the worker. Each worker process exposes its own `/health` + `/ready` on
+  `TURNOS_WORKER_HEALTH_PORT` (default `7710`, `7711` for the heavy group,
+  loopback of the container). A down worker never makes the web app unhealthy.
+- **`TURNOS_QUEUE_WORKER=service`** — the worker is a second application of the
+  same image (command `python3 -m app.worker_service`), and the patient files
+  live in a file store inside the installation that both reach. Its own
+  runbook: [worker-service.md](worker-service.md).
 
-There is no second-container mode (`external` was removed 2026-10-30; no
-installation ran it).
+(The old second-container mode `external` was removed 2026-10-30; no
+installation ran it.)
 
 Honest caveat on the worker's outbound reach: some migrated jobs send real
 traffic (reminders, WhatsApp, HSI pushes, B2 backups). `TURNOS_OUTBOUND_KILL=1`

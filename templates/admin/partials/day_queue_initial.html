@@ -1,46 +1,179 @@
 {#
-  First response for /admin/cola. This is deliberately independent of
-  admin-queue.js: it remains useful before JavaScript loads or when it is
-  unavailable, while the client renderer takes over for filters and actions.
+  First response for /admin/cola: the screen admin-queue.mjs settles on, in its
+  own markup (app/admin_panel/admin_cola_initial.py builds `q`). The controller
+  repaints the same DOM when it mounts, so nothing moves (2026-11-16); the
+  table engine fits the columns before it arrives (admin-queue-table.mjs,
+  booted from cola.html). Keep the two in step: tests/test_cola_first_paint.py
+  and tests/e2e/admin-cola-boot-parity.spec.mjs compare them.
 #}
-<section class="queue-server-initial" data-queue-server-rendered="true" aria-label="{{ t('admin.queue.titulo', 'Pacientes de hoy') }}">
-  {% if queue_data.total %}
-  {# One flat list for the day, by hour, the doctor as a column (the product owner
-     2026-11-08: "list today's patients, sign each one with the doctor, do
-     not group them by doctor"): the first paint is the
-     screen the controller settles on. The row is the controller's row
-     (the product owner 2026-11-09): «Name, N años», the doctor with the service under
-     the name, no DNI and no attendance — those live in the card. A
-     doctor's own screen has no doctor column — every row is theirs — and
-     carries the service under the patient when the day mixes services. #}
-  {% set con_medico = rol != 'medico' %}
-  {% set filas = [] %}
-  {% set servicios = [] %}
-  {% for grupo in queue_data.grupos %}{% for turno in grupo.turnos or [] %}{% set _ = filas.append([turno.hora or '', grupo, turno]) %}{% if turno.servicio and turno.servicio not in servicios %}{% set _ = servicios.append(turno.servicio) %}{% endif %}{% endfor %}{% endfor %}
-  {% set servicio_bajo_nombre = not con_medico and servicios | length > 1 %}
-  <table class="cnt-table queue-table queue-server-table">
-    <thead>
-      <tr>
-        <th scope="col">{{ t('admin.queue.table.hora', 'Hora') }}</th>
-        <th scope="col">{{ t('admin.queue.table.paciente', 'Paciente') }}</th>
-        {% if con_medico %}<th scope="col">{{ t('admin.queue.table.medico', 'Médico') }}</th>{% endif %}
-      </tr>
-    </thead>
-    <tbody>
-      {% for fila in filas | sort(attribute='0') %}{% set grupo = fila[1] %}{% set turno = fila[2] %}
-      <tr>
-        <td data-label="{{ t('admin.queue.table.hora', 'Hora') }}">{{ turno.hora }}</td>
-        <td data-label="{{ t('admin.queue.table.paciente', 'Paciente') }}" class="queue-td-pat"><span class="queue-pat-line"><span class="queue-pat-link">{{ queue_name_age(turno) }}</span></span>{% if servicio_bajo_nombre and turno.servicio %}<span class="queue-sub">{{ turno.servicio }}</span>{% endif %}</td>
-        {% if con_medico %}<td data-label="{{ t('admin.queue.table.medico', 'Médico') }}" class="queue-td-doc">{{ queue_display_name(grupo.medico) or t('admin.queue.group.sin_medico', 'Sin médico asignado') }}{% if turno.servicio or grupo.especialidad %}<span class="queue-sub">{{ turno.servicio or grupo.especialidad }}</span>{% endif %}</td>{% endif %}
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
-  {# Free hours are hidden until «Mostrar horarios libres» (the product owner 27.10, q1044534):
-     a day of open agendas only says so and points at the checkbox, as the
-     controller does. #}
-  {% if not queue_data.total %}
-  <p class="adm-empty">{{ t('admin.queue.empty.sin_turnos', 'No hay turnos aprobados para {fecha}.', fecha=t('date.today_lower', 'hoy')) }}{% if queue_data.grupos | selectattr('libres') | list %} {{ t('admin.queue.empty.hay_libres_hint', 'Hay agendas abiertas: marcá «Mostrar horarios libres» para verlas.') }}{% endif %}</p>
-  {% endif %}
-</section>
+{%- macro day_step(direction) -%}
+{%- set lbl = t('admin.queue.calendar.previous_day', 'Día anterior con turnos') if direction < 0 else t('admin.queue.calendar.next_day', 'Día siguiente con turnos') -%}
+<button type="button" class="queue-icon-btn queue-seg-arrow" data-cola-nav="{{ direction }}" aria-label="{{ lbl }}" title="{{ lbl }}"><span class="queue-icon {{ 'queue-icon-prev' if direction < 0 else 'queue-icon-next' }}" aria-hidden="true"></span></button>
+{%- endmacro -%}
+{%- macro consulta(iv, fila=false) -%}
+{%- if iv.atendido and fila -%}<span class="queue-triage-atendido">{{ t('admin.queue.triage.atendido', 'Atendido') }}</span>
+{%- elif iv.atendido -%}<span class="queue-triage-atendido">{{ t('admin.queue.triage.atendido', 'Atendido') }}</span> <button data-export-omit type="button" class="btn btn-quiet btn-sm queue-consult" data-iniciar-consulta="{{ iv.id }}">{{ t('admin.queue.triage.ver_consulta', 'Ver consulta') }}</button>
+{%- elif iv.iniciar -%}<button data-export-omit type="button" class="btn btn-ok btn-sm queue-consult" data-iniciar-consulta="{{ iv.id }}">{{ t('admin.queue.triage.iniciar_consulta', 'Iniciar consulta') }}</button>
+{%- endif -%}
+{%- endmacro -%}
+{%- macro bars(f) -%}
+<button type="button" class="forecast-bars-btn" data-forecast-info="" data-no-clip-pop aria-expanded="false" aria-controls="forecast-info-pop" data-forecast-patient="{{ f.line }}" data-forecast-why="{{ f.why }}"><span class="med-occupancy queue-forecast queue-forecast--{{ f.tone }}" role="img" aria-label="{{ f.line }}" data-segments="{{ f.level }}">{% for i in range(3) %}<span class="med-occupancy-segment{{ ' is-filled' if i < f.level }}" aria-hidden="true"></span>{% endfor %}</span></button>
+{%- endmacro -%}
+{%- set q = queue_view -%}
+<p id="cola-live" class="sr-only" role="status" aria-live="polite" data-queue-server-rendered="true"></p>
+<div class="queue-controls">
+{%- if q.medico -%}
+<input type="search" class="adm-search queue-search" data-cola-buscar="1" autocomplete="off" placeholder="{{ t('admin.queue.filters.buscar_placeholder_medico', 'Paciente o DNI') }}" aria-label="{{ t('admin.queue.filters.buscar_aria_medico', 'Buscar paciente de hoy por nombre o DNI') }}" value="">
+{%- else -%}
+<input type="search" class="adm-search queue-search" data-cola-buscar="1" autocomplete="off" placeholder="{{ t('admin.queue.filters.buscar_placeholder', 'Paciente o médico') }}" aria-label="{{ t('admin.queue.filters.buscar_aria', 'Buscar en la cola por paciente, médico, servicio o fecha') }}" value="">
+{%- endif -%}
+{#- The funnel admin-control-fit.mjs plants (and wires) next to the search: drawn here so it is not planted a moment later on a line of its own (360 px). -#}
+{%- if q.filters or q.libres -%}<button type="button" class="adm-filter-toggle" data-filter-toggle aria-expanded="false" aria-label="{{ t('admin.queue.toolbar.filtros_aria', 'Filtros') }}"><span class="adm-filter-icon" aria-hidden="true"></span><span class="adm-filter-count" hidden></span></button>{%- endif -%}
+<div class="queue-date-picker"><div class="queue-datenav"><span class="queue-date-label">{{ q.date_label }}</span><div class="queue-day-seg" role="group" aria-label="{{ t('admin.queue.calendar.day_nav', 'Cambiar de día') }}">{{ day_step(-1) }}<button type="button" class="queue-day-hoy" data-cola-hoy="1"{% if q.hoy %} aria-current="date"{% endif %}>{{ t('admin.queue.calendar.today', 'Hoy') }}</button>{{ day_step(1) }}</div>
+{%- set mes = t('admin.queue.calendar.show_month', 'Ver mes') -%}
+<button type="button" class="queue-icon-btn queue-month-btn" data-cola-calendar-toggle="1" aria-pressed="false" aria-label="{{ mes }}" title="{{ mes }}"><span class="queue-icon queue-icon-calendar" aria-hidden="true"></span></button>
+{#- The group action of the ticked turnos: right after the calendar, filled by the controller (2026-11-29). -#}
+<div class="queue-seg queue-bulk" data-cola-bulk role="group" aria-label="{{ t('admin.queue.bulk.grupo', 'Acciones para los turnos elegidos') }}" hidden></div></div></div>
+{#- The doctor's own switch and door sign wait behind the settings icon of the day's row (the product owner, 2026-11-28). -#}
+{%- if q.entrevista_cfg -%}
+{%- set que_es = t('admin.intake.explainer.summary', 'Qué es la entrevista previa') -%}
+{%- set ajustes = t('admin.queue.settings.aria', 'Ajustes') -%}
+<div class="cnt-gear-wrap queue-settings"><button type="button" class="cnt-gear-btn" data-cola-settings aria-label="{{ ajustes }}" title="{{ ajustes }}" aria-haspopup="true" aria-expanded="false"><span class="adm-icon adm-icon-settings" aria-hidden="true"></span></button><div class="cnt-gear-pop queue-settings-pop" data-cola-settings-pop><div class="queue-entrevista-cfg"><label class="queue-entrevista-switch">{{ t('admin.queue.intake.switch', 'Entrevista previa') }}<span class="hor-switch"><input type="checkbox" role="switch" data-entrevista-toggle="{{ '0' if q.entrevista_cfg.efectivo else '1' }}"{% if q.entrevista_cfg.efectivo %} checked{% endif %}><span></span></span></label><button type="button" class="queue-icon-btn" data-cola-explainer="1" aria-expanded="false" aria-label="{{ que_es }}" title="{{ que_es }}"><span class="queue-icon queue-icon-info" aria-hidden="true"></span></button>
+{%- if q.entrevista_cfg.efectivo -%}<a href="{{ q.entrevista_cfg.cartel_url }}" target="_blank" rel="noopener">{{ t('admin.queue.intake.cartel', 'Cartel para la puerta') }}</a>{%- endif -%}
+</div></div></div>
+{%- endif -%}
+{%- set elegir = t('admin.queue.filters.elegir_columnas', 'Elegir columnas') -%}
+{%- set descargar = t('admin.shell.export.button', 'Descargar') -%}
+<div class="queue-actions"><div class="cnt-gear-wrap queue-columns"><button type="button" class="cnt-gear-btn" data-cola-gear aria-label="{{ elegir }}" title="{{ elegir }}" aria-haspopup="true" aria-expanded="false"><span class="adm-icon" aria-hidden="true"></span></button><div class="cnt-gear-pop" data-cola-gear-pop>
+{%- for opt in q.gear -%}<label class="cnt-gear-opt"><input type="checkbox" data-cola-col="{{ opt.key }}"{% if opt.checked %} checked{% endif %}><span>{{ opt.label }}</span></label>{%- endfor -%}
+</div></div><button type="button" class="cnt-gear-btn tbl-export-btn" data-tbl-export="#cola-results" aria-label="{{ descargar }}" title="{{ descargar }}"><span class="adm-icon adm-icon-download" aria-hidden="true"></span></button><span class="queue-print-slot" data-cola-print-slot>
+{%- if q.print_href -%}{%- set imprimir = t('admin.queue.print.print', 'Imprimir') -%}<a class="queue-icon-btn" data-cola-imprimir href="{{ q.print_href }}" target="_blank" rel="noopener" aria-label="{{ imprimir }}" title="{{ imprimir }}"><span class="queue-icon queue-icon-print" aria-hidden="true"></span></a>{%- endif -%}
+</span></div><div class="queue-filters">
+{%- for f in q.filters -%}
+<select class="adm-sel {{ f.cls }}" aria-label="{{ f.aria }}" {{ f.attr }}="1">{% for o in f.options %}<option value="{{ o.value }}"{% if o.value|string == f.value %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+{%- endfor -%}
+{%- if q.libres -%}<label class="queue-free-chk"><input type="checkbox" data-cola-libres="1">{{ t('admin.queue.filters.mostrar_libres', 'Mostrar horarios libres') }}</label>{%- endif -%}
+</div></div>
+{#- The AI's notice rides with each text the AI wrote: a mark before the summary that says the whole notice (2026-11-28). -#}
+{%- macro ai_mark() -%}
+{%- set aviso = t('ai.notice.clinical', 'Contenido elaborado con inteligencia artificial. Revisá las fuentes antes de confirmar o usarlo en la atención.') -%}
+<span class="queue-ai-mark" data-ai-notice="clinical" role="img" aria-label="{{ aviso }}" title="{{ aviso }}"></span>
+{%- endmacro -%}
+{%- if q.sin_turno -%}
+<section class="queue-unmatched" aria-label="{{ t('admin.queue.intake.sin_turno_aria', 'Entrevistas previas sin turno') }}"><h3 class="queue-unmatched-h">{{ t('admin.queue.intake.sin_turno_h', 'Entrevistas previas sin turno') }}</h3><ul class="queue-unmatched-list">
+{%- for iv in q.sin_turno -%}
+<li class="queue-unmatched-item"><span class="queue-unmatched-head"><span class="queue-unmatched-name">{{ iv.nombre or t('admin.queue.overlay.sin_nombre', '(sin nombre)') }}</span>
+{%- if iv.hora %}<span class="queue-unmatched-hour">{{ iv.hora }}</span>{% endif -%}
+{%- if iv._iv.curso %}<span class="queue-triage-curso">{{ t('admin.queue.triage.en_curso', 'En curso') }}</span>{% elif iv._iv.chip %}<span class="queue-triage queue-triage--{{ iv._iv.chip.cls }}">{{ iv._iv.chip.label }}</span>{% endif -%}
+</span>
+{%- if (iv.resumen or '')|trim %}<span class="queue-unmatched-resumen">{{ ai_mark() }}{{ iv.resumen|trim }}</span>{% endif -%}
+{%- if iv._iv.atendido or iv._iv.iniciar %}<span class="queue-unmatched-accion">{{ consulta(iv._iv) }}</span>{% endif -%}
+</li>
+{%- endfor -%}
+</ul></section>
+{%- endif -%}
+{%- if q.hsi -%}
+{%- set titulo = t('admin.hsi.instalar_link', 'Cargar turnos en HSI con un toque') -%}
+<div class="hsi-instalar" id="queue-hsi-instalar"><button type="button" class="hsi-instalar-link" popovertarget="queue-hsi-instalar-pop" aria-haspopup="dialog">{{ titulo }}</button><div class="hsi-instalar-pop" id="queue-hsi-instalar-pop" popover role="dialog" aria-label="{{ titulo }}"><div class="hsi-instalar-head"><p class="hsi-instalar-t">{{ titulo }}</p><button type="button" class="hsi-instalar-x hr-x" popovertarget="queue-hsi-instalar-pop" popovertargetaction="hide" aria-label="{{ t('admin.hsi.instalar_cerrar', 'Cerrar') }}"></button></div><p>{{ t('admin.hsi.instalar_que', 'HSI Humanizador es una extensión de Chrome. Al lado de cada turno aparece «Cargar en HSI»: con un toque completa el «Nuevo turno» de HSI en tu pestaña, y vos revisás y apretás Confirmar.') }}</p><ol class="hsi-instalar-pasos"><li>
+{%- if q.hsi.tienda -%}<a href="{{ q.hsi.tienda }}" target="_blank" rel="noopener">{{ t('admin.hsi.instalar_tienda', 'Instalá HSI Humanizador en Chrome') }}</a>
+{%- else -%}<a href="{{ q.hsi.zip }}" download>{{ t('admin.hsi.instalar_zip', 'Descargá HSI Humanizador (ZIP)') }}</a>{%- endif -%}
+</li><li>{{ t('admin.hsi.instalar_paso_hsi', 'Abrí HSI en otra pestaña de Chrome, con tu usuario.') }}</li><li>{{ t('admin.hsi.instalar_paso_recargar', 'Recargá esta página: al lado de cada turno aparece «Cargar en HSI».') }}</li></ol>
+{%- if q.hsi.guia %}<p class="hsi-instalar-guia"><a href="{{ q.hsi.guia }}" target="_blank" rel="noopener">{{ t('admin.hsi.instalar_guia', 'Cómo se instala (PDF)') }}</a></p>{% endif -%}
+</div></div>
+{%- endif -%}
+{%- if q.empty_day -%}
+{%- if q.empty_text %}<p class="adm-empty">{{ q.empty_text }}</p>{% endif -%}
+{%- else -%}
+<div id="cola-results">
+{%- if q.results_empty -%}
+<p class="adm-empty">{{ q.results_empty.text }}</p>
+{%- if q.seen_link %}<button type="button" class="queue-show-empty queue-show-seen" data-cola-estado="atendidos">{{ q.seen_link }}</button>{% endif -%}
+{%- if q.results_empty.ver_libres %}<button type="button" class="queue-show-empty" data-cola-ver-libres="1">{{ t('admin.queue.empty.ver_libres', 'Ver horarios libres') }}</button>{% endif -%}
+{%- if q.results_empty.ver_todos %}<button type="button" class="queue-doctor-all" data-cola-doctor="">{{ t('admin.queue.table.ver_todos', 'Ver todos los médicos') }}</button>{% endif -%}
+{%- else -%}
+{%- if q.elegido -%}
+<div class="queue-doctor-head" data-cola-elegido="{{ q.elegido.key }}"><h2 data-export-title-part>{{ q.elegido.label }}</h2>{% if q.elegido.detalle %}<span class="queue-doctor-sub">{{ q.elegido.detalle }}</span>{% endif %}{% if q.elegido.volver %}<button type="button" class="queue-doctor-all" data-cola-doctor="">{{ t('admin.queue.table.ver_todos', 'Ver todos los médicos') }}</button>{% endif %}</div>
+{%- elif q.servicio_comun -%}
+<div class="queue-doctor-head queue-service-head"><h2 data-export-title-part>{{ q.servicio_comun }}</h2></div>
+{%- endif -%}
+{%- set tb = q.table -%}
+<div class="cnt-table-wrap queue-wrap"><table class="cnt-table queue-table" data-tbl-propia data-export-day="{{ q.dia }}" data-cola-chosen="{{ tb.chosen|join(' ') }}"><caption class="sr-only">{{ tb.caption }}</caption><colgroup>{% for c in tb.cols %}<col data-col="{{ c.key }}">{% endfor %}</colgroup><thead><tr>
+{%- for c in tb.cols -%}
+{%- if c.key == 'relleno' -%}<th class="cnt-th" data-col="relleno" aria-hidden="true"></th>
+{%- elif c.key == 'sel' -%}<th scope="col" class="cnt-th cnt-th-check queue-th-sel" data-col="sel" data-tbl-repite data-export-skip><input type="checkbox" data-cola-sel-all aria-label="{{ t('admin.queue.bulk.elegir_todos', 'Elegir todos los turnos') }}"></th>
+{%- elif not c.sortable -%}<th scope="col" class="cnt-th" data-col="{{ c.key }}" data-tbl-repite>{{ c.label }}</th>
+{%- else -%}<th scope="col" aria-sort="{{ 'ascending' if c.on else 'none' }}" tabindex="0" class="cnt-th cnt-th-sortable{{ ' on' if c.on }}" data-col="{{ c.key }}" data-cola-sort="{{ c.key }}"{% if c.key == 'asistencia' %} aria-label="{{ c.label }}"{% endif %} title="{{ c.title }}">{% if c.key == 'asistencia' %}<span class="med-occupancy queue-forecast queue-th-bars" aria-hidden="true"><span class="med-occupancy-segment is-filled"></span><span class="med-occupancy-segment is-filled"></span><span class="med-occupancy-segment is-filled"></span></span>{% else %}{{ c.label }}{% endif %}<span class="queue-arrow" aria-hidden="true">{{ '▲' if c.on }}</span></th>
+{%- endif -%}
+{%- endfor -%}
+</tr></thead><tbody>
+{%- for r in tb.rows -%}
+{%- if r.now -%}
+<tr class="queue-now-tr"><td class="queue-now-td" colspan="{{ tb.cols|length }}"><span class="queue-now"><span class="queue-now-t">{{ r.now }}</span><span class="queue-now-l"></span></span></td></tr>
+{%- else -%}
+<tr class="cnt-tr{{ ' queue-tr-done' if r.done }}" data-cola-row="{{ r.id }}"{% if r.consulta %} data-cola-consulta="{{ r.consulta }}"{% endif %} data-export-dni="{{ r.dni }}"{% if r.hsi_off %} data-hsi-off="1"{% endif %}>
+{%- for k in tb.col_keys -%}
+{%- if k == 'sel' -%}
+<td data-col="sel" class="cnt-td-check queue-td-sel" data-export-skip><input type="checkbox" data-cola-sel="{{ r.id }}" aria-label="{{ r.sel_aria }}"></td>
+{%- elif k == 'hora' -%}
+<td data-col="hora" data-label="{{ t('admin.queue.table.hora', 'Hora') }}"><span class="queue-hour{{ ' queue-hour-overdue' if r.overdue }}"><span>{{ r.hora }}</span>{% if r.sobreturno %}{% set st = t('admin.queue.free_slot.sobreturno', 'Sobreturno') %}<span class="queue-overbooking" title="{{ st }}" aria-label="{{ st }}">S/T</span>{% endif %}</span></td>
+{%- elif k == 'paciente' -%}
+<td data-col="paciente" data-label="{{ t('admin.queue.table.paciente', 'Paciente') }}" class="queue-td-pat" data-export="{{ r.texto }}"><span class="queue-pat-line">{% if r.consulta %}<a class="queue-pat-link" href="/admin/consult?interview={{ r.consulta|urlencode }}" aria-label="{{ r.consulta_aria }}">{{ r.texto_nombre }}{% if r.texto_resto %}<span class="queue-pat-age">{{ r.texto_resto }}</span>{% endif %}</a>{% else %}<button type="button" class="queue-pat-link" data-cola-abrir="{{ r.id }}" aria-haspopup="dialog" aria-label="{{ r.ficha_aria }}">{{ r.texto_nombre }}{% if r.texto_resto %}<span class="queue-pat-age">{{ r.texto_resto }}</span>{% endif %}</button>{% endif %}
+{%- if r.orden_aria -%}<button type="button" class="queue-orden" data-cola-abrir="{{ r.id }}" data-export-omit aria-haspopup="dialog" aria-label="{{ r.orden_aria }}"><span class="queue-orden-ico" aria-hidden="true"></span>{{ t('admin.queue.table.orden', 'Orden') }}</button>{%- endif -%}
+{%- if not r.hsi_off -%}<button type="button" class="queue-hsi-hook" data-hr-hsi="{{ r.id }}" data-hr-hsi-dia="{{ q.dia }}" data-export-omit></button>{%- endif -%}
+</span>{% if r.servicio_bajo %}<span class="queue-sub" data-export-omit>{{ r.servicio_bajo }}</span>{% endif %}{% if r.animal %}<span class="queue-sub" data-export-omit>{{ r.animal }}</span>{% endif %}</td>
+{%- elif k == 'medico' -%}
+<td data-col="medico" data-label="{{ tb.medico_label }}" class="queue-td-doc" data-export="{{ r.doctor }}"><button type="button" class="queue-doctor-link" data-cola-doctor="{{ r.doctor_key }}" aria-label="{{ r.doctor_aria }}">{{ r.doctor }}</button></td>
+{%- elif k == 'servicio' -%}
+<td data-col="servicio" data-label="{{ t('admin.queue.table.servicio', 'Servicio') }}" class="queue-td-clip{{ ' queue-td-empty' if not r.servicio_col }}"{% if r.servicio_col %} title="{{ r.servicio_col }}"{% endif %}>{{ r.servicio_col }}</td>
+{%- elif k == 'confirmo' -%}
+<td data-col="confirmo" data-label="{{ t('admin.queue.table.confirmo', 'Confirmó') }}" class="queue-td-confirm{{ ' queue-td-empty' if not r.confirmacion }}">
+{%- if r.confirmacion == 'si' -%}<span class="queue-confirm queue-confirm-yes">{{ t('admin.queue.confirm.si', 'Sí') }}</span>
+{%- elif r.confirmacion == 'no' -%}<span class="queue-confirm queue-confirm-no" title="{{ t('admin.queue.confirm.aviso_no', 'Avisó que no viene') }}">{{ t('admin.queue.confirm.no', 'No') }}</span>
+{%- else -%}<span class="queue-confirm-none" aria-label="{{ t('admin.queue.confirm.sin_respuesta', 'Sin respuesta') }}">—</span>{%- endif -%}
+</td>
+{%- elif k == 'solicitado' -%}
+<td data-col="solicitado" data-label="{{ t('admin.queue.table.solicitado', 'Solicitado') }}">{{ r.solicitado }}</td>
+{%- elif k == 'cobertura' -%}
+<td data-col="cobertura" data-label="{{ t('admin.queue.table.cobertura', 'Cobertura') }}" class="queue-td-clip{{ ' queue-td-empty' if not r.cobertura }}"{% if r.cobertura %} title="{{ r.cobertura }}"{% endif %}>{{ r.cobertura }}</td>
+{%- elif k == 'triaje' -%}
+{%- set iv = r.entrevista -%}
+{%- if not iv or iv.vacia -%}<td data-col="triaje" class="queue-td-triage queue-td-empty"></td>
+{%- else -%}
+<td data-col="triaje" class="queue-td-triage">
+{%- set parts = [] -%}
+{%- if iv.curso %}{% set _ = parts.append('curso') %}{% elif iv.chip %}{% set _ = parts.append('chip') %}{% endif -%}
+{%- if iv.actualizada %}{% set _ = parts.append('act') %}{% endif -%}
+{%- for p in parts -%}
+{%- if not loop.first %} {% endif -%}
+{%- if p == 'curso' -%}<span class="queue-triage-curso">{{ t('admin.queue.triage.en_curso', 'En curso') }}</span>
+{%- elif p == 'chip' -%}<span class="queue-triage queue-triage--{{ iv.chip.cls }}">{{ iv.chip.label }}</span>
+{%- else -%}<span class="queue-triage-actualizada" title="{{ t('admin.queue.triage.actualizada_title', 'El paciente agregó información después de la primera entrevista') }}">{{ t('admin.queue.triage.actualizada', 'Actualizada') }}</span>{%- endif -%}
+{%- endfor -%}
+</td>
+{%- endif -%}
+{%- elif k == 'resumen' -%}
+{%- set iv = r.entrevista -%}
+{%- if iv and iv.resumen -%}<td data-col="resumen" class="queue-td-resumen"><span class="queue-summary" data-ai-notice="clinical" title="{{ iv.resumen_title }}">{% for trozo, marcado in iv.resumen_trozos %}{% if marcado %}<mark class="queue-mark queue-mark--{{ iv.tono }}">{{ trozo }}</mark>{% else %}{{ trozo }}{% endif %}{% endfor %}</span></td>
+{%- else -%}<td data-col="resumen" class="queue-td-resumen queue-td-empty"></td>{%- endif -%}
+{%- elif k == 'asistencia' -%}
+{%- if r.forecast -%}<td data-col="asistencia" class="queue-td-forecast" data-export="{{ r.forecast.line }}">{{ bars(r.forecast) }}</td>
+{%- else -%}<td data-col="asistencia" class="queue-td-forecast queue-td-empty"></td>{%- endif -%}
+{%- elif k == 'llegada' -%}
+{%- set iv = r.entrevista -%}
+{%- set accion = iv and (iv.atendido or (iv.iniciar and not (r.llegada and r.llegada.tone == 'absent'))) -%}
+{%- set barras = r.forecast and r.arrival_bars -%}
+{%- set exporta = [r.llegada.text if r.llegada else '', r.forecast.line if barras else '']|select|join(' · ') -%}
+{%- if r.llegada or accion or barras -%}<td data-col="llegada" class="queue-td-arrival" data-export="{{ exporta }}"><span class="queue-arrival-bars" data-export-omit>{% if barras %}{{ bars(r.forecast) }}{% endif %}</span>{% if r.llegada %}<span class="queue-arrival queue-arrival--{{ r.llegada.tone }}">{{ r.llegada.text }}</span>{% endif %}{% if accion %}<span class="queue-consult-box">{{ consulta(iv, true) }}</span>{% endif %}</td>
+{%- else -%}<td data-col="llegada" class="queue-td-arrival queue-td-empty"></td>{%- endif -%}
+{%- elif k == 'relleno' -%}
+<td data-col="relleno"></td>
+{%- endif -%}
+{%- endfor -%}
+</tr>
+{%- endif -%}
+{%- endfor -%}
+</tbody></table></div>
+{%- if q.seen_link %}<button type="button" class="queue-show-empty queue-show-seen" data-cola-estado="atendidos">{{ q.seen_link }}</button>{% endif -%}
+{%- endif -%}
+</div>
+{%- endif -%}

@@ -93,9 +93,15 @@ drift; `_reemplazar` fails at import if a replaced paragraph changes.
 `test_legal.TestContenidoInstitucional` re-runs every factual pin against the
 institutional text.
 
-**Translation.** The canonical body is in the pack's language; other languages go
-through `translate.localized_text("legal.<doc>", …)`, the same content cache the
-preparations use. If the translation comes back with a different set of
+**Translation.** The canonical body is in the pack's language; other languages are
+read from the translation cache (`translate.cached_text("legal.<doc>", …)`), never
+translated inside the request: a document takes up to 60 s to translate and, with
+the provider down, every visit would pay it again. The cache is filled ahead of
+time by the translation warm-up (`ops/translate_warmup.py`, a boot-time pass and
+then every 6 hours, as a thread or as the queue worker's task;
+`legal.warm_entries()` is the exact key and text the page looks up). Until a
+document is translated, and after an edit of its text, a visitor in another
+language reads the Spanish original. If the translation comes back with a different set of
 `{{sitio.*}}` tokens than the source, it is **discarded** and the canonical text
 is served: a legal page in the wrong language beats a legal page that lost the
 name of the institution mid-sentence.
@@ -166,11 +172,14 @@ surname is masked; "molina" the common word is not.
 | Profile draft (`health_profile`) | transcript/previous profile scrubbed; draft restored, never saved automatically |
 | Consultation wording (`consult_compose`) | patient/practitioner identifiers and text scrubbed; reply restored before schema coercion |
 | Lab reading (`lab_analysis`) | report text scrubbed/restored by DNI |
-| **Whole image/PDF: referral, DNI, laboratory upload, interview attachment** | **sent as is, deliberately** |
+| Referral and laboratory images | masked locally by `app/core/scan_mask.py` (Tesseract, black boxes over patient identifiers); if masking fails, `TURNOS_SCAN_MASK_SEND_ANYWAY` (Ajustes, default on) decides: send as is with a log line, or do not send and route to manual review |
+| **DNI photo (`ocr_dni`), interview attachment** | **sent as is, deliberately** |
 
-These whole-document images are the deliberate exceptions to text scrubbing. Reading it whole is
-the entire point, and blanking parts of a photo would make it impossible to
-verify the order is valid. That is stated in plain words in the privacy policy —
+The DNI photo is read for exactly the identifiers it carries, and the interview
+photo is a clinical image; both are the deliberate exceptions. Handwriting is not
+read by OCR, so it is not masked. All of it is stated in plain words in the
+privacy policy and the terms (same sentence in both: "tapamos los datos antes de
+enviar y, si no se puede, según la configuración del centro, se envía igual") —
 which is the reason both halves live in the same doc.
 
 The `system` message gets only the known-value pass, never the numeric sweep: it
@@ -221,7 +230,7 @@ erasure ledger.
 ## Tests
 
 - `tests/test_legal.py` — the clauses that cannot disappear (external servers,
-  reasonable-effort anonymisation, order image sent as is, chat/history without
+  reasonable-effort anonymisation, order image masked (send-anyway on failure), chat/history without
   personal data, rights channel and deadlines, photos and Gravatar, demo does not apply) for both
   the prototype and the institutional version, what the institutional version must never say, its
   counsel markers, the markdown renderer, the translation

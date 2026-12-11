@@ -48,8 +48,9 @@ async def get_reset_password(token: str = Query("", description="The one-use tok
     # unreadable) falls back to the form; the POST still enforces the token.
     # The username comes from the token row, never from the query string.
     usuario = await run_in_threadpool(password_reset.token_usuario, token)
+    registro = await run_in_threadpool(password_reset.registration_account, usuario)
     body = password_reset.page_html(token, valido=(usuario is not False),
-                                    usuario=usuario or None)
+                                    usuario=usuario or None, registro=registro)
     return Response(
         content=body, status_code=200,
         headers={"Content-Type": "text/html; charset=utf-8",
@@ -76,7 +77,8 @@ async def post_reset_password(
     token = str((body or {}).get("token") or "")
     try:
         result = await run_in_threadpool(password_reset.reset_password, token, password,
-                                        request.headers, request.client.host if request.client else "")
+                                        request.headers, request.client.host if request.client else "",
+                                        str((body or {}).get("email") or "").strip())
     except password_reset.ResetError as exc:
         return _json_response(exc.payload, status=exc.status)
     response = _json_response(result.body, status=result.status)

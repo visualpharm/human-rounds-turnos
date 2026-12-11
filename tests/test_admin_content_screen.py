@@ -46,13 +46,13 @@ SCREENS = (
 )
 
 BASE_COHORT = ("platform/i18n.mjs", "admin-shell.js", "platform/admin-alerts.mjs")
-SHARED_COHORT = BASE_COHORT + ("platform/admin-control-fit.mjs", "platform/admin-content.mjs")
+SHARED_COHORT = BASE_COHORT + ("platform/admin-control-fit.mjs", "platform/photo-zoom.mjs", "platform/admin-content.mjs")
 DOCTOR_ONLY = ("islands/MedCal.mjs",
                "vendor/preact.module.js")
-DOCTOR_ORDER = BASE_COHORT + ("platform/admin-control-fit.mjs",
+DOCTOR_ORDER = BASE_COHORT + ("platform/admin-control-fit.mjs", "platform/photo-zoom.mjs",
                 "islands/MedCal.mjs",
                 "platform/admin-content.mjs")
-SERVICE_ORDER = BASE_COHORT + ("platform/admin-control-fit.mjs",
+SERVICE_ORDER = BASE_COHORT + ("platform/admin-control-fit.mjs", "platform/photo-zoom.mjs",
                 "platform/admin-content.mjs")
 
 

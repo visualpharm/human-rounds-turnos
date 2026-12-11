@@ -17,8 +17,10 @@ and the `Response` is built natively with the public response contract
 from fastapi import APIRouter, Depends, Request
 from starlette.responses import Response
 
+from app.ai import abuse_guard
 from app.auth import turnstile
 from app.core import api_body, deps
+from app.cuentas import session_user
 from app.modules.turnos import api_models, searches
 from app.core.http_json import gzip_json_response as _json_response
 
@@ -38,7 +40,8 @@ async def _search_log(request: Request,
         client = request.client
         ip = turnstile.client_ip_from(
             request.headers, client.host if client else "")
-        return searches.build_search_log(ip, body.raw, request.headers.get("user-agent", ""))
+        return searches.build_search_log(ip, body.raw, request.headers.get("user-agent", ""),
+                                         patient=session_user.limit_dni(request))
 
     status, payload = await api_body.run(body, _call)
     if payload is None:

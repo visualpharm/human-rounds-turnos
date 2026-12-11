@@ -19,8 +19,10 @@ async function fixture(t, surface, api) {
     const request = route.request(), path = new URL(request.url()).pathname;
     if (path.startsWith('/static/platform/')) return route.fulfill({ contentType: 'application/javascript', body: readFileSync(new URL('../static/platform/' + path.split('/').at(-1), import.meta.url), 'utf8') });
     if (path.startsWith('/api/')) return api(route, path, request);
-    const manifest = Object.fromEntries(['i18n', 'dates', 'admin-session'].map(name => ['platform/' + name + '.mjs', '/static/platform/' + name + '.mjs']));
-    return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="es"><head><script>window.SANA_STATIC=${JSON.stringify(manifest)};window.SANA_I18N={active:'es',catalog:{}};</script></head><body><h1 id="adm-h1"></h1><nav><a href="/admin/settings" data-settings-view="general">General</a><a href="/admin/settings?view=integrations" data-settings-view="integrations">Integrations</a></nav><div id="sec-${surface}"></div><script type="module">const m=await import('/static/platform/admin-${surface}.mjs');${surface === 'knowledge' ? 'await m.mount()' : "await m.mount(document.getElementById('sec-settings')).ready"};window.controllerReady=true;</script></body></html>` });
+    // the admin shell is on every panel page: it owns the shared empty state
+    if (path === '/admin-shell.js') return route.fulfill({ contentType: 'application/javascript', body: readFileSync(new URL('../static/root/admin-shell.js', import.meta.url), 'utf8') });
+    const manifest = Object.fromEntries(['i18n', 'dates', 'admin-session', 'admin-title'].map(name => ['platform/' + name + '.mjs', '/static/platform/' + name + '.mjs']));
+    return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="es"><head><script>window.SANA_STATIC=${JSON.stringify(manifest)};window.SANA_I18N={active:'es',catalog:{}};</script><script src="/admin-shell.js"></script></head><body><h1 id="adm-h1"></h1><nav><a href="/admin/settings" data-settings-view="general">General</a><a href="/admin/settings?view=integrations" data-settings-view="integrations">Integrations</a></nav><div id="sec-${surface}"></div><script type="module">const m=await import('/static/platform/admin-${surface}.mjs');${surface === 'knowledge' ? 'await m.mount()' : "await m.mount(document.getElementById('sec-settings')).ready"};window.controllerReady=true;</script></body></html>` });
   });
   await page.goto(ORIGIN + '/admin/' + surface);
   await page.waitForFunction(() => window.controllerReady === true);
@@ -97,8 +99,10 @@ test('Settings keeps an unsaved checkbox through section navigation and submits 
   await page.locator('[data-settings-view=integrations]').click();
   await page.locator('[data-settings-view=general]').click();
   assert.equal(await checkbox.isChecked(), false);
-  await page.locator('.set-guardar[data-grupo=turnos]').click();
-  await page.waitForFunction(() => document.querySelector('[data-msg=turnos]').textContent === 'Guardado.');
+  // One «Guardar» for the screen (D5): it sends only the section that changed.
+  await page.locator('[data-guardar-todo]').click();
+  await page.waitForFunction(() => document.querySelector('[data-msg=general]').textContent === 'Guardado.');
   assert.equal(writes.length, 1);
+  assert.equal(writes[0].grupo, 'turnos');
   assert.equal(writes[0].valores.TURNOS_PHOTO_AUTO_ENHANCE, '0');
 });

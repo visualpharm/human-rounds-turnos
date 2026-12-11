@@ -10,5 +10,7 @@
   "zoonosis.rodent_h": "ネズミなどのげっ歯類が媒介する病気を防ぎましょう",
   "zoonosis.whatsapp_lead": "WhatsApp",
   "zoonosis.nota_default": "これは市営の保健サービスです。ペットの予約はこのポータルサイトでは受け付けていません。",
-  "zoonosis.landline": "固定電話"
+  "zoonosis.landline": "固定電話",
+  "zoonosis.nota_mesa": "こちらで飼い主さんの名前で去勢・避妊手術の予約ができます。ワンちゃんかネコちゃんと、希望の日を選んでください。その他の相談は、WhatsAppでメッセージを送るか、電話で連絡してください。",
+  "zoonosis.book_cta": "去勢・避妊手術の予約をする"
 }

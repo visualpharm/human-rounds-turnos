@@ -1,4 +1,6 @@
 {
   "_comment": "Info pages (patient_web/info_pages.py): the source line under a block. El castellano es el texto EXACTO que ya estaba.",
-  "info_page.source": "出典: {link}（{date}に確認）"
+  "info_page.source": "出典: {link}（{date}に確認）",
+  "info_page.where_in_city": "{city}での手続き場所",
+  "info_page.where": "手続きを行う場所"
 }

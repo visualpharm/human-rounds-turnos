@@ -220,6 +220,27 @@ function plegar(s) {
     return Object.prototype.hasOwnProperty.call(ACENTOS, ch) ? ACENTOS[ch] : ch;
   });
 }
+// A link covers WHOLE words only: a label found inside a longer word
+// ("first" in "firstly", "available" in "unavailable") is skipped, and the
+// search goes on to the next occurrence.
+var LETRA = /[0-9A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/;
+function posicionDePalabras(plano, etiqueta) {
+  var desde = 0;
+  while (true) {
+    var pos = plano.indexOf(etiqueta, desde);
+    if (pos < 0) return -1;
+    var antes = pos > 0 ? plano.charAt(pos - 1) : "";
+    var despues = plano.charAt(pos + etiqueta.length);
+    var pegadaIzq = antes && LETRA.test(antes) && LETRA.test(etiqueta.charAt(0));
+    var pegadaDer = despues && LETRA.test(despues) && LETRA.test(etiqueta.charAt(etiqueta.length - 1));
+    if (!pegadaIzq && !pegadaDer) return pos;
+    desde = pos + 1;
+  }
+}
+// No space before a full stop or comma, whatever the model wrote.
+function sinEspacioAntesDePunto(texto) {
+  return String(texto || "").replace(/(\S)[ \t]+([.,])(?=\s|$)/g, "$1$2");
+}
 function textoConEnlaces(texto, enlaces) {
   var candidatos = (Array.isArray(enlaces) ? enlaces : [])
     .map(function (enlace) {
@@ -230,14 +251,14 @@ function textoConEnlaces(texto, enlaces) {
     })
     .filter(Boolean)
     .sort(function (a, b) { return b.label.length - a.label.length; });
-  var resto = String(texto || "");
+  var resto = sinEspacioAntesDePunto(texto);
   var out = [];
   while (resto) {
     var plano = plegar(resto);
     var elegido = null;
     var indice = -1;
     candidatos.forEach(function (enlace) {
-      var pos = plano.indexOf(enlace.plano);
+      var pos = posicionDePalabras(plano, enlace.plano);
       if (pos < 0) return;
       if (indice < 0 || pos < indice ||
           (pos === indice && enlace.label.length > elegido.label.length)) {
@@ -456,7 +477,7 @@ function crearComposer(formEl, opts) {
     escHtml(secondaryAction.label || '') + '</a>' : '';
 
   formEl.innerHTML =
-    '<p class="' + p + '-voice-disclosure" style="font-size:16px;color:var(--text);" hidden>' + escHtml(T("ai.notice.voice", null, "El dictado usa inteligencia artificial. Tu audio completo se envía al proveedor; puede incluir lo que te identifica.")) + '</p>' +
+    '<p class="' + p + '-voice-disclosure" style="font-size:var(--fs-body);color:var(--text);" hidden>' + escHtml(T("ai.notice.voice", null, "El dictado usa inteligencia artificial. Tu audio completo se envía al proveedor; puede incluir lo que te identifica.")) + '</p>' +
     '<textarea class="' + p + '-input" rows="' + (opts.rows || 2) + '" ' +
     'placeholder="' + escHtml(opts.placeholder || T("chat.composer_placeholder_default", null, "Escribí tu mensaje…")) + '" ' +
     'aria-label="' + T("chat.message_aria", null, "Mensaje") + '" autocomplete="off" maxlength="' + maxLength + '"></textarea>' +
@@ -638,6 +659,30 @@ function crearComposer(formEl, opts) {
     });
   }
 
+  /* Dictation as a background job (the owner, 2026-11-30: heavy work never in the web process): where the
+     server transcribes in the worker the upload answers «transcribiendo»; the composer keeps saying
+     «Transcribiendo…» and asks GET /api/chat/transcribe/<lectura> every TRANSCRIPCION_CADA_MS, for at most
+     TRANSCRIPCION_TOPE_MS — then, or on a failed poll, the usual «could not transcribe». */
+  var TRANSCRIPCION_CADA_MS = 1000, TRANSCRIPCION_TOPE_MS = 60000;
+  function esperarTranscripcion(result) {
+    var lectura = result.body.lectura, hasta = Date.now() + TRANSCRIPCION_TOPE_MS;
+    var fallo = { ok: false, body: {} };
+    function vuelta() {
+      if (Date.now() >= hasta) return Promise.resolve(fallo);
+      return new Promise(function (ok) { setTimeout(ok, TRANSCRIPCION_CADA_MS); }).then(function () {
+        return fetch("/api/chat/transcribe/" + encodeURIComponent(lectura), { headers: { "Accept": "application/json" } });
+      }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (body) {
+          return { ok: response.ok, body: body };
+        });
+      }).then(function (p) {
+        if (p.ok && p.body && p.body.estado === "transcribiendo") return vuelta();
+        return (p.ok || (p.body && p.body.error)) ? p : fallo;
+      }, function () { return fallo; });
+    }
+    return vuelta();
+  }
+
   function transcribirAudio(blob) {
     var enviarCuandoTermine = sendAfterTranscription;
     var envioIniciado = false;
@@ -656,6 +701,8 @@ function crearComposer(formEl, opts) {
         return response.json().catch(function () { return {}; }).then(function (body) {
           return { ok: response.ok, body: body };
         });
+      }).then(function (result) {
+        return (result.ok && result.body.estado === "transcribiendo") ? esperarTranscripcion(result) : result;
       }).then(function (result) {
         if (!composerActivo()) return;
         if (!result.ok || !result.body.texto) {

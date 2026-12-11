@@ -12,8 +12,10 @@ especialidades.json/clusters.json.
 Two guarantees:
 
 (a) TestPinamarChainComposedSetUnchanged — the Pinamar chain
-    (global,ar,ar-b,ar-b-pinamar, the default) composes back to EXACTLY the
-    same 23 articles it served before the split, byte-for-byte, with ONE
+    (global,ar,ar-b,ar-b-pinamar, the default) still composes EVERY one of the
+    23 articles it served before the split, each as the copy of the highest
+    pack that holds it (byte-for-byte with the snapshot right after the split;
+    the articles have been edited on purpose since 2026-10-07), with ONE
     deliberate, explicitly asserted exception: "guardia-o-turno" moved to
     packs/global/ and was rewritten into a country-neutral form (no
     Argentina-specific phone numbers, jurisdiction "global" instead of
@@ -108,7 +110,7 @@ class _PackEnvMixin:
 
 
 class TestPinamarChainComposedSetUnchanged(_PackEnvMixin, unittest.TestCase):
-    def test_same_23_ids_and_byte_identical_content_except_the_one_rewrite(self):
+    def test_every_pre_split_id_still_composes_from_the_top_pack_that_holds_it(self):
         _use_pinamar_chain(self)
         with open(_SNAPSHOT_PATH, encoding="utf-8") as f:
             expected_by_id = {a["id"]: a for a in json.load(f)["articles"]}
@@ -116,15 +118,30 @@ class TestPinamarChainComposedSetUnchanged(_PackEnvMixin, unittest.TestCase):
         composed = catalog.knowledge()
         composed_by_id = {a["id"]: a for a in composed}
 
-        self.assertEqual(set(composed_by_id), set(expected_by_id),
-                          "el conjunto de ids del wiki compuesto cambió con la migración")
-        self.assertEqual(len(composed), len(expected_by_id),
+        # Every pre-split article still composes; the chain may have gained
+        # articles since (the hospital team's wiki pages), which the split never
+        # promised to forbid.
+        self.assertLessEqual(set(expected_by_id), set(composed_by_id),
+                             "an article of the pre-split wiki no longer composes")
+        self.assertEqual(len(composed), len(composed_by_id),
                           "no debería haber ids duplicados tras componer la chain")
 
-        unchanged_ids = set(expected_by_id) - {_MOVED_AND_REWRITTEN}
-        for aid in unchanged_ids:
-            self.assertEqual(composed_by_id[aid], expected_by_id[aid],
-                              f"el artículo {aid!r} cambió de contenido al moverlo de pack")
+        # The articles were byte-identical to the snapshot right after the split;
+        # since then they are edited on purpose (the public wiki from 2026-10-07,
+        # the team's own pages from the panel), so the lasting guarantee is that
+        # each composes as the copy of the highest pack of the chain holding it.
+        top = {}
+        for pack_id in _PINAMAR_CHAIN:
+            path = os.path.join(data_packs._pack_dir(pack_id), "conocimiento.json")
+            if not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                for article in json.load(f).get("articles", []):
+                    top[article.get("id")] = article
+        for aid in expected_by_id:
+            self.assertIn(aid, top, f"el artículo {aid!r} ya no está en ningún pack de la chain")
+            self.assertEqual(composed_by_id[aid], top[aid],
+                              f"el artículo {aid!r} no se compone desde su pack")
 
     def test_guardia_o_turno_moved_to_global_and_is_country_neutral(self):
         composed_by_id = {a["id"]: a for a in catalog.knowledge()}

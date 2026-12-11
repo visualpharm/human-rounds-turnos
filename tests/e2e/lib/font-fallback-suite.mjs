@@ -61,7 +61,7 @@ async function openQueue(newContext, app, fonts, width = WIDTH) {
   });
   // A preloaded font held back also holds the load event: wait for the DOM only then.
   await page.goto("/admin/cola", { waitUntil: fonts === "late" ? "domcontentloaded" : "load" });
-  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12000 });
+  await expect(page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout: 12000 });
   await expect(page.locator("#cola-live")).toHaveText(/\S/, { timeout: 12000 });
   await expect(page.locator("#sec-cola")).toContainText(app.fixture.queue_pendiente, { useInnerText: true, timeout: 12000 });
   return { page, context, release };

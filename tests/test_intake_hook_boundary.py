@@ -289,11 +289,40 @@ class TestPresenceIntakeEnabled(_FakeConfigStore):
             doctor_appointments._add_triage(grupos, "2026-08-16")
         for_day.assert_called_once()
         self.assertEqual(grupos[0]["turnos"][0]["entrevista"], {
-            "id": 55, "triage": "ROJO", "resumen": "Dolor de pecho",
+            "id": 55, "triage": "ROJO", "resumen": "Dolor de pecho", "resumen_claves": [],
             "estado": "done", "actualizada": False, "consulta_confirmada": False,
         })
         self.assertNotIn("entrevista", grupos[0]["turnos"][1])  # no match
         self.assertNotIn("entrevista", grupos[1]["turnos"][0])  # doctor off
+
+    def test_the_door_sign_scan_is_the_arrival_only_today_and_never_ahead_of_the_clock(self):
+        # 2026-11-28: the day queue says «waiting N min» from the hour the
+        # patient began the interview at the door; no other entry mode is an
+        # arrival, nor a scan of another day or one the clock has not reached.
+        import datetime as dt
+        from zoneinfo import ZoneInfo
+        from app.modules.intake import hooks as intake_hooks
+        from app.modules.turnos import doctor_appointments
+        art = ZoneInfo("America/Argentina/Buenos_Aires")
+        ahora = dt.datetime(2026, 8, 16, 9, 30, tzinfo=art)
+
+        def iv(rid, modo, cuando):
+            return {"id": rid + 100, "request_id": rid, "triage": "VERDE", "summary": "",
+                    "status": "done", "reopened_at": None, "entry_mode": modo, "created": cuando}
+
+        filas = [iv(10, "qr", ahora - dt.timedelta(minutes=18)),
+                 iv(11, "link", ahora - dt.timedelta(minutes=30)),
+                 iv(12, "qr", ahora + dt.timedelta(minutes=5)),
+                 iv(13, "qr", ahora - dt.timedelta(days=1))]
+        grupos = [{"medico_id": "m1", "turnos": [{"id": 10}, {"id": 11}, {"id": 12}, {"id": 13}]}]
+        with mock.patch("app.core.db_clinical.interviews_for_day", return_value=filas), \
+                mock.patch("app.core.clock.now", return_value=ahora), \
+                mock.patch.object(doctor_appointments, "doctor_of",
+                                  return_value={"entrevista_habilitada": True}):
+            doctor_appointments._add_triage(grupos, "2026-08-16")
+        llegadas = [t["entrevista"].get("llegada") for t in grupos[0]["turnos"]]
+        self.assertEqual(llegadas, ["09:12", None, None, None])
+        self.assertIsNone(intake_hooks._llegada({"entry_mode": "qr", "created": None}))
 
     def test_add_triage_by_request_attaches_state(self):
         from app.modules.turnos import doctor_appointments

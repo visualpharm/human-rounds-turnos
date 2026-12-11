@@ -31,7 +31,7 @@
 // - Waits and attribute/text checks are web-first (`toBeVisible`, `toHaveAttribute`, `toHaveCount`,
 //   `toContainText`, `toHaveValue`, `toBeEnabled`...); the in-page polling `waitForFunction` of
 //   `readyPanel`/`readyEmpty` is unchanged. Every «not yet / never» check stays a point-in-time read at
-//   the original moment (request counters, `.hsi-tabla`/`.hsi-vacio` absence, the recorded POST bodies,
+//   the original moment (request counters, `.hsi-tabla`/empty-state absence, the recorded POST bodies,
 //   the replacement-owner text, the status text that must not claim success).
 // - Locators that stay CSS: the HSI screen's own markup contract (`#sec-hsi`, `.hsi-*`, `[data-hsi-apply]`,
 //   `#hsi-status`, `#hsi-rescan-btn`, `#hsi-retry-btn`, `[data-retry]`) is what is driven and measured
@@ -175,7 +175,7 @@ async function readyPanel(page) {
     && document.getElementById("hsi-status").hidden, null, { timeout: 15000 });
 }
 async function readyEmpty(page) {
-  await page.waitForFunction(() => !!document.querySelector("#sec-hsi .hsi-vacio"), null, { timeout: 15000 });
+  await page.waitForFunction(() => !!document.querySelector('#sec-hsi [data-empty-state="empty"]'), null, { timeout: 15000 });
 }
 const settleFrames = (page) => page.evaluate(
   () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -507,7 +507,7 @@ test("HSI malformed panel is a retry failure, never an invented empty success", 
     route.fulfill({ status: 200, contentType: "application/json", body }));
   await page.goto("/admin/hsi", { waitUntil: "load" });
   await expect(page.locator("#hsi-retry-btn")).toBeVisible({ timeout: 10000 });
-  expect(await page.locator("#sec-hsi .hsi-vacio").count(), "a malformed panel must not paint the empty state").toBe(0);
+  expect(await page.locator('#sec-hsi [data-empty-state="empty"]').count(), "a malformed panel must not paint the empty state").toBe(0);
   expect(await page.locator("#sec-hsi .hsi-hero").count()).toBe(0);
   body = syncBody(true);
   await page.locator("#hsi-retry-btn").click();

@@ -46,6 +46,7 @@ FILE = (None, "", "postgres://f@h/file", " https://x.gob.ar ", "pack-a,pack-b")
 ALLOWED_DIRECT = {
     ("app/worker.py", "TURNOS_WORKER_STALLED_S"): "the exit-2 log line echoes the raw text that is not a number",
     ("app/core/outbound_guard.py", "DATABASE_URL"): "the fallback for when core.db itself cannot be imported",
+    ("app/core/pack_mirror.py", "TURNOS_PRIVATE_PACKS_DIR"): "a write: the worker service points itself and its processes at the pulled copy",
 }
 # Not product code that runs in the application: tooling that sets the environment for its children.
 _NOT_RUNTIME = ("scripts/", "scripts/tools/")

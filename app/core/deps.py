@@ -354,6 +354,7 @@ def require_admin(solo_admin=False, permitir_medico=False,
         # ContextVar is live exactly for this request's render and nothing
         # else; it authorizes nothing by itself.
         admin_auth.bind_role(gate.identity.get("rol"))
+        admin_auth.bind_identity(gate.identity)
         admin_auth.bind_permissions(gate.permissions)
         admin_auth.bind_2fa(gate.security)
         return gate.identity
@@ -397,6 +398,7 @@ def require_admin_screen(solo_admin=False, permitir_medico=False,
             raise ScreenGateError(status_code=gate.status, detail=gate.body)
         # Request-scoped role for the direct-screen render, same as require_admin
         admin_auth.bind_role(gate.identity.get("rol"))
+        admin_auth.bind_identity(gate.identity)
         admin_auth.bind_permissions(gate.permissions)
         admin_auth.bind_2fa(gate.security)
         return gate.identity

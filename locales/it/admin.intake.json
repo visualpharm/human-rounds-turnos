@@ -36,5 +36,5 @@
   "admin.intake.explainer.privacy": "prima di inviare il testo all'IA, il nome, il DNI, il telefono e l'indirizzo vengono sostituiti da etichette. Un'eventuale foto allegata dal paziente viene inviata così com'è.",
   "admin.intake.explainer.privacy_link": "Informativa sulla privacy",
   "admin.intake.explainer.privacy_strong": "Dati:",
-  "admin.intake.explainer.summary": "Cos'è l'acquisizione dei sintomi"
+  "admin.intake.explainer.summary": "Cos'è il colloquio preliminare"
 }

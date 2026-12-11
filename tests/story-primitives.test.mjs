@@ -20,7 +20,7 @@ test("chart stories synchronously render the ten production chart shapes and an 
       assert.ok(node.innerHTML.length > 100, `${name} rendered a nontrivial production chart`);
       assert.doesNotMatch(node.innerHTML, /undefined|NaN/, `${name} uses valid synthetic fixture data`);
     }
-    assert.match(stories.SinDatos().innerHTML, /rep-empty/);
+    assert.match(stories.SinDatos().innerHTML, /class="adm-empty-state adm-empty-inline" data-empty-state="empty"/);
     cleanup();
   } finally {
     await vite.close();

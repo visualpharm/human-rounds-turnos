@@ -9,7 +9,6 @@ so a test that points them elsewhere still reaches this module.
 import os
 import re
 import sys
-import json
 import time
 import base64
 import secrets
@@ -20,16 +19,15 @@ from datetime import datetime
 from app.modules.turnos import booking_requests_store as store
 from app.ai import ai_referral
 from app.ai import abuse_guard
+from app.cuentas import portal_identity
 from app.core import i18n
+from app.core import referral_files
+from app.core import referral_storage
 from app.core import log_pii
 from app.modules.turnos import booking_requests as bkr
 
-
-_EXT_BY_MIME = {
-    "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg",
-    "image/webp": "webp", "image/heic": "heic", "image/gif": "gif",
-    "application/pdf": "pdf",
-}
+# The order files' local directory follows REFERRALS_DIR (core/referral_storage.py).
+referral_storage.set_local_dir(lambda: bkr.REFERRALS_DIR)
 
 
 def _log(msg):
@@ -42,71 +40,23 @@ def _pending_dir():
     return os.path.join(bkr.REFERRALS_DIR, "pending")
 
 
-_REFERRAL_EXTS = {"png", "jpg", "jpeg", "webp", "heic", "gif", "pdf"}
-
-
-def _sniff_referral(data):
-    """REAL extension via magic bytes, or None. The client's mime/filename
-    isn't trusted: a file with <script> declared as an image would be saved
-    with an .html extension and the static fallback would serve it as
-    executable from our own origin (stored XSS)."""
-    if not data:
-        return None
-    if data[:8] == b"\x89PNG\r\n\x1a\n":
-        return "png"
-    if data[:3] == b"\xff\xd8\xff":
-        return "jpg"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "webp"
-    if data[:4] == b"%PDF":
-        return "pdf"
-    if data[:6] in (b"GIF87a", b"GIF89a"):
-        return "gif"
-    if data[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1", b"ftypmsf1", b"ftyphevc"):
-        return "heic"
-    return None
-
-
-_SERVED_MIME = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp",
-                "pdf": "application/pdf", "gif": "image/gif", "heic": "image/heic"}
-
-
-def referral_served_type(data):
-    """Content-Type a stored referral is SERVED with: what its bytes say, never
-    the mime the patient declared. A declared text/html or image/svg+xml
-    would run script on the panel origin (stored XSS, review 2026-11-04);
-    bytes that match no allowlisted format go out as an attachment."""
-    return _SERVED_MIME.get(_sniff_referral(data) or "", "application/octet-stream")
-
-
-def _ext_for(orden_bytes, orden_mime, orden_filename):
-    # 1) magic bytes rule.
-    ext = _sniff_referral(orden_bytes)
-    if ext:
-        return ext
-    # 2) no bytes (moving a pending one) or unrecognized: fall back to the
-    #    declared mime/extension, but ALWAYS within the allowlist — never
-    #    html/svg/js/xml.
-    ext = _EXT_BY_MIME.get((orden_mime or "").lower())
-    if not ext and orden_filename and "." in orden_filename:
-        ext = orden_filename.rsplit(".", 1)[1].lower()[:5]
-    return ext if ext in _REFERRAL_EXTS else "bin"
+# The file-type rules (magic bytes, the allowlist, the served type) live in core/referral_files.py: the lab
+# upload reads them too and a domain package may not import a module. The names stay here for the callers.
+_sniff_referral = referral_files.sniff
+referral_served_type = referral_files.served_type
+_ext_for = referral_files.ext_for
 
 
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def _load_pending(token):
-    """Saved analysis metadata (server-side, tamper-proof)."""
+    """Saved analysis metadata (server-side, tamper-proof), from the file store."""
     if not token or not _TOKEN_RE.match(token):
         return None
-    jpath = os.path.join(_pending_dir(), f"{token}.json")
-    if not os.path.exists(jpath):
-        return None
     try:
-        with open(jpath, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
+        return referral_storage.load_meta(token)
+    except OSError:
         return None
 
 
@@ -114,13 +64,15 @@ def _discard_pending_meta(token):
     if not token or not _TOKEN_RE.match(token):
         return
     try:
-        os.remove(os.path.join(_pending_dir(), f"{token}.json"))
+        referral_storage.discard_meta(token)
     except OSError:
         pass
 
 
 def _cleanup_pending(max_age_h=48):
-    """Deletes pending files older than max_age_h (best-effort)."""
+    """Deletes pending files older than max_age_h (best-effort). Only the local volume keeps a file's
+    age; an S3 store's pending objects are removed when their request takes them and by the store's
+    own expiry rule for `ordenes/pending/` (the deploy runbook)."""
     pdir = _pending_dir()
     if not os.path.isdir(pdir):
         return
@@ -217,16 +169,16 @@ def sweep_referrals(retention_days=None, limit=200):
         return 0
     borrados = 0
     for row in candidatos:
-        sid, path = row.get("id"), row.get("orden_path")
+        sid = row.get("id")
         try:
-            if path:
+            name = referral_storage.journal_key(row, _referral_data_path)
+            if name:
                 # The intent goes on record BEFORE the file goes (schema review
                 # №11): the B2 sweep deletes the remote copies of what is
                 # journaled, and nothing journaled is ever uploaded or
                 # restored again. No record, no deletion — retried next pass.
-                store.purged_file_record(_referral_data_path(path), "retention")
-            if path and os.path.exists(path):
-                os.remove(path)
+                store.purged_file_record(name, "retention")
+            referral_storage.delete(row)
             store.clear_referral_path(sid)
             borrados += 1
         except OSError as e:
@@ -311,32 +263,78 @@ def _decode_referral(orden):
 
 
 def analyze_referral_bytes(orden_bytes, orden_mime, orden_filename, servicio_id="",
-                   especialidad="", ip=None, ident=None):
-    """The REUSABLE core of "analyze a referral": save the file server-side,
-    run the AI (or degrade to 'pendiente_ia' if it's down), match
-    preparation, and save the metadata under a token — exactly what
-    `_analyze_referral` (POST /api/analyze-order) used to do for the web
-    wizard. Extracted (2026-07-23) so the MCP connector and the chat engine
-    (chat_tools.analizar_orden_para) reuse the SAME pipeline instead of
-    tripling it — the only difference between surfaces is the gates BEFORE
-    getting here (Turnstile/abuse_guard.py for the web, its own
-    Bearer/rate-limit for MCP, ai_cooldown across all three).
+                   especialidad="", ip=None, ident=None, dni=None, wait=True):
+    """The REUSABLE core of "analyze a referral": save the file (core/referral_storage) under a token,
+    then read it — run the AI (or degrade to 'pendiente_ia' if it's down), match preparation, save the
+    metadata. The web wizard, the MCP connector and the chat engine (chat_tools.analizar_orden_para)
+    share it; the only difference between surfaces is the gates BEFORE getting here (Turnstile/
+    abuse_guard.py for the web, its own Bearer/rate-limit for MCP, ai_cooldown across all three).
+
+    The reading is the background job `referral.read` where the heavy-queue worker runs
+    (`core.jobs.queued_mode()`, owner 2026-11-30: heavy work never in the web process); elsewhere it runs
+    here, as it always did. With the job, `wait=False` (the web wizard) returns at once with no reading
+    (`ai_json` None) and the browser polls `GET /api/analyze-order/<token>`; `wait=True` (chat, MCP,
+    WhatsApp, which answer in the same turn) waits for the job up to `_WAIT_S` and degrades to
+    'pendiente_ia' after it — the request then enters the queue like that and the reprocess reads it.
 
     `ip` is only for ai_costs.record (can be missing — MCP/chat don't
     always have a real IP worth logging); `ident` is the per-browser key the
-    fair-use window counts under (`abuse_guard.identity`), default `ip`.
+    fair-use window counts under (`abuse_guard.identity`), default `ip`;
+    `dni` is the known patient, recorded with the spend (ai_costs `user_dni`).
 
     Returns (token, ai_json, ia_disponible)."""
     especialidad = especialidad or (bkr._service_name(servicio_id) if servicio_id else "")
     _cleanup_pending()  # opportunistic: deletes pendings older than 48h
-    pdir = _pending_dir()
-    os.makedirs(pdir, exist_ok=True)
 
     token = secrets.token_urlsafe(16)
-    fpath = os.path.join(pdir, f"{token}.{_ext_for(orden_bytes, orden_mime, orden_filename)}")
-    with open(fpath, "wb") as f:
-        f.write(orden_bytes)
+    fkey = referral_storage.pending_key(token, _ext_for(orden_bytes, orden_mime, orden_filename))
+    referral_storage.put(fkey, orden_bytes, orden_mime)
+    # The path the readers that predate the store use (the local volume only; None with S3).
+    base = {"orden_key": fkey, "orden_path": referral_storage.local_path(fkey), "orden_mime": orden_mime,
+            "orden_filename": orden_filename, "servicio_id": servicio_id, "especialidad": especialidad,
+            "created": datetime.now().isoformat()}
 
+    from app.core import jobs
+    if not jobs.queued_mode():
+        ai_json, ia_disponible = _read_pending(token, base, orden_bytes, ip=ip, ident=ident, dni=dni)
+        return token, ai_json, ia_disponible
+    # The reading is a job: the metadata waits without it (`ai` None: «being read»).
+    _save_meta(token, dict(base, ai=None))
+    state = jobs.submit("referral.read", token, {"ip": ip, "ident": ident, "dni": dni})
+    if not wait:
+        return token, None, None
+    state = _wait_for(token, state)
+    if state and state["state"] == "done":
+        return token, state["result"]["ai"], state["result"]["ia_disponible"]
+    return token, ai_referral.pending_ai_3pass(), False
+
+
+# How long chat, MCP and WhatsApp wait for the reading job before answering «we will read it».
+_WAIT_S = 60
+_POLL_S = 1.0
+
+
+def _wait_for(token, state):
+    from app.core import jobs
+    deadline = time.monotonic() + _WAIT_S
+    while state and state["state"] in ("queued", "running") and time.monotonic() < deadline:
+        time.sleep(_POLL_S)
+        state = jobs.status(state["public_id"])
+    return state
+
+
+def _save_meta(token, meta):
+    try:
+        referral_storage.save_meta(token, meta)
+    except OSError:
+        pass
+
+
+def _read_pending(token, base, orden_bytes, *, ip=None, ident=None, dni=None):
+    """Reads a saved pending upload (`base`: its metadata, `orden_bytes`: its file) and saves the metadata
+    with the reading. Returns (ai_json, ia_disponible). Runs in the request or in the job."""
+    orden_mime, orden_filename = base.get("orden_mime"), base.get("orden_filename")
+    servicio_id, especialidad = base.get("servicio_id") or "", base.get("especialidad") or ""
     context = {"servicio_id": servicio_id, "especialidad": especialidad,
                "filename": orden_filename}
 
@@ -346,13 +344,17 @@ def analyze_referral_bytes(orden_bytes, orden_mime, orden_filename, servicio_id=
     # performed against that request's identity.  The opaque content key also
     # contains the service and prompt/model contract, so it cannot cross those
     # boundaries.  Cache failures are deliberately invisible to the patient.
-    try:
-        from app.ai import orden_analysis_cache
-        analysis_cache_key = orden_analysis_cache.key_for(
-            orden_bytes, orden_mime, servicio_id, ai_referral.analysis_cache_contract())
-        ai_json = orden_analysis_cache.get(analysis_cache_key)
-    except Exception:  # noqa: BLE001
-        analysis_cache_key, ai_json = None, None
+    # With the reading switched off (TURNOS_AI_REFERRAL_READING=0) an earlier
+    # AI reading is not served either: the desk reviews every upload.
+    analysis_cache_key, ai_json = None, None
+    if ai_referral.reading_enabled():
+        try:
+            from app.ai import orden_analysis_cache
+            analysis_cache_key = orden_analysis_cache.key_for(
+                orden_bytes, orden_mime, servicio_id, ai_referral.analysis_cache_contract())
+            ai_json = orden_analysis_cache.get(analysis_cache_key)
+        except Exception:  # noqa: BLE001
+            analysis_cache_key, ai_json = None, None
 
     if ai_json is not None:
         # The cached result has no request ownership.  Recalculate all
@@ -362,25 +364,22 @@ def analyze_referral_bytes(orden_bytes, orden_mime, orden_filename, servicio_id=
     else:
         ia_disponible = None
 
-    # AI down (daily cap exhausted / OpenRouter down): we do NOT analyze. The
-    # referral is already saved (fpath); the token stays 'pendiente_ia' and,
-    # when the request is created, it enters the queue like that — ai_health
-    # reprocesses it once the AI is back.
+    # AI down (daily cap exhausted / OpenRouter down) or the reading switched
+    # off (TURNOS_AI_REFERRAL_READING=0): we do NOT analyze. The
+    # referral is already saved (fpath). With the AI down the token stays
+    # 'pendiente_ia' and, when the request is created, it enters the queue
+    # like that — ai_health reprocesses it once the AI is back; with the
+    # reading off nothing would reprocess it, so it goes to manual review.
     from app.ai import ai_health
-    if ai_json is None and not ai_health.available():
-        ai_json = ai_referral.pending_ai_3pass()
-        meta = {"ai": ai_json, "orden_path": fpath, "orden_mime": orden_mime,
-                "orden_filename": orden_filename, "servicio_id": servicio_id,
-                "especialidad": especialidad, "created": datetime.now().isoformat()}
-        try:
-            with open(os.path.join(pdir, f"{token}.json"), "w", encoding="utf-8") as f:
-                json.dump(meta, f, ensure_ascii=False)
-        except OSError:
-            pass
-        return token, ai_json, False
+    if ai_json is None and not ai_health.referral_reading_available():
+        ai_json = (ai_referral.pending_ai_3pass() if ai_referral.reading_enabled()
+                   else ai_referral.reading_off_3pass())
+        _save_meta(token, dict(base, ai=ai_json))
+        return ai_json, False
 
     if ai_json is None:
-        ai_json = ai_referral.analyze_referral_3pass(fpath, orden_mime, context)
+        with referral_storage.local_copy(base) as readable:
+            ai_json = ai_referral.analyze_referral_3pass(readable, orden_mime, context)
         try:
             orden_analysis_cache.put(analysis_cache_key, ai_json)
         except Exception:  # noqa: BLE001
@@ -395,7 +394,7 @@ def analyze_referral_bytes(orden_bytes, orden_mime, orden_filename, servicio_id=
         ai_costs.record(
             "analizar_orden",
             cost_usd=(ai_json.get("costo_usd") if isinstance(ai_json, dict) else 0.0) or 0.0,
-            ip=ip, window_key=ident,
+            ip=ip, user_dni=dni, window_key=ident,
             model=(ai_json.get("modelo") if isinstance(ai_json, dict) else None),
             recognized=(ai_json.get("verdict") in ("parece_correcta", "dudosa")
                         if isinstance(ai_json, dict) else False),
@@ -416,26 +415,153 @@ def analyze_referral_bytes(orden_bytes, orden_mime, orden_filename, servicio_id=
         # document wins); servicio_id is a FALLBACK if the referral matched
         # nothing.
         textos = [esp_leida] + list(practicas)
-        matched, no_rec = preparation.match_studies(textos, servicio_id)
+        matched, no_rec = preparation.match_studies(textos)
+        # Nothing on the order matched: the service's own guide stands in, and
+        # says so — the receipt and the card add that the order's own fasting
+        # wins (usability round 6 J83: the fallback was stored as if the order
+        # had said it, so neither surface ever added that line).
+        if not matched and servicio_id:
+            matched, _ = preparation.match_studies([], servicio_id)
+            if matched:
+                ai_json["preparacion_de_servicio"] = True
         ai_json["preparacion"] = matched
         ai_json["preparacion_no_reconocidos"] = [t for t in no_rec if t != esp_leida]
     except Exception:  # noqa: BLE001
         ai_json["preparacion"] = []
         ai_json["preparacion_no_reconocidos"] = []
 
-    meta = {"ai": ai_json, "orden_path": fpath, "orden_mime": orden_mime,
-            "orden_filename": orden_filename, "servicio_id": servicio_id,
-            "especialidad": especialidad, "created": datetime.now().isoformat()}
+    _save_meta(token, dict(base, ai=ai_json))
+    return ai_json, True
+
+
+
+
+from app.core import jobs as _jobs  # noqa: E402
+
+
+_MASK_FIELDS = ("nombre", "apellido", "dni", "documento", "contacto", "telefono", "celular", "email", "domicilio",
+                "nacimiento", "birth_date")
+_MASK_WAIT_S = 20.0  # the OCR of a masked copy takes seconds: a staff switch waits for it, then «preparando»
+
+
+def _mask_inputs(row, data):
+    """(people, boxes, fingerprint) of the masked copy of `row`'s file `data` as the request is now: the
+    people known on the request (a name added later is masked too) and a demo sample's hand-placed boxes."""
+    import hashlib
+    from app.core import scan_mask
+    people = ai_referral._known_people(row)
+    boxes = scan_mask.sample_boxes(row.get("orden_path"))
+    # Only what the mask reads of a person (scan_mask._known_words): a request's status or reading
+    # changing must not make a new copy.
+    seen = [{k: str(p.get(k) or "") for k in _MASK_FIELDS} for p in people or [] if isinstance(p, dict)]
+    digest = hashlib.sha256(data)
+    digest.update(repr((seen, boxes)).encode("utf-8"))
+    return people, boxes, digest.hexdigest()[:24]
+
+
+def masked_copy(row, data, *, wait=True):
+    """The masked copy (JPEG bytes) of request `row`'s file `data`, made by the job `referral.mask` and
+    kept in the file store; "preparando" while the job runs past the wait or the heavy queue is full; None
+    when it cannot be made (no Tesseract, an image it could not read)."""
+    _people, _boxes, fingerprint = _mask_inputs(row, data)
+    got = referral_storage.masked_get(row["id"], fingerprint)
+    if got is not None:
+        return got
+    state = _jobs.submit("referral.mask", str(row["id"]), request_id=row["id"])
+    if wait and state and state["state"] in ("queued", "running"):
+        deadline = time.monotonic() + _MASK_WAIT_S
+        while state and state["state"] in ("queued", "running") and time.monotonic() < deadline:
+            time.sleep(_POLL_S)
+            state = _jobs.status(state["public_id"])
+    if state and (state["state"] in ("queued", "running") or state["error"] == "cola_llena"):
+        return "preparando"  # a full queue (core/jobs.py) is a copy for later too
+    if state and state["state"] == "done":
+        return referral_storage.masked_get(row["id"], (state["result"] or {}).get("fingerprint")) \
+            if (state["result"] or {}).get("fingerprint") == fingerprint else masked_copy(row, data, wait=False)
+    return None
+
+
+@_jobs.body("referral.mask")
+def _mask_job(subject):
+    """The masked copy of request `subject`'s referral, as the request is when the job runs."""
+    from app.core import scan_mask
+    from app.core import db_booking
+    row = db_booking.get_booking_request(int(subject))
+    if not row:
+        raise _jobs.Failed("solicitud_ausente")
+    data = referral_storage.read(row)
+    if data is None:
+        raise _jobs.Failed("archivo_ausente")
+    people, boxes, fingerprint = _mask_inputs(row, data)
     try:
-        with open(os.path.join(pdir, f"{token}.json"), "w", encoding="utf-8") as f:
-            json.dump(meta, f, ensure_ascii=False)
-    except OSError:
+        out, _mime = scan_mask.mask_bytes(data, people, {}, boxes)
+    except scan_mask.MaskUnavailable:
+        raise _jobs.Failed("sin_mascara")
+    referral_storage.masked_put(row["id"], fingerprint, out)
+    return {"fingerprint": fingerprint}
+
+
+def ask_mask(row):
+    """Asks for the masked copy right when a request with an image order is created (so the staff switch
+    finds it ready) — only where the heavy worker runs: inline, that would be seconds of OCR inside the
+    booking. Nothing where no copy is offered. Never raises: the switch asks again."""
+    try:
+        from app.core import scan_mask
+        if row and row.get("id") and _jobs.queued_mode() and scan_mask.view_offered(row.get("orden_mime")):
+            _jobs.submit("referral.mask", str(row["id"]), request_id=row["id"])
+    except Exception:  # noqa: BLE001
         pass
 
-    return token, ai_json, True
+
+@_jobs.body("referral.read")
+def _read_job(token, ip=None, ident=None, dni=None):
+    """The background job of an order's reading (`referral.read`, subject = the upload's token)."""
+    meta = _load_pending(token)
+    if not meta:
+        raise _jobs.Failed("pendiente_vencido")
+    data = referral_storage.read(meta)
+    if data is None:
+        raise _jobs.Failed("archivo_ausente")
+    ai_json, ia_disponible = _read_pending(token, meta, data, ip=ip, ident=ident, dni=dni)
+    return {"ai": ai_json, "ia_disponible": bool(ia_disponible)}
 
 
-def _analyze_referral_core(headers, client_host, ip, read_body):
+def reading_state(token):
+    """What GET /api/analyze-order/<token> answers: (status, body). The reading of a pending upload by
+    its token (possession of the token is the authorization, as for the preview); 404 for an unknown one."""
+    from app.core import jobs
+    if not token or not _TOKEN_RE.match(token):
+        return 404, {"error": "no_encontrado"}
+    state = jobs.status_of("referral.read", token)
+    if state is None:
+        meta = _load_pending(token)
+        if meta and meta.get("ai") is not None:  # read in the request (no worker)
+            return 200, {"ok": True, "token": token, "estado": "listo", "ai": meta["ai"]}
+        return 404, {"error": "no_encontrado"}
+    if state["state"] in ("queued", "running"):
+        return 200, {"ok": True, "token": token, "estado": "leyendo"}
+    if state["state"] == "done":
+        out = {"ok": True, "token": token, "estado": "listo", "ai": state["result"]["ai"]}
+        if not state["result"].get("ia_disponible"):
+            out["ia_disponible"] = False
+        return 200, out
+    # A reading that failed is never an error for the patient: the request goes on as «to be read».
+    return 200, {"ok": True, "token": token, "estado": "listo", "ai": ai_referral.pending_ai_3pass(),
+                 "ia_disponible": False}
+
+
+def _rate_limited():
+    return {
+        "error": "limite",
+        "mensaje": i18n.t_or(
+            "booking.error.rate_limited",
+            "Hiciste varias consultas seguidas. Esperá unos minutos y volvé a subirla. "
+            "Si es urgente, sacá el turno desde Servicios y Centros o en el centro de salud.",
+            i18n.active()),
+    }
+
+
+def _analyze_referral_core(headers, client_host, ip, read_body, dni=None):
     """Pure(ish) domain function behind POST /api/analyze-order: typed `ip`
     (already resolved by the native router from headers and client host) and
     `read_body` (a zero-arg callable that parses the already-buffered ASGI
@@ -448,13 +574,15 @@ def _analyze_referral_core(headers, client_host, ip, read_body):
     values. No request object or handler-shaped adapter crosses into this
     domain function.
 
-    No session (runs before registration) => same anti-abuse as
-    /api/preparacion (abuse_guard.py): shared rate limit + Turnstile — never
-    requires a session, only cuts off automated abuse. On top of that, since
-    2026-07-23, a PER-IP ai_cooldown layer (the product owner: "protect image analysis
-    with an escalating per-identity cooldown, on top of the existing coarse
-    limits" — here the only identity available is the IP, it's anonymous
-    surface)."""
+    Never requires a session (it can run before registration) => same
+    anti-abuse as /api/preparacion (abuse_guard.py): shared rate limit +
+    Turnstile, only cuts off automated abuse. On top of that, since
+    2026-07-23, a per-identity ai_cooldown layer (the product owner: "protect
+    image analysis with an escalating per-identity cooldown, on top of the
+    existing coarse limits"). `dni` is the session's patient when there is
+    one (on salud, always: the portal gateway's identity): every limit then
+    counts her, not the IP (2026-11-18); with none they count the browser
+    and the IP."""
     # Fair-use: an IP that's already been burning tokens on documents that
     # aren't referrals gets cut off BEFORE spending another analysis (lazy
     # import — ai_costs is only needed on this route).
@@ -462,12 +590,26 @@ def _analyze_referral_core(headers, client_host, ip, read_body):
     # The per-person limits are about AI spend and about a person feeding the
     # reader junk, so they count PER BROWSER (`ip|id`: a hospital's patients
     # share one IP) and only while the reader can run. With no key, with
-    # TURNOS_AI_DISABLED=1 or with the provider down the referral is only
+    # TURNOS_AI_DISABLED=1, TURNOS_AI_REFERRAL_READING=0 or with the provider down the referral is only
     # saved ("pendiente_ia"): nothing is spent, so nobody is told to wait —
     # that was salud's "Hiciste varias consultas seguidas" with no key at all.
-    # The ceiling per IP still bounds the disk and any script.
-    ident = abuse_guard.identity(ip, headers)
-    ai_on = ai_health.available()
+    # The ceiling per IP still bounds the disk and any script — for an
+    # anonymous request. A signed-in patient (`dni`, the session's; on salud
+    # every request, through the portal gateway) counts on her own in both:
+    # behind the gateway the one IP is everybody (salud 2026-11-18: a first
+    # upload refused with this text, no key, the gateway's ceiling full) —
+    # only where accounts come from a portal; where anyone opens one with a
+    # DNI photo the IP's ceiling holds over accounts too. `dni` may be a
+    # callable: the session is read only once a limit needs it, after the
+    # cheap in-memory look at the ceiling, which records nothing — the hit is
+    # recorded below, once the per-browser window let it through
+    # (docs/decisions 2026-11-18).
+    ai_on = ai_health.referral_reading_available()
+    per_patient = portal_identity.accounts_from_portal()
+    if not per_patient and abuse_guard.ceiling_full(ip):
+        return 429, _rate_limited()
+    patient = (dni() if callable(dni) else dni) if (ai_on or per_patient) else None
+    ident = abuse_guard.identity(ip, headers, patient=patient)
     if ai_on and ai_costs.blocked(ident):
         return 429, {
             "error": "abuso",
@@ -476,15 +618,9 @@ def _analyze_referral_core(headers, client_host, ip, read_body):
                 "Subiste varios documentos que no pudimos reconocer como una orden. "
                 "Esperá un rato o cargá el turno a mano.", i18n.active()),
         }
-    if (ai_on and not abuse_guard.allowed(ident)) or not abuse_guard.ceiling_ok(ip):
-        return 429, {
-            "error": "limite",
-            "mensaje": i18n.t_or(
-                "booking.error.rate_limited",
-                "Hiciste varias consultas seguidas. Esperá unos minutos y volvé a subirla. "
-                "Si es urgente, sacá el turno desde Servicios y Centros o en el centro de salud.",
-                i18n.active()),
-        }
+    if (ai_on and not abuse_guard.allowed(ident)) or not abuse_guard.ceiling_ok(
+            ip, patient=patient if per_patient else None):
+        return 429, _rate_limited()
 
     try:
         body = read_body()
@@ -523,12 +659,15 @@ def _analyze_referral_core(headers, client_host, ip, read_body):
     try:
         token, ai_json, ia_disponible = analyze_referral_bytes(
             orden_bytes, orden_mime, orden_filename, servicio_id, especialidad,
-            ip=ip, ident=ident)
+            ip=ip, ident=ident, dni=patient, wait=False)
     except OSError:
         return 500, {"error": i18n.t_or(
             "booking.error.referral_save_failed", "no se pudo guardar la orden",
             i18n.active())}
 
+    if ai_json is None and ia_disponible is None:
+        # The reading is a background job: the browser polls GET /api/analyze-order/<token>.
+        return 200, {"ok": True, "token": token, "estado": "leyendo"}
     out = {"ok": True, "token": token, "ai": ai_json}
     if not ia_disponible:
         out["ia_disponible"] = False
@@ -560,7 +699,8 @@ def _orden_preview_core(token):
     if not meta or mime not in _PREVIEW_MIMES:
         return 404, True, {"error": "orden no encontrada"}, None, {}
     return _referral_stream_response(
-        {"orden_path": meta.get("orden_path"), "orden_mime": mime}, sandbox=True)
+        {"orden_key": meta.get("orden_key"), "orden_path": meta.get("orden_path"), "orden_mime": mime},
+        sandbox=True)
 
 
 # ---- GET /api/admin/order/<id> -----------------------------------------------
@@ -571,16 +711,15 @@ def _referral_stream_response(row, sandbox=False):
     `row`/`sandbox` in, `(status, is_json, body, content_type, extra_headers)`
     out — no handler/wfile touched. The native booking and doctor-appointments
     routers build their responses from this single source of truth."""
-    if not row or not row.get("orden_path") or not os.path.exists(row["orden_path"]):
-        return (404, True,
-                {"error": i18n.t_or("admin.srv.referral.no_encontrada", "orden no encontrada", i18n.active())},
-                None, {})
     try:
-        with open(row["orden_path"], "rb") as f:
-            data = f.read()
+        data = referral_storage.read(row) if row else None
     except OSError:
         return (500, True,
                 {"error": i18n.t_or("admin.srv.referral.error_lectura", "no se pudo leer la orden", i18n.active())},
+                None, {})
+    if data is None:
+        return (404, True,
+                {"error": i18n.t_or("admin.srv.referral.no_encontrada", "orden no encontrada", i18n.active())},
                 None, {})
     mime = referral_served_type(data)
     headers = {"X-Content-Type-Options": "nosniff"}
@@ -591,3 +730,28 @@ def _referral_stream_response(row, sandbox=False):
         headers["Content-Disposition"] = "inline"
         headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     return 200, False, data, mime, headers
+
+
+def referral_masked_response(row):
+    """Same tuple as `_referral_stream_response`, for the copy of the referral
+    the AI is given (patient name, DNI and contacts blacked out, scan_mask.py):
+    the staff switch "What the AI sees". 404 when there is no masked copy — a
+    PDF, masking off, no Tesseract or an image it could not read — and the
+    panel then offers no switch."""
+    from app.core import scan_mask
+    status, is_json, data, mime, headers = _referral_stream_response(row)
+    if status != 200 or not scan_mask.view_offered(mime):
+        return (404, True, {"error": "sin version oculta"}, None, {})
+    masked = masked_copy(row, data)
+    if masked is None:
+        return (404, True, {"error": "sin version oculta"}, None, {})
+    if masked == "preparando":
+        return (404, True, {"error": "preparando"}, None, {"Retry-After": "5", "Cache-Control": "no-store"})
+    return 200, False, masked, "image/jpeg", {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
+
+
+def referral_has_masked(path, mime=None):
+    """Cheap test for the row: does this referral get a masked copy (an image
+    on disk while masking is available)."""
+    from app.core import scan_mask
+    return bool(path) and scan_mask.view_offered(mime)

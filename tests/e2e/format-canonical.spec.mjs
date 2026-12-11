@@ -115,7 +115,10 @@ test("admin alert renders normalized name and WhatsApp link through format.mjs",
     return { name: mod.nombre("ROSA MELANO"), wa: "https://wa.me/" + mod.telWa(value) };
   }, item.contacto);
   await expect(row).toHaveText(new RegExp(expected.name));
-  await expect(row.locator('a[href^="https://wa.me/"]')).toHaveAttribute("href", expected.wa);
+  // The whole row is one link to the interview and carries no phone (the 2026-11 alert row);
+  // the WhatsApp link of the canonical phone is pinned by the patient confirmation test above.
+  await expect(row.locator("a.alert-row-link")).toHaveAttribute("href", "/admin/consult?interview=format-e2e-alert");
+  await expect(row.locator('a[href^="https://wa.me/"]')).toHaveCount(0);
   await assertCanonicalRuntime(page, seen);
   await capture(testInfo, page, "admin-alert-1280.png");
 });

@@ -8,6 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { declaration } from "./lineage/runtime.mjs";
 
 globalThis.SANA_COUNTRY_PHONE = JSON.parse(readFileSync(new URL("../packs/ar/country.json", import.meta.url), "utf8")).phone;
 const { detalleHtml, detalleResHtml } = await import("../static/platform/admin-solicitudes.mjs");
@@ -19,13 +20,16 @@ const end = APP.indexOf("\n}\n", verStart) + 3;
 assert.ok(start > 0 && verStart > start && end > verStart, "casoHtml block not found in admin-app.js");
 
 function load(api) {
+  // Chrome drops the focus of a button that becomes disabled to the page body.
+  const body = { tagName: "BODY" };
   const ctx = {
+    document: { body, activeElement: body },
     T: (k, v, f) => f,
     esc: (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])),
     api, encodeURIComponent,
   };
   vm.createContext(ctx);
-  vm.runInContext(APP.slice(start, end) + "\nthis.casoHtml = casoHtml; this.casoVer = casoVer;", ctx);
+  vm.runInContext(declaration("static/root/admin-app.js", "soltarBoton") + "\n" + APP.slice(start, end) + "\nthis.casoHtml = casoHtml; this.casoVer = casoVer;", ctx);
   return ctx;
 }
 
@@ -82,7 +86,8 @@ function button(id) {
   const attrs = {};
   return {
     box, attrs, disabled: false, textContent: "Ver conversación", nextElementSibling: box,
-    dataset: { casoVer: String(id) },
+    dataset: { casoVer: String(id) }, isConnected: true, focused: 0,
+    focus() { this.focused++; },
     setAttribute(k, v) { attrs[k] = v; },
   };
 }
@@ -122,6 +127,7 @@ test("a refused or failed read says so in place and can be retried", async () =>
   await casoVer(btn);
   assert.match(btn.box.innerHTML, /No se pudo abrir la conversación/);
   assert.equal(btn.disabled, false);
+  assert.equal(btn.focused, 1, "the focus comes back to the button it left while the read ran");
   btn.box.hidden = true;
   ok = true;
   await casoVer(btn);

@@ -329,6 +329,31 @@ def cmd_demo_reset(args):
     return 0
 
 
+# ---- catalog ------------------------------------------------------------------
+
+def cmd_catalog_shadow(args):
+    """Pack fields a panel row hides from the public site: the warning a pack delivery prints."""
+    from app.patient_web import catalog
+
+    total = 0
+    for tipo in ("servicios", "medicos", "centros"):
+        try:
+            found = catalog.shadowed_pack_fields(tipo)
+        except Exception:  # noqa: BLE001 — the report never blocks a delivery
+            print(f"WARNING catalog shadow: {tipo} not readable (check DATABASE_URL)", file=sys.stderr)
+            return 2
+        by_field = {}
+        for iid, field, kind in found:
+            by_field.setdefault(field, []).append(iid)
+        for field, ids in sorted(by_field.items()):
+            total += len(ids)
+            shown = ", ".join(ids if args.verbose else ids[:5])
+            more = "" if args.verbose or len(ids) <= 5 else f" +{len(ids) - 5}"
+            print(f"WARNING {tipo}.{field}: the pack value is hidden by a panel row in {len(ids)}: {shown}{more}")
+    print(f"catalog shadow: {total} hidden pack field(s)")
+    return 1 if args.strict and total else 0
+
+
 # ---- CLI --------------------------------------------------------------------
 
 def build_parser():
@@ -339,6 +364,9 @@ def build_parser():
     backup = sub.add_parser("backup", help="encrypted installation backup and explicit recovery")
     backup_sub = backup.add_subparsers(dest="backup_command", required=True)
     backup_sub.add_parser("run", help="take and verify one complete encrypted snapshot").set_defaults(func=cmd_backup)
+    backup_sub.add_parser(
+        "key-check", help="compare the saved second copy of the recovery key (read from stdin) with the live one"
+    ).set_defaults(func=cmd_backup_key_check)
     verify = backup_sub.add_parser("verify", help="download, decrypt and hash-check the latest upload")
     verify.add_argument("--restore-test", action="store_true", help="also restore into the configured isolated scratch cluster")
     verify.set_defaults(func=cmd_backup)
@@ -396,6 +424,14 @@ def build_parser():
     )
     auth_inventory.set_defaults(func=cmd_auth_password_inventory)
 
+    cat = sub.add_parser("catalog", help="catalog overlay checks")
+    cat_sub = cat.add_subparsers(dest="catalog_command", required=True)
+    shadow = cat_sub.add_parser(
+        "shadow", help="warn about pack fields hidden by a panel row (run after delivering a pack)")
+    shadow.add_argument("--verbose", action="store_true", help="list every id")
+    shadow.add_argument("--strict", action="store_true", help="exit 1 when any field is hidden")
+    shadow.set_defaults(func=cmd_catalog_shadow)
+
     demo = sub.add_parser("demo", help="public demo installation (scripts/seed_demo_all.py)")
     demo_sub = demo.add_subparsers(dest="demo_command", required=True)
     demo_seed = demo_sub.add_parser(
@@ -410,7 +446,77 @@ def build_parser():
         "reset", help="wipe every transactional table (incl. visitor junk) and reseed"
     ).set_defaults(func=cmd_demo_reset)
 
+    files = sub.add_parser("files", help="patient files in the file store (core/file_store.py)")
+    files_sub = files.add_subparsers(dest="files_command", required=True)
+    files_push = files_sub.add_parser(
+        "push", help="put a restored store/ directory back into the file store (counts only without --apply)")
+    files_push.add_argument("--from", dest="source", required=True,
+                            help="the store/ directory of a restored backup")
+    files_push.add_argument("--apply", action="store_true", help="write; without it only counts")
+    files_push.set_defaults(func=cmd_files_push)
+    files_migrate = files_sub.add_parser(
+        "migrate", help="move the files that predate the store into it (counts only without --apply)")
+    files_migrate.add_argument("--apply", action="store_true", help="move; without it only counts")
+    files_migrate.add_argument("--limit", type=int, default=None, help="at most this many rows of each kind")
+    files_migrate.set_defaults(func=cmd_files_migrate)
+
+    pack = sub.add_parser("pack", help="data-pack checks")
+    pack_sub = pack.add_subparsers(dest="pack_command", required=True)
+    pack_sub.add_parser(
+        "warnings", help="services whose own «¿Cuándo?» text contradicts their posted schedule (warnings only, exit 0)"
+    ).set_defaults(func=cmd_pack_warnings)
+
     return parser
+
+
+def cmd_files_push(args):
+    from app.ops import files_backup
+    plan = files_backup.push(args.source, apply=args.apply)
+    print(f"files: {plan['files']}, already deleted by retention or erasure: {plan['purged']}, "
+          f"put: {plan['put']}" + ("" if args.apply else " (dry run: add --apply to write)"))
+    return 0
+
+
+def cmd_files_migrate(args):
+    from app.ops import files_migrate
+    c = files_migrate.migrate(apply=args.apply, limit=args.limit)
+    print(f"referrals: {c['referrals']} ({c['referral_bytes']} bytes, {c['referrals_missing']} already gone from disk; "
+          f"{c.get('referrals_sample', 0)} more name a sample image of the packs tree and are left), "
+          f"lab files in the database: {c['lab']} ({c['lab_bytes']} bytes), "
+          f"account photos named by DNI: {c['photos']} ({c['photo_bytes']} bytes), "
+          f"doctor and center photos from before the store: {c.get('catalog_photos', 0)}")
+    if args.apply:
+        print(f"moved: {c['referrals_moved']} referrals, {c['lab_moved']} lab files, {c['photos_moved']} photos, "
+              f"{c.get('catalog_photos_moved', 0)} doctor and center photos; "
+              f"changed meanwhile (left as they were): {c['conflicts']}; photos with no account (left): "
+              f"{c['photos_orphan']}, not a photo (left): {c['photos_not_a_photo']}")
+    else:
+        print("dry run: add --apply to move")
+    return 0
+
+
+def cmd_pack_warnings(args):
+    from app.patient_web import catalog
+
+    found = catalog.pack_warnings()
+    if not found:
+        print("No pack warnings.")
+        return 0
+    for sid, lines in found.items():
+        for line in lines:
+            print(f"WARNING {sid}: {line}")
+    return 0
+
+
+def cmd_backup_key_check(args):
+    """Reads the saved copy from stdin, never echoes it; exit 0 when it matches (and records the date)."""
+    from app.core import backup_settings, db_backup
+    if backup_settings.saved_copy_matches(sys.stdin.read()):
+        db_backup.recovery_key_check_save()
+        print("The saved copy matches the live recovery key.")
+        return 0
+    print("The saved copy does NOT match the live recovery key: save the current one again.")
+    return 1
 
 
 def cmd_backup(args):

@@ -23,10 +23,11 @@ test("Médicos → Calendario: a day with turnos prints that doctor's day, besid
 });
 
 test("Mis turnos: each day heading prints the doctor's own day (the server ignores any other doctor)", () => {
-  assert.match(MINE, /'<div class="mt-day"><div class="mt-day-head"><h2 class="mt-day-h">'/);
+  // The day heading is the panel's one group heading, «Imprimir» its action.
+  assert.match(MINE, /'<div class="mt-day">' \+ Title\.groupHtml\(\{\s*text: grupoLabel\(g\.diaIso\),\s*cls: "mt-day-head",\s*action: '<a class="btn btn-quiet btn-sm mt-print"/);
   assert.match(MINE, /href="\/admin\/cola\/print\?dia='\s*\+ esc\(encodeURIComponent\(g\.diaIso\)\) \+ '&amp;auto=1" target="_blank" rel="noopener">'/);
   assert.doesNotMatch(MINE, /mt-print[^\n]*medico=/);
   // Printing Mis turnos itself (the browser's own print) never prints the button.
   assert.match(DIRECT_CSS, /@media print\{\s*\.adm5-side, \.mt-cal, #mt-cal-open, \.adm-band, \.mt-print\{ display:none !important; \}/);
-  assert.match(DIRECT_CSS, /#sec-mis-turnos \.mt-day-head\{display:flex;align-items:center;justify-content:space-between;/);
+  assert.match(DIRECT_CSS, /\.adm-group-act\{[^}]*margin-left:auto;/, "the action sits at the heading's right edge");
 });

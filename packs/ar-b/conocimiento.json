@@ -198,12 +198,12 @@
           "h2": "Calendario bonaerense: recién nacidos y hasta el año",
           "items": [
             "Recién nacidos: hepatitis B (dosis neonatal en las primeras 12 horas de vida) y BCG (antes de salir de la maternidad).",
-            "Quíntuple: 2, 4 y 6 meses.",
+            "Quíntuple (contra difteria, tétanos, tos convulsa, hepatitis B y Haemophilus influenzae b): 2, 4 y 6 meses.",
             "Neumococo conjugada: 2, 4 y 12 meses.",
             "Rotavirus: 2 y 4 meses.",
             "Polio: 2, 4 y 6 meses.",
             "Meningococo: 3 y 5 meses.",
-            "Triple viral: 12 meses.",
+            "Triple viral (contra sarampión, rubéola y paperas): 12 meses.",
             "Hepatitis A: 12 meses.",
             "Antigripal: entre los 6 y los 24 meses."
           ],
@@ -219,7 +219,7 @@
           "items": [
             "Segundo año de vida: quíntuple (15 a 18 meses), varicela (15 meses) y meningococo (15 meses).",
             "Triple viral: entre los 15 y los 18 meses para quienes nacieron desde el 1 de julio de 2024.",
-            "5 años (ingreso escolar): triple bacteriana acelular, polio y varicela (refuerzo).",
+            "5 años (ingreso escolar): triple bacteriana acelular (contra tétanos, difteria y tos convulsa), polio y varicela (refuerzo).",
             "Triple viral a los 5 años para quienes nacieron hasta el 30 de junio de 2024.",
             "11 años y adolescentes: VPH (una dosis), triple bacteriana acelular y meningococo (refuerzo)."
           ],
@@ -233,14 +233,14 @@
         {
           "h2": "Calendario bonaerense: adultos, embarazo y mayores de 65",
           "items": [
-            "Adultos: doble bacteriana con refuerzo cada 10 años.",
+            "Adultos: doble bacteriana (contra tétanos y difteria) con refuerzo cada 10 años.",
             "Adultos: triple viral e hepatitis B (3 dosis), para iniciar o completar el esquema.",
             "Fiebre hemorrágica argentina: desde los 15 años, para residentes o personas que viajan a zona endémica.",
-            "Embarazo: triple bacteriana acelular desde la semana 20, una dosis en cada embarazo.",
+            "Embarazo: triple bacteriana acelular (contra tétanos, difteria y tos convulsa) desde la semana 20, una dosis en cada embarazo.",
             "Embarazo: VSR entre las semanas 32 y 36 inclusive, una dosis en cada embarazo.",
             "Embarazo: antigripal en cualquier trimestre, una dosis en cada embarazo.",
             "Embarazo: hepatitis B, para iniciar o completar el esquema.",
-            "Mayores de 65: doble bacteriana con refuerzo cada 10 años y antigripal una dosis anual."
+            "Mayores de 65: doble bacteriana (contra tétanos y difteria) con refuerzo cada 10 años y antigripal una dosis anual."
           ],
           "paragraphs": [
             "Si no te aplicaste la hepatitis B o la triple viral a la edad indicada, podés iniciar o completar esos esquemas en cualquier momento de la vida."

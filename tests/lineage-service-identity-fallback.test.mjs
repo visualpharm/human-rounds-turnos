@@ -9,9 +9,9 @@ globalThis.SANA_COUNTRY_PHONE = JSON.parse(
 const Format = await import('../static/platform/format.mjs');
 for (const contact of [null, '+5491198765432']) test(`lineage: wizard submits server contact ${contact}`, async () => {
   const posts = [], button = {}, message = {style:{}};
-  const c = runtime('app/modules/turnos/service.mjs', ['loadIdent','saveIdent','normPhone','onlyDigits','fetchSesion','telefonoDelTurno','casoChatListo','submit'], {
+  const c = runtime('app/modules/turnos/service.mjs', ['loadIdent','saveIdent','normPhone','onlyDigits','fetchSesion','telefonoDelTurno','casoChatListo','centroAnimales','submit'], {
     Format, IDENT_KEY:'st_identity', localStorage:storage({st_identity:{contacto:'+5491112345678'}}),
-    host:{}, $: selector => selector === '#wz-send' ? button : message,
+    data:{}, host:{}, $: selector => selector === '#wz-send' ? button : message,
     servicio:{id:'svc',centro:'center'}, wiz:{}, saveHoldToken(){}, olvidarOrdenHandoff(){}, renderSuccess(){}, evStep(){},
     fetch: async (url, options) => {
       if (url === '/api/account/me') return new Response(JSON.stringify({usuario:{dni:'30123456',contacto:contact}}));

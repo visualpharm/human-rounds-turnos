@@ -15,5 +15,12 @@
   "admin.reset.db_unavailable": "数据库不可用。",
   "admin.reset.expired": "链接已过期或已被使用。请重新申请。",
   "admin.reset.invalid_json": "无效的 JSON。",
-  "admin.reset.username": "你的用户名"
+  "admin.reset.username": "你的用户名",
+  "admin.reset.register_title": "创建你的访问权限",
+  "admin.reset.register_save": "进入",
+  "admin.reset.email": "你的电子邮箱",
+  "admin.reset.password_choose": "请设置密码（至少 8 个字符）",
+  "admin.reset.email_taken": "该邮箱已注册账号，请使用其他邮箱。",
+  "admin.reset.show": "显示",
+  "admin.reset.hide": "隐藏"
 }

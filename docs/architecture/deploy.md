@@ -76,7 +76,7 @@ Upgrading an existing installation (backups, migrations, rollback) →
   System panel carries non-sensitive demo-refresh completion evidence;
   `/health` remains process liveness only, not refresh proof. See
   [the retirement plan](../roadmap/asgi-proxy-retirement-plan.md).
-- **The queue worker is its own process, chosen by `TURNOS_QUEUE_WORKER`** (Tier 4 worker topology, 2026-08-08 — the design doc's "Worker topology" section). Unset (the code default): no worker runs, the daemon threads sweep as always. Installed values (checked on the host, 2026-10-28): pinamar.humanrounds.org and the demo run `=1`, each as one container; the value on salud.pinamar.gob.ar (Railway, managed by the municipality's side) is not visible to us — by the code, unset there means the threads run inside the web process. `=1`: `asgi_main.py` spawns and supervises `python3 worker.py` as a child process in the same container — restart with backoff, SIGTERM forwarded on shutdown, and the web app's `/health` NEVER depends on it. (A second-container mode, `=external`, existed until 2026-10-30; no installation ran it and it was removed — any value other than `1` is off.) Worker liveness: HTTP `/health`+`/ready` on `TURNOS_WORKER_HEALTH_PORT` (default 7710), plus the `procrastinate_workers` heartbeat row queryable with plain SQL. Queue-migrated so far: waitlist, reminders, the batch-2 housekeeping table-hygiene and referral-retention sweeps, and the configured data-volume backup sweep. All use their thread twin's OFF/cadence contract. Batch-2 boundaries remain: queued housekeeping is **purges-only, DB-only**; the disk check with its advisory email stays on the WEB process's legacy schedule. Filesystem jobs are registry-declared (currently referrals and configured data backups); the worker is always a child of the web process, so it sees the same data volume by construction. More worker-runtime contracts from the gate rounds: the worker only runs under an explicit mode (`1`, anything else exits 2), it runs its own scoped stalled-job recovery (a job whose worker was SIGKILLed mid-run is requeued at the next worker start and every 5 minutes; threshold `TURNOS_WORKER_STALLED_S`, floor 30 s enforced, non-numeric/NaN/inf rejected at startup), and the web-side disk alert dedups through a durable at-most-once claim in Postgres (`alert_claims`, claimed BEFORE the send — two processes or a mid-send crash can't duplicate it; at-most-once can mean ZERO on a crashed/blocked send, said loudly in the log; same-day marks from the legacy JSON state are migrated into claims on upgrade day, and old claim rows are purged by housekeeping itself).
+- **The queue worker is its own process, chosen by `TURNOS_QUEUE_WORKER`** (Tier 4 worker topology, 2026-08-08 — the design doc's "Worker topology" section). Unset (the code default): no worker runs, the daemon threads sweep as always. Installed values (checked on the host, 2026-10-28): pinamar.humanrounds.org and the demo run `=1`, each as one container; the value on salud.pinamar.gob.ar (Railway, managed by the municipality's side) is not visible to us — by the code, unset there means the threads run inside the web process. `=1`: `asgi_main.py` spawns and supervises `python3 worker.py` as a child process in the same container — one per process group of `TURNOS_WORKER_GROUPS` (default `periodic:1,heavy:2,bulk:1`, 2026-12-01: `periodic` runs the sweeps and the maintenance, `heavy` the on-demand jobs of `core/jobs.py` such as an order's reading, `bulk` the long staff jobs (`jobs.BULK_KINDS`: a translation, a group move, invitations, an import, the HSI resolver, a patient's zip — without `bulk` in the variable they go to `heavy`), each with its own concurrency because procrastinate sets it per worker; `periodic:1` alone is the rollback, and the heavy jobs then run in the request as before; above `TURNOS_HEAVY_MAX_QUEUED` jobs waiting, default 20, a new one is answered "later" instead of queued) — each restarted with its own backoff, SIGTERM forwarded on shutdown, and the web app's `/health` NEVER depends on them. `=service` (2026-12-01): the worker is its own service of the same image, `python3 -m app.worker_service`, which runs the same groups under the same supervisor; the web spawns nothing and the files must be in the S3 file store (`TURNOS_FILES_BACKEND=s3`) — runbook [../deploy/worker-service.md](../deploy/worker-service.md). (A second-container mode, `=external`, existed until 2026-10-30; no installation ran it and it was removed — any value other than `1` or `service` is off.) Worker liveness: HTTP `/health`+`/ready` on `TURNOS_WORKER_HEALTH_PORT` (default 7710) for `periodic` and the next ports for `heavy` and `bulk`, plus the `procrastinate_workers` heartbeat row queryable with plain SQL. Queue-migrated so far: waitlist, reminders, the batch-2 housekeeping table-hygiene and referral-retention sweeps, and the configured data-volume backup sweep. All use their thread twin's OFF/cadence contract. Batch-2 boundaries remain: queued housekeeping is **purges-only, DB-only**; the disk check with its advisory email stays on the WEB process's legacy schedule. Filesystem jobs are registry-declared (currently referrals and configured data backups); the worker is always a child of the web process, so it sees the same data volume by construction. More worker-runtime contracts from the gate rounds: the worker only runs under an explicit mode (`1`, anything else exits 2), it runs its own scoped stalled-job recovery (a job whose worker was SIGKILLed mid-run is requeued at the next worker start and every 5 minutes; threshold `TURNOS_WORKER_STALLED_S`, floor 30 s enforced, non-numeric/NaN/inf rejected at startup), and the web-side disk alert dedups through a durable at-most-once claim in Postgres (`alert_claims`, claimed BEFORE the send — two processes or a mid-send crash can't duplicate it; at-most-once can mean ZERO on a crashed/blocked send, said loudly in the log; same-day marks from the legacy JSON state are migrated into claims on upgrade day, and old claim rows are purged by housekeeping itself).
 
 - **Data-volume backup sweep joins the worker topology only when B2 is configured** (Tier 4 backup-worker slice). `app/ops/data_backups.py` keeps the legacy web daemon when `TURNOS_QUEUE_WORKER` is unset; with `=1` it delegates entirely to `app/ops/data_backups_queue.py`. The queue task is self-rescheduling, not cron-based: it preserves arbitrary `TURNOS_BACKUP_INTERVAL_MIN` values and the legacy durable 60-second first-run grace. It declares `filesystem=True`, `outbound=True`, and `exclusive=True`, and runs in the web container, on the same `data/` volume. A PostgreSQL **session** advisory lock spans the whole snapshot → B2 acceptance → journal-commit sweep and uses that same checked-out connection for journal reads/writes, so two workers or temporary web/worker topology skew cannot overlap even with a one-connection pool; process death releases the lock and an unjournaled accepted upload is safely retried. Each new upload now validates and records B2's immutable exact `(fileId, fileName, contentLength, contentSha1)` receipt; older journal rows lack `remote_file_id` and remain non-prunable. `app/ops/data_backups_restore.py` supplies **operator-only** paginated catalog/reconciliation, exact-id verified restore, and retention planning: it has no worker registration, route, boot hook, or activation flag. Retention is dry-run by default and keeps current plus newest prior verified receipts; it globally refuses to plan deletion when legacy/missing/orphan/hide/unknown/prefix-mismatch evidence exists. The exact `(fileName, fileId)` delete primitive serves a separately reviewed manual plan and, since schema review №11 (2026-10-25), ONE automatic purpose: the referral-file retention journals each file it deletes in `purged_files` (before deleting, so no record = no deletion), and the same sweep then deletes every B2 version of those paths by exact file id (tombstoned, retried until all are gone), never uploads a journaled path again, and does the same for `ordenes/pending/*` journal rows whose local file is gone (a 48 h scratch area; skipped when `data/ordenes` is missing so an unmounted volume cannot look like «all expired»). A file that merely vanishes from the volume is never a reason to delete its backup. `restore_version` refuses a journaled path, and the next retention pass removes a journaled file that reappeared (`booking_referrals.reapply_purged_files`). `TURNOS_BACKUP_PURGE_REMOTE=0` turns the remote deletion off; there is no automatic version pruning. **On the municipal installation (a `*.gob.ar` `TURNOS_PUBLIC_ORIGIN`, `core.config.government_installation`) the remote deletion is always off** (`ops/purge_guard.remote_purge_enabled`; the municipality runs the purge of remote copies itself, product owner 2026-10-26): the sweep gets no delete primitives and the «Sistema» block shows no purge lines. If `TURNOS_BACKUP_PURGE_REMOTE` asks for the purge there (anything but `0` or empty) the lock still holds and the service still starts, but it says so: an `ERROR` line at the start of the web process and of the worker job and in every backup pass, and a `warn` «Purga remota — Ignorada en esta instalación» in the B2 block (`purge_guard.remote_purge_ignored`); `/ready` is not affected. Keep `=0` in that installation's environment in every delivery; the test stands keep the purge on. Held by `tests/test_salud_guards.py`, which also holds the test-portal refusal on `*.gob.ar` and with `TURNOS_STAFF_PORTAL_LOGIN=1`. **There the application deletes or overwrites no backup by any path** (the product owner's hub 2026-10-26 19:48, `app/core/backup_lock.py`, held by `tests/test_backup_lock.py`): `_req_json` lets only B2 reads, lists and uploads out, and an upload only under `<prefix><path>~<sha256 of the bytes>` (a changed file goes to a new name; names uploaded before keep their plain form, `restore_version` strips the suffix); the S3 transport of the full backups sends no DELETE and a new object only after a HEAD 404, again before every retry (so its key must be allowed to read and list objects — a 403 on that HEAD fails the backup with that reason); the full-backup rotation, multipart aborts and `cleanup_incomplete` are skipped, the probe keeps its test object, Settings and the setup refuse `TURNOS_BACKUP_RETENTION_APPLY=1` (a value from the environment is ignored with an `ERROR` at start and in every full backup and a `warn` in «Sistema»). If B2 refuses the deletion for lack of permission (the application key has no `deleteFiles`: HTTP 401/403 from `b2_delete_file_version`), the pass stops at the first refusal, the paths stay pending, the sweep logs one `ERROR` line with their count and emails the owner at most once a day (`alert_claims` key `b2_delete_denied`); `ops.data_backups.last_purge()` reports `closed`/`denied`/`failed` for the last pass, and the next sweep with a key that can delete picks the pending paths up. `/ready` is not affected. Each pass also leaves its result in the one-row table `backup_purge_state` (Alembic 0034: `last_pass_at`, `last_success_at` — the last pass with no refusal and no failure —, `closed`, `denied`, `failed`), and the «Sistema» block of Backblaze B2 (`system_status._b2_purge_items`) shows three things from it: the files still waiting for the remote deletion (`purged_files` rows without `remote_done`), the last clean pass, and, as a `warn`, «Falta deleteFiles» with the count when the last pass was refused. The block shows nothing extra when `TURNOS_BACKUP_PURGE_REMOTE=0` or the database does not answer. Not covered: `cuenta-fotos/` (account photos) and the encrypted `backup_full` archives, which age out under their own `RETAIN_*` schedule. `TURNOS_OUTBOUND_KILL=1` rejects all operator B2 actions before authorization, transport, restore output, or tombstone mutation.
 - **The worker has a hard, fail-closed outbound kill switch: `TURNOS_OUTBOUND_KILL=1`** (`app/core/outbound_guard.py`, 2026-08-08). When set, the worker process default-denies every Python-level `socket.connect`/`connect_ex`/`sendto`/`sendmsg` except AF_UNIX, the `DATABASE_URL` endpoint, and loopback ONLY on the DB's own port(s) — never loopback-wide, because WAHA listens on loopback ports in real deployments of this repo. Postgres keeps working (libpq connects below Python's socket layer), while Mailgun/WhatsApp/webhook connects are refused with a `[outbound_guard] BLOQUEADO` log line per attempt. Honest boundary: DNS name resolution (libc `getaddrinfo`) is below the patch, so a blocked send may still have looked up the destination's name — no message content can leave through that, but "blocked" is not "zero packets of any kind"; C extensions other than libpq and subprocesses are also outside it (the worker uses neither). Fail-closed twice over: unknown destinations are blocked by default, and a worker that requests the switch but cannot arm it exits 2 (permanent config, no supervisor retry) rather than run unprotected. Env-only (never a DB-stored setting — the guard arms before the first DB touch). This is a PROOF/SOAK tool for running the real business sweeps against fictional data without side effects — it is not how a production deployment turns notifications off (that's `MAIL_ENABLED`/provider config). Proof: `tests/test_business_queue_proof.py`.
@@ -184,6 +184,29 @@ Upgrading an existing installation (backups, migrations, rollback) →
   compared against the local checkout, and repeated cache-busted requests
   that must all agree. Run it after every deploy, whatever platform you're
   on; don't diagnose a data problem in production until it's green.
+  Reading its result right (lessons of 2026-11/12):
+  - It compares the assets with the checkout it runs from, so run it from a
+    copy on the SHA that is deployed (`/health` of the demo, `docker ps` of
+    pinamar), not on whatever `origin/main` is now; a hash mismatch on a
+    newer or older checkout is the checkout, not the build.
+  - A Python-only commit changes no asset: the smoke cannot tell the old build
+    from the new one. Wait for the platform's own status (`finished` in the
+    deployments list, `coolify-status --instance <name> deployments <uuid>`)
+    and for `/health` to report the new short SHA on 8 requests in a row; it
+    flickers while the rollout runs. Two builds queued on the demo right after
+    a push are the rollout; try again in ~5 minutes and do not start a second.
+  - Both containers must be on the new SHA. A rolling update that fails with
+    «failed commit on ref layer … rename» is the host's disk guard cutting an
+    image pull; the next commit of `main` usually deploys by itself, otherwise
+    `docker pull` on the host and redeploy; the code is not at fault.
+  - `scripts/smoke_demo.py` talks to the demo's live chat: a provider 429 turns
+    its chat check red without any regression (`/api/ai-status` says it). Run it
+    once, read the failures, then repeat once; never in a loop.
+  - A «Couldn't load this section» frame taken right after a rollout is the old
+    container answering a new asset; shoot again after the rollout.
+  - `coolify-status` does not list an application's environment variables;
+    read them through the ops repo's helper that masks values, and after a
+    `POST /envs` delete the `is_preview=true` copy the API creates.
 - **Migrations run at boot, not as a separate step, and Alembic is the
   schema authority.** `db.py` takes a cross-process advisory lock and runs
   Alembic's `command.upgrade("head")` before the app starts serving — see
@@ -219,6 +242,15 @@ Upgrading an existing installation (backups, migrations, rollback) →
   the innermost one, runs a HEAD as the GET of the route that owns the path
   and drops the body, so a monitor probing `HEAD /` sees what a browser
   sees. Proof: `tests/test_security_headers.py`.
+- **Every GET/HEAD response says where its time went** (2026-11-19):
+  `Server-Timing: app;dur=…, db;dur=…;desc="N queries", pool;dur=…, ext;dur=…;desc="N calls"`
+  (`app/core/server_timing.py`, just inside the security headers). `app` is the
+  whole time in this process, `db` the statements run through `core/sqlcore.py`,
+  `pool` the wait for a pooled connection, `ext` outbound urllib calls. Only
+  numbers; writes carry none (a query count could tell a login's branches
+  apart). The browser's DevTools "Timing" tab shows it, so a slow request on
+  an installation behind a gateway reads as network or as server at a glance.
+  Proof: `tests/test_server_timing.py`.
 - **`/health` (liveness) + `/ready` (readiness) + graceful shutdown**
   (Tier 4 slice 7, [tier4-replatform-design.md](../roadmap/tier4-replatform-design.md)):
   `/health` is process-up only, no DB, can never hang or 500; its body is
@@ -356,6 +388,71 @@ Upgrading an existing installation (backups, migrations, rollback) →
   checkable the moment a real release is possible. Design →
   [tier6-delivery-design.md](../roadmap/tier6-delivery-design.md) Gap 4 / slice 9.
 
+## Image layout and the base image (2026-12-02)
+
+The two test sites share one production host that pulls every image over a slow
+link, one build at a time. Before this layout each push built two images with
+different layer digests (~342 MB each, 22 and 41 minutes). Now:
+
+- **The Dockerfile has two parts.** `base` (Python pinned by digest, the apt
+  packages in `scripts/base-packages.txt`, `requirements.txt`) and `runtime`
+  (`FROM ${BASE_IMAGE}`): one COPY layer per directory, heavy and rarely
+  touched first (`static/humor` ≈ 24 MB, packs, vendor, extensions, locales),
+  the code last, **no RUN** after the base. The platform inserts a different
+  `ARG` list after every `FROM` of each app; a RUN would take those values into
+  its cache key (two apps, two different layers) and into `docker history`
+  (it leaked build-time secrets before). COPY layers depend only on content.
+- **The default build is self-contained.** `BASE_IMAGE` defaults to the inline
+  `base` stage, so `docker build .` needs only Docker Hub. That is the way the
+  municipality builds salud.pinamar.gob.ar: it has no access to our registry,
+  and nothing in the Dockerfile names it.
+- **Our two Coolify apps override it.** The build variable `BASE_IMAGE`
+  (build-time only, both apps) holds the content of `scripts/base-image.ref`,
+  `registry.brieflysites.com/turnos-base:<hash>@sha256:…`. BuildKit skips the
+  inline stage when it is not used, so the build server never installs the
+  packages again and the production host pulls the base once.
+- **Changing dependencies or the system layer** (`requirements.txt`,
+  `scripts/base-packages.txt`, the `PYTHON_IMAGE` line) is an event, not a
+  deploy: run `TURNOS_BASE_BUILD_HOST=coolify scripts/build-base-image.sh`
+  (builds on the build server, never on a laptop), write its last line to
+  `scripts/base-image.ref`, set the same value as `BASE_IMAGE` on both Coolify
+  apps (the two test sites; ids in the private ops repo), then push. `tests/test_dockerfile_layers.py` turns red when the pin does not
+  match those inputs; a push before the variable is updated deploys the old
+  base with new code, so the order is: build, variable, push. Refreshing system
+  security updates is the same procedure after bumping the `PYTHON_IMAGE`
+  digest, which changes the hash and so the tag.
+- **`BASE_IMAGE` is the ONLY build-time variable on both Coolify apps; every
+  other variable is runtime-only.** BuildKit's cache key includes the set of
+  declared `ARG` names, and the platform declares one `ARG` per build-time
+  variable after each `FROM`. Pinamar had 41 build-time variables, the demo 22,
+  so the same COPY layers got different digests per app and the host pulled
+  both. With identical sets the second build is all `CACHED` and both apps run
+  one image digest. A new variable is added as runtime-only (`is_buildtime`
+  false); the values are read at container start, nothing in the build needs
+  them. Side effect: secrets no longer land in `docker history`. Changing
+  the flag through the API: pass back the stored `value`, not `real_value`
+  (for literal variables `real_value` is wrapped in quotes, and writing it
+  back put the quotes into the container: pinamar failed to start on
+  `TURNOS_PUBLIC_ORIGIN`).
+- **The layers are shared only while the build server keeps its BuildKit
+  cache.** The layer digest is the hash of the tar including file mtimes, so a
+  rebuilt layer is never identical to the previous one; only a cache hit
+  reuses it. The build server's disk guard (`disk-guard.sh`, every 10 minutes)
+  runs `docker builder prune -af` whenever the disk is at 70% or more, which
+  is the normal state, so the cache lives under 10 minutes while the two
+  builds of one push are 15-25 minutes apart. The guard has to keep a bounded
+  cache (`--keep-storage`) instead of wiping it; this is the build server's
+  setting, not the repo's.
+- **`/health` "version" is untouched.** Coolify always sets `SOURCE_COMMIT` in
+  the container's runtime environment (it wins over the image default); the
+  build argument stays only as fallback and label, at the end of the Dockerfile
+  so it never invalidates a layer. "Include Source Commit in Build" is off on
+  both apps, as before.
+- **A new tracked path needs a place.** `tests/test_dockerfile_layers.py` fails
+  for a path that no COPY takes (it would be missing in production) or that
+  two COPYs take; paths that never run in the container are listed in the test
+  and `.dockerignore`.
+
 ## Encrypted portable backup
 
 The backup_full registry job and manage.py backup CLI capture an exported
@@ -372,3 +469,14 @@ Former `CLAUDE.md` wording, moved here on 2026-11-06 to keep that file under its
 > Migrated jobs: waitlist, reminders, housekeeping (purges only — the disk check and advisory email stay web-side in every topology), referral-file retention, the chart-summary and translation-cache warmups, and `hsi_sync`.
 >
 > The demo's data regenerates itself daily (`demo_refresh.py`): today's queue is built from the doctors' real agendas for TODAY and left nearly full, so the demo never shows its deploy day.
+
+
+## Queue worker invariant
+
+Moved here from CLAUDE.md (2026-11-27), unchanged:
+
+- **The queue worker is its own process when enabled** (`TURNOS_QUEUE_WORKER`: `1` = subprocess supervised by `app/asgi_main.py`, unset = daemon threads, the code default; any other value, the retired `external` included, is off with a line in the log; the pinamar and demo containers run with `1`). Every job is declared in `worker._JOBS` with its filesystem/outbound capabilities and an audited re-run contract (`python3 -m app.worker --jobs`). Once a job is queue-migrated the web process starts no queue-owned sweep for it, and a down worker never makes the web app unhealthy. Every invocation path of the warmup sweeps serializes through procrastinate's native per-task job lock (`queue_infra.task_lock_name`). The fail-closed outbound kill switch (`TURNOS_OUTBOUND_KILL=1`, `app/core/outbound_guard.py`) is socket-level default-deny allowing only AF_UNIX, the DB endpoint and loopback on the DB's ports; a worker that cannot arm it refuses to run (exit 2). Detail → [deploy.md](docs/architecture/deploy.md), [routing-y-modulos.md](docs/architecture/routing-y-modulos.md).
+
+## Login gate (2026-11-29)
+
+The logins Ivan uses live in the password vault as nine fixed items with short titles that lead with site and role (the browser plugin cuts a long one): "Pinamar Admin / Doctor / Desk / Patient" (pinamar.humanrounds.org; the site's Basic Auth is kept as fields of each item), "HR Admin / Doctor / Front desk / Patient" (demo) and "HR Site Admin". The gate finds each by its vault id, so a rename does not break it. `python3 scripts/check_logins.py` signs in to the live sites with exactly what each item holds and checks that the item lists the site address; the hub runs it after every push (next to smoke_prod and smoke_demo) and once a day. The demo doctor and patient use the passwords the daily seed pins (`scripts/seed_demo_all.py`), so the re-seed never breaks them. A new login is a row of `ITEMS` there, never an extra item.

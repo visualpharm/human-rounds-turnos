@@ -35,6 +35,7 @@ its normal path to the chat engine.
 
 import re
 
+from app.core import i18n
 from app.core import ids as _ids
 from app.core import text_fold
 
@@ -106,10 +107,14 @@ def _cancel(usuario, sid, handler=None):
         return False
 
 
-def _when(row):
+def _t(key, es, lang=None, **variables):
+    return i18n.t_or(key, es, lang, **variables)
+
+
+def _when(row, lang=None):
     try:
         from app.notifications import send as notifications
-        return notifications._friendly_appointment_time(row.get("turno_dt")) or ""
+        return notifications._friendly_appointment_time(row.get("turno_dt"), lang) or ""
     except Exception:  # noqa: BLE001
         return ""
 
@@ -134,20 +139,22 @@ def record(row, valor, canal="whatsapp", handler=None, usuario=None):
     except Exception:  # noqa: BLE001
         return None
 
-    cuando = _when(row)
+    # A web link answer speaks the language bound for the request; a WhatsApp
+    # reply has none (webhook), so it keeps the installation's own wording.
+    lang = i18n.active() if canal == "email" else None
+    cuando = _when(row, lang)
     if valor == "si":
-        return ("Listo, queda confirmado" + (f" para el {cuando}" if cuando else "")
-                + ". Te esperamos. Si después no podés venir, avisanos y lo "
-                  "liberamos.")
+        if cuando:
+            return _t("page.confirm.said_yes_when", "Listo, queda confirmado para el {cuando}. Te esperamos. Si después no podés venir, avisanos y lo liberamos.", lang, cuando=cuando)
+        return _t("page.confirm.said_yes_plain", "Listo, queda confirmado. Te esperamos. Si después no podés venir, avisanos y lo liberamos.", lang)
 
     quien = usuario or {"dni": row.get("solicitante_dni") or row.get("dni")}
     liberado = _cancel(quien, row["id"], handler)
     if liberado:
-        return ("Listo, cancelamos tu turno" + (f" del {cuando}" if cuando else "")
-                + " y queda disponible para otra persona. Cuando quieras sacar "
-                  "otro, avisanos y lo vemos.")
-    return ("Anotado que no vas a poder venir. Si necesitás otro turno, "
-            "avisanos y lo buscamos.")
+        if cuando:
+            return _t("page.confirm.said_no_when", "Listo, cancelamos tu turno del {cuando} y queda disponible para otra persona. Cuando quieras sacar otro, avisanos y lo vemos.", lang, cuando=cuando)
+        return _t("page.confirm.said_no_plain", "Listo, cancelamos tu turno y queda disponible para otra persona. Cuando quieras sacar otro, avisanos y lo vemos.", lang)
+    return _t("page.confirm.said_no_failed", "Anotado que no vas a poder venir. Si necesitás otro turno, avisanos y lo buscamos.", lang)
 
 
 def respond(usuario, texto, canal="whatsapp", handler=None):

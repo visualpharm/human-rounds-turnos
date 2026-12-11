@@ -276,6 +276,25 @@ class GenerateTestCase(FakeEnvMixin, unittest.TestCase):
         # force=True regenera aunque nada haya cambiado.
         self.assertTrue(chart_summary.generate(_DNI_RICO, "med-1", force=True))
 
+    def test_especialidad_en_el_idioma_del_panel_viaja_aparte(self):
+        # Demo 28/11: «Filtered for Medicina general». The pack's word stays in
+        # `especialidad`; the cached translation travels in `especialidad_vista`.
+        from unittest import mock
+        from app.core import pack_l10n, translate
+        self.assertNotIn("especialidad_vista", chart_summary.generate(_DNI_RICO, "med-1"))
+        en = {pack_l10n.key("especialidades", "Cardiología", "nombre"): "Cardiology"}
+        with mock.patch.object(translate, "cached_text",
+                               side_effect=lambda key, text, lang, pack_lang=None: en.get(key, text)):
+            out = chart_summary.generate(_DNI_RICO, "med-1")
+            nuevo = chart_summary.generate(_DNI_RICO, "med-1", force=True)
+        self.assertEqual((out["especialidad"], out["especialidad_vista"]), ("Cardiología", "Cardiology"))
+        self.assertEqual(nuevo["especialidad_vista"], "Cardiology")
+        # A specialty spelled the doctor's own way: the doctor's own field.
+        propio = {pack_l10n.key("medicos", "med-1", "especialidad"): "Heart clinic"}
+        with mock.patch.object(translate, "cached_text",
+                               side_effect=lambda key, text, lang, pack_lang=None: propio.get(key, text)):
+            self.assertEqual(chart_summary.generate(_DNI_RICO, "med-1")["especialidad_vista"], "Heart clinic")
+
     def test_conectores_apagados_degrada_a_solo_lo_nuestro(self):
         self._fake_off()
         sid = db_booking.create_booking_request(_DNI_RICO, "Sofía", "Herrera", "1953-08-11",

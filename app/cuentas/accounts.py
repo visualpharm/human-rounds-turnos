@@ -211,14 +211,21 @@ def _phone_error(raw, lang):
     that says what to write (TASK-51, 26.10: the sign-up stored
     22542254000000 — the «2254» the form carried as a value, plus the full
     number typed after it). format.tel_valido is the one rule, mirrored by
-    format.mjs telValido."""
+    format.mjs telValido. The example is the installation's own
+    (site_identity.phone_hint, the sign-up field's hint); an installation
+    without one gets the sentence without an example (usability round 55)."""
     s = str(raw or "").strip()
     if not s or format.tel_valido(s):
         return None
+    example = site_identity.phone_hint()
+    if not example:
+        return i18n.t_or(
+            "account.form.error.phone_invalid_no_example",
+            "Revisá el teléfono: escribí el código de área y el número una sola vez.", lang)
     return i18n.t_or(
         "account.form.error.phone_invalid",
         "Revisá el teléfono: escribí el código de área y el número una sola vez, "
-        "por ejemplo 2254 550000.", lang)
+        "por ejemplo {example}.", lang, example=example)
 
 
 def _norm_phone(v):
@@ -487,33 +494,34 @@ def current_user(request: Request, *, raise_db_unavailable=False):
     native cookies do not override or bypass the gateway. With the patient
     portal login the account comes from the portal: found by the portal
     account id, else the account with the CUIT's DNI is bound to it or
-    created (store.user_claim_portal refuses a disabled account or one bound
-    to another portal account)."""
+    created (store.user_claim_portal refuses a disabled account and moves one
+    bound to another portal account, whose binding the portal's correction
+    made stale)."""
     try:
         if portal_identity.enabled():
             identity = portal_identity.authenticate(request)
             if identity is None:
                 return None
             if portal_identity.patient_login_enabled():
-                usuario = (store.user_by_portal_id(identity.subject)
+                usuario = store.user_by_portal_id(identity.subject)
+                # The account a portal account opens is the one of ITS CUIT.
+                # A bound account of another DNI means the portal corrected
+                # this portal account's CUIT (someone validated with another
+                # person's Mi Argentina): that account is let go — with the
+                # assistant, the calendar link, the email and the phone — and
+                # this portal account goes on to the account of its CUIT
+                # (2026-11-18; before, both people were locked out until the
+                # database was edited by hand).
+                if usuario and usuario.get("dni") != identity.dni:
+                    store.user_release_portal(usuario["dni"], identity.subject)
+                    usuario = None
+                usuario = (usuario
                            or store.user_claim_portal(identity.subject, identity.dni,
                                                       identity.email, identity.nombre,
                                                       identity.apellido)
                            # A concurrent first request may have won the claim.
                            or store.user_by_portal_id(identity.subject))
-                # The account a portal account opens is the one of ITS CUIT:
-                # a mismatch (a DNI corrected by hand, a changed binding) is
-                # refused rather than guessed.
                 if usuario and usuario.get("dni") != identity.dni:
-                    # ...and the assistant connected under the old binding is
-                    # cut off (2026-11-13): the portal never tells us about an
-                    # unbinding, this is the moment we see one.
-                    try:
-                        # only_if_set: every later request of the mismatched
-                        # binding finds nothing to revoke and writes nothing.
-                        store.mcp_token_revoke(usuario["dni"], only_if_set=True)
-                    except Exception as exc:  # noqa: BLE001 — the refusal stands either way
-                        logging.getLogger(__name__).error("MCP token not revoked after a portal rebinding: %s", log_pii.exc(exc))
                     return None
             else:
                 usuario = store.get_user(identity.dni)
@@ -697,6 +705,12 @@ def _config_core(headers, client_host, request=None):
         "test_identity_provider": _test_auth_enabled(headers, client_host),
     }
     out.update(_help_contact())
+    # The towns «Localidad» suggests and their postal codes: the
+    # installation's own data, never a list in the form (round 54, J2).
+    out["localidades"] = site_identity.localities()
+    # The phone field's hint in the installation's own area code, '' = none
+    # (it used to be Pinamar's «2254 550000» everywhere).
+    out["telefono_pista"] = site_identity.phone_hint()
     if out["auth_mode"] == "portal":
         out.update(_portal_screen(request))
     return Result.json(out)
@@ -946,7 +960,30 @@ _DNI_WINDOW = 900         # 15 min
 _RESET_FAILS = {}         # dni -> [epochs of recovery-code attempts]: its own count, so ten wrong codes
 _RESET_IP = {}            # ip -> [epochs of recovery-code attempts]   never lock the victim's login
 _RESET_IP_MAX = 20
+# Codes sent from one address (2026-11-16): a family or a carrier NAT signing up a few people resends a
+# code now and then (twice the sign-up brake, `_REGISTER_MAX`); a script pumping paid messages does not pass.
+_OTP_SEND_IP = {}         # ip -> [epochs of codes sent]
+_OTP_SEND_IP_MAX = 20
+_OTP_SEND_IP_WINDOW = 3600  # 1 h
 _RATE_LOCK = threading.Lock()
+
+
+def _otp_ip_key(ip):
+    """Where the code brake counts: an IPv6 client by its /64 (one line hands out a whole /64, and rotating
+    inside it must not buy fresh codes), IPv4 by its address, an unknown address in one shared «?» bucket —
+    never unlimited, every code is a paid message."""
+    ip = str(ip or "").strip()
+    if not ip:
+        return "?"
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.version == 6:
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
 
 
 def _reserve(hits, key, limit, window):
@@ -1230,6 +1267,12 @@ def _age_years(nacimiento):
     return hoy.year - nacimiento.year - ((hoy.month, hoy.day) < (nacimiento.month, nacimiento.day))
 
 
+# The relationships a patient may declare for a person in their care; the
+# select of static/platform/dependents.mjs offers exactly these.
+DEPENDENT_RELATIONSHIPS = ("hijo", "madre", "padre", "abuelo", "nieto", "sobrino", "pareja",
+                           "tutoriado", "otro")
+
+
 def _add_dependent_core(usuario, body):
     """Adds a dependent. The data is the account holder's sworn statement
     (declaración jurada); the facility/HSI can register or verify it later.
@@ -1268,7 +1311,7 @@ def _add_dependent_core(usuario, body):
     if sexo not in ("M", "F", "X"):
         return Result.json({"error": "sexo inválido (M, F o X)"}, status=400)
     vinculo = (body.get("vinculo") or "").strip().lower()
-    if vinculo not in ("hijo", "tutoriado", "otro"):
+    if vinculo not in DEPENDENT_RELATIONSHIPS:
         return Result.json({"error": "Elegí el vínculo con la persona"}, status=400)
     if body.get("declaracion_jurada") is not True:
         return Result.json({"error": "Confirmá que los datos son correctos"}, status=400)
@@ -1278,14 +1321,33 @@ def _add_dependent_core(usuario, body):
         dni = _mint_synthetic_key(
             lambda cand: cand == holder or store.get_dependent(holder, cand))
 
+    # «Corregir datos» (usability round 10 J4): the same form, prefilled, names
+    # the DNI it was opened for; a corrected DNI replaces that person instead
+    # of adding a second one. Their requests keep the DNI they were made with.
+    anterior = _norm_dni(body.get("dni_anterior"))
+    reemplaza = bool(anterior) and anterior != dni and bool(store.get_dependent(usuario["dni"], anterior))
+    if reemplaza and store.get_dependent(usuario["dni"], dni):
+        return Result.json({"error": i18n.t_or(
+            "account.mine.dependents.err_dni_taken", "Ese DNI ya es de otra persona de tu cuenta",
+            i18n.active())}, status=409)
+
     item = store.save_dependent(usuario["dni"], dni, nombre, apellido,
                                   nacimiento, sexo, vinculo)
+    if reemplaza:
+        store.delete_dependent(usuario["dni"], anterior)
     return Result.json({"ok": True, "dependiente": _user_json(item)})
 
 
 def _delete_dependent_core(usuario, body):
     dni = _norm_dni(body.get("dni"))
     return Result.json({"ok": store.delete_dependent(usuario["dni"], dni)})
+
+
+def _field_error(error, campo, status=400):
+    """A refusal of the account editor's save that is about ONE field: the
+    editor writes it under that field, where the person just typed
+    (usability round 56, J4), not only beside «Guardar cambios»."""
+    return Result.json({"error": error, "campo": campo}, status=status)
 
 
 def _update_core(usuario, body):
@@ -1317,9 +1379,9 @@ def _update_core(usuario, body):
         if portal_identity.enabled():
             return Result.json({"error": "dni_administrado_por_portal"}, status=409)
         if not (7 <= len(dni_nuevo) <= 9):
-            return Result.json({"error": "dni_invalido"}, status=400)
+            return _field_error("dni_invalido", "dni")
         if not store.change_dni(usuario["dni"], dni_nuevo):
-            return Result.json({"error": "dni_en_uso"}, status=409)
+            return _field_error("dni_en_uso", "dni", status=409)
         try:
             from app.cuentas import account_photo
             account_photo.move(usuario["dni"], dni_nuevo)
@@ -1332,12 +1394,12 @@ def _update_core(usuario, body):
 
     sexo = (body.get("sexo") or "").strip().upper() or None
     if sexo is not None and sexo not in ("M", "F", "X"):
-        return Result.json({"error": "sexo inválido (M, F o X)"}, status=400)
+        return _field_error("sexo inválido (M, F o X)", "sexo")
 
     nac_raw = (body.get("nacimiento") or "").strip()
     nacimiento = _parse_date(nac_raw)
     if nac_raw and nacimiento is None:
-        return Result.json({"error": "fecha de nacimiento inválida"}, status=400)
+        return _field_error("fecha de nacimiento inválida", "nacimiento")
 
     contacto = _norm_phone(body.get("contacto"))
     # A number already on file is not re-judged by an autosave of another
@@ -1345,14 +1407,14 @@ def _update_core(usuario, body):
     if contacto != usuario.get("contacto"):
         error_tel = _phone_error(body.get("contacto"), i18n.active())
         if error_tel:
-            return Result.json({"error": error_tel}, status=400)
+            return _field_error(error_tel, "contacto")
 
     email = (body.get("email") or "").strip() or None
     if email and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
-        return Result.json({"error": "email inválido"}, status=400)
+        return _field_error("email inválido", "email")
 
     if not contacto and not email:
-        return Result.json({"error": "contacto_o_email_requerido"}, status=400)
+        return _field_error("contacto_o_email_requerido", "contacto")
 
     # Without the `cobertura` key in the body (pages with old cached JS) keeps
     # what's saved — a name autosave can't erase the insurer.
@@ -1455,7 +1517,13 @@ def _recover_core(body):
     # The mail and the code go out AFTER the answer, off the request: an account that exists takes the same
     # time to answer as one that does not (security review 2026-11, L-1) — also an address that does not
     # exist goes through the same hand-off, so a full pool of senders is not a timing difference (item 16).
-    _detach(_deliver_recovery, usuario, _return_path(body.get("next")))
+    # Where the heavy worker runs the hand-off is its job `account.recover`, asked the same for both.
+    from app.core import jobs
+    if jobs.queued_mode():
+        jobs.submit("account.recover", secrets.token_urlsafe(16),
+                    {"dni": (usuario or {}).get("dni"), "volver": _return_path(body.get("next"))}, limit=False)
+    else:
+        _detach(_deliver_recovery, usuario, _return_path(body.get("next")))
     # Same response whether or not the account/email/contact exists, always —
     # prevents someone from using this endpoint to find out which DNI is
     # registered.
@@ -1567,10 +1635,14 @@ def _reset_otp_core(body, ip=""):
 _OTP_PURPOSES = ("registro", "recuperar")
 
 
-def _otp_send_core(body):
+def _otp_send_core(body, ip=""):
     """POST /api/account/otp/send {contacto, proposito}. Rate-limited (one
-    active code at a time, 45s cooldown to resend — see the storage adapter).
-    Always responds {"ok": true} except for invalid data: no need to hide
+    active code at a time, 45s cooldown to resend — see the storage adapter —
+    and `_OTP_SEND_IP_MAX` codes an hour from one address, 2026-11-16: every
+    code is a paid Meta message, and the per-number cooldown alone let one
+    script send to a thousand numbers). Closed where patients come in only
+    through the portal, like the sign-up and the recovery it serves (route
+    dependency). Always responds {"ok": true} except for invalid data: no need to hide
     whether the real send worked, `contacto` isn't secret. Fully pure."""
     contacto = _norm_phone(body.get("contacto"))
     proposito = str(body.get("proposito") or "").strip().lower()
@@ -1581,10 +1653,43 @@ def _otp_send_core(body):
 
     if store.otp_recent(contacto, proposito):
         return Result.json({"error": "espera_unos_segundos"}, status=429)
+    # Counted only when a code is about to go out (the cooldown above already answered a repeat).
+    if not _reserve(_OTP_SEND_IP, _otp_ip_key(ip), _OTP_SEND_IP_MAX, _OTP_SEND_IP_WINDOW):
+        return Result.json({"error": "demasiados_intentos"}, status=429)
 
+    from app.core import jobs
+    if jobs.queued_mode():
+        # The heavy worker creates the code and sends it (the plaintext code lives only inside that job);
+        # a second ask while the first waits is the same job.
+        jobs.submit("otp.send", _otp_subject(contacto, proposito), {"contacto": contacto, "proposito": proposito},
+                    limit=False)
+        return Result.json({"ok": True})
     code = store.create_otp(contacto, proposito)
     _send_otp_whatsapp(contacto, code)
     return Result.json({"ok": True})
+
+
+def _otp_subject(contacto, proposito):
+    from app.core import access_log
+    return "otp:" + access_log.keyed_hash(f"{contacto}:{proposito}")[:32]
+
+
+from app.core import jobs as _jobs  # noqa: E402
+
+
+@_jobs.body("otp.send")
+def _otp_send_job(subject, contacto, proposito):
+    """The job: the code created and sent, as the request did without the worker."""
+    _send_otp_whatsapp(contacto, store.create_otp(contacto, proposito))
+    return {"ok": True}
+
+
+@_jobs.body("account.recover")
+def _recover_job(subject, dni=None, volver=""):
+    """The job: the recovery delivered as the web's thread did (the reset link, the code), for a known
+    account; nothing for an identifier that names none."""
+    _deliver_recovery(store.get_user(dni) if dni else None, volver)
+    return {"ok": True}
 
 
 def _otp_verify_core(body):
@@ -1639,7 +1744,9 @@ def _render_account_template(
     """Render one canonical account template for the native HTTP request."""
     from app.core import jinja_env
 
-    lang = i18n.resolve_lang(request)
+    # The language the middleware bound for this request (cookie, or `?lang=`
+    # on an entry with no redirect of its own), not a second resolution.
+    lang = i18n.active()
     _bound_lang, token = i18n.bind_lang(lang)
     try:
         rendered = jinja_env.render(template_name, **(context or {}))
@@ -1659,6 +1766,38 @@ def _render_account_template(
     return rendered
 
 
+def _account_pre_shell(bootstrap):
+    """The static words of the signed-in screen (section names, the title and
+    the person's name), for the server to draw before any script runs. The
+    tab list mirrors account.mjs `buildDash`; account.mjs replaces it."""
+    user = (bootstrap or {}).get("usuario")
+    if not user:
+        return None
+    nombre = str(user.get("nombre") or "").strip()
+    apellido = str(user.get("apellido") or "").strip()
+    nom = f"{nombre} {apellido}".strip() or i18n.t_or("account.dash.nombre_generico", "Mi cuenta", i18n.active())
+
+    def t(key, es):
+        return i18n.t_or(key, es, i18n.active())
+    tabs = [("nav_turnos", "Mis turnos")]
+    tabs.append(("nav_datos", "Datos personales"))
+    # Same gate as account.mjs `sinCobertura`: no coverage tab for a synthetic
+    # identity or a visitor whose language is not Spanish.
+    if user.get("identity_kind") != "synthetic" and str(i18n.active()).split("-")[0] == "es":
+        tabs.append(("nav_cobertura", "Cobertura"))
+    tabs += [("nav_contacto", "Contacto y avisos"), ("nav_labs", "Resultados de laboratorio"),
+             ("nav_deps", "Personas a cargo")]
+    if not bootstrap.get("mcp_cerrado"):
+        tabs.append(("nav_mcp", "Tu asistente de IA"))
+    return {
+        "initials": ((nombre[:1] + apellido[:1]).upper() or "?"),
+        "name": nom,
+        "title": t("account.dash.nav_turnos", "Mis turnos"),
+        "loading": t("account.mine.requests.loading_list", "Cargando tus turnos…"),
+        "tabs": [t("account.dash." + k, es) for k, es in tabs],
+    }
+
+
 def render_account_body(request: Request, bootstrap_user=None, canonical_path=None):
     bootstrap = account_bootstrap(request, bootstrap_user=bootstrap_user)
     # Markup: JSON ya defensivamente serializado por _script_json (todo `<`
@@ -1669,6 +1808,10 @@ def render_account_body(request: Request, bootstrap_user=None, canonical_path=No
     context = {
         "account_bootstrap": Markup(_script_json(bootstrap, compact=True)),
         "account_canonical": Markup(_script_json(canonical_path)),
+        # A signed-in person lands on the dashboard, which has no page
+        # heading: «Crear cuenta» must not paint first (no-flash, 2026-11-19).
+        "account_signed_in": bool(bootstrap and bootstrap.get("usuario")),
+        "account_pre": _account_pre_shell(bootstrap),
     }
     if not bootstrap and portal_identity.patient_login_enabled():
         # The heading is right on first paint: «Ingresar» (the portal entry
@@ -1737,6 +1880,29 @@ def auth_redirect_target(current_user, next_path):
     return "/auth/renaper?" + urlencode({"next": next_path})
 
 
+def _requests_catalog(rows):
+    """What «Mis turnos» draws next to each request — the service's name and
+    the center's name and address — for ONLY the services and centers the
+    person's own requests name (a handful of strings), in the request's
+    language. The screen used to fetch the whole /api/services (every
+    service with its next slot) and /api/centers before drawing a card; with
+    this in the page it draws from the first answer. Best effort: a failure
+    leaves the catalog out and the screen falls back to the two fetches."""
+    try:
+        from app.patient_web import site_catalog, site_centers
+        svc_ids = {str(r.get("servicio_id")) for r in rows if r.get("servicio_id")}
+        ctr_ids = {str(r.get("centro_slug")) for r in rows if r.get("centro_slug")}
+        if not svc_ids and not ctr_ids:
+            return {"servicios": {}, "centros": {}}
+        servicios = {s["id"]: s.get("nombre", "") for s in site_catalog._services()
+                     if s.get("id") in svc_ids}
+        centros = {c["slug"]: {"name": c.get("name", ""), "address": c.get("address", "")}
+                   for c in site_centers._centers() if c.get("slug") in ctr_ids}
+        return {"servicios": servicios, "centros": centros}
+    except Exception:  # noqa: BLE001 — the page never fails over a name
+        return None
+
+
 def account_bootstrap(request: Request, bootstrap_user=None):
     """Return the session-owned account projection for the native request.
 
@@ -1750,13 +1916,19 @@ def account_bootstrap(request: Request, bootstrap_user=None):
     try:
         from app.modules.turnos import booking_patient
         dni = _ids.dni(user.get("dni"))
+        rows = booking_patient.patient_rows(dni)
         out = {
             "usuario": _user_json(user),
-            "solicitudes": booking_patient.patient_rows(dni),
+            "solicitudes": rows,
+            "catalogo": _requests_catalog(rows),
         }
         if portal_identity.patient_login_enabled():
             # The session is the portal's: our «Cerrar sesión» could not end it.
             out["acceso_portal"] = True
+            # Only the portal's own sign-out ends it; '' = none configured, no button.
+            portal_logout = portal_identity.logout_url()
+            if portal_logout:
+                out["portal_logout"] = portal_logout
         if portal_identity.municipal_patient_login():
             # The gateway closes /mcp there: the account offers no assistant connection.
             out["mcp_cerrado"] = True

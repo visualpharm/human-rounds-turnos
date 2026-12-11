@@ -28,9 +28,19 @@
 # not by mounting a volume over it (see docs/architecture/
 # data-packs.md).
 
+# Docker's json-file log has no size limit by default: one error repeated in a
+# loop grew a local Postgres log to 3 GB (2026-11-19). Both services keep at
+# most three 20 MB files.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
 services:
   app:
     build: .
+    logging: *logging
     ports:
       - "${PORT:-7700}:${PORT:-7700}"
     env_file:
@@ -68,6 +78,7 @@ services:
 
   db:
     image: postgres:16-alpine
+    logging: *logging
     environment:
       POSTGRES_DB: sana_turnos
       POSTGRES_USER: sana

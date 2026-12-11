@@ -6,7 +6,7 @@ shipped Python is SQL written by hand: it escapes the schema model, the `col == 
 compiled-SQL checks of the converted code, and the one place that adapts parameters.
 
 The allowance below is the whole list of files that may still call `.execute(` and how many times:
-  * `core/sqlcore.py` — the executor itself (one `execute` per way of running a statement);
+  * `core/sqlcore.py` — the executor itself (one timed `execute`, one `executemany`, one async `execute`);
   * `tools/msd_pull.py` — reads the SQLite cookie store of the developer's Chrome, not our database.
 A file that is not listed may not call it at all, so a NEW file with raw SQL is red at once; a listed
 file whose count drops must lower its number here (the ratchet only turns one way). Tests and the
@@ -25,7 +25,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 _ALLOWED = {
-    "app/core/sqlcore.py": 5,
+    "app/core/sqlcore.py": 3,
     "scripts/tools/msd_pull.py": 1,
 }
 _SKIP_DIRS = {"tests", "alembic", "node_modules", "vendor", "static", "stories",

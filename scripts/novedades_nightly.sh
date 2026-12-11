@@ -17,7 +17,7 @@ Actualizá la página /novedades de Human Rounds — Turnos con los commits del 
    espaciado o CSS menores, tests, docs, merges, reverts y refactors internos.
    Si después de curar no queda nada, terminá SIN tocar nada (ni commit vacío
    ni sección vacía).
-3. Editá _NEWS en site_news.py: cada novedad va bajo la fecha del día
+3. Editá _NEWS en app/patient_web/site_news_items.py: cada novedad va bajo la fecha del día
    calendario de su commit, formato "16 de julio de 2026", más nuevo primero.
    Si la sección de esa fecha ya existe, completala sin repetir lo ya dicho
    (y sin re-redactar entradas existentes). Copiá el estilo de las entradas

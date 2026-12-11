@@ -36,8 +36,10 @@ for (const surface of ['legal', 'prompts']) {
           return route.fulfill({ json: { ok: true, item: { ...item, cuerpo: 'Saved old terms', texto_en: 'Saved old prompt' } } });
         }
         if (path.startsWith('/api/')) return route.fulfill({ json: { items: [], lang: 'en', catalog: {} } });
+        // the admin shell is on every panel page: it owns the shared empty state
+        if (path === '/admin-shell.js') return route.fulfill({ contentType: 'application/javascript', body: readFileSync(new URL('../static/root/admin-shell.js', import.meta.url), 'utf8') });
         const manifest = Object.fromEntries(['format', 'admin-session', 'i18n'].map(name => ['platform/' + name + '.mjs', '/static/platform/' + name + '.mjs']));
-        return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><script>window.SANA_STATIC=${JSON.stringify(manifest)};window.SANA_COUNTRY_PHONE=${JSON.stringify(PHONE)};window.SANA_I18N={active:'en',catalog:{}};</script></head><body><h1 id="adm-h1"></h1><div id="sec-${surface}"></div><p id="${surface}-status" hidden></p><script type="module">window.editorialModule=await import('/static/platform/admin-${surface}.mjs');await window.editorialModule.mount();</script></body></html>` });
+        return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><script>window.SANA_STATIC=${JSON.stringify(manifest)};window.SANA_COUNTRY_PHONE=${JSON.stringify(PHONE)};window.SANA_I18N={active:'en',catalog:{}};</script><script src="/admin-shell.js"></script></head><body><h1 id="adm-h1"></h1><div id="sec-${surface}"></div><p id="${surface}-status" hidden></p><script type="module">window.editorialModule=await import('/static/platform/admin-${surface}.mjs');await window.editorialModule.mount();</script></body></html>` });
       });
       await page.goto(ORIGIN + '/admin/' + surface + query, { waitUntil: 'domcontentloaded' });
       await page.locator(textarea).waitFor();

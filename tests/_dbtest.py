@@ -276,6 +276,7 @@ class PerModuleDb:
             # Process-wide on purpose, and never undone: see tear_down below.
             _env.process_set(DATABASE_URL=self.test_url)
             db_schema._ensured.clear()
+            db_schema._failed.clear()
             db.close_pools()
             self._seed()
             self.have_db = True

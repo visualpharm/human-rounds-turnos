@@ -271,12 +271,16 @@ def _hero(pasos, mayor):
     camino = _en_camino(pasos)
     # Out of the requests whose path is decided: one with the turno still
     # ahead cannot have come yet (the demo read «4188 de 10238» with 4 000
-    # turnos to come); those are said apart, in the «Aparte» phrase.
+    # turnos to come); those are said apart, in the «Aparte» phrase. The
+    # phrase names what its denominator is, «ya resueltas»: the chart starts
+    # at every request, and «5.807 de 8.026» read as a second, unexplained
+    # total next to «Pidieron turno 12.011» (admin review 2026-11-22).
     decididas = first["n"] - camino
     if len(pasos) > 1 and decididas > 0:
         frases.append({"tono": "ok", "texto": i18n.tn_or(
             "admin.srv.reports.recorrido.hero.lead", last["n"],
-            "{n} de {total} llegó hasta «{paso}».", "{n} de {total} llegaron hasta «{paso}».", lang,
+            "{n} de las {total} ya resueltas llegó hasta «{paso}».",
+            "{n} de las {total} ya resueltas llegaron hasta «{paso}».", lang,
             total=i18n.format_number(decididas, 0), paso=last["label"]),
             # The share the summary card shows over this same phrase: one
             # denominator for the number and the fraction under it.

@@ -118,7 +118,7 @@ test("gestor_agendas: cada pantalla de su menú y cada pestaña de la ficha de m
   const tabs = await page.locator(".cnt-tabs [data-tab]").evaluateAll((buttons) => buttons.map((b) => b.getAttribute("data-tab")));
   expect(tabs.includes("agenda") && tabs.includes("info"), `pestañas: ${tabs.join(", ")}`).toBe(true);
   expect(tabs.includes("usuario"), "sin `usuarios` no hay pestaña Usuario").toBe(false);
-  expect(tabs.includes("intake"), "sin `asistente` no hay pestaña Síntomas").toBe(false);
+  expect(tabs.includes("intake"), "sin `asistente` no hay pestaña Entrevista previa").toBe(false);
   for (const name of tabs) {
     await page.click(`.cnt-tabs [data-tab="${name}"]`);
     await assertNoDenial(page, denied, `ficha ${doctor.id} › ${name}`);

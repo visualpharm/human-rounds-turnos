@@ -274,3 +274,22 @@ test("native import exposes the public search functions and no SanaSearch global
   assert.equal(typeof B.servRow, "function");
   assert.equal(typeof globalThis.SanaSearch, "undefined");
 });
+
+// «Más horarios» of a real slot opens the wizard's grid, the referral after
+// the time (2026-11-18); an uploaded order travels with it like the slot link.
+test("servRow: «Más horarios» de un turno real abre la grilla, con la orden subida", () => {
+  const s = { id: "eco", nombre: "Ecografía", centro: "hp", modo: "solicitud_con_orden",
+    proximo: { kind: "turno", dia: "2026-11-20", hora: "09:00" } };
+  assert.equal(B.servRow(s, {}).info_href, "/service/eco/book?slots=1");
+  assert.equal(B.servRow(s, {}).slot_href, "/service/eco/book?slot=2026-11-20T09:00");
+  assert.equal(B.servRow(s, {}, { extraQuery: "order=tok" }).info_href, "/service/eco/book?slots=1&order=tok");
+  assert.equal(B.servRow({ ...s, proximo: null }, {}, { extraQuery: "order=tok" }).info_href, "/service/eco");
+});
+
+// Usability study 2026-11-26, round 2: the search row said «Medicina general -
+// Salud de la mujer»; it names the sub-type as its center lists it.
+test("servRow: a group's sub-type is named by its short name", () => {
+  const s = { id: "sm", nombre: "Medicina general - Salud de la mujer", nombre_corto: "Salud de la mujer", centro: "hp", modo: "solicitud" };
+  assert.equal(B.servRow(s, {}).nombre, "Salud de la mujer");
+  assert.equal(B.servRow({ ...s, nombre_corto: undefined }, {}).nombre, "Medicina general - Salud de la mujer");
+});

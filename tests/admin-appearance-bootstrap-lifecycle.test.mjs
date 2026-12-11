@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { placeHost, withScreenBoot, withSiblings } from './screen-boot-fixture.mjs';
+import { renderEmptyStateCalls } from './helpers/shell-empty-state.mjs';
 
 const template = await readFile(new URL('../templates/admin/appearance.html', import.meta.url), 'utf8');
 const moduleScript = /<script type="module">\n([\s\S]*?)<\/script>/.exec(template)?.[1];
@@ -32,7 +33,7 @@ assert.ok(moduleScript.includes(staticExpression), 'the bootstrap imports the na
 // suite loudly instead of silently rendering an empty string.
 const recoveryMarkup = /<template id="appearance-load-recovery">([\s\S]*?)<\/template>/.exec(template)?.[1];
 assert.ok(recoveryMarkup, 'appearance template ships its load-recovery template');
-const renderedRecovery = recoveryMarkup.replace(/\{\{\s*t\(([^)]*)\)\s*\}\}/g, (_match, args) => {
+const renderedRecovery = renderEmptyStateCalls(recoveryMarkup).replace(/\{\{\s*t\(([^)]*)\)\s*\}\}/g, (_match, args) => {
   const fallback = /,\s*'([^']*)'\s*$/.exec(args.trim());
   assert.ok(fallback, 'every t() in the recovery template names its fallback: ' + args);
   return fallback[1];
@@ -263,8 +264,9 @@ test('a rejected dependency import shows the template recovery and hides the sta
     assert.equal(globalThis.__appearanceMounts.length, 0, 'a failed import never mounts');
     assert.equal(page.host.children.length, 2, 'recovery is one alert line and one action');
     const [alert, retry] = page.host.children;
-    assert.equal(alert.getAttribute('role'), 'alert');
-    assert.equal(alert.getAttribute('class'), 'adm-empty');
+    assert.match(renderedRecovery, /^\s*<div class="adm-empty-state" data-empty-state="error" role="alert">/,
+      'the recovery is the shared empty state of kind error, an alert');
+    assert.equal(alert.getAttribute('class'), 'adm-empty-title');
     assert.equal(alert.textContent, 'Algunas opciones no se pudieron cargar. Recargá la página.');
     assert.equal(retry.getAttribute('data-retry'), '', 'the action is the data-retry button');
     assert.equal(retry.getAttribute('type'), 'button');
@@ -303,7 +305,7 @@ test('the controller\'s own fail-closed onError drives the same recovery, and it
     ready.resolve(true);
     await settle();
     assert.equal(page.host.children.length, 2, 'the missing-dependency failure reached failed() through onError');
-    assert.equal(page.host.children[0].getAttribute('role'), 'alert');
+    assert.equal(page.host.children[0].getAttribute('class'), 'adm-empty-title');
     assert.equal(globalThis.__appearanceDisposals, 1, 'the failed mount was disposed');
     assert.equal(page.status.hidden, true);
     assert.equal(page.timers.size, 0);

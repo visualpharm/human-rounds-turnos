@@ -21,6 +21,8 @@ var Format = await importDep("platform/format.mjs", new URL("./format.mjs", impo
 var sessionReady = importDep("platform/admin-session.mjs", new URL("./admin-session.mjs", import.meta.url));
 sessionReady.catch(function () {});
 var I18n = await importDep("platform/i18n.mjs", new URL("./i18n.mjs", import.meta.url)).catch(function () { return null; });
+// The screen header's one owner (title, crumb, actions).
+var Title = await importDep("platform/admin-title.mjs", new URL("./admin-title.mjs", import.meta.url));
 function T(key, vars, fallback) {
     return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
   }
@@ -123,18 +125,7 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
     var st = document.createElement("style");
     st.id = "legal-css";
     st.textContent = [
-      ".lg-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:14px;margin-top:6px;}",
-      ".lg-card{display:block;background:var(--card,#fff);border:1px solid var(--border,#e4e4e0);",
-      "border-radius:12px;padding:16px 18px;text-decoration:none;color:inherit;}",
-      ".lg-card:hover{border-color:var(--hover-bd);}",
-      // The card has no frame in the panel (admin-direct.css): the title
-      // alone says it opens, in the link colour of «Regenerar», not as a
-      // bold heading on an empty page (ui-expert 15.11).
-      ".lg-card h2{font-size:16px;margin:0 0 6px;font-weight:500;color:var(--accent);}",
-      ".lg-card:hover h2{color:var(--accent-hover,var(--accent));}",
-      ".lg-card p{font-size:13.5px;color:var(--hint-ink);margin:0;line-height:1.5;}",
-      ".lg-estado{font-size:13px;font-weight:600;display:block;margin-top:5px;color:var(--hint-ink);}",
-      ".lg-estado--editado{color:var(--warn);}",
+      // The list itself is the panel's shared .adm-navlist (admin-direct.css).
       ".lg-edit{max-width:860px;}",
       ".lg-resumen{font-size:15px;line-height:1.55;margin:0 0 6px;}",
       // 16px minimum: anything smaller makes iOS Safari zoom the page on focus.
@@ -223,27 +214,29 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
   }
 
   function renderLista(items) {
-    var h1 = document.getElementById("adm-h1");
-    if (h1) { h1.style.display = ""; h1.textContent = T("admin.content.legal.titulo", null, "Términos y privacidad"); }
+    Title.set(T("admin.content.legal.titulo", null, "Términos y privacidad"));
     var sec = document.getElementById("sec-legal");
-    sec.innerHTML = '<div class="lg-cards">' + items.map(function (it) {
-      // The title alone; only an EDITED text says so, under it. «Original»
-      // above and «Se publica en /terms.html» below said nothing the editor
-      // does not (critical review 08.11, D12).
-      return '<a class="lg-card" href="' + esc(legalHref(it.id)) + '"' + docAttr(it.id) + '>' +
-        "<h2>" + esc(it.titulo) + "</h2>" +
-        (it.editado ? '<span class="lg-estado lg-estado--editado">' + esc(estadoTexto(it)) + "</span>" : "") + "</a>";
+    // The panel's shared list of places to open (admin-direct.css .adm-navlist):
+    // one row per document, the whole row a link with a chevron. The title
+    // alone; only an EDITED text says so, under it. «Original» above and «Se
+    // publica en /terms.html» below said nothing the editor does not
+    // (critical review 08.11, D12).
+    sec.innerHTML = '<div class="adm-navlist lg-cards">' + items.map(function (it) {
+      return '<a class="adm-navrow lg-card" href="' + esc(legalHref(it.id)) + '"' + docAttr(it.id) + '>' +
+        '<div class="adm-navrow-body"><h2 class="adm-navrow-title">' + esc(it.titulo) + "</h2>" +
+        (it.editado ? '<span class="adm-navrow-status">' + esc(estadoTexto(it)) + "</span>" : "") +
+        "</div></a>";
     }).join("") + "</div>";
   }
 
   function cargarLista() {
     var sec = document.getElementById("sec-legal");
     var epoch = lifecycleEpoch;
-    if (!Object.keys(ITEMS).length) sec.innerHTML = '<p class="adm-empty">' + T("admin.content.legal.cargando", null, "Cargando…") + '</p>';
+    if (!Object.keys(ITEMS).length) sec.innerHTML = window.sanaEmptyState({ kind: "loading", title: T("admin.content.legal.cargando", null, "Cargando…") });
     datosLista().then(function (items) { if (isCurrent(epoch)) renderLista(items); }).catch(function (e) {
       if (e.cancelled || !isCurrent(epoch)) return;
       if (String(e.message) === "401") return;
-      sec.innerHTML = '<p class="adm-empty">' + T("admin.content.legal.no_se_pudieron_cargar", null, "No se pudieron cargar los documentos.") + '</p>';
+      sec.innerHTML = window.sanaEmptyState({ kind: "error", title: T("admin.content.legal.no_se_pudieron_cargar", null, "No se pudieron cargar los documentos.") });
     });
   }
 
@@ -262,21 +255,17 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
 
   function renderEditor(it) {
     ITEMS[it.id] = it;
-    var h1 = document.getElementById("adm-h1");
     // «Términos y privacidad / document» in the title band, like a doctor's
     // card — not the name above and its crumb under it (ui-expert 15.11).
-    if (h1) {
-      h1.style.display = "";
-      h1.innerHTML = '<a class="adm-crumb" href="' + esc(legalHref("")) + '"' + docAttr("") + '>'
-        + esc(T("admin.content.legal.titulo", null, "Términos y privacidad")) + '</a><span class="adm-crumb-sep">/</span>' + esc(it.titulo);
-      var back = h1.querySelector && h1.querySelector("a");
-      if (back) back.addEventListener("click", function (event) {
+    Title.crumb(T("admin.content.legal.titulo", null, "Términos y privacidad"), legalHref(""), it.titulo, {
+      attrs: { "data-legal-doc": "" },
+      onClick: function (event) {
         if (event.defaultPrevented || event.button !== 0) return;
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         setDirectDoc("");
-      });
-    }
+      },
+    });
     var sec = document.getElementById("sec-legal");
     sec.innerHTML =
       '<div class="lg-edit"><p class="lg-resumen">' + T("admin.content.legal.resumen_pre", null, "Lo que se guarde acá es lo que lee cualquier persona en ") +
@@ -371,9 +360,8 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
     if (known) { renderEditor(known); return; }
     var sec = document.getElementById("sec-legal");
     // The band never names a document that is not on screen.
-    var h1 = document.getElementById("adm-h1");
-    if (h1) h1.textContent = T("admin.content.legal.titulo", null, "Términos y privacidad");
-    sec.innerHTML = '<p class="adm-empty">' + T("admin.content.legal.cargando", null, "Cargando…") + '</p>';
+    Title.set(T("admin.content.legal.titulo", null, "Términos y privacidad"));
+    sec.innerHTML = window.sanaEmptyState({ kind: "loading", title: T("admin.content.legal.cargando", null, "Cargando…") });
     datosLista().then(function () {
       if (!isCurrent(epoch)) throw cancelled();
       var it = docById(id);
@@ -382,8 +370,8 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
     }).catch(function (e) {
       if (e.cancelled || !isCurrent(epoch)) return;
       if (String(e.message) === "401") return;
-      sec.innerHTML = '<p class="adm-empty">' + T("admin.content.legal.no_se_pudo_cargar", null, "No se pudo cargar. ") +
-        '<a href="' + esc(legalHref("")) + '"' + docAttr("") + '>' + T("admin.content.legal.titulo", null, "Términos y privacidad") + '</a></p>';
+      sec.innerHTML = window.sanaEmptyState({ kind: "error", title: String(T("admin.content.legal.no_se_pudo_cargar", null, "No se pudo cargar. ")).trim(),
+        link: { href: legalHref(""), label: T("admin.content.legal.titulo", null, "Términos y privacidad"), attrs: { "data-legal-doc": "" } } });
     });
   }
 

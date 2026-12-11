@@ -20,7 +20,7 @@
   "directory.wait.none": "暂无在线预约",
   "directory.wait.today": "今天有号",
   "directory.wait.tomorrow": "明天有号",
-  "directory.wait.week_one": "约 {n} 周后有号",
+  "directory.wait.weeks_one": "约 {n} 周后可预约",
   "directory.wait.weeks": "约 {n} 周后有号",
   "directory.walkin_sub": "无需预约，按到达顺序就诊"
 }

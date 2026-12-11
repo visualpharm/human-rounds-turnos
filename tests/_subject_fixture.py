@@ -96,7 +96,8 @@ class Fixture:
         of a dependent link, uploads it made) goes first."""
         with self._cursor() as cur:
             for table, column in (("sessions", "dni"), ("reset_tokens", "dni"),
-                                  ("dependents", "adult_dni"), ("patient_lab_uploads", "uploaded_by_dni")):
+                                  ("dependents", "adult_dni"), ("patient_lab_uploads", "uploaded_by_dni"),
+                                  ("patient_animals", "owner_dni")):
                 cur.execute("DELETE FROM " + table + " WHERE " + column + " = %s", (dni,))
             cur.execute("DELETE FROM users WHERE dni = %s", (dni,))
 
@@ -189,6 +190,11 @@ class Fixture:
             last_name=m["surname"], service_id="lab", center_slug="c", status="pendiente")
         self.insert("attendance_events", request_id=rid, dni=dni, attendance_to="presente",
                     operator="mesa")
+        self.insert("patient_data_changes", request_id=rid, dni=dni, target="turno", field="nombre",
+                    old_value=f"Antes{tag}", new_value="", operator="mesa")
+        self.insert("feedback_messages", dni=dni, contact=email, message=f"Opinion{tag}",
+                    author="mesa")
+        self.insert("patient_animals", owner_dni=dni, name=f"Mascota{tag}", species="perro")
         self.insert("appointment_events", request_id=rid, kind="approved", actor="mesa:x")
         wid = self.insert("waitlist", request_id=rid, dni=dni, email=email, service_id="lab",
                           center_slug="c")
@@ -218,6 +224,13 @@ class Fixture:
                     record_hash=f"h-{tag}", record={"x": f"hist {tag}"})
         self.insert("lab_report_analysis", dni=dni, report_hash=f"r-{tag}", prompt_hash="p",
                     resumen=f"lab {tag}", valores=[])
+        # a background job that served the person's request (core/jobs.py): its result may hold what
+        # was read off the order
+        self.insert("job_results", public_id=f"job-{tag}", kind="referral.read", subject=f"tok-{tag}",
+                    state="done", result_json={"ai": {"t": f"read {tag}"}}, request_id=m["ids"]["request"])
+        # a notice about the person's request still waiting to leave (notifications/outbox.py)
+        self.insert("notice_outbox", request_id=m["ids"]["request"], channel="email",
+                    payload={"to": f"{tag}@example.invalid", "subject": f"aviso {tag}", "text": f"hola {tag}"})
         m["lab_bytes"] = f"LABFILE-{tag}".encode()
         m["ids"]["lab"] = self.insert("patient_lab_uploads", dni=dni, uploaded_by_dni=dni,
                                       filename=f"lab-{tag}.pdf", mime="application/pdf",

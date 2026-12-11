@@ -62,8 +62,8 @@ test("the ficha undoes «No vino», restores a cancelled turno while its time is
     await expect(row(page, absent).locator(".pat-appt-st")).toHaveText("No vino");
     await expect(row(page, absent).locator('[data-pt-asis][data-valor="ausente"]'), "the mark it already has is not offered").toHaveCount(0);
     expect(await press(page, absent, '[data-pt-asis][data-valor="presente"]', "attendance")).toBe(200);
-    await expect(row(page, absent).locator(".pat-appt-st")).toHaveText("Vino");
-    await expect(row(page, absent).locator("[data-pt-asis]"), "a corrected «Vino» has nothing left to press").toHaveCount(0);
+    await expect(row(page, absent).locator(".pat-appt-st")).toHaveText("Atendió");
+    await expect(row(page, absent).locator("[data-pt-asis]"), "a corrected «Atendió» has nothing left to press").toHaveCount(0);
     const fixed = await request(absent);
     expect(fixed.asistencia).toBe("presente");
     expect(fixed.estado, "a mark is not a cancellation").toBe("aprobada");
@@ -137,4 +137,89 @@ test("the ficha undoes «No vino», restores a cancelled turno while its time is
   });
 
   expect(desk.errors, "no page error").toEqual([]);
+});
+
+/** The ids (or labels) of the accent buttons a person can see right now. */
+const visibleAccents = (page) => page.evaluate(() => [...document.querySelectorAll(".btn-accent")]
+  .filter((b) => b.getClientRects().length).map((b) => b.id || b.textContent.trim()));
+
+// Usability round 2026-11-26: the desk opens a record to give that person an appointment, and a patient just
+// created at the desk needs one next. Both get the queue's «Crear turno» with the person already chosen.
+test("the record and a fresh sign-up offer «Crear turno» with the person already chosen", async ({ app, role }) => {
+  test.setTimeout(300_000);
+  const FICHA = { dni: "30310003", nombre: "Fina", apellido: "Ficha", contacto: "+5492254310003" };
+  const NUEVA = { dni: "30310004", nombre: "Nora", apellido: "Nueva" };
+  await seedPatient(app, FICHA);
+
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await test.step(`the record at ${viewport.width}: one accent, on the page's left edge`, async () => {
+      const desk = await role({ viewport });
+      await signInStaff(desk.page, DESK.usuario, DESK.password);
+      const page = desk.page;
+      await page.goto(`/admin/pacientes?patient=${FICHA.dni}`, { waitUntil: "load" });
+      const button = page.locator("#pac-crear-turno");
+      await expect(button).toBeVisible();
+      const left = async (sel) => (await page.locator(sel).first().boundingBox()).x;
+      expect(Math.abs((await left("#pac-crear-turno")) - (await left(".pat-head"))), "same left edge as the name").toBeLessThanOrEqual(1);
+      expect(await visibleAccents(page), "the one accent on the record").toEqual(["pac-crear-turno"]);
+      if (viewport.width === 1440) {
+        // «Editar datos» opens the form: «Guardar» is then the only accent.
+        await page.click("#pac-edit");
+        await expect(page.locator("#pac-datos")).toBeVisible();
+        await expect(button).toBeHidden();
+        expect(await visibleAccents(page)).toEqual(["pac-save"]);
+        await page.click("#pac-edit");
+        await expect(button).toBeVisible();
+      }
+      await button.click();
+      const modal = page.locator("#ct-modal");
+      await expect(modal).toBeVisible();
+      await expect(modal.locator("#ct-pac"), "no search step: the person is chosen").toHaveCount(0);
+      await expect(modal.locator('[data-cambiar="paciente"]')).toBeVisible();
+      await expect(modal.locator(".ct-elegido b").first()).toHaveText(`${FICHA.apellido}, ${FICHA.nombre}`);
+      await expect(modal.locator("#ct-svc"), "the service is the next step").toBeVisible();
+      expect(desk.errors, "no page error").toEqual([]);
+    });
+  }
+
+  await test.step("«Crear paciente» with no password: the form freezes and its button becomes «Crear turno»", async () => {
+    const desk = await role();
+    await signInStaff(desk.page, DESK.usuario, DESK.password);
+    const page = desk.page;
+    await page.goto("/admin/pacientes?new=1", { waitUntil: "load" });
+    await page.fill("#pat-dni", NUEVA.dni);
+    await page.fill("#pat-name", NUEVA.nombre);
+    await page.fill("#pac-apellido", NUEVA.apellido);
+    await page.fill("#pat-birth", "12/03/1985");
+    await page.selectOption("#pat-sex", "F");
+    await page.click("#pac-save");
+    await expect(page.locator("#pac-crear-turno")).toBeVisible();
+    await expect(page.locator("#pac-save"), "no second «Crear paciente»").toHaveCount(0);
+    await expect(page.locator("#pat-dni")).toBeDisabled();
+    await expect(page.locator("#pat-name")).toBeDisabled();
+    expect(await visibleAccents(page)).toEqual(["pac-crear-turno"]);
+    await page.click("#pac-crear-turno");
+    const modal = page.locator("#ct-modal");
+    await expect(modal).toBeVisible();
+    await expect(modal.locator("#ct-pac")).toHaveCount(0);
+    await expect(modal.locator(".ct-elegido b").first()).toHaveText(`${NUEVA.apellido}, ${NUEVA.nombre}`);
+    expect(desk.errors, "no page error").toEqual([]);
+  });
+
+  await test.step("«Crear paciente» with a password lands on the new record, «Crear turno» on it", async () => {
+    const desk = await role();
+    await signInStaff(desk.page, DESK.usuario, DESK.password);
+    const page = desk.page;
+    await page.goto("/admin/pacientes?new=1", { waitUntil: "load" });
+    await page.fill("#pat-dni", "30310005");
+    await page.fill("#pat-name", "Olga");
+    await page.fill("#pac-apellido", "Clave");
+    await page.fill("#pat-birth", "02/07/1970");
+    await page.selectOption("#pat-sex", "F");
+    await page.fill("#pac-pass", "una-frase-de-prueba-larga");
+    await page.click("#pac-save");
+    await page.waitForURL((url) => url.searchParams.get("patient") === "30310005");
+    await expect(page.locator("#pac-crear-turno")).toBeVisible();
+    expect(desk.errors, "no page error").toEqual([]);
+  });
 });

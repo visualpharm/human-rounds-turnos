@@ -22,6 +22,12 @@ _TRUE = {"1", "true", "yes", "on"}
 _DEMO_USER = "demo"
 _DEMO_DOCTOR_USER = "gonzalez"
 _DEMO_PATIENT_DNI = "99000001"
+# The Zoonosis program is a separate world from the hospital (2026-11-26), so the
+# hospital's demo admin never sees it: it has two one-click accounts of its own,
+# both real operator rows the seed creates (seed_demo_all.py).
+_DEMO_ZOONOSIS_USER = "zoonosis"
+_DEMO_VET_USER = "veterinaria"
+_DEMO_ZOONOSIS_ROLE = "zoonosis_admin"
 
 _LEGACY_PAGES = {"/app", "/app.html", "/panel", "/panel.html"}
 _LEGACY_API = {
@@ -83,21 +89,72 @@ _SAFETY_DEFAULTS = {
 # test phones (`otp_send.notificacion_permitida`). Both keys are env-only
 # here: the demo admin is public, and a visitor saving another phone into
 # Settings must never widen who receives a message.
-_ENV_ONLY = ("TURNOS_WA_NOTIFY", "TURNOS_WA_TEST_RECIPIENTS")
+# The panel's support chat (admin_panel/support_chat.py) is env-only for the
+# same reason: a visitor saving their own Chatwoot address into Settings would
+# receive the names of everyone pressing «Ayuda» on the demo after them.
+_ENV_ONLY = ("TURNOS_WA_NOTIFY", "TURNOS_WA_TEST_RECIPIENTS",
+             "TURNOS_SUPPORT_CHAT_URL", "TURNOS_SUPPORT_CHAT_TOKEN")
 
 _DEFAULT_PUBLIC_URL = "https://humanrounds.org/"
+
+# Each browser tab keeps its own role (core/demo_tab_role_middleware.py): the tab's
+# role lives in sessionStorage, is adopted from the entry link that opened the tab
+# (cookie `demo_entry`) or, in a tab with none yet, from the shared `demo_role`
+# cookie, and is announced to the server by rewriting `demo_role` right before
+# anything navigates and by a header on every same-origin fetch/XHR.
+_TAB_ROLE_SCRIPT = """<script id="demo-tab-role">
+(function(){
+  var KEY='demoRole',role=null;
+  function get(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]*)'));return m?decodeURIComponent(m[1]):'';}
+  function put(n,v,gone){document.cookie=n+'='+v+'; Path=/; SameSite=Lax'+(gone?'; Max-Age=0':'');}
+  function keep(v){try{sessionStorage.setItem(KEY,v);}catch(e){}}
+  try{role=sessionStorage.getItem(KEY);}catch(e){}
+  var entry=get('demo_entry');
+  if(entry){role=entry;put('demo_entry','',true);keep(role);}
+  else if(!role){role=get('demo_role');if(role)keep(role);}
+  if(!role)return;
+  function claim(){put('demo_role',role);}
+  claim();
+  ['pointerdown','mousedown','auxclick','click','keydown','submit'].forEach(function(t){
+    document.addEventListener(t,claim,true);});
+  ['focus','pageshow','beforeunload','pagehide'].forEach(function(t){
+    window.addEventListener(t,claim);});
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)claim();});
+  function mine(url){try{return new URL(url,location.href).origin===location.origin;}catch(e){return false;}}
+  var f=window.fetch;
+  if(f)window.fetch=function(input,init){
+    try{
+      if(mine(typeof input==='string'?input:(input&&input.url)||String(input))){
+        var h=new Headers((init&&init.headers)||(input&&input.headers)||undefined);
+        h.set('X-Demo-Role',role);
+        init=Object.assign({},init||{},{headers:h});
+      }
+    }catch(e){}
+    return f.call(this,input,init);
+  };
+  var X=window.XMLHttpRequest;
+  if(X){
+    var open=X.prototype.open,send=X.prototype.send;
+    X.prototype.open=function(m,u){this.__demoMine=mine(u);return open.apply(this,arguments);};
+    X.prototype.send=function(){
+      if(this.__demoMine){try{this.setRequestHeader('X-Demo-Role',role);}catch(e){}}
+      return send.apply(this,arguments);
+    };
+  }
+})();
+</script>"""
 
 _STYLE = """
 <style id="demo-installation-style">
 .demo-installation{background:color-mix(in srgb,var(--accent) 8%,var(--panel));
-  color:var(--text-2);font:500 15px/1.35 var(--font,system-ui,sans-serif)}
+  color:var(--text-2);font:500 16px/1.35 var(--font,system-ui,sans-serif)}
 .demo-installation__inner{max-width:1120px;margin:0 auto;padding:9px 24px;
   display:grid;grid-template-columns:minmax(190px,1fr) auto auto;
   align-items:center;gap:12px 24px}
 .demo-installation__notice{margin:0;min-width:0}
 .demo-installation__links,.demo-installation__lang{display:flex;align-items:center}
 .demo-installation__links{gap:18px}
-.demo-installation__lang{gap:9px;font-size:15px}
+.demo-installation__lang{gap:9px;font-size:16px}
 .demo-installation strong{color:var(--text);font-weight:700}
 /* Los links de la banda siguen al tema y NO se ponen en negrita: heredan el
    peso del texto de la banda (responsable del producto, 2026-09-14 — "if it's in regular text,
@@ -105,7 +162,7 @@ _STYLE = """
 .demo-installation a{color:var(--link,var(--accent));
   white-space:nowrap;display:inline-flex;align-items:center;min-height:24px}
 .demo-installation a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.demo-installation__lang select{font:500 15px/1.3 var(--font,system-ui,sans-serif);
+.demo-installation__lang select{font:500 16px/1.3 var(--font,system-ui,sans-serif);
   color:var(--link,var(--accent));background:transparent;border:0;padding:2px 0;min-height:24px;
   cursor:pointer;max-width:9em}
 .demo-installation__lang select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -114,9 +171,21 @@ _STYLE = """
 """
 
 # Phone layout of the PUBLIC strip (demo review 2026-11-15): one line — the
-# lead and the three links in a row, the detail sentence dropped (the lead
-# «Demo.» already says it), each link a 44px tap target. When it does not fit
-# (320px, long translations) the links wrap as one block, never one by one.
+# lead and the links in a row, the detail sentence dropped (the lead
+# «Demo.» already says it), each link a 44px tap target. With the fourth link
+# (Zoonosis, 2026-11-27) the line holds from 375px (16px letters, 2026-11-29; it was 360 at 15px) because the doctor's link
+# and the Zoonosis one («Panel Zoonosis»: it opens the desk's panel, not the
+# owner's path) show their short names there (_SHORT_LINK; their accessible
+# names stay the full ones). Under 375px the four links alone are the line: «Demo.» does not fit
+# next to them, so it stays for a screen reader only and no link is hidden.
+# When even that does not fit (long translations) the links wrap.
+_SHORT_LINK = """
+@media(max-width:440px){
+  .demo-installation a[data-demo-short]{font-size:0}
+  .demo-installation a[data-demo-short]::after{content:attr(data-demo-short);font-size:16px}
+}
+"""
+
 _PHONE_PUBLIC = """
 @media(max-width:760px){
   .demo-installation__inner{display:flex;flex-wrap:wrap;align-items:center;
@@ -125,28 +194,34 @@ _PHONE_PUBLIC = """
   .demo-installation__links{gap:0 16px;flex-wrap:wrap}
   .demo-installation a{min-height:44px}
 }
-</style>
+@media(max-width:440px){
+  .demo-installation__inner{padding:0 12px;gap:0 12px}
+  .demo-installation__links{gap:0 12px}
+}
+@media(max-width:374.98px){
+  .demo-installation__notice{position:absolute;width:1px;height:1px;overflow:hidden;
+    clip-path:inset(50%);white-space:nowrap}
+}
+""" + _SHORT_LINK + """</style>
 """
 
-# Phone layout of the admin strip: unchanged (the panel is out of the review).
+# Phone layout of the admin strip: the lead and the language on one row, the
+# four links on ONE row under it (2026-11-27; two rows of two before, because
+# «Consola médica» did not fit a quarter of 360px — the short name does). The
+# links keep a 12px gap and wrap only when a translation does not fit.
 _PHONE_ADMIN = """
 @media(max-width:760px){
   .demo-installation__inner{grid-template-columns:minmax(0,1fr) auto;gap:8px 16px}
-  .demo-installation__links{grid-column:1/-1;display:grid;
-    grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;text-align:center}
-  /* El texto de cada link se centra en su columna y, si no cabe, baja de línea:
-     antes quedaba pegado a la izquierda de la celda y «Consola médica» (nowrap,
-     más ancha que un tercio de 360px) tocaba a «Gestión» («Consola médicaGestión»,
-     estudio de usabilidad 2026-10-16). Entre textos vecinos hay siempre el hueco. */
-  .demo-installation__links a{justify-content:center;white-space:normal;text-align:center}
+  .demo-installation__links{grid-column:1/-1;display:flex;flex-wrap:wrap;
+    justify-content:space-between;gap:6px 12px}
   .demo-installation__lang{grid-column:2;grid-row:1;justify-self:end;width:auto}
 }
-@media(max-width:420px){
+@media(max-width:440px){
   .demo-installation__inner{padding:8px 14px;gap:7px 12px}
-  .demo-installation__links{gap:6px;font-size:15px}
-  .demo-installation__notice{font-size:15px}
+  .demo-installation__links{font-size:16px}
+  .demo-installation__notice{font-size:16px}
 }
-</style>
+""" + _SHORT_LINK + """</style>
 """
 
 
@@ -160,6 +235,27 @@ def demo_user():
 
 def demo_doctor_user():
     return _DEMO_DOCTOR_USER
+
+
+def demo_zoonosis_user():
+    return _DEMO_ZOONOSIS_USER
+
+
+def demo_vet_user():
+    return _DEMO_VET_USER
+
+
+def demo_operator_users():
+    """The one-click accounts that are real operator rows (the doctor, the
+    Zoonosis admin, the veterinarian)."""
+    return frozenset({_DEMO_DOCTOR_USER, _DEMO_ZOONOSIS_USER, _DEMO_VET_USER})
+
+
+def demo_session_users():
+    """Every account a visitor enters with one click. All of them are read-only,
+    live hours and carry no second factor (admin_auth) — a new one-click account
+    belongs in this set, never in a check of its own."""
+    return demo_operator_users() | {demo_user()}
 
 
 def _wa_notices_to_test_phones():
@@ -225,6 +321,23 @@ def _lang_switch_links(lang):
             + "".join(items) + "</select></nav>")
 
 
+def _zoonosis_label(lang):
+    from app.core import i18n  # deferred, see _lang_switch_links
+    return _html.escape(i18n.t_or("demo.banner.link_zoonosis", "Zoonosis", lang))
+
+
+def _zoonosis_short(lang):
+    """The Zoonosis link's name on a phone, where «Panel Zoonosis» does not fit the one line."""
+    from app.core import i18n  # deferred, see _lang_switch_links
+    return _html.escape(i18n.t_or("demo.banner.link_zoonosis_short", "Zoonosis", lang))
+
+
+def _doctor_short(lang):
+    """The doctor link's name where the full one does not fit (phones)."""
+    from app.core import i18n  # deferred, see _lang_switch_links
+    return _html.escape(i18n.t_or("demo.banner.link_doctor_short", "Médico", lang))
+
+
 def _banner(surface, lang, switchable=False):
     """Same links on every surface (public or admin) — only the lead-in
     sentence changes. No credentials shown anywhere: the admin entry is the
@@ -254,8 +367,9 @@ def _banner(surface, lang, switchable=False):
     links = (
         '<div class="demo-installation__links">'
         f'<a href="/account/demo-access" data-demo-destination="patient">{i18n.t("demo.banner.link_patient_demo", lang)}</a>'
-        f'<a href="/admin/demo-doctor-access" data-demo-destination="doctor">{i18n.t("demo.banner.link_doctor_demo", lang)}</a>'
+        f'<a data-demo-short="{_doctor_short(lang)}" aria-label="{_html.escape(i18n.t("demo.banner.link_doctor_demo", lang), quote=True)}" href="/admin/demo-doctor-access" data-demo-destination="doctor">{i18n.t("demo.banner.link_doctor_demo", lang)}</a>'
         f'<a href="/admin/demo-access" data-demo-destination="admin">{i18n.t("demo.banner.link_admin", lang)}</a>'
+        f'<a data-demo-short="{_zoonosis_short(lang)}" aria-label="{_zoonosis_label(lang)}" href="/admin/demo-zoonosis-access" data-demo-destination="zoonosis">{_zoonosis_label(lang)}</a>'
         "</div>"
     )
     translations = {}
@@ -267,6 +381,9 @@ def _banner(surface, lang, switchable=False):
             "patient": i18n.t("demo.banner.link_patient_demo", code),
             "doctor": i18n.t("demo.banner.link_doctor_demo", code),
             "admin": i18n.t("demo.banner.link_admin", code),
+            "zoonosis": _zoonosis_label(code),
+            "doctor_short": _html.unescape(_doctor_short(code)),
+            "zoonosis_short": _html.unescape(_zoonosis_short(code)),
         }
     translations_json = json.dumps(
         translations, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
@@ -287,7 +404,7 @@ def _banner(surface, lang, switchable=False):
     # The admin hamburger is fixed to the viewport. Track the injected bar's
     # actual height so it starts below the bar at every translated/mobile
     # wrapping state instead of covering the first demo link.
-    return bar + """<script id="demo-installation-layout">
+    return bar + _TAB_ROLE_SCRIPT + """<script id="demo-installation-layout">
 (function(){
   var bar=document.querySelector('.demo-installation');
   if(!bar)return;
@@ -306,6 +423,7 @@ def _banner(surface, lang, switchable=False):
     if(sel){sel.setAttribute('aria-label',tr.language);sel.value=code;}
     bar.querySelectorAll('[data-demo-destination]').forEach(function(link){
       link.textContent=tr[link.dataset.demoDestination];
+      if(link.dataset.demoShort){link.dataset.demoShort=tr[link.dataset.demoDestination+'_short'];link.setAttribute('aria-label',tr[link.dataset.demoDestination]);}
     });
   }
   var select=bar.querySelector('[data-demo-lang-select]');
@@ -326,6 +444,16 @@ def _banner(surface, lang, switchable=False):
   else window.addEventListener('resize',sync);
 })();
 </script>"""
+
+
+def inject_tab_role(document):
+    """The tab-role script alone, for pages with no sandbox strip (the admin panel): a
+    tab of the panel must announce its role too, or it reads the last role opened."""
+    if not enabled() or 'id="demo-tab-role"' in document:
+        return document
+    out = re.sub(r"(<body(?:\s[^>]*)?>)", lambda m: m.group(1) + "\n" + _TAB_ROLE_SCRIPT,
+                 document, count=1, flags=re.IGNORECASE)
+    return out
 
 
 def inject_html(document, surface="public", lang="es", switchable=False):
@@ -432,7 +560,18 @@ def demo_metadata():
         "admin_url": "/admin/demo-access",
         "doctor_url": "/admin/demo-doctor-access",
         "patient_url": "/account/demo-access",
+        "zoonosis_url": "/admin/demo-zoonosis-access",
+        "vet_url": "/admin/demo-vet-access",
     }
+
+
+def patient_seeded():
+    """Whether the demo patient exists, so its one-click entry can open."""
+    from app.core import db_accounts
+    try:
+        return bool(db_accounts.get_user(_DEMO_PATIENT_DNI))
+    except Exception:  # noqa: BLE001 — no database: the form is the fallback
+        return False
 
 
 def patient_access_state():
@@ -454,3 +593,37 @@ def doctor_access_identity():
     if not operador or operador.get("rol") != "medico":
         raise DemoAccessError(503, {"error": "demo_doctor_not_seeded"})
     return _DEMO_DOCTOR_USER, "medico"
+
+
+def _zoonosis_centers():
+    from app.auth import admin_auth  # lazy: admin_auth imports this module
+    return admin_auth.zoonosis_center_ids()
+
+
+def zoonosis_access_identity():
+    """(usuario, rol) for the demo's Zoonosis admin. Raises `DemoAccessError
+    (503, ...)` unless the seed left that operator active, with the Zoonosis
+    role and scoped to the Zoonosis centre alone — an account that kept the
+    name but lost the scope would open the hospital's panel instead."""
+    from app.core import db_operators
+    operador = db_operators.operator_get(_DEMO_ZOONOSIS_USER)
+    centros = {c for c in ((operador or {}).get("centros") or []) if c}
+    if (not operador or not operador.get("activo")
+            or operador.get("rol") != _DEMO_ZOONOSIS_ROLE
+            or not centros or not centros <= _zoonosis_centers()):
+        raise DemoAccessError(503, {"error": "demo_zoonosis_not_seeded"})
+    return _DEMO_ZOONOSIS_USER, _DEMO_ZOONOSIS_ROLE
+
+
+def vet_access_identity():
+    """(usuario, rol) for the demo veterinarian: a doctor account linked to a
+    veterinarian of the Zoonosis centre. Raises `DemoAccessError(503, ...)`
+    when the seed has not left it so."""
+    from app.core import db_operators
+    operador = db_operators.operator_get(_DEMO_VET_USER)
+    centros = {c for c in ((operador or {}).get("centros") or []) if c}
+    if (not operador or not operador.get("activo") or operador.get("rol") != "medico"
+            or not operador.get("medico_id")
+            or not centros or not centros <= _zoonosis_centers()):
+        raise DemoAccessError(503, {"error": "demo_vet_not_seeded"})
+    return _DEMO_VET_USER, "medico"

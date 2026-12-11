@@ -51,3 +51,5 @@ class DemoOut(ResponseModel):
     admin_url: str
     doctor_url: str
     patient_url: str
+    zoonosis_url: str
+    vet_url: str

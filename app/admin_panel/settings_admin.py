@@ -27,10 +27,13 @@ from urllib.parse import urlparse
 
 from app.core import config, backup_lock, backup_settings
 from app.core import data_packs
+from app.core import doctor_booking
+from app.core import doctor_schedule_edit
 from app.core import i18n
 from app.auth import ip_exempt
 from app.core import site_identity
 from app.ai import ai_client
+from app.core import scan_mask
 from app.ai import ai_health
 from app.admin_panel import system_status
 from app import connectors
@@ -53,6 +56,10 @@ INTEGRATIONS = [
     {"id": "openrouter", "titulo": "AI inference", "probar": "openrouter", "campos": [
         ("AI_INFERENCE_PROFILE", "Inference profile", "profile"),
         ("TURNOS_AI_DISABLED", "Desactivar toda la inferencia de IA", "toggle"),
+        # Encendida por defecto: si el OCR local no puede tapar los datos del
+        # paciente, la orden se lee igual (scan_mask.send_anyway). Apagada, esa
+        # orden no sale y queda para revisión manual en el mostrador.
+        ("TURNOS_SCAN_MASK_SEND_ANYWAY", "Si no se puede tapar los datos, enviar la imagen igual", "toggle"),
         ("AI_INFERENCE_BASE_URL", "Endpoint URL (required for non-cloud profiles)", "text"),
         ("AI_INFERENCE_API_KEY", "Dedicated primary key", "secret"),
         ("AI_INFERENCE_API_KEY_BACKUP", "Dedicated backup key (retries after 402/403)", "secret"),
@@ -125,6 +132,19 @@ INTEGRATIONS = [
         ("EMR_BRIDGE_URL", "Bridge URL", "text"),
         ("EMR_BRIDGE_TOKEN", "Bridge token", "secret"),
     ]},
+    # The staff's «Ayuda» button (admin_panel/support_chat.py). `gobierno: False`:
+    # the card is not shown on the municipal installation, where the button
+    # stays off whatever is stored.
+    {"id": "support_chat", "titulo": "Chat de soporte del panel (Chatwoot)", "probar": None,
+     "gobierno": False, "campos": [
+        ("TURNOS_SUPPORT_CHAT_URL", "Dirección de Chatwoot (https://…)", "text"),
+        ("TURNOS_SUPPORT_CHAT_TOKEN", "Website token del inbox", "secret"),
+    ]},
+    # «Tu opinión» (modules/turnos/feedback.py): each message the staff write is mailed to this address.
+    # Empty (the default) = the Human Rounds team's mailbox; `off` = nothing leaves.
+    {"id": "feedback", "titulo": "Opiniones del personal", "probar": None, "campos": [
+        ("TURNOS_FEEDBACK_FORWARD_TO", "Enviar cada opinión por mail a (vacío = equipo de Human Rounds; off = no se envía)", "text"),
+    ]},
     {"id": "b2", "titulo": "Backblaze B2 (backup de data/)", "probar": None, "campos": [
         ("TURNOS_B2_KEY_ID", "Key ID", "text"),
         ("TURNOS_B2_APP_KEY", "Application key", "secret"),
@@ -134,6 +154,7 @@ INTEGRATIONS = [
 ]
 
 _ALL_FIELDS = {k: (label, tipo) for grupo in INTEGRATIONS for (k, label, tipo) in grupo["campos"]}
+_NOT_ON_GOB = {k for grupo in INTEGRATIONS if grupo.get("gobierno") is False for (k, _l, _t) in grupo["campos"]}
 
 # Closed option lists of the "choice" fields: (stored value, label). The
 # empty value stores nothing, so the env/.env value or the connector default
@@ -203,11 +224,15 @@ def _api_keys_payload():
         capability = grupo.get("capability")
         if capability and not _capability_selected(capability, grupo.get("connector_id")):
             continue
+        if grupo.get("gobierno") is False and config.government_installation():
+            continue
         titulo = i18n.t_or(f"admin.srv.settings.integration.{grupo['id']}.titulo", grupo["titulo"], lang)
         campos = []
         for key, label, tipo in grupo["campos"]:
             etiqueta = i18n.t_or(f"admin.srv.settings.field.{key.lower()}", label, lang)
             actual = config.get(key, backup_settings.DEFAULTS.get(key))
+            if key == "TURNOS_SCAN_MASK_SEND_ANYWAY":
+                actual = "1" if scan_mask.send_anyway() else "0"  # unset = ON
             if tipo == "secret":
                 campos.append({"clave": key, "etiqueta": etiqueta, "tipo": tipo,
                                "configurado": bool(actual), "last4": _mask_last4(actual)})
@@ -309,7 +334,9 @@ def _turnos_payload():
     return {"max_activos": booking_limits.site_default(),
             "dias_anticipacion": booking_horizon.site_default(),
             "apertura_turnos": config.get("BOOKING_OPENS_AT", ""),
-            "photo_auto_enhance": config.get("TURNOS_PHOTO_AUTO_ENHANCE", "1") != "0"}
+            "photo_auto_enhance": config.get("TURNOS_PHOTO_AUTO_ENHANCE", "1") != "0",
+            "medicos_dan_turnos": doctor_booking.enabled(),
+            "medicos_editan_agenda": doctor_schedule_edit.enabled()}
 
 
 def _guardar_turnos(valores):
@@ -320,6 +347,18 @@ def _guardar_turnos(valores):
         if value not in ('0', '1'):
             return None, i18n.t_or('admin.doctor.invalid_setting', 'Configuración de fotos inválida.', i18n.active())
         out['TURNOS_PHOTO_AUTO_ENHANCE'] = value
+    if doctor_booking.KEY in valores:
+        value = str(valores[doctor_booking.KEY])
+        if value not in ('0', '1'):
+            return None, i18n.t_or('admin.settings.doctors_book_invalid',
+                                   'Configuración de turnos de médicos inválida.', i18n.active())
+        out[doctor_booking.KEY] = value
+    if doctor_schedule_edit.KEY in valores:
+        value = str(valores[doctor_schedule_edit.KEY])
+        if value not in ('0', '1'):
+            return None, i18n.t_or('admin.settings.doctors_schedule_invalid',
+                                   'Configuración de agendas de médicos inválida.', i18n.active())
+        out[doctor_schedule_edit.KEY] = value
     if "MAX_ACTIVE_REQUESTS" in valores:
         raw = str(valores.get("MAX_ACTIVE_REQUESTS") or "").strip()
         try:
@@ -478,12 +517,15 @@ def _guardar_api_keys(valores, borrar):
     touched = set(valores or {}) | set(borrar or [])
     if any(k.startswith("TURNOS_BACKUP_") for k in touched) and config.locked():
         return None, i18n.t_or("backup.locked", "La configuración de copias está bloqueada", i18n.active())
+    # A card not offered on a *.gob.ar installation is not saved there either.
+    gob = config.government_installation()
+    campos = {k: v for k, v in _ALL_FIELDS.items() if not (gob and k in _NOT_ON_GOB)}
     out = {}
     for key in borrar or []:
-        if key in _ALL_FIELDS:
+        if key in campos:
             out[key] = ""  # config.guardar(): "" borra
     for key, val in (valores or {}).items():
-        if key not in _ALL_FIELDS or key in out:
+        if key not in campos or key in out:
             continue
         _, tipo = _ALL_FIELDS[key]
         if key == 'TURNOS_AI_DISABLED':
@@ -493,6 +535,11 @@ def _guardar_api_keys(valores, borrar):
                 val = '0'
             if str(val or '') not in ('', '0', '1'):
                 return None, i18n.t_or('ai.register.invalid_switch', 'La desactivación de IA debe ser 1 o 0.', i18n.active())
+        if key == "TURNOS_SCAN_MASK_SEND_ANYWAY":
+            val = "1" if val is True else "0" if val is False else str(val if val is not None else "")
+            if val not in ("0", "1"):  # empty would mean "unset" = ON: be explicit
+                return None, i18n.t_or("admin.srv.settings.opcion_invalida",
+                                        "valor no permitido para {campo}", i18n.active(), campo=key)
         val = str(val or "")
         if tipo == "secret" and not val:
             continue  # campo vacío en un secreto = "no lo toques"
@@ -706,3 +753,23 @@ def resolve_probe(integracion):
     except Exception:  # noqa: BLE001 — una prueba nunca debe tumbar el panel
         return {"ok": False, "detalle": i18n.t_or(
             "admin.srv.settings.probar.fallo", "The probe could not complete.", i18n.active())}
+
+
+def probe_request(integracion, identity):
+    """POST /api/admin/settings/probar: (status, body) — the probe's result, or, where the heavy-queue worker
+    runs, «trabajando» and the job's id (core/admin_jobs.py: the probe dials out for up to minutes)."""
+    from app.core import admin_jobs
+    args = {"integracion": str(integracion or "")}
+    return admin_jobs.run("settings.probe", args["integracion"] or "-", args, identity, lambda: _probe(**args))
+
+
+def _probe(integracion):
+    return 200, resolve_probe(integracion)
+
+
+def _register_jobs():
+    from app.core import admin_jobs
+    admin_jobs.body("settings.probe")(_probe)
+
+
+_register_jobs()

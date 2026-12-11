@@ -271,7 +271,8 @@ TOKEN_VERSION = 3  # v3 invalida cookies de los roles retirados operador/marca
 # mutación queda cerrada salvo logout (así se puede salir del panel sin que
 # la sesión demo quede pegada).
 # «Descargar» (table-export) writes nothing but the access rows of the file.
-_DEMO_MUTATION_ALLOW = {"/api/admin/logout", "/api/admin/table-export"}
+# «Tu opinión» writes only a message for us (its own per-login limit holds the shared demo login).
+_DEMO_MUTATION_ALLOW = {"/api/admin/logout", "/api/admin/table-export", "/api/admin/opinion"}
 
 
 def _es_cuenta_demo(identity):
@@ -282,6 +283,67 @@ def _es_cuenta_demo(identity):
     if not identity:
         return False
     return demo_installation.enabled() and identity.get("usuario") == demo_installation.demo_user()
+
+
+def _demo_operator_session(identity):
+    """True for a one-click demo account that IS an operator row (the doctor,
+    the Zoonosis admin, the veterinarian), entered with the role its row holds.
+    The role is part of the test on purpose: the same name under another role
+    is not the sandbox session and keeps the ordinary rules."""
+    if not identity or not demo_installation.enabled():
+        return False
+    usuario = identity.get("usuario")
+    if usuario not in demo_installation.demo_operator_users():
+        return False
+    expected = (demo_installation._DEMO_ZOONOSIS_ROLE
+                if usuario == demo_installation.demo_zoonosis_user() else "medico")
+    return identity.get("rol") == expected
+
+
+def _demo_read_only(identity):
+    """Every one-click session of the public demo: nothing it does is saved.
+    By NAME alone (fail closed): if the row's role drifts, the cookies the link
+    already handed out must not turn into writable sessions. The role still
+    decides the 2FA exemption (`_demo_operator_session`)."""
+    if not identity:
+        return False
+    return _es_cuenta_demo(identity) or _is_demo_session_user(identity.get("usuario"))
+
+
+_DEMO_SCHEDULE_PATH = "/api/admin/content/doctors/"
+
+
+def _demo_schedule_write(identity, method, path):
+    """The one write a one-click demo doctor keeps: saving their OWN schedule
+    (the product owner, 2026-11-29: the demo shows a doctor changing it), while
+    «Los médicos editan su agenda» is on. Exactly the PUT of the doctor linked
+    to the account; `admin_content.edit_item` then keeps the schedule fields
+    only, and the daily demo refresh rebuilds the showcase doctor's record."""
+    if str(method or "").upper() != "PUT" or not str(path or "").startswith(_DEMO_SCHEDULE_PATH):
+        return False
+    if not _demo_operator_session(identity) or identity.get("rol") != "medico":
+        return False
+    from app.core import doctor_schedule_edit
+    if not doctor_schedule_edit.enabled():
+        return False
+    from app.core import db_operators
+    own = db_operators.operator_doctor_id(identity.get("usuario"))
+    return bool(own) and str(path)[len(_DEMO_SCHEDULE_PATH):] == str(own)
+
+
+_DEMO_VISIT_RE = re.compile(r"^/api/admin/intake/consult/\d+/confirm$")
+
+
+def _demo_visit_write(identity, method, path):
+    """The other write the one-click demo doctor keeps: submitting a visit
+    (2026-11-30: the demo shows a doctor closing one, and «Submit» ended in
+    the read-only refusal). Exactly the confirm POST, for the showcase doctor
+    alone; `consult_admin.confirm_payload` still holds it to its own patients
+    and trims every free text, and the daily demo refresh rebuilds the day."""
+    if str(method or "").upper() != "POST" or not _DEMO_VISIT_RE.match(str(path or "")):
+        return False
+    return (_demo_operator_session(identity)
+            and identity.get("usuario") == demo_installation.demo_doctor_user())
 
 
 # Salt fija de la serialización itsdangerous — separa este uso de cualquier
@@ -343,18 +405,18 @@ DEMO_SESSION_SECONDS = 12 * 3600
 
 
 def _session_seconds(usuario):
-    """Length of a new session. The public demo's one-click sessions (admin and doctor) are open
-    to anyone and are never revoked by a password change, so they live hours, not the staff
-    session length (security review 2026-11, L-1); an active demo visitor is renewed as usual."""
-    if demo_installation.enabled() and usuario in (
-            demo_installation.demo_user(), demo_installation.demo_doctor_user()):
+    """Length of a new session. The public demo's one-click sessions (admin, doctor, Zoonosis
+    admin, veterinarian) are open to anyone and are never revoked by a password change, so they
+    live hours, not the staff session length (security review 2026-11, L-1); an active demo
+    visitor is renewed as usual."""
+    if _is_demo_session_user(usuario):
         return min(DEMO_SESSION_SECONDS, _max_age())
     return _max_age()
 
 
 def _is_demo_session_user(usuario):
-    return bool(demo_installation.enabled() and usuario in (
-        demo_installation.demo_user(), demo_installation.demo_doctor_user()))
+    return bool(demo_installation.enabled()
+                and usuario in demo_installation.demo_session_users())
 
 
 def _mint_token(usuario, rol="admin", sid=None):
@@ -699,6 +761,23 @@ def active_role():
     return _ACTIVE_ROLE.get()
 
 
+_ACTIVE_IDENTITY: ContextVar[dict] = ContextVar("admin_active_identity", default={})
+_NEWS_UNREAD: ContextVar = ContextVar("admin_news_unread", default=None)  # counted once per render
+
+
+def bind_identity(identity):
+    """Request-scoped: who the verified session is (user and role), for the render only —
+    the menu's «Novedades» badge counts what THIS account has not read."""
+    ident = identity or {}
+    _ACTIVE_IDENTITY.set({"usuario": ident.get("usuario"), "rol": ident.get("rol")})
+    _NEWS_UNREAD.set(None)  # a new request counts afresh
+
+
+def active_identity():
+    """The `{usuario, rol}` require_admin verified for THIS request ({} if none did)."""
+    return dict(_ACTIVE_IDENTITY.get())
+
+
 _ACTIVE_PERMISSIONS: ContextVar[tuple] = ContextVar("admin_active_permissions", default=())
 
 
@@ -813,7 +892,9 @@ def evaluate_admin_gate(cookie_token, method, path, solo_admin=False,
         return GateResult(status=401, body={"error": "no_autenticado"})
     security = account_security(identity, ensure_deadline=True)
     path = str(path or "").split("?", 1)[0]
-    security_paths = ("/api/admin/account", "/api/admin/whoami", "/api/admin/logout")
+    # The support chat too: a person stuck on the 2FA setup is who needs help most.
+    security_paths = ("/api/admin/account", "/api/admin/whoami", "/api/admin/logout",
+                      "/api/admin/support-chat")
     # The direct self-service screen (/admin/account) is the only UI that can
     # repair an expired 2FA deadline, so it is admitted by EXACT path equality
     # — never a prefix: /admin/accounts, /admin/account/x and any other nearby
@@ -859,6 +940,9 @@ def evaluate_admin_gate(cookie_token, method, path, solo_admin=False,
     rol = access["slug"]
     identity = dict(identity, rol=rol)
     held = access["permissions"]
+    if "animales" in held and animals_hidden(identity):
+        # The hospital's world has no animals: no menu entry, and the animal routes answer 403.
+        held = frozenset(held) - {"animales"}
     flags = dict(solo_admin=solo_admin, permitir_medico=permitir_medico,
                  permitir_admisionista=permitir_admisionista,
                  permitir_reportes=permitir_reportes)
@@ -874,15 +958,26 @@ def evaluate_admin_gate(cookie_token, method, path, solo_admin=False,
     if denial:
         return GateResult(status=403, body={"error": denial})
 
+    # Zoonosis staff have a small panel of their own: the hospital's screens
+    # (HSI, reports, settings, patients of the hospital...) do not exist for them.
+    if zoo_path_denied(identity, path):
+        return GateResult(status=404, body={"error": "No encontrado."})
+
+    # Zoonosis and the hospital are separate worlds (2026-11-26): a patient file
+    # outside the account's world does not exist for it.
+    m =_PATIENT_PATH_RE.match(str(path or ""))
+    if m and zoo_blocks_patient(identity, m.group(1)):
+        return GateResult(status=404, body={"error": "Paciente no encontrado."})
+
     # Sólo-lectura de la cuenta demo pública: cualquier mutación (POST/PUT/
     # DELETE) que no sea el logout responde 403 acá, el único choke point que
     # atraviesan los 71 call sites de /api/admin/*. Los botones del panel
     # siguen visibles (el cliente no sabe de esto); el servidor rechaza.
-    if ((_es_cuenta_demo(identity) or (demo_installation.enabled()
-             and identity.get("rol") == "medico"
-             and identity.get("usuario") == demo_installation.demo_doctor_user()))
+    if (_demo_read_only(identity)
             and str(method or "GET").upper() in ("POST", "PUT", "PATCH", "DELETE")
-            and path not in _DEMO_MUTATION_ALLOW):
+            and path not in _DEMO_MUTATION_ALLOW
+            and not _demo_schedule_write(identity, method, path)
+            and not _demo_visit_write(identity, method, path)):
         return GateResult(status=403, body={"error": "demo_solo_lectura"})
     return GateResult(identity=identity, permissions=held, security=security)
 
@@ -908,8 +1003,127 @@ def centros_permitidos(identity):
         row = db_operators.operator_get(usuario)
     except Exception:  # noqa: BLE001
         return None
-    slugs = [s for s in ((row or {}).get("centros") or []) if s]
-    return set(slugs) or None
+    slugs = {s for s in ((row or {}).get("centros") or []) if s}
+    zoo = zoonosis_center_ids()
+    if not zoo:
+        return slugs or None
+    if slugs & zoo:
+        # Zoonosis people see Zoonosis only: a mixed list never widens it.
+        return slugs & zoo
+    if slugs:
+        return slugs
+    if usuario == owner_usuario():
+        return None   # the installation owner (env login) sees everything
+    # Hospital and CAPS staff without their own list: every center except
+    # Zoonosis, plus the requests that carry no center (2026-11-26).
+    return _HospitalScope((_all_center_ids() - zoo) | {""}, zoo)
+
+
+class _HospitalScope(frozenset):
+    """Every center except Zoonosis, including slugs the catalog does not list
+    (a request can carry a center that was renamed or removed)."""
+
+    def __new__(cls, items, zoo):
+        obj = super().__new__(cls, items)
+        obj._zoo = frozenset(zoo)
+        return obj
+
+    def __contains__(self, item):
+        return item not in self._zoo
+
+
+def zoonosis_center_ids():
+    """Slugs of the centers that serve animals (the Zoonosis program). Their
+    turnos, requests and animals are a separate world from the hospital's:
+    nobody outside it sees them and it sees nobody else's. Never raises."""
+    try:
+        from app.patient_web import site_centers
+        return {c["slug"] for c in site_centers._centers(localize=False)
+                if c.get("slug") and c.get("animales")}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def _all_center_ids():
+    try:
+        from app.patient_web import site_centers
+        return {c["slug"] for c in site_centers._centers(localize=False) if c.get("slug")}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+_PATIENT_PATH_RE = re.compile(r"^/api/admin/patients/(\d{6,12})(?:/|$)")
+
+
+def zoo_blocks_patient(identity, dni):
+    """True when `dni` is outside the world of this account: Zoonosis staff
+    reach only the people of their program, hospital staff not the people who
+    only dealt with Zoonosis. The owner and installations without a Zoonosis
+    center are never blocked. A read failure leaves access as it was."""
+    zoo = zoonosis_center_ids()
+    if not zoo:
+        return False
+    scope = centros_permitidos(identity)
+    if scope is None:
+        return False
+    mode = "only" if scope and scope <= zoo else "hide"
+    try:
+        from app.core import db_accounts
+        return str(dni) not in db_accounts.dnis_in_zoo_scope({dni}, (mode, zoo))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+_ZOO_DENIED_PREFIXES = (
+    "/admin/hsi", "/api/admin/hsi-sync", "/api/admin/hsi-extension", "/api/admin/system", "/admin/system", "/admin/plan",
+    "/admin/settings", "/api/admin/settings", "/admin/knowledge", "/admin/prompts",
+    "/admin/chats", "/admin/entrevistas", "/api/admin/prompts", "/api/admin/intake/settings",
+    "/admin/appearance", "/api/admin/theme", "/api/admin/branding", "/api/admin/auth-mode",
+    "/api/admin/turnstile", "/api/admin/chat-voice", "/admin/legal", "/api/admin/legal",
+    "/admin/pacientes", "/admin/preparations", "/api/admin/dni-claims", "/api/admin/costs",
+    "/api/admin/roles", "/admin/roles", "/api/admin/permissions", "/admin/centers",
+)
+_ZOO_ALLOWED_REPORTS = ("/api/admin/reports/desk-count",)
+
+
+def zoo_path_denied(identity, path):
+    """True for a hospital-only screen/API requested by a Zoonosis account."""
+    path = str(path or "")
+    if not is_zoonosis_identity(identity):
+        return False
+    return zoo_world_denies(path)
+
+
+def zoo_world_denies(path):
+    """The path half of `zoo_path_denied`, for a caller that already knows the account is of
+    Zoonosis (the menu asks once per render, not once per entry)."""
+    path = str(path or "")
+    if path.startswith("/api/admin/reports") or path.startswith("/admin/reportes"):
+        return not path.startswith(_ZOO_ALLOWED_REPORTS) and path != "/admin/reportes"
+    return any(path == p or path.startswith(p + "/") for p in _ZOO_DENIED_PREFIXES)
+
+
+def animals_hidden(identity):
+    """True for an account of the hospital's world on an installation that has a Zoonosis center:
+    hospital and CAPS staff, their admin included, hold no `animales` permission whatever their role
+    says. The owner (never scoped) and Zoonosis accounts keep it."""
+    zoo = zoonosis_center_ids()
+    if not zoo:
+        return False
+    scope = centros_permitidos(identity)
+    if scope is None:
+        # None is the owner, but also an operator row that could not be read: only the owner keeps it.
+        return (identity or {}).get("usuario") != owner_usuario()
+    return not (scope and scope <= zoo)
+
+
+def is_zoonosis_identity(identity):
+    """True when the account is scoped to Zoonosis (every center of its list serves animals)."""
+    zoo = zoonosis_center_ids()
+    if not zoo:
+        return False
+    scope = centros_permitidos(identity)
+    return bool(scope) and scope <= zoo
 
 
 def owner_usuario():
@@ -1050,8 +1264,7 @@ def account_security(identity, ensure_deadline=False):
     # production is unaffected because the exception is doubly opt-in.
     if (demo_installation.enabled()
             and (usuario == demo_installation.demo_user()
-                 or (identity.get("rol") == "medico"
-                     and usuario == demo_installation.demo_doctor_user()))):
+                 or _demo_operator_session(identity))):
         # The demo session is the sandbox gate; presenting the real enrolment
         # policy would ask every visitor to configure a private second factor
         # for a deliberately shared environment.

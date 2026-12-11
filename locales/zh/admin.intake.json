@@ -36,5 +36,5 @@
   "admin.intake.explainer.privacy": "在将文本发送给 AI 之前，姓名、DNI、电话和住址会被替换为标签。患者上传的照片将按原样发送。",
   "admin.intake.explainer.privacy_link": "隐私政策",
   "admin.intake.explainer.privacy_strong": "数据：",
-  "admin.intake.explainer.summary": "什么是症状采集"
+  "admin.intake.explainer.summary": "什么是诊前访谈"
 }

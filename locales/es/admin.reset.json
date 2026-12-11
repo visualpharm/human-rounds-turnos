@@ -15,5 +15,12 @@
   "admin.reset.db_unavailable": "Base de datos no disponible.",
   "admin.reset.expired": "El enlace venció o ya fue usado. Pedí uno nuevo.",
   "admin.reset.invalid_json": "JSON inválido.",
-  "admin.reset.username": "Tu usuario"
+  "admin.reset.username": "Tu usuario",
+  "admin.reset.register_title": "Creá tu acceso",
+  "admin.reset.register_save": "Entrar",
+  "admin.reset.email": "Tu email",
+  "admin.reset.password_choose": "Elegí una contraseña (mínimo 8 caracteres)",
+  "admin.reset.email_taken": "Ese email ya tiene una cuenta. Usá otro.",
+  "admin.reset.show": "Mostrar",
+  "admin.reset.hide": "Ocultar"
 }

@@ -68,7 +68,8 @@ test("cancelling an approved appointment offers the freed slot to the waitlist",
   await confirmYes.click();
 
   // After a successful POST /api/requests/<id>/cancel, my-requests.js
-  // reloads the list -- the request moves into "Anteriores", dimmed, with
+  // reloads the list -- the request, its day still ahead, moves into
+  // "Cancelados" (usability round 47, J6), dimmed, with
   // this exact status text (account.mine.requests.status_cancelled_by_patient).
   await expect(page.getByText("Cancelada por vos").first()).toBeVisible({ timeout: 10_000 });
 

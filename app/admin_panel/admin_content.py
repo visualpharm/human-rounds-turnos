@@ -34,6 +34,7 @@ from app.core import db_operators
 from app.core import db_slots
 from app.core import db_catalog
 from app.core import theme, i18n
+from app.core import doctor_schedule_edit
 from app.modules.turnos import schedule_policy
 from app.patient_web import catalog
 from app.patient_web import doctor_photos
@@ -114,7 +115,8 @@ def list_role_flags(tipo):
 
 def _booking_policy_projection(tipo, item, services=None, doctors=None, can_edit_services=False):
     from app.modules.turnos import booking_limits, booking_horizon
-    result = dict(item)
+    # The editors show and send the hours of today; a change scheduled for later travels apart.
+    result = schedule_policy.panel_view(item) if tipo in ('servicios', 'medicos') else dict(item)
     if tipo == 'servicios':
         doctors = doctors if doctors is not None else catalog.doctors()
         # «Los N médicos de este servicio atienden en este horario»: the pool for whom this
@@ -123,7 +125,12 @@ def _booking_policy_projection(tipo, item, services=None, doctors=None, can_edit
         # «Consultorio sin médico» (the hospital's technical contact, 2026-11-02): the people the desk can actually
         # assign to this service (`schedule_policy.pool`, same relation the booking wizard
         # uses), so Servicios shows who attends it or says «Sin médico».
-        result['_medicos'] = [{'id': d.get('id'), 'nombre': d.get('nombre') or d.get('id')}
+        # `con_horario`: the doctor has hours of their own at this service's center. «Cierres»
+        # offers to close only those (staff round 6 K3: a pool mate with no hours there was
+        # listed as someone to close, and the desk went to check a doctor nothing depended on).
+        result['_medicos'] = [{'id': d.get('id'), 'nombre': d.get('nombre') or d.get('id'),
+                               'con_horario': any(schedule_policy.has_hours(a)
+                                                  for a in schedule_policy.doctor_own_agendas(d, item))}
                               for d in schedule_policy.pool(item, doctors)]
     elif tipo == 'medicos':
         services = services if services is not None else catalog.services()
@@ -152,7 +159,7 @@ def _booking_policy_projection(tipo, item, services=None, doctors=None, can_edit
         # «Crear turno» offers once a doctor is pinned and the inverse of the
         # per-service doctor pool — the desk never re-derives the relation.
         result['_servicios_pool'] = [s['id'] for s in applicable if s.get('id')]
-        result['_agendas_servicio'] = [dict(service, _puede_editar=bool(can_edit_services))
+        result['_agendas_servicio'] = [dict(schedule_policy.panel_view(service), _puede_editar=bool(can_edit_services))
                                        for service in schedule_policy.managed_services(item, services)]
     return result
 
@@ -167,10 +174,33 @@ def _can_edit_services(identity):
     return "servicios" in admin_auth.active_permissions()
 
 
+def _preparation_reach():
+    """{guide id: [{id, nombre, centro}]} — the services whose page shows each
+    preparation guide, by the same match the service page uses
+    (`site_preparation._prep_match` on the pack-language name), so the editor
+    says who reads a guide before it is changed (staff round 5 H14)."""
+    from app.patient_web import site_catalog, site_centers, site_preparation
+    centers = site_centers._centers_by_slug()
+    out = {}
+    for s in site_catalog._services():
+        prep = site_preparation.prep_for_service(s)
+        if not prep or not prep.get("id") or not s.get("id"):
+            continue
+        center = centers.get(s.get("centro")) or {}
+        out.setdefault(prep["id"], []).append({
+            "id": s["id"], "nombre": s.get("nombre") or s["id"], "centro": center.get("name") or ""})
+    for rows in out.values():
+        rows.sort(key=lambda r: (r["nombre"].casefold(), r["centro"].casefold()))
+    return out
+
+
 def list_payload(tipo, identity=None):
     """Merged catalog plus inherited policy; a doctor can edit only their own row."""
     from app.modules.turnos import booking_limits, booking_horizon
     items = catalog.admin_list(tipo)
+    if tipo == 'preparaciones':
+        reach = _preparation_reach()
+        items = [dict(item, _servicios=reach.get(item.get('id'), [])) for item in items]
     if tipo == 'servicios':
         doctors = catalog.doctors()
         items = [_booking_policy_projection(tipo, service, doctors=doctors) for service in items]
@@ -185,6 +215,8 @@ def list_payload(tipo, identity=None):
             from app.modules.turnos import doctor_appointments
             for item in items:
                 item["_servicios_compatibles"] = doctor_appointments.compatible_services_data(item["id"], "").get("items") or []
+                _own_schedule_projection(item, services)
+    items = _with_display_views(tipo, items)
     from app.modules.turnos import site_holidays
     return {"items": items, "turnos_max_sitio": booking_limits.site_default(),
             "dias_anticipacion_sitio": booking_horizon.site_default(),
@@ -193,14 +225,79 @@ def list_payload(tipo, identity=None):
             "feriados_sitio": site_holidays.upcoming_labeled()}
 
 
+_VIEW_FIELDS = ("nombre", "name", "especialidad", "especialidad_2", "variante")
+
+
+def _with_display_views(tipo, items):
+    """In another language than the pack's, each row also carries
+    `_<field>_vista` — the same text from the translation cache — for the
+    columns that only DISPLAY it (names, specialties) and `_horario_vista`.
+    The canonical fields stay untouched: the forms, sorting, filters and
+    saves read those, never the view."""
+    from app.core import pack_l10n, translate
+    lang = i18n.active()
+    if (tipo not in pack_l10n.FIELDS
+            or translate._primary(lang) == translate._primary(translate.pack_language())):
+        return items
+    from app.patient_web import site_schedule
+    out = []
+    for item in items:
+        ident = pack_l10n._ident(item)
+        extra = {}
+        for field in _VIEW_FIELDS:
+            value = item.get(field)
+            if ident and field in pack_l10n.FIELDS[tipo] and isinstance(value, str) and value.strip():
+                seen = translate.cached_text(pack_l10n.key(tipo, ident, field), value, lang)
+                if seen != value:
+                    extra["_" + field + "_vista"] = seen
+        if tipo == "servicios" and item.get("horario"):
+            seen = site_schedule._horario_display(item["horario"])
+            if seen != item["horario"]:
+                extra["_horario_vista"] = seen
+        out.append(dict(item, **extra) if extra else item)
+    return out
+
+
 def edit_role_flags(tipo):
     """Role gate for editing an internal catalog key."""
     return dict(solo_admin=tipo in ("centros", "preparaciones", "conocimiento"))
 
 
-def _schedule_message():
+def _schedule_message(can_edit_services=False):
+    """Why a service-owned schedule is read-only here. «Lo cambia el
+    administrador» to the administrator himself sent him looking for someone
+    else (admin review 2026-11-22): whoever can edit the service is told only
+    that the service sets it, as the doctor's card in the catalog says."""
+    if can_edit_services:
+        return i18n.t_or("admin.content.schedule.service_applies_admin",
+            "El horario lo define el servicio para todos sus médicos.", i18n.active())
     return i18n.t_or("admin.content.schedule.service_applies",
         "El horario lo define el servicio. Lo cambia el administrador.", i18n.active())
+
+
+def _read_only_message():
+    """What a doctor's days-off write is told when «Los médicos editan su agenda» is off."""
+    return i18n.t_or("admin.content.schedule.read_only",
+        "Tu agenda la cambia el administrador.", i18n.active())
+
+
+def self_edit_flags(doctor, services):
+    """What the switch gives the session's doctor, for the form and «Mis agendas»:
+    `closures` — load their own days off where a service sets the hours. Hours of
+    the doctor's own are theirs to change whatever the switch says."""
+    return {"closures": doctor_schedule_edit.enabled()
+            and bool(schedule_policy.managed_services(doctor, services))}
+
+
+def _own_schedule_projection(item, services):
+    """The doctor's own form reads what it may edit from the record it opens."""
+    if self_edit_flags(item, services)["closures"]:
+        item["_edita_cierres"] = True
+
+
+# What the read-only demo doctor's one write may carry: the schedule, never the
+# name, the email or anything else of the record (`admin_auth._demo_schedule_write`).
+_DEMO_SCHEDULE_FIELDS = ("centros", "agenda", "_agenda_sin_cambios", "_cierres")
 
 
 def _check_schedule(tipo, doc, body, connection, unchanged_schedule=False):
@@ -212,7 +309,11 @@ def _check_schedule(tipo, doc, body, connection, unchanged_schedule=False):
             return
         managed = schedule_policy.managed_services(doc, catalog.admin_list("servicios"))
         if managed:
-            raise ContentError(409, {"error": "agenda_servicio_aplica", "detalle": _schedule_message(),
+            # Whoever holds `servicios` in this request is not sent to «el
+            # administrador» (admin review 2026-11-22, the same line as the card).
+            from app.auth import admin_auth
+            can_edit = "servicios" in admin_auth.active_permissions()
+            raise ContentError(409, {"error": "agenda_servicio_aplica", "detalle": _schedule_message(can_edit),
                                      "servicios": [s["id"] for s in managed]})
     if tipo != "servicios" or not schedule_policy.has_schedule(doc):
         return
@@ -326,6 +427,17 @@ def edit_item(tipo, id_, body, identity=None):
     # account's too — refused before saving when another active account
     # already logs in with it.
     new_email = None
+    if identity:
+        from app.auth import admin_auth
+        if admin_auth._demo_read_only(identity):
+            body = {k: body[k] for k in _DEMO_SCHEDULE_FIELDS if k in body}
+    # Hours from a date and the cancelling of a scheduled change are the desk's: a doctor's own
+    # save changes the hours at once, as before.
+    dates = {k: body[k] for k in ("horario_desde", "horario_cancelar", "horario_cancelar_centro")
+             if k in body and (identity or {}).get("rol") != "medico"}
+    if dates.get("horario_cancelar"):
+        # «Cancelar cambio» changes the schedule and nothing else: whatever else came is not saved.
+        body = {k: body[k] for k in ("confirmar_reinicio_agendas",) if k in body}
     if tipo == "medicos" and "email" in body:
         from app.admin_panel import admin_users
         new_email = str(body.get("email") or "").strip()
@@ -349,8 +461,16 @@ def edit_item(tipo, id_, body, identity=None):
             # says so; its rebuilt `centros` is not a schedule change.
             no_schedule_edit = body.get('_agenda_sin_cambios') is True
             schedule_changed = not no_schedule_edit and any(k in body for k in ('centros', 'agenda'))
-            if schedule_changed and schedule_policy.managed_services(current, catalog.services()):
+            managed = schedule_policy.managed_services(current, catalog.services())
+            if schedule_changed and managed:
                 raise ContentError(409, {"error": "agenda_servicio_aplica", "detalle": _schedule_message()})
+            # «Los médicos editan su agenda» (core/doctor_schedule_edit.py). On: the
+            # days off of a doctor whose hours a service sets travel on to the
+            # same closures write the desk uses. Off: only that is closed; hours
+            # of the doctor's own and the profile save as they always did.
+            own_closures = body.get("_cierres") if no_schedule_edit and managed else None
+            if own_closures is not None and not doctor_schedule_edit.enabled():
+                raise ContentError(403, {"error": "agenda_solo_lectura", "detalle": _read_only_message()})
             allowed_centers = {c.get("centro") for c in current.get("centros") or []} | {current.get("centro")}
             if not (current.get("centros") or current.get("centro")):
                 # Invited without a center: the onboarding asks where they
@@ -389,7 +509,9 @@ def edit_item(tipo, id_, body, identity=None):
             body = dict(current, **{k: body[k] for k in own_fields if k in body})
             if new_email == "":
                 body.pop("email", None)
-        result = _edit_item(tipo, id_, body, connection,
+            if own_closures is not None:
+                body.update(_agenda_sin_cambios=True, _cierres=own_closures)
+        result = _edit_item(tipo, id_, dict(body, **dates), connection,
                             allow_unchanged_schedule=True)
     catalog.invalidate()
     result["item"] = _item_out(tipo, id_)
@@ -407,6 +529,7 @@ def edit_item(tipo, id_, body, identity=None):
         if (identity or {}).get("rol") == "medico":
             from app.modules.turnos import doctor_appointments
             result["item"]["_servicios_compatibles"] = doctor_appointments.compatible_services_data(id_, "").get("items") or []
+            _own_schedule_projection(result["item"], catalog.services())
     return result
 
 
@@ -437,12 +560,6 @@ def _create_item(tipo, body, connection=None):
     return {"ok": True, "item": _item_out(tipo, id_) if connection is None else doc}
 
 
-def _centers_schedule(doc):
-    """A doctor's `centros` without the booking window each carries."""
-    return [{k: v for k, v in c.items() if k != "dias_anticipacion"}
-            for c in (doc or {}).get("centros") or [] if isinstance(c, dict)]
-
-
 def _keep_center_windows(body, current):
     """A doctor edits their own hours, never the booking window an admin set per
     center: carry the stored one over (and drop whatever the body sent)."""
@@ -460,6 +577,13 @@ def _edit_item(tipo, id_, body, connection=None, allow_unchanged_schedule=False)
     """Update an item after the router has parsed and authorized the request."""
     key = catalog.id_key(tipo)
     body = dict(body)
+    cancelling = bool(body.get("horario_cancelar")) and tipo in ("medicos", "servicios")
+    if cancelling:
+        # The stored record is what gets saved, with only the scheduled change taken out of it.
+        kept = _item_out(tipo, id_)
+        if not kept:
+            raise ContentError(404, "no_encontrado")
+        body = dict({k: v for k, v in kept.items() if not k.startswith("_")}, **body)
     body[key] = id_  # la key del path GANA sobre el body — id/slug inmutable en edit
     if tipo == "medicos":
         # «Incompleto» is derived from the stored doctor, never from the
@@ -471,6 +595,8 @@ def _edit_item(tipo, id_, body, connection=None, allow_unchanged_schedule=False)
     # service owns it): keep the stored one byte for byte instead of comparing
     # a schedule the form rebuilt from its own state (empty franjas and
     # unknown keys dropped), which made every save look like a schedule change.
+    cierres = body.pop("_cierres", None)
+    only_closures = False
     if body.pop("_agenda_sin_cambios", False) is True and tipo == "medicos":
         stored = _item_out(tipo, id_)
         if stored:
@@ -479,9 +605,41 @@ def _edit_item(tipo, id_, body, connection=None, allow_unchanged_schedule=False)
                     body[field] = stored[field]
                 else:
                     body.pop(field, None)
-    doc, err = catalog.validate(tipo, {k: v for k, v in body.items() if k != "confirmar_reinicio_agendas"}, is_new=False)
+            # The one thing such a doctor's card does edit: the doctor's own days off (ill, on
+            # leave) at the centers whose service sets the hours. They close this doctor only.
+            managed = {s.get("centro") for s in
+                       schedule_policy.managed_services(stored, catalog.admin_list("servicios"))}
+            if isinstance(cierres, dict) and managed:
+                body["centros"] = schedule_policy.with_closures(
+                    stored, {slug: v for slug, v in cierres.items() if slug in managed and isinstance(v, list)})
+                only_closures = True
+    # «Los cambios rigen desde»: the hours sent hold from that day (today when absent) and the
+    # stored ones stay until then; `horario_cancelar` drops a change already scheduled instead.
+    since, cancel = body.pop("horario_desde", None), body.pop("horario_cancelar", None)
+    cancel_center = body.pop("horario_cancelar_centro", None)
+    body.pop(schedule_policy.CHANGES, None)
+    if isinstance(body.get("centros"), list):
+        # The panel's read-only view of the scheduled changes never comes back as data.
+        body["centros"] = [{k: v for k, v in c.items() if k != schedule_policy.CHANGES} if isinstance(c, dict) else c
+                           for c in body["centros"]]
+    for day, field in ((since, "horario_desde"), (cancel, "horario_cancelar")):
+        if day not in (None, "") and not catalog._real_date(day):
+            # The field named is the one that came wrong: a stale «Cancelar cambio» never marks the
+            # start-day field the desk did not touch.
+            raise ContentError(400, {"error": "horario_desde_invalido", "field": field})
+    # A cancelled change re-saves the stored record: a legacy name the person-name rule now refuses
+    # must not keep the desk from cancelling it.
+    doc, err = catalog.validate(tipo, {k: v for k, v in body.items() if k != "confirmar_reinicio_agendas"},
+                                is_new=False, **({"name_rule": False} if cancelling else {}))
     if err:
         raise ContentError(400, err)
+    if tipo == "centros":
+        # The bullets' service references follow the stored bullet's text,
+        # whatever list the client carried along.
+        catalog.realign_job_refs(doc, _item_out(tipo, id_))
+    if tipo in ("medicos", "servicios"):
+        schedule_policy.apply_dates(tipo, doc, _item_out(tipo, id_), since=since or None,
+                                    cancel=cancel or None, cancel_center=cancel_center or None)
     existing = db_catalog.catalog_get(tipo, id_)
     borrado_actual = bool(existing["borrado"]) if existing else False
     unchanged_schedule = False
@@ -492,19 +650,24 @@ def _edit_item(tipo, id_, body, connection=None, allow_unchanged_schedule=False)
         # For a service, what decides WHICH doctors its schedule owns (center,
         # group and name) travels with the schedule itself.
         # Both sides go through the SAME validator before they are compared.
-        prior, prior_error = catalog.validate(tipo, current, is_new=False) if current else (None, None)
+        # The stored side is only compared: a legacy name that the person-name
+        # rule now refuses («Tecnica/o») must not turn the save that fixes it
+        # into a schedule change.
+        prior, prior_error = (catalog.validate(tipo, current, is_new=False, name_rule=False)
+                              if current else (None, None))
         if tipo == "medicos":
             # A center's booking window is a policy, not part of the schedule.
+            # Nor are hours that already ended: history aging out of the list changes nothing.
             unchanged_schedule = bool(prior and not prior_error and all(
-                doc.get(k) == prior.get(k) for k in ("centro", "agenda", "cluster"))
-                and _centers_schedule(doc) == _centers_schedule(prior))
+                doc.get(k) == prior.get(k) for k in ("centro", "cluster"))
+                and schedule_policy.without_history(doc) == schedule_policy.without_history(prior))
         else:
             # The editor re-sends the stored schedule with its own defaults
             # (quotas) and ordering: compare what it MEANS, not its bytes.
             unchanged_schedule = bool(prior and not prior_error
                                       and schedule_policy.agenda_unchanged(doc.get("agenda"), prior.get("agenda"))
                                       and all(doc.get(k) == prior.get(k) for k in ("centro", "cluster", "nombre")))
-    _check_schedule(tipo, doc, body, connection, unchanged_schedule=unchanged_schedule)
+    _check_schedule(tipo, doc, body, connection, unchanged_schedule=unchanged_schedule or only_closures)
     db_catalog.catalog_upsert(tipo, id_, doc, borrado=borrado_actual, connection=connection)
     catalog.invalidate()
     return {"ok": True, "item": _item_out(tipo, id_) if connection is None else doc}
@@ -633,6 +796,31 @@ def knowledge_properties(body):
     return {"properties": properties}
 
 
+def knowledge_properties_request(body, identity):
+    """POST /api/admin/content/knowledge/properties: (status, body) — the proposed properties, or, where the
+    heavy worker runs, «trabajando» and the job's id (core/admin_jobs.py). An empty text is refused here."""
+    from app.core import admin_jobs
+    if not str(body.get("content") or "").strip():
+        raise ContentError(400, "Escribí el contenido antes de actualizar las propiedades.")
+    args = {"body": {k: body.get(k) for k in ("content", "categories", "current")}}
+    return admin_jobs.run("knowledge.properties", "kn", args, identity, lambda: _properties(**args))
+
+
+def _properties(body):
+    try:
+        return 200, knowledge_properties(body)
+    except ContentError as exc:
+        return exc.status, exc.payload
+
+
+def _register_jobs():
+    from app.core import admin_jobs
+    admin_jobs.body("knowledge.properties")(_properties)
+
+
+_register_jobs()
+
+
 # ---- helpers -----------------------------------------------------------
 
 def _item_out(tipo, id_):
@@ -677,7 +865,8 @@ def _with_history(tipo, id_):
 
 def _other_references(id_):
     """Filas fuera de las solicitudes que nombran a este médico (entrevistas,
-    consultas, resúmenes, cola del día, su cuenta — `db_slots.DOCTOR_ID_COLUMNS`).
+    consultas, resúmenes, su cuenta — `db_slots.DOCTOR_ID_COLUMNS`; los avisos de
+    la cola del día no cuentan, `DOCTOR_ID_ROUTING_COLUMNS`).
     Mismo criterio que `_with_history`: si la base no contesta, -1 y no se
     borra en duro (problems.md №6, 2026-10-23)."""
     try:

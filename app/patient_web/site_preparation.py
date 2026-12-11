@@ -22,28 +22,15 @@ from app.patient_web import site_listing
 from app.patient_web import site_shell
 
 
-def _announcements():
-    """Pack-authored notices attached to one or more services or clusters."""
-    doc = site_base._load("announcements.json") or {}
-    rows = doc.get("announcements", []) if isinstance(doc, dict) else []
-    return [row for row in rows if isinstance(row, dict) and row.get("active", True)]
-
-
 def _service_announcements_html(service):
-    sid = service.get("id")
-    cluster = service.get("cluster")
-    relevant = [row for row in _announcements()
-                if sid in (row.get("service_ids") or [])
-                or cluster in (row.get("cluster_ids") or [])]
-    inline = service.get("announcement")
-    if isinstance(inline, dict) and inline.get("active", True) and inline.get("body"):
-        relevant.append(inline)
-    return _announcements_html(relevant)
+    """The notices a service's page opens with. Which notices are a service's
+    is `site_catalog.service_announcements` (the listing rows read it too)."""
+    return _announcements_html(site_catalog.service_announcements(service))
 
 
 def _link_announcements_html(link_id):
     """Render active notices on informational destinations such as Zoonosis."""
-    relevant = [row for row in _announcements()
+    relevant = [row for row in site_catalog._announcements()
                 if link_id in (row.get("link_ids") or [])]
     return _announcements_html(relevant)
 
@@ -53,23 +40,46 @@ def _announcements_html(rows):
         return ""
     return "".join(
         '<section class="service-announcement" role="status">'
-        f'<h2>{site_base._esc(row.get("title") or i18n.t_or("service.announcement", "Aviso importante", i18n.active()))}</h2>'
+        f'<h2>{site_base._esc(site_catalog.notice_title(row))}</h2>'
         f'<p>{site_base._esc(row.get("body") or "")}</p></section>'
         for row in rows if row.get("body"))
 
 
-def _prep_match(text):
-    """The preparation for the study named in `text` (most specific keyword)."""
+_RESULTS_PICKUP = re.compile(r"\b(entrega|retiro|retirar|retirada)\b.{0,30}\bresultado")
+
+
+def picks_up_results(text):
+    """Collecting results (Entrega/Retiro de resultados) needs no fasting and no referral: it never
+    gets the guide of the study it collects. Twin of `picksUpResults` in service.mjs."""
+    return bool(_RESULTS_PICKUP.search(prep_model.normalize(text)))
+
+
+def _prep_match(text, animales=False):
+    """The preparation for the study named in `text` (most specific keyword).
+
+    A guide is written for people or for animals, never both: an entry with `"animales": true` is
+    matched only for a service of an animals center (Zoonosis), and such a service matches no other
+    entry — the rabies vaccine of a dog never shows the preparation of a person's vaccine."""
     t = prep_model.normalize(text)
-    if not t:
+    if not t or _RESULTS_PICKUP.search(t):
         return None
     best, best_len = None, 0
     for e in site_catalog._preparations():
+        if bool(e.get("animales")) != bool(animales):
+            continue
         for kw in e.get("match", []):
             k = prep_model.normalize(kw)
-            if k and k in t and len(k) > best_len:
+            if prep_model.keyword_in(k, t) and len(k) > best_len:
                 best, best_len = e, len(k)
     return best
+
+
+def prep_for_service(s):
+    """The preparation guide of the service `s` (a catalog row), or None: matched on its pack-language
+    name, among the guides of its own kind (people / animals, by its center)."""
+    from app.patient_web import catalog
+    return _prep_match(_service_canonical_name(s.get("id")) or s.get("nombre", ""),
+                       animales=catalog.center_animals(s.get("centro")))
 
 
 def _service_canonical_name(sid):
@@ -86,7 +96,7 @@ def _service_canonical_name(sid):
     return ""
 
 
-def _prep_body_html(e):
+def _prep_body_html(e, tras_ayuno=""):
     """The full preparation: summary, fasting and the sections (before, what
     to bring, give notice, not needed, after). Which sections exist and what
     they're called is decided by prep_model.py, the same model the wizard,
@@ -101,7 +111,7 @@ def _prep_body_html(e):
 
     The markup itself is `prep_model.cuerpo_html` — the wizard's card draws
     the same string through prep.mjs (the product owner 26.10)."""
-    return prep_model.cuerpo_html(e)
+    return prep_model.cuerpo_html(e, tras_ayuno, i18n.active())
 
 
 def _center_prep_overrides(center):
@@ -130,9 +140,46 @@ def _prep_section_html(s):
     If the service's own center (`s["centro"]`) has an L5 pack overriding
     this study (see `_center_prep_overrides`), that center's fields win —
     every other center showing the same study keeps the generic entry."""
-    prep = _prep_match(_service_canonical_name(s.get("id")) or s.get("nombre", ""))
+    prep = service_prep(s)
     if not prep:
         return ""
+    # The same guide has its own page (/preparation/<id>, every guide a
+    # service matches): one link to it, so the page isn't an orphan.
+    guia_html = ""
+    if prep.get("id") and not prep.get("no_preparation_needed"):
+        guia_html = (f'<p class="prep-guide"><a href="/preparation/{site_base._esc(prep["id"])}">'
+                     f'{site_base._esc(i18n.t_or("service.prep_page.link", "Guía completa: cómo prepararte para {nombre}", i18n.active(), nombre=_prep_title(prep.get("nombre", ""))))}'
+                     '</a></p>')
+    nombre_html = ""
+    n_prep, n_svc = prep_model.normalize(prep.get("nombre", "")), prep_model.normalize(s.get("nombre", ""))
+    # "Vacunación" under the title "Vacunatorio" informs nothing: they share
+    # the root. Six letters are enough to tell that apart from a case that
+    # DOES need the heads-up ("Consulta médica" under "Cardiología").
+    misma_raiz = bool(n_prep) and n_prep[:6] == n_svc[:6]
+    if n_prep and not misma_raiz and n_prep not in n_svc and n_svc not in n_prep:
+        nombre_html = f'<p class="prep-name">{site_base._esc(prep["nombre"])}</p>'
+    # The guide's fasting hours are the catalog's; a service that takes an
+    # order says, under them, that the order's own fasting wins — the same
+    # line as the receipt and the card (usability round 8 J104), right under
+    # the hours it overrides (round 9 J122).
+    orden_html = ""
+    if (s.get("modo") in prep_model.ORDER_MODES or s.get("modo") == "solicitud") and prep_model.ayuno(prep)["hay"]:
+        orden_html = ('<p class="prep-nota prep-orden-gana">'
+                      f'{site_base._esc(i18n.t_or("service.prep.order_fasting_wins", "Si tu orden indica otro ayuno, seguí tu orden.", i18n.active()))}'
+                      '</p>')
+    return nombre_html + _prep_body_html(prep, orden_html) + guia_html
+
+
+def service_prep(s):
+    """The guide a service's page shows under «Cómo prepararte», as that page
+    reads it: the matched guide, its own center's override on top, and the
+    order line «Qué llevar» carries for the service's mode — in the bound
+    language. None without one. The chat reads the same entry (usability
+    round 44, F: it said it had no «what to bring» while the page showed
+    «Qué llevar»)."""
+    prep = prep_for_service(s)
+    if not prep:
+        return None
     override = _center_prep_overrides(s.get("centro")).get(prep.get("id"))
     if override:
         prep = dict(prep, **{k: v for k, v in override.items() if k != "id"})
@@ -153,22 +200,12 @@ def _prep_section_html(s):
                     ay_over["nota"], lang, pack_lang=pack_lang)
                 if swapped != ay_over["nota"]:
                     prep["ayuno"] = dict(ay_over, nota=swapped)
-    # The same guide has its own page (/preparation/<id>, every guide a
-    # service matches): one link to it, so the page isn't an orphan.
-    guia_html = ""
-    if prep.get("id") and not prep.get("no_preparation_needed"):
-        guia_html = (f'<p class="prep-guide"><a href="/preparation/{site_base._esc(prep["id"])}">'
-                     f'{site_base._esc(i18n.t_or("service.prep_page.link", "Guía completa: cómo prepararte para {nombre}", i18n.active(), nombre=_prep_title(prep.get("nombre", ""))))}'
-                     '</a></p>')
-    nombre_html = ""
-    n_prep, n_svc = prep_model.normalize(prep.get("nombre", "")), prep_model.normalize(s.get("nombre", ""))
-    # "Vacunación" under the title "Vacunatorio" informs nothing: they share
-    # the root. Six letters are enough to tell that apart from a case that
-    # DOES need the heads-up ("Consulta médica" under "Cardiología").
-    misma_raiz = bool(n_prep) and n_prep[:6] == n_svc[:6]
-    if n_prep and not misma_raiz and n_prep not in n_svc and n_svc not in n_prep:
-        nombre_html = f'<p class="prep-name">{site_base._esc(prep["nombre"])}</p>'
-    return nombre_html + _prep_body_html(prep) + guia_html
+    # «Qué llevar» says the order is required where the service only attends
+    # with one (round 5 J3) — the guide's own page keeps the optional line.
+    # Read for THIS service: its own arrival time wins over the guide's
+    # default, a species' line goes only on that species' service, and the
+    # owner's DNI leads «Qué llevar» (usability round 47, J3 + J4).
+    return prep_model.para_modo(prep, s.get("modo"), s, i18n.active())
 
 
 def _prep_page_ids():
@@ -179,7 +216,7 @@ def _prep_page_ids():
     call: services and the guide are both overlay-editable."""
     out = {}
     for s in site_catalog._services():
-        prep = _prep_match(_service_canonical_name(s.get("id")) or s.get("nombre", ""))
+        prep = prep_for_service(s)
         if prep and prep.get("id") and not prep.get("no_preparation_needed"):
             out.setdefault(prep["id"], []).append(s)
     return out
@@ -197,6 +234,7 @@ def _prep_title(nombre):
     return _PREP_PLACEHOLDER.sub("", nombre or "").strip()
 
 
+@site_catalog.notices_once
 def _page_preparation(pid):
     """/preparation/<id>: one study's preparation guide as a page of its own,
     plus where the study is done in this installation (SEO audit 2026-10-01,
@@ -215,6 +253,11 @@ def _page_preparation(pid):
     e = next((x for x in site_catalog._preparations() if x.get("id") == pid), None)
     if not e:
         return None
+    # Every service of the page turns a patient away without the order: the
+    # guide says the required order line, first (usability round 48, J6). A
+    # page with one service that takes no order keeps the optional line.
+    if all(s.get("modo") in prep_model.ORDER_MODES for s in servicios):
+        e = prep_model.para_modo(e, servicios[0].get("modo"))
     lang = i18n.active()
     city = site_identity.get("city")
     nombre = _prep_title(e.get("nombre"))
@@ -234,7 +277,7 @@ def _page_preparation(pid):
                         + "</ul></section>")
     aviso = i18n.t_or("service.prep_page.disclaimer",
                       "Si tu orden o el servicio te indican otra cosa, seguí esa indicación.", lang)
-    ay = prep_model.ayuno(e)
+    ay = prep_model.ayuno(e, lang)
     desc = " ".join(x for x in (prep_model.resumen(e), ay["texto"] if ay["hay"] else "",
                                 i18n.t_or("service.prep_page.desc_where", "Dónde hacerlo en {city}.", lang, city=city)) if x)
     body = f"""
@@ -278,12 +321,26 @@ def _prep_teaser_html(s=None):
     choosing the study, so no ?service)."""
     if s is not None and s.get("categoria") != "estudios":
         return ""
+    # Reading switched off for the installation (TURNOS_AI_REFERRAL_READING=0): there is no
+    # assistant to send anyone to — the order goes in the booking's own upload step.
+    from app.ai import ai_referral
+    if not ai_referral.reading_enabled():
+        return ""
     href = f'/upload-order?service={site_base._esc(s.get("id", ""))}' if s is not None else "/upload-order"
     # Same button, same words, everywhere it appears (nav.js's "Subí tu
     # orden" reuses this exact key — one action, one look, one translation).
     # The button alone, no sentence beside it (2026-11-15, public review:
     # the subtitle repeated what the page already says, in small grey print).
     boton = i18n.t_or("nav.upload_order", "Subí tu orden", i18n.active())
+    # A service that books without one says so beside the button: «Subí tu
+    # orden» alone read as a required step (usability round 16, J7).
+    from app.modules.turnos import prep_model
+    nota = ""
+    if s is not None and s.get("modo") not in prep_model.ORDER_MODES:
+        nota = ('<p class="ai-nota">' + site_base._esc(i18n.t_or(
+            "upload.teaser.optional",
+            "No hace falta subir la orden: pedí el turno y llevala si te la dieron.",
+            i18n.active())) + "</p>")
     return (f'<div class="ai-line">'
             f'<a class="ai-btn" href="{href}">{_REFERRAL_ICON}{site_base._esc(boton)}</a>'
-            f'</div>')
+            f'{nota}</div>')

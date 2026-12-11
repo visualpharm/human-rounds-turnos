@@ -99,9 +99,97 @@ class TestPublicAccess(DemoEnvironment, unittest.TestCase):
                 ("/api/demo", ["GET"]),
                 ("/account/demo-access", ["GET"]),
                 ("/admin/demo-doctor-access", ["GET"]),
+                ("/admin/demo-zoonosis-access", ["GET"]),
+                ("/admin/demo-vet-access", ["GET"]),
                 ("/admin/demo-access", ["GET"]),
             ],
         )
+
+    def test_metadata_names_every_entry_the_veterinarians_included(self):
+        with _client() as client:
+            payload = client.get("/api/demo").json()
+        self.assertEqual(payload["zoonosis_url"], "/admin/demo-zoonosis-access")
+        self.assertEqual(payload["vet_url"], "/admin/demo-vet-access")
+
+    def _operators(self, **rows):
+        return mock.patch("app.core.db_operators.operator_get", side_effect=rows.get)
+
+    _ZOO = {"usuario": "zoonosis", "rol": "zoonosis_admin", "activo": True,
+            "centros": ["sampleton-zoonosis"], "medico_id": None}
+    _VET = {"usuario": "veterinaria", "rol": "medico", "activo": True,
+            "centros": ["sampleton-zoonosis"], "medico_id": "mendez-laura"}
+
+    def test_one_click_zoonosis_entry_signs_in_as_the_centers_administrator(self):
+        with self._operators(zoonosis=self._ZOO), \
+                mock.patch.object(admin_auth, "zoonosis_center_ids",
+                                  return_value={"sampleton-zoonosis"}), \
+                mock.patch("app.core.db_operators.operator_mark_access") as mark:
+            with _client() as client:
+                response = client.get("/admin/demo-zoonosis-access",
+                                      headers={"X-Forwarded-Proto": "https"},
+                                      follow_redirects=False)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["location"], "/admin/solicitudes")
+        mark.assert_called_once_with("zoonosis")
+        cookie = response.headers["set-cookie"]
+        self.assertIn("Secure", cookie)
+        token = cookie.split("=", 1)[1].split(";", 1)[0]
+        self.assertEqual(admin_auth._verify_token(token),
+                         {"usuario": "zoonosis", "rol": "zoonosis_admin"})
+
+    def test_one_click_vet_entry_signs_in_as_the_centers_doctor(self):
+        with self._operators(veterinaria=self._VET), \
+                mock.patch.object(admin_auth, "zoonosis_center_ids",
+                                  return_value={"sampleton-zoonosis"}), \
+                mock.patch("app.core.db_operators.operator_mark_access") as mark:
+            with _client() as client:
+                response = client.get("/admin/demo-vet-access", follow_redirects=False)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["location"], "/admin/cola")
+        mark.assert_called_once_with("veterinaria")
+        token = response.headers["set-cookie"].split("=", 1)[1].split(";", 1)[0]
+        self.assertEqual(admin_auth._verify_token(token),
+                         {"usuario": "veterinaria", "rol": "medico"})
+
+    def test_zoonosis_entries_answer_503_until_their_accounts_are_seeded(self):
+        zoo = {"sampleton-zoonosis"}
+        wrong = (
+            {},  # no account at all
+            {"zoonosis": dict(self._ZOO, activo=False),
+             "veterinaria": dict(self._VET, activo=False)},
+            # an account of the hospital, or of every center, is never signed in
+            {"zoonosis": dict(self._ZOO, rol="admin"),
+             "veterinaria": dict(self._VET, medico_id=None)},
+            {"zoonosis": dict(self._ZOO, centros=[]),
+             "veterinaria": dict(self._VET, centros=[])},
+            {"zoonosis": dict(self._ZOO, centros=["sampleton-zoonosis", "riverside-clinic"]),
+             "veterinaria": dict(self._VET, centros=["riverside-clinic"])},
+        )
+        for rows in wrong:
+            with self.subTest(rows=rows), self._operators(**rows), \
+                    mock.patch.object(admin_auth, "zoonosis_center_ids", return_value=zoo), \
+                    mock.patch.object(admin_auth, "_mint_token") as mint:
+                with _client() as client:
+                    admin = client.get("/admin/demo-zoonosis-access", follow_redirects=False)
+                    vet = client.get("/admin/demo-vet-access", follow_redirects=False)
+                self.assertEqual(admin.status_code, 503)
+                self.assertEqual(admin.json(), {"error": "demo_zoonosis_not_seeded"})
+                self.assertEqual(vet.status_code, 503)
+                self.assertEqual(vet.json(), {"error": "demo_vet_not_seeded"})
+                mint.assert_not_called()
+
+    def test_every_operator_backed_demo_session_is_read_only_and_out_of_2fa(self):
+        for usuario, rol in (("zoonosis", "zoonosis_admin"), ("veterinaria", "medico"),
+                             ("gonzalez", "medico")):
+            with self.subTest(usuario=usuario):
+                identidad = {"usuario": usuario, "rol": rol}
+                self.assertTrue(admin_auth._demo_read_only(identidad))
+                self.assertTrue(admin_auth._is_demo_session_user(usuario))
+                status = admin_auth.account_security(identidad, ensure_deadline=True)
+                self.assertTrue(status["tiene_2fa"])
+                self.assertIsNone(status["2fa_deadline"])
+        # an ordinary account of the same installation is not a demo session
+        self.assertFalse(admin_auth._demo_read_only({"usuario": "recepcion", "rol": "recepcion"}))
 
     def test_metadata_declares_fictional_data(self):
         with _client() as client:
@@ -256,6 +344,8 @@ class TestPublicAccess(DemoEnvironment, unittest.TestCase):
                 "/api/demo",
                 "/account/demo-access",
                 "/admin/demo-doctor-access",
+                "/admin/demo-zoonosis-access",
+                "/admin/demo-vet-access",
                 "/admin/demo-access",
             ):
                 with self.subTest(path=path):
@@ -336,6 +426,18 @@ class TestPublicAccess(DemoEnvironment, unittest.TestCase):
         self.assertIn("Todos los datos son ficticios", out)
         self.assertIn('href="/admin/demo-access" data-demo-destination="admin">Gestión</a>', out)
         self.assertLess(out.index("demo-installation"), out.index("<main>"))
+
+    def test_banner_links_zoonosis_fourth_and_never_the_veterinarian(self):
+        for surface in ("public", "admin"):
+            with self.subTest(surface=surface):
+                out = demo_installation.inject_html(
+                    "<html><body><main>Inicio</main></body></html>", surface)
+                link = ('href="/admin/demo-zoonosis-access" '
+                        'data-demo-destination="zoonosis">Panel Zoonosis</a>')
+                self.assertIn(link, out)
+                self.assertLess(out.index('data-demo-destination="admin"'), out.index(link))
+                self.assertEqual(out.count("data-demo-destination="), 4)
+                self.assertNotIn("demo-vet-access", out)
 
     def test_banner_shows_only_the_three_demo_destinations_on_the_public_surface(self):
         out = demo_installation.inject_html(
@@ -433,15 +535,26 @@ class TestPublicAccess(DemoEnvironment, unittest.TestCase):
 
     def test_mobile_banner_is_one_row_without_rules(self):
         # Revisión de la demo 2026-11-15: en el celular la banda pública es
-        # una sola fila (la línea de detalle se cae); el panel conserva su
-        # grilla de tres columnas.
+        # una sola fila (la línea de detalle se cae). With the fourth link
+        # (Zoonosis, 2026-11-27) the row holds from 360px because the doctor's
+        # link shows its short name on a phone; the panel's four links share
+        # one row too (no grid of two or three columns).
         out = demo_installation.inject_html(
             "<html><body><main>Inicio</main></body></html>", "public")
-        self.assertNotIn("grid-template-columns:repeat(3,minmax(0,1fr))", out)
+        self.assertNotIn("grid-template-columns:repeat(", out)
         self.assertIn(".demo-installation__detail{display:none}", out)
         admin = demo_installation.inject_html(
             "<html><body><main>Panel</main></body></html>", "admin")
-        self.assertIn("grid-template-columns:repeat(3,minmax(0,1fr))", admin)
+        self.assertNotIn("grid-template-columns:repeat(", admin)
+        for page in (out, admin):
+            # The short word is what a phone shows; the full sentence stays the link's name.
+            self.assertRegex(page, r'<a data-demo-short="Médico" aria-label="[^"]+" href="/admin/demo-doctor-access"')
+            self.assertIn("a[data-demo-short]::after{content:attr(data-demo-short)", page)
+            # «Panel Zoonosis» says that the link opens the desk's panel; a phone shows «Zoonosis».
+            self.assertRegex(page, r'<a data-demo-short="Zoonosis" aria-label="Panel Zoonosis" href="/admin/demo-zoonosis-access"[^>]*>Panel Zoonosis</a>')
+            self.assertEqual(page.count("data-demo-short="), 2)
+            self.assertIn('"zoonosis_short":"Zoonosis"', page)
+            self.assertIn('"doctor_short":"Médico"', page)
         self.assertNotIn("border-top", out)
         self.assertNotIn("border-bottom", out)
 

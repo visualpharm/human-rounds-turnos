@@ -1,5 +1,6 @@
 {# Shared shell owns navigation; the native controller owns Appearance's lifetime. #}
 {% extends "admin/base.html" %}
+{% from "admin/partials/empty.html" import empty_state %}
 
 {% block title %}{{ t('admin.system.theme.section_title', 'Apariencia y acceso') }}{% endblock %}
 
@@ -14,8 +15,7 @@
 
 {% block scripts %}
 <template id="appearance-load-recovery">
-  <p class="adm-empty" role="alert">{{ t('admin.system.theme.load_error', 'Algunas opciones no se pudieron cargar. Recargá la página.') }}</p>
-  <button type="button" class="btn" data-retry>{{ t('admin.content.common.reload', 'Recargar') }}</button>
+  {{ empty_state(t('admin.system.theme.load_error', 'Algunas opciones no se pudieron cargar. Recargá la página.'), kind='error', action={'label': t('admin.content.common.reload', 'Recargar'), 'attrs': {'data-retry': true}}) }}
 </template>
 <script type="module">
   import { bootScreen } from "{{ static('platform/screen-boot.mjs') }}";

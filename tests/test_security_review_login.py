@@ -66,6 +66,8 @@ class TestLockoutByDni(unittest.TestCase):
                            ("app.cuentas.accounts.turnstile.verificar_from", {"return_value": True}),
                            ("app.cuentas.accounts.store.verify_password", {"return_value": None}),
                            ("app.cuentas.accounts.store.get_user_by_email", {"return_value": None}),
+                           # No database of its own: every store read is stubbed.
+                           ("app.cuentas.accounts.store.pending_claimants", {"return_value": []}),
                            ("app.auth.admin_auth._throttled", {"return_value": False}),
                            ("app.auth.admin_auth.patient_staff_login",
                             {"return_value": accounts.Result.json({}, status=401)})):

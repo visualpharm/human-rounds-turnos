@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mountReports } from "../static/platform/admin-reports.mjs";
+import { installEmptyState } from "./helpers/shell-empty-state.mjs";
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function settle(turns = 12) { for (let i = 0; i < turns; i += 1) await tick(); }
@@ -33,6 +34,7 @@ const CHARTS_SRC = [
   "export function tile(o){ops().push(['tile',o]);return '[tile:'+(o&&o.etiqueta||'')+']'+(o&&o.sub?'[sub:'+o.sub+']':'')}",
   "export function hero(f){ops().push(['hero']);return '[chart:hero]'}",
   "export function frase(f){return f.texto}",
+  "export function serieCalendario(l,o){return l||[]}",
 ].join(";");
 
 // Minimal element stub: setting innerHTML registers every id="..." it
@@ -55,7 +57,7 @@ function fixture({ search = "", routes, confirmar = () => false, staticOverrides
   globalThis.__reportsConfirm = confirmar;
   globalThis.__reportsChartsOps = [];
   globalThis.location = { href: "https://example.test/admin/reportes", pathname: "/admin/reportes", search };
-  globalThis.window = {
+  globalThis.window = installEmptyState({
     SANA_STATIC: Object.assign({
       "platform/dates.mjs": "data:text/javascript,export const dia=(iso)=>iso",
       // Same live-owner contract as the real admin-session.mjs: a boundary
@@ -67,8 +69,10 @@ function fixture({ search = "", routes, confirmar = () => false, staticOverrides
       "platform/admin-charts.mjs": "data:text/javascript," + encodeURIComponent(CHARTS_SRC),
       "platform/search.mjs": "data:text/javascript,export const buscarConPuntaje=()=>[]",
       "platform/i18n.mjs": new URL("../static/platform/i18n.mjs", import.meta.url).href,
+      "platform/admin-title.mjs": new URL("../static/platform/admin-title.mjs", import.meta.url).href,
+      "platform/admin-filter-controls.mjs": new URL("../static/platform/admin-filter-controls.mjs", import.meta.url).href,
     }, staticOverrides),
-  };
+  });
   const requests = [];
   const signals = [];
   globalThis.fetch = (url, options = {}) => {
@@ -245,7 +249,8 @@ test("mounted portada paints every data-bearing summary card and drops the faile
   assert.match(html, /sesiones de login chocaron con un error/);
   assert.ok(globalThis.__reportsChartsOps.some(op => op[0] === "densidad"));
   const sanaKeys = Object.keys(page.windowRef).filter(key => /sana/i.test(key));
-  assert.deepEqual(sanaKeys, ["SANA_STATIC"]);
+  // The shell's sanaEmptyState/sanaLoadRetry are the fixture's own; the screen adds none.
+  assert.deepEqual(sanaKeys, ["SANA_STATIC", "sanaEmptyState", "sanaLoadRetry"]);
 });
 
 // Critical review 08.11, E7: the overview tile said 68 and the Pacientes
@@ -285,25 +290,24 @@ test("Gestión deep link fetches once, keeps the Charts measurement order and th
   // E7: the funnel steps carry the server's Recorrido names, and the
   // percentage under each step names the step it is a share of.
   const tiles = ops.filter(([kind]) => kind === "tile").map(([, a]) => [a.etiqueta, a.valor, a.sub]);
-  const start = tiles.findIndex(([label]) => label === "Eligieron un horario");
+  const start = tiles.findIndex(([label]) => label === "Pidieron turno");
   assert.ok(start >= 0, "funnel tiles missing");
-  assert.deepEqual(tiles.slice(start, start + 3), [
-    ["Eligieron un horario", "10", ""],
-    ["Pidieron turno", "8", "80% de «Eligieron un horario»"],
+  assert.deepEqual(tiles.slice(start, start + 2), [
+    ["Pidieron turno", "8", ""],
     ["Les dieron turno", "6", "75% de «Pidieron turno»"],
   ]);
   assert.match(html, /<p class="rep-action">Donde más se pierde: entre «Pidieron turno» y «Les dieron turno» se quedaron 2, el 25%\.<\/p>/);
   assert.doesNotMatch(html, /Se aprobaron|Se presentaron|Total pedidas/);
 });
 
-test("the funnel never prints a share of the holds against another first step", async t => {
-  // «Eligieron un horario» pairs only with «Pidieron turno» (the request a
-  // hold became). With the steps reordered or «Pidieron turno» off (a setting
-  // the admin can save), the first step counts a population the holds do not
-  // contain, so no percentage is printed there — the share would read like a
-  // conversion it is not (code review 09.11).
+test("the funnel shows Recorrido's steps only, never the holds left after the sweep", async t => {
+  // Admin review 2026-11-22: expired holds are swept and the desk's requests
+  // never had one, so the demo showed «Eligieron un horario 4» before
+  // «Pidieron turno 12.011». Whatever the count, no holds step is drawn, and
+  // with «Pidieron turno» off the first step stands without a share.
   const body = Object.assign({}, GESTION_30, {
     funnel: Object.assign({}, GESTION_30.funnel, {
+      holds_creados: 4,
       pasos: [{ key: "aprobada", label: "Les dieron turno", n: 6 }, { key: "presente", label: "Fueron al turno", n: 3 }],
     }),
   });
@@ -311,10 +315,10 @@ test("the funnel never prints a share of the holds against another first step", 
   await page.run().ready;
   await settle();
   const tiles = globalThis.__reportsChartsOps.filter(([kind]) => kind === "tile").map(([, a]) => [a.etiqueta, a.valor, a.sub]);
-  const start = tiles.findIndex(([label]) => label === "Eligieron un horario");
+  assert.ok(!tiles.some(([label]) => label === "Eligieron un horario"));
+  const start = tiles.findIndex(([label]) => label === "Les dieron turno");
   assert.ok(start >= 0, "funnel tiles missing");
-  assert.deepEqual(tiles.slice(start, start + 3), [
-    ["Eligieron un horario", "10", ""],
+  assert.deepEqual(tiles.slice(start, start + 2), [
     ["Les dieron turno", "6", ""],
     ["Fueron al turno", "3", "50% de «Les dieron turno»"],
   ]);
@@ -339,6 +343,21 @@ test("a live period change refetches and repaints the new selection", async t =>
   assert.equal(page.requests.filter(r => r.url === "/api/admin/reports?days=7").length, 1);
   assert.match(page.repBody.innerHTML, /Solicitudes en 7 días/);
   assert.doesNotMatch(page.repBody.innerHTML, /Solicitudes en 30 días/);
+});
+
+test("Panel de login: the period is chosen like on every sibling report", async t => {
+  const page = fixture({ search: "?view=login", routes: defaultRoutes({
+    "/api/admin/reports/login-panel?days=7": ok({ dias: 7, sesiones: 0, logins: 0, errores: 0, sesiones_con_error: 0, ms_mediana_login: null }),
+  }) }, t);
+  await page.run().ready;
+  await settle();
+  changePeriod(page, "7", "login-periodo");
+  await settle();
+  assert.equal(page.requests.filter(r => r.url === "/api/admin/reports/login-panel?days=7").length, 1);
+  // An empty week keeps the selector, so the 30 days are one click back.
+  assert.ok(page.repBody.children.has("login-periodo"));
+  assert.match(page.repBody.innerHTML, /value="7" selected/);
+  assert.match(page.repBody.innerHTML, /Sin sesiones todavía/);
 });
 
 test("a delayed stale period response loses to the newer selection", async t => {
@@ -427,6 +446,10 @@ test("a live Estadística month change refetches and rewrites the CSV link", asy
   const secondMes = m === 1 ? (y - 1) + "-12" : y + "-" + String(m - 1).padStart(2, "0");
   const sel = page.repBody.children.get("est-mes");
   assert.ok(sel, "month select missing");
+  // The month it shows names the control: no caption before it (critical
+  // review 2026-11-08, E5), its name for the screen reader only.
+  assert.doesNotMatch(page.repBody.innerHTML, /<label for="est-mes"/);
+  assert.match(page.repBody.innerHTML, /<select id="est-mes" class="adm-sel" aria-label="Mes">/);
   sel.value = secondMes;
   sel.listeners.get("change")();
   await settle();
@@ -716,7 +739,7 @@ const MATRIX = [
       const html = page.repBody.innerHTML;
       assert.match(html, /\[chart:hero\]/);
       assert.match(html, /\[chart:lollipop\]/);
-      assert.match(html, /«Fueron al turno»: 4 de 10\./);
+      assert.match(html, /Fueron al turno: llegaron 4 de 10<\/th>/);
     },
   },
   {
@@ -771,9 +794,11 @@ const MATRIX = [
     periodo: { id: "rec-periodo", selected: "90" },
     check(page) {
       const html = page.repBody.innerHTML;
-      assert.match(html, /\[tile:Consultas con cobertura\]/);
-      // The hero already says the count and its share: no third «N% del total» under the tile.
-      assert.doesNotMatch(html, /\[tile:Consultas con cobertura\]\[sub:/);
+      // The hero says the count and its share, and names the largest
+      // insurer: no tile, no section title says either again (E6).
+      assert.doesNotMatch(html, /\[tile:Consultas con cobertura\]/);
+      assert.match(html, /\[tile:Pacientes distintos\]/);
+      assert.doesNotMatch(html, /concentra el mayor volumen/);
       assert.match(html, /cost-recovery\.csv\?days=90"/);
     },
   },
@@ -782,8 +807,8 @@ const MATRIX = [
     periodo: { id: "sum-periodo", selected: "90" },
     check(page) {
       const html = page.repBody.innerHTML;
-      assert.match(html, /\[tile:Prestaciones\]/);
-      assert.doesNotMatch(html, /\[tile:Prestaciones\]\[sub:/);
+      assert.doesNotMatch(html, /\[tile:Prestaciones\]/);
+      assert.match(html, /\[tile:Pacientes distintos\]/);
       assert.match(html, /sumar\.csv\?days=90"/);
     },
   },
@@ -793,7 +818,8 @@ const MATRIX = [
     check(page, mesReqs) {
       const html = page.repBody.innerHTML;
       assert.equal(mesReqs.length, 1);
-      assert.match(html, /\[tile:Consultas\]/);
+      assert.doesNotMatch(html, /\[tile:Consultas\]/);
+      assert.match(html, /\[tile:Presentes\]/);
       assert.match(html, new RegExp("statistics\\.csv\\?mes=" + mesReqs[0] + '"'));
       assert.ok(page.repBody.children.has("est-mes"), "month select missing");
       assert.match(html, new RegExp('value="' + mesReqs[0] + '" selected'));
@@ -821,6 +847,7 @@ const MATRIX = [
   },
   {
     title: "?view=login", search: "?view=login", urls: ["/api/admin/reports/login-panel?days=30"], crumb: "Panel de login",
+    periodo: { id: "login-periodo", selected: "30" },
     check(page) {
       const html = page.repBody.innerHTML;
       // The closed gate experiment is gone; the friction story is tiles + action.

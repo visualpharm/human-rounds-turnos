@@ -802,7 +802,10 @@ def _mover_o_sobreturno(client, accion, conflicto, row, resuelto_por, now):
     actualizado = db_booking.get_booking_request(sid) or row
     try:
         from app.notifications import send as notifications
-        notifications.notify_approved(actualizado)
+        if accion == "mover":
+            notifications.notify_rescheduled(actualizado)
+        else:
+            notifications.notify_approved(actualizado)
     except Exception:  # noqa: BLE001
         pass
     cuando = _turno_amigable(actualizado.get("turno_dt"))

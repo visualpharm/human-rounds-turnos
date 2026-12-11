@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mount } from "../static/platform/admin-account.mjs";
+import { installEmptyState } from "./helpers/shell-empty-state.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 async function drain(turns = 16) {
@@ -263,6 +264,7 @@ const USERS_SRC = "export function refresh(){globalThis.__usersRefreshCalls.push
 function dataUrl(src) {
   return "data:text/javascript," + encodeURIComponent(src);
 }
+const TITLE_URL = new URL("../static/platform/admin-title.mjs", import.meta.url).href;
 
 const ACCOUNT = {
   usuario: "ana",
@@ -406,9 +408,10 @@ function fixture({
       "platform/i18n.mjs": dataUrl(I18N_SRC),
       "platform/passkeys.mjs": dataUrl(PASSKEYS_SRC),
       "platform/admin-users.mjs": dataUrl(USERS_SRC),
+      "platform/admin-title.mjs": TITLE_URL,
     },
   };
-  globalThis.window = windowBase;
+  globalThis.window = installEmptyState(windowBase);
   windowBase.location = globalThis.location;
   windowBase.history = globalThis.history;
   windowBase.document = doc;
@@ -498,6 +501,7 @@ test("import is inert: mount waits for manifested dependencies before any fetch"
       "platform/admin-session.mjs": dataUrl(SESSION_SRC),
       "platform/i18n.mjs": dataUrl("await globalThis.__i18nGate; " + I18N_SRC),
       "platform/passkeys.mjs": dataUrl(PASSKEYS_SRC),
+      "platform/admin-title.mjs": TITLE_URL,
     },
   }, t);
   const dispose = f.run();
@@ -570,12 +574,14 @@ for (const missing of [
   "platform/admin-session.mjs",
   "platform/i18n.mjs",
   "platform/passkeys.mjs",
+  "platform/admin-title.mjs",
 ]) {
   test("missing " + missing + " fails closed: onError, no fetch, host empty", async (t) => {
     const manifest = {
       "platform/admin-session.mjs": dataUrl(SESSION_SRC),
       "platform/i18n.mjs": dataUrl(I18N_SRC),
       "platform/passkeys.mjs": dataUrl(PASSKEYS_SRC),
+      "platform/admin-title.mjs": TITLE_URL,
     };
     delete manifest[missing];
     const f = fixture({ routes: defaultRoutes(), manifest }, t);
@@ -595,6 +601,7 @@ test("a rejected passkeys import never falls back to a local WebAuthn engine", a
       "platform/admin-session.mjs": dataUrl(SESSION_SRC),
       "platform/i18n.mjs": dataUrl(I18N_SRC),
       "platform/passkeys.mjs": "data:text/javascript,throw new Error('passkeys exploded')",
+      "platform/admin-title.mjs": TITLE_URL,
     },
   }, t);
   let failed = null;
@@ -612,6 +619,7 @@ test("without onError a rejected session import paints one finite load-error lin
     manifest: {
       "platform/i18n.mjs": dataUrl(I18N_SRC),
       "platform/passkeys.mjs": dataUrl(PASSKEYS_SRC),
+      "platform/admin-title.mjs": TITLE_URL,
     },
   }, t);
   const dispose = f.run();
@@ -627,6 +635,7 @@ test("a hanging i18n import keeps ready pending and fetches nothing", async (t) 
       "platform/admin-session.mjs": dataUrl(SESSION_SRC),
       "platform/i18n.mjs": dataUrl("await new Promise(()=>{}); export const t=()=>''"),
       "platform/passkeys.mjs": dataUrl(PASSKEYS_SRC),
+      "platform/admin-title.mjs": TITLE_URL,
     },
   }, t);
   const dispose = f.run();
@@ -789,6 +798,7 @@ test("optional Users refresh never blocks email save or control recovery", async
       "platform/i18n.mjs": dataUrl(I18N_SRC),
       "platform/passkeys.mjs": dataUrl(PASSKEYS_SRC),
       "platform/admin-users.mjs": dataUrl("await globalThis.__usersGate; export function refresh(){globalThis.__usersRefreshCalls.push(1)}"),
+      "platform/admin-title.mjs": TITLE_URL,
     },
   }, t);
   const dispose = f.run();
@@ -1515,7 +1525,7 @@ test("an account without 2FA opens on the security step: passkey first, app seco
   assert.match(opts[1].innerHTML, /data-2fa-start/);
   assert.ok(panel.innerHTML.indexOf("acct-keys-add") < panel.innerHTML.indexOf("data-2fa-start"),
     "the passkey option is offered first");
-  assert.match(panel.innerHTML, /Computadora compartida del hospital/,
+  assert.match(panel.innerHTML, /Computadora compartida\?/,
     "the shared-computer guidance steers the passkey to the personal phone");
   assert.match(panel.textContent, /Aunque registres una passkey, esta instalación todavía necesita Google Authenticator/,
     "the panel states up front that the app is still required even after a passkey");
@@ -1559,7 +1569,7 @@ test("a portal installation with our TOTP keeps the security step app-only and d
   assert.match(opts[0].innerHTML, /App de autenticación/);
   assert.equal(f.child("#acct-keys-add"), null, "no passkey path where the portal disallows passkey login");
   assert.doesNotMatch(panel.textContent, /Aunque registres una passkey/, "portal instructions never suggest an unavailable credential");
-  assert.doesNotMatch(panel.innerHTML, /Computadora compartida del hospital/,
+  assert.doesNotMatch(panel.innerHTML, /Computadora compartida\?/,
     "no phone-passkey guidance without the passkey option");
   assert.ok(f.child("#acct-sec-skip"), "the deferral honors the live grace period");
   assert.equal(f.child("#acct-passkeys"), null, "the standalone passkeys section stays hidden");

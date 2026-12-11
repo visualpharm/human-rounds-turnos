@@ -13,7 +13,9 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -93,6 +95,15 @@ def _focused(value: str | None) -> list[str]:
     ]
 
 
+def _reference_pack(value: str | None) -> list[str]:
+    command = [sys.executable, "-W", "error::ResourceWarning", "scripts/run_reference_pack.py"]
+    if value is None:
+        return command
+    if not _FOCUSED_TEST.fullmatch(value) or value.endswith("managed_exec_child.py"):
+        raise ValueError("a reference-pack selector must be one tests/test_*.py file")
+    return [*command, Path(value).name]
+
+
 def _e2e_focused(value: str | None) -> list[str]:
     if not value or not _E2E_FOCUSED_TEST.fullmatch(value):
         raise ValueError("focused e2e must be one tests/e2e/<name>.spec.mjs file")
@@ -107,6 +118,13 @@ PROFILES = {
         _no_arg([sys.executable, "-W", "error::ResourceWarning",
                  "scripts/run_backend_focused.py", "test_*.py"]),
         _db_key,
+    ),
+    # The tests on the private reference pack: the runner finds the pack next to the
+    # checkout itself (never caller input) and skips with one line where it is absent.
+    # No selector = every file that uses the pack; `--test tests/test_x.py` = that one.
+    "backend-reference-pack": Profile(
+        "backend-reference-pack", _reference_pack, _db_key,
+        source_profile="backend-full",
     ),
     "routes": Profile("routes", _no_arg(["/bin/bash", "scripts/run_routes_tests.sh"]), _db_key),
     "local-ci": Profile("local-ci", _no_arg(_LOCAL_CI_COMMAND), _db_key),
@@ -310,6 +328,25 @@ PROFILES = {
             "tests/e2e/admin-plan-lifecycle.spec.mjs",
         ]), _db_key, source_profile="local-ci",
         fixed_environment=(("TURNOS_ASGI", "1"), ("TURNOS_FAKE_AI", "1")),
+    ),
+    # Visual baselines (tests/e2e/visual-baseline-public.spec.mjs, visual-baseline-panel.spec.mjs): reference screenshots of the key patient
+    # and panel screens at 390 and 1440 plus the ui-design-polish layout rules. The first only
+    # COMPARES; the second rewrites the baselines and tests/visual/rules-known.json and is a
+    # deliberate act (a commit that says why, docs/architecture/entorno-y-pruebas.md#visual-baselines).
+    "e2e-visual-asgi": Profile(
+        "e2e-visual-asgi", _no_arg([
+            "/opt/homebrew/bin/npx", "playwright", "test", "--workers=1",
+            "tests/e2e/visual-baseline-public.spec.mjs", "tests/e2e/visual-baseline-panel.spec.mjs",
+        ]), _db_key, source_profile="local-ci",
+        fixed_environment=(("TURNOS_ASGI", "1"), ("TURNOS_FAKE_AI", "1"), ("VISUAL_RUN", "1")),
+    ),
+    "e2e-visual-update-asgi": Profile(
+        "e2e-visual-update-asgi", _no_arg([
+            "/opt/homebrew/bin/npx", "playwright", "test", "--workers=1",
+            "tests/e2e/visual-baseline-public.spec.mjs", "tests/e2e/visual-baseline-panel.spec.mjs",
+        ]), _db_key, source_profile="local-ci",
+        fixed_environment=(("TURNOS_ASGI", "1"), ("TURNOS_FAKE_AI", "1"), ("VISUAL_UPDATE", "1"),
+                           ("VISUAL_RUN", "1")),
     ),
     "e2e-alerts-asgi": Profile(
         "e2e-alerts-asgi", _no_arg([
@@ -654,10 +691,69 @@ def broker_command(args: list[str]) -> tuple[list[str], dict[str, str]]:
     return argv, env
 
 
+_RATE_LIMITED = re.compile(r"VAULT_RATE_LIMITED: retry after (\d+)s")
+_RATE_LIMIT_ATTEMPTS = 3
+_RATE_LIMIT_CEILING = 300
+
+
+def run_broker(argv: list[str], env: dict[str, str], sleep: Callable[[float], None] = time.sleep) -> int:
+    """Run the broker hop; on VAULT_RATE_LIMITED wait the advertised seconds (ceiling 300) and retry.
+
+    At most three attempts.  The broker's exit 75 is only a rate limit when the LAST
+    line of its stderr says VAULT_RATE_LIMITED — 75 also means "queued" for the hub's
+    night queue of heavy runs, and a child's own 75 (it inherits the pipe, so its lines
+    come earlier or are not last) is never retried.  Output is streamed as it comes,
+    SIGTERM/SIGINT/SIGHUP are forwarded to the child, a pipe still held by a leaked
+    grandchild never delays the exit, and a signal death maps to 128+N like a shell.
+    """
+    import signal
+    import threading
+
+    code = 0
+    for attempt in range(1, _RATE_LIMIT_ATTEMPTS + 1):
+        proc = subprocess.Popen(argv, env=env, stderr=subprocess.PIPE, text=True, errors="replace")
+        last = [""]
+
+        def pump():
+            try:
+                for line in proc.stderr:
+                    try:
+                        sys.stderr.write(line)
+                        sys.stderr.flush()
+                    except (OSError, ValueError):
+                        pass  # the reader of our stderr went away: keep draining, the run goes on
+                    if line.strip():
+                        last[0] = line
+            except (OSError, ValueError):
+                pass
+
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
+        saved = {}
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                saved[sig] = signal.signal(sig, lambda signum, _frame: proc.send_signal(signum))
+        try:
+            code = proc.wait()
+        finally:
+            for sig, previous in saved.items():
+                signal.signal(sig, previous)
+        reader.join(timeout=2)
+        if code < 0:
+            code = 128 - code
+        found = _RATE_LIMITED.search(last[0])
+        if code != 75 or not found or attempt == _RATE_LIMIT_ATTEMPTS:
+            return code
+        wait = min(int(found.group(1)), _RATE_LIMIT_CEILING)
+        print(f"vault rate limited, retry in {wait} s", file=sys.stderr)
+        sleep(wait)
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="execute one fixed Human Rounds profile")
     parser.add_argument("--profile", required=True, choices=sorted(PROFILES))
-    parser.add_argument("--test", help="one approved focused test file; backend-focused and e2e-focused only")
+    parser.add_argument("--test", help="one approved focused test file; backend-focused, e2e-focused and backend-reference-pack only")
     parser.add_argument("--check", action="store_true", help="validate silently; do not execute")
     raw_args = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(raw_args)
@@ -672,8 +768,8 @@ def main(argv: list[str] | None = None) -> int:
                     "credential vault document was not injected by the broker")
             broker_argv, broker_env = broker_command(raw_args)
             try:
-                os.execve(broker_argv[0], broker_argv, broker_env)
-            except OSError:
+                return run_broker(broker_argv, broker_env)
+            except OSError:  # only Popen can raise it: the stderr copy is guarded in the reader thread
                 raise managed_secrets.SecretSourceError(
                     "credential vault broker is unavailable") from None
         command, env = resolve(args.profile, args.test)

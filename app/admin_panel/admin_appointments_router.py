@@ -72,6 +72,7 @@ async def native_appointments_create(
     "respaldo": api_body.Query("`servicio`: a doctor with no slots of their own here gets the service's",
                                {"type": "string", "enum": ["servicio"]}),
     "derivacion": api_body.Query("`1`: the slots of a service the request is referred to, even at a centre outside the session's", {"type": "string", "enum": ["1"]}),
+    "calendario": api_body.Query("`1`: every day of the booking window (the month calendar); without it, the first six days with free slots", {"type": "string", "enum": ["1"]}),
 }))
 async def native_appointment_slots(request: Request, identity: dict = _require_desk):
     qs = parse_qs(request.url.query)

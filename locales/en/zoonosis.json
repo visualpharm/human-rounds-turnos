@@ -9,5 +9,7 @@
   "zoonosis.rodent_h": "Prevent rodent-borne diseases",
   "zoonosis.whatsapp_lead": "WhatsApp",
   "zoonosis.nota_default": "It's a municipal health service — pet appointments aren't booked through this portal.",
-  "zoonosis.landline": "Landline"
+  "zoonosis.landline": "Landline",
+  "zoonosis.nota_mesa": "You can request a neutering appointment right here, in the owner's name: pick your dog or cat and the day. For anything else, write on WhatsApp or call.",
+  "zoonosis.book_cta": "Request a neutering appointment"
 }

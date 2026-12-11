@@ -24,7 +24,6 @@
 /scripts/nightly-local.plist export-ignore
 /scripts/public_cut_private_digests.json export-ignore
 /scripts/fixes/staff_portal_admin.py export-ignore
-/tests/test_demo_deploy_after_push.py export-ignore
 # Research records made against the real installation's catalog (screenshots and
 # model transcripts that name its real doctors and centers).
 /docs/studies export-ignore

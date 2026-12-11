@@ -96,12 +96,18 @@ export function mount(host, options) {
     return fechaLarga(fecha);
   }
 
+  // The lab's own name comes from the hospital's record, in its language; only its generic first word is ours
+  // to translate («Laboratorio Alepo» → «Lab Alepo»).
+  function labOrigin(name) {
+    return name ? String(name).replace(/^Laboratorio\b/, T("account.mine.lab.default_study", null, "Laboratorio")) : name;
+  }
+
   function fmtNum(v) {
     if (v == null || v === "") return "";
     var n = Number(v);
     if (!isFinite(n)) return String(v);
     var r = Math.round(n * 100) / 100;
-    return String(r).replace(".", ",");
+    return I18n && I18n.formatNumber ? I18n.formatNumber(r, 2) : String(r).replace(".", ",");
   }
 
   // Rango CON unidad ("70–110 mg/dL", nunca "70–110" a secas — mockup
@@ -121,54 +127,53 @@ export function mount(host, options) {
     if (document.getElementById("lr-style")) return;
     var css = [
       ".lr-tabs{display:flex;gap:18px;border-bottom:1px solid var(--border);margin:0 0 18px;}",
-      ".lr-tab{font:inherit;font-size:14px;border:0;background:none;cursor:pointer;padding:6px 2px 10px;color:var(--hint-ink,var(--text-2));border-bottom:2px solid transparent;margin-bottom:-1px;}",
+      ".lr-tab{font:inherit;font-size:var(--fs-body);border:0;background:none;cursor:pointer;padding:6px 2px 10px;color:var(--hint-ink,var(--text-2));border-bottom:2px solid transparent;margin-bottom:-1px;}",
       ".lr-tab.on{color:var(--text);font-weight:650;border-bottom-color:var(--accent);}",
-      ".lr-pending{font-size:13px;color:var(--text-2);margin:0 0 14px;}",
-      ".lr-report{margin-top:24px;}",
+      ".lr-pending{font-size:var(--fs-body);color:var(--text-2);margin:0 0 14px;}",
+      // One report = one outlined group (owner 2026-11-29: "nothing is
+      // grouped, you can't tell the table is a table"): a card with a header
+      // band (date · lab), the reading, the determinations table edge to edge
+      // and a footer with the count and «See all results».
+      ".lr-report{--lr-pad:20px;margin-top:20px;border:1px solid var(--border-strong);border-radius:14px;background:var(--panel);overflow:hidden;}",
       ".lr-report:first-child{margin-top:0;}",
-      ".lr-report-head{padding:0 0 9px;margin:0 0 10px;border-bottom:1px solid var(--border-soft);}",
+      ".lr-report-head{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:2px;margin:0;padding:14px var(--lr-pad);background:var(--bg-2);}",
+      ".lr-report-head .lst-grp-l{color:var(--text);font-weight:400;margin-left:0;}",
       // El resumen es información clínica clave — nunca en el gris apagado
       // que usa la etiqueta corta de la tabla (responsable del producto: la letra chica gris no
       // es para elderly/baja visión). El punto reusa el tamaño ya definido
       // por listing.js (.lst-dot-i) y sólo agrega el color.
-      ".lr-summary{display:flex;gap:8px;align-items:flex-start;margin:2px 0 14px;font-size:14.5px;line-height:1.5;color:var(--text);}",
+      ".lr-summary{display:flex;gap:10px;align-items:flex-start;margin:0;padding:14px var(--lr-pad);font-size:var(--fs-body);line-height:1.5;color:var(--text);}",
       ".lr-summary-i--ok{background:var(--done);margin-top:6px;}",
       ".lr-summary-i--revisar{background:var(--warn);margin-top:6px;}",
-      ".lr-sensible{margin:2px 0 4px;font-size:15px;color:var(--text);}",
-      ".lr-sensible-link{margin:0;font-size:14.5px;}",
-      // "Ver todos los resultados": link discreto bajo la tabla corta de
-      // fuera-de-rango. Mismo tono que cualquier <a> del sitio (accent-is-link),
-      // sin botón — no es una acción primaria, es un atajo a la página del informe.
-      // Margin-top generoso: separa el atajo de la última fila de la tabla sin
-      // un divisor (un border ahí merguearía con el borde propio de la tabla).
-      ".lr-show-all{display:block;margin:12px 0 0;font-size:14px;font-weight:500;}",
-      // Conteo "N de M valores fuera de rango" entre el resumen y la tabla:
-      // letra de cuerpo, no de etiqueta (informational, no un estado).
-      ".lr-oob-count{margin:0 0 10px;font-size:13.5px;color:var(--text-2);}",
+      ".lr-sensible{margin:0;padding:14px var(--lr-pad) 4px;font-size:var(--fs-body);color:var(--text);}",
+      ".lr-sensible-link{margin:0;padding:0 var(--lr-pad) 14px;font-size:var(--fs-body);}",
+      // Footer of the group: "N of M values out of range" on the left, the
+      // «See all results» shortcut on the right — a link, not a button (it is
+      // not the primary action). A report with no table keeps it compact:
+      // straight under the reading. No divider anywhere in the group: the
+      // header strip's fill and the bands separate (owner, 2026-11-29).
+      ".lr-report-foot{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 16px;padding:14px var(--lr-pad);}",
+      ".lr-summary+.lr-report-foot{padding-top:0;}",
+      ".lr-show-all{display:block;margin:0 0 0 auto;font-size:var(--fs-body);font-weight:500;}",
+      ".lr-oob-count{margin:0;font-size:var(--fs-body);color:var(--text);}",
       // Vista de detalle: el TÍTULO del estudio es lo prominente (no la fecha).
-      // La fecha queda como secundaria, gris, chica. El bloque lleva aire abajo
-      // antes del resumen para que el título respire como encabezado de página.
-      ".lr-detail-head{margin:0 0 12px;}",
-      ".lr-detail-title{font-size:20px;font-weight:700;margin:0;color:var(--text);line-height:1.22;letter-spacing:-.01em;text-wrap:balance;}",
-      ".lr-detail-date{margin:3px 0 0;font-size:13.5px;color:var(--text-2);}",
-      ".lr-evol-empty{color:var(--text-2);font-size:14px;margin:8px 0 0;}",
+      // La fecha queda como secundaria. Same header band as the list's group.
+      ".lr-detail-head{margin:0;padding:16px var(--lr-pad);background:var(--bg-2);}",
+      ".lr-detail-title{font-size:var(--fs-block);font-weight:700;margin:0;color:var(--text);line-height:1.22;letter-spacing:-.01em;text-wrap:balance;}",
+      ".lr-detail-date{margin:3px 0 0;font-size:var(--fs-body);color:var(--text-2);}",
+      ".lr-evol-empty{color:var(--text-2);font-size:var(--fs-body);margin:8px 0 0;}",
       ".lr-chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;}",
-      ".lr-chart{min-width:0;border:1px solid var(--border);border-radius:10px;padding:14px 14px 10px;background:var(--panel);}",
+      ".lr-chart{min-width:0;border:1px solid var(--border-strong);border-radius:14px;padding:14px 14px 10px;background:var(--panel);}",
       ".lr-chart-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;}",
-      ".lr-chart-t{font-size:14px;font-weight:700;margin:0;color:var(--text);}",
-      ".lr-chart-latest{font:700 15px/1 var(--font);white-space:nowrap;color:var(--text);}",
-      ".lr-chart-sub{font-size:13px;color:var(--text-2);margin:2px 0 8px;}",
+      ".lr-chart-t{font-size:var(--fs-body);font-weight:700;margin:0;color:var(--text);}",
+      ".lr-chart-latest{font:700 var(--fs-body)/1 var(--font);white-space:nowrap;color:var(--text);}",
+      ".lr-chart-sub{font-size:var(--fs-body);color:var(--text-2);margin:2px 0 8px;}",
       ".lr-chart svg{width:100%;height:auto;display:block;}",
       ".lr-chart-band{fill:var(--done);opacity:.09;}",
       ".lr-chart-line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;}",
       ".lr-chart-pt{fill:var(--accent);}",
       ".lr-chart-pt--revisar{fill:var(--warn);}",
-      ".lr-chart-axis{font-size:13px;fill:var(--text-3);}",
-      // Mobile (<768px, regla full-bleed del responsable del producto): la tabla de determinaciones
-      // va a los dos bordes de la tarjeta — cancela el padding horizontal del
-      // .dcard sólo donde hay tabla, sin tocar el resto del contenido del
-      // informe (encabezado, resumen, conteo, link). Un informe sin tabla
-      // (todo-normal) no se ve afectado.
+      ".lr-chart-axis{font-size:var(--fs-body);fill:var(--text-3);}",
       // Zona para subir un resultado propio: MISMO control que la orden de
       // derivación del wizard (modules/turnos/wz-upload.mjs) — mismas clases,
       // mismo look, misma forma de elegir archivo; sólo cambia el texto. El
@@ -180,21 +185,53 @@ export function mount(host, options) {
       ".wz-uploadzone:hover,.wz-uploadzone:focus-visible{outline:none;border-color:var(--hover-bd-strong);background:var(--hover-bg-soft);}",
       ".wz-cam{width:76px;height:76px;border-radius:50%;background:var(--accent-soft);display:flex;" +
         "align-items:center;justify-content:center;margin-bottom:6px;color:var(--accent-hover);}",
-      ".wz-up-h{font-size:22px;font-weight:700;color:var(--text);}",
-      ".wz-up-sub{font-size:17px;color:var(--text-2);}",
+      ".wz-up-h{font-size:var(--fs-block);font-weight:700;color:var(--text);}",
+      ".wz-up-sub{font-size:var(--fs-body);color:var(--text-2);}",
       // «Ver resultados del laboratorio»: botón secundario del sitio (mismos
       // tokens que .wz-cta-sec), sólo si la instalación tiene la clave.
       ".lr-provider{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin:24px 0 20px;" +
         "padding:12px 20px;border:1px solid var(--btn2-bd,var(--border-strong));border-radius:var(--btn-radius,15px);" +
-        "background:var(--btn2-bg,var(--panel));color:var(--btn2-fg,var(--text));font:700 17px var(--font);" +
+        "background:var(--btn2-bg,var(--panel));color:var(--btn2-fg,var(--text));font:700 var(--fs-body) var(--font);" +
         "text-decoration:none;transition:background .12s;}",
       ".lr-provider:hover{background:var(--btn2-bg-hover,var(--hover-bg));}",
       ".lr-upload{margin:28px 0 0;}",
-      ".lr-upload-msg{margin:10px 0 0;font-size:14.5px;color:var(--text);}",
+      ".lr-upload-msg{margin:10px 0 0;font-size:var(--fs-body);color:var(--text);}",
+      ".lr-upload-msg:empty{margin:0;}",
       // Name and reference range are what the patient reads first: body ink,
       // not the muted text listing.mjs gives a secondary text cell.
       ".lr-report-table td.lst-col-determinacion>*,.lr-report-table td.lst-col-referencia>*{color:var(--text);}",
-      "@media(max-width:767px){.lr-report-table{margin:0 -28px;--lst-row-pad-x:28px;}}",
+      // The determinations stay a real table at every width — the listing
+      // engine's own table, only dressed: header row, zebra rows, columns
+      // aligned on the group's reading edge, the first cell on --lr-pad.
+      ".lr-report-table .lst-scroll{margin:0;}",
+      ".lr-report-table .lst-table{table-layout:fixed;}",
+      ".lr-report-table .lst-table th{padding:10px 12px;color:var(--text);font-weight:600;border-bottom-color:var(--border-strong);white-space:normal;overflow-wrap:break-word;}",
+      ".lr-report-table .lst-table td{padding:12px;height:auto;white-space:normal;overflow-wrap:break-word;}",
+      ".lr-report-table .lst-table :is(th,td):first-child{padding-left:var(--lr-pad);width:40%;}",
+      ".lr-report-table .lst-table :is(th,td):last-child{padding-right:var(--lr-pad);}",
+      ".lr-report-table .lst-table :is(th,td):nth-child(4){width:18%;padding-left:24px;}",
+      ".lr-report-table .lst-table tbody tr:nth-child(even) td{background:var(--bg);}",
+      // Out of range reads in a second: the value sits on the warn wash, its
+      // text still on the column's edge (the wash hangs into the cell padding).
+      ".lr-report-table .lst-txt.lst-txt--out{display:inline-block;padding:2px 8px;margin:-2px 0 -2px -8px;border-radius:6px;background:var(--warn-soft);}",
+      ".lr-report-table .lst-note,.lr-report-table .lst-empty{margin-left:var(--lr-pad);margin-right:var(--lr-pad);}",
+      // The listing engine stacks its rows under 900px; three short columns
+      // fit a phone, so this table stays a table (no horizontal scroll); the
+      // bands separate its rows, as on the desktop.
+      "@media(max-width:900px){.lr-report-table .lst-table{display:table;}.lr-report-table .lst-table thead{display:table-header-group;}" +
+        ".lr-report-table .lst-table tbody{display:table-row-group;}.lr-report-table .lst-table tr{display:table-row;padding:0;border:0;}" +
+        ".lr-report-table .lst-table :is(th,td){display:table-cell;}}",
+      // Phone: the group takes 12px of the account card's padding on each
+      // side, so the table's three columns get the room. The detail's Status
+      // column steps aside visually (the out-of-range value already sits on
+      // its wash) and stays in the accessibility tree for a screen reader;
+      // the layout turns auto there, since a fixed layout keeps a slot for the
+      // out-of-flow Status cell and squeezes Reference into a letter column.
+      "@media(max-width:767px){.lr-report{--lr-pad:14px;margin-left:-12px;margin-right:-12px;}" +
+        ".lr-report-table .lst-table{table-layout:auto;}.lr-report-table .lst-table th{padding:10px 8px;}.lr-report-table .lst-table td{padding:12px 8px;}" +
+        ".lr-report-table .lst-table :is(th,td):first-child{width:34%;}.lr-report-table .lst-table :is(th,td):nth-child(2){width:33%;}" +
+        ".lr-report-table .lst-table :is(th,td):nth-child(4){position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}" +
+        ".lr-report-table .lst-table :is(th,td):nth-child(3){padding-right:var(--lr-pad);}}",
       "@media(max-width:640px){.lr-chart-grid{grid-template-columns:1fr}}"
     ].join("");
     var tag = document.createElement("style");
@@ -286,8 +323,8 @@ export function mount(host, options) {
   // control que ya hace ese trabajo", no le inventa una fuente nueva.
   function encabezadoHtml(fecha, tipo, propio) {
     return '<p class="lr-report-head"><span class="lst-grp-d">' + esc(fechaLarga(fecha)) + "</span>" +
-      (tipo ? '<span class="lst-grp-l"> · ' + esc(tipo) + "</span>" : "") +
-      (propio ? '<span class="lst-grp-l"> · ' + esc(subidoPorVos()) + "</span>" : "") + "</p>";
+      (tipo ? '<span class="lst-grp-l">, ' + esc(tipo) + "</span>" : "") +
+      (propio ? '<span class="lst-grp-l">, ' + esc(subidoPorVos()) + "</span>" : "") + "</p>";
   }
 
   // Un informe que subió el propio paciente se dice, en su cuenta y al lado
@@ -303,7 +340,7 @@ export function mount(host, options) {
   function encabezadoDetalleHtml(fecha, tipo, propio) {
     return '<header class="lr-detail-head"><p class="lr-detail-title">' + esc(tipo) + "</p>" +
       '<p class="lr-detail-date">' + esc(fechaLarga(fecha)) +
-      (propio ? " · " + esc(subidoPorVos()) : "") + "</p></header>";
+      (propio ? ", " + esc(subidoPorVos()) : "") + "</p></header>";
   }
 
   // Monta la tabla listing.js de determinaciones en `section`. Una sola
@@ -343,7 +380,7 @@ export function mount(host, options) {
       cont.appendChild(section);
       return;
     }
-    var tipo = inf.tipo_estudio || inf.servicio || T("account.mine.lab.default_study", null, "Laboratorio");
+    var tipo = inf.tipo_estudio || labOrigin(inf.servicio) || T("account.mine.lab.default_study", null, "Laboratorio");
     var allRows = itemsRows(inf.items);
     var oobRows = allRows.filter(function (r) { return r.fuera_de_rango; });
     section.innerHTML = encabezadoHtml(inf.fecha, tipo, inf.tercero) + summaryHtml(inf);
@@ -353,6 +390,17 @@ export function mount(host, options) {
     // (el resumen ya lo dice); un informe con 0 items no la necesita tampoco.
     // Shown only when some values are hidden: "3 de 3" repeats the summary.
     var parcial = oobRows.length < allRows.length;
+    if (oobRows.length) montarTabla(section, oobRows, false);
+    // Footer of the group: the count and «See all results» on one line.
+    var foot = null;
+    function pie() {
+      if (!foot) {
+        foot = document.createElement("div");
+        foot.className = "lr-report-foot";
+        section.appendChild(foot);
+      }
+      return foot;
+    }
     if (oobRows.length && parcial) {
       var p = document.createElement("p");
       p.className = "lr-oob-count";
@@ -363,9 +411,8 @@ export function mount(host, options) {
         "{n} de {total} valor fuera de rango", "{n} de {total} valores fuera de rango")
         .split("{n}").join(String(oobRows.length))
         .split("{total}").join(String(allRows.length));
-      section.appendChild(p);
+      pie().appendChild(p);
     }
-    if (oobRows.length) montarTabla(section, oobRows, false);
     // El link "ver todos los resultados" aparece cuando la tarjeta esconde
     // algún valor (los normales) — es el atajo a la página del informe con
     // TODO. Si ya se ven todos, o es sensible, o no hay items, no lo lleva.
@@ -378,7 +425,7 @@ export function mount(host, options) {
         if (ev && ev.preventDefault) ev.preventDefault();
         if (onVerTodos) onVerTodos(idx);
       });
-      section.appendChild(a);
+      pie().appendChild(a);
     }
   }
 
@@ -398,7 +445,7 @@ export function mount(host, options) {
       panel.appendChild(section);
       return;
     }
-    var tipo = inf.tipo_estudio || inf.servicio || T("account.mine.lab.default_study", null, "Laboratorio");
+    var tipo = inf.tipo_estudio || labOrigin(inf.servicio) || T("account.mine.lab.default_study", null, "Laboratorio");
     section.innerHTML = encabezadoDetalleHtml(inf.fecha, tipo, inf.tercero) + summaryHtml(inf);
     panel.appendChild(section);
     montarTabla(section, itemsRows(inf.items));
@@ -475,18 +522,15 @@ export function mount(host, options) {
     botonZona.appendChild(sub);
 
     zona.appendChild(botonZona);
+    // La línea de estado entra vacía con la zona: una región viva que entra a
+    // la página ya con su texto no se anuncia (NVDA + Chrome, 2026-11-20).
+    var msg = document.createElement("p");
+    msg.className = "lr-upload-msg";
+    msg.setAttribute("role", "status");
+    zona.appendChild(msg);
     cont.appendChild(zona);
-    var msg = null;
 
-    function decir(texto) {
-      if (!msg) {
-        msg = document.createElement("p");
-        msg.className = "lr-upload-msg";
-        msg.setAttribute("role", "status");
-        zona.appendChild(msg);
-      }
-      msg.textContent = texto;
-    }
+    function decir(texto) { msg.textContent = texto; }
 
     botonZona.addEventListener("click", function () { fileEl.click(); });
     botonZona.addEventListener("keydown", function (e) {
@@ -501,9 +545,11 @@ export function mount(host, options) {
       fetch("/api/account/lab-results/upload",
         { method: "POST", credentials: "same-origin", body: fd })
         .then(function (r) { if (!r.ok) throw new Error("upload failed"); return r.json(); })
-        .then(function () {
+        .then(function (j) {
           if (!alive()) return;
           reintentoHecho = false;
+          // The heavy worker reads it (core/jobs, lab.read): the list now, then again once it is read.
+          if (j && j.lectura === "en_proceso") esperarLectura();
           cargar();
         })
         .catch(function () {
@@ -671,7 +717,7 @@ export function mount(host, options) {
   function vacio() {
     limpiarNota();
     host.innerHTML =
-      '<p style="font-size:16px;color:var(--text);">' + T("ai.notice.lab", null, "Estos resultados se leen con inteligencia artificial. Consultalos con tu médico. Si subís una imagen, se envía completa al proveedor.") + '</p>' +
+      '<p style="font-size:var(--fs-body);color:var(--text);">' + T("ai.notice.lab", null, "Estos resultados se leen con inteligencia artificial. Consultalos con tu médico. Si subís una imagen, se envía completa al proveedor.") + '</p>' +
       '<p class="dcard-p">' + T("account.mine.lab.empty", null,
         "Todavía no tenés resultados de laboratorio cargados. " +
         "Van a aparecer acá apenas el hospital digitalice tu historia clínica.") + '</p>' +
@@ -703,7 +749,7 @@ export function mount(host, options) {
     var informes = (data && data.informes) || [];
     var clinicoHref = data && data.clinico_href;
     limpiarNota();
-    host.innerHTML = '<p style="font-size:16px;color:var(--text);">' + T("ai.notice.lab", null, "Estos resultados se leen con inteligencia artificial. Consultalos con tu médico. Si subís una imagen, se envía completa al proveedor.") + '</p>';
+    host.innerHTML = '<p style="font-size:var(--fs-body);color:var(--text);">' + T("ai.notice.lab", null, "Estos resultados se leen con inteligencia artificial. Consultalos con tu médico. Si subís una imagen, se envía completa al proveedor.") + '</p>';
 
     var pendiente = Number(data && data.analisis_pendiente) || 0;
     if (pendiente > 0) {
@@ -834,12 +880,13 @@ export function mount(host, options) {
         if (!alive()) return;
         var data = j || {};
         render(data);
-        // Reintento único ~8s después si quedan informes sin leer todavía —
-        // el pase de IA corre en fondo; nunca un polling loop (spec:
-        // "single retry, no polling loop").
+        // Informes sin leer todavía: con el worker de la cola heavy (los trabajos lab.read y
+        // lab.analyze, 2026-11-30) se pregunta un estado barato cada 3 s, hasta 3 min, y la lista se
+        // pide una vez más al terminar; sin worker, el reintento único ~8 s después de siempre.
         if (Number(data.analisis_pendiente) > 0 && !reintentoHecho) {
           reintentoHecho = true;
-          retryTimer = setTimeout(cargar, 8000);
+          if (data.cola) esperarLectura();
+          else retryTimer = setTimeout(cargar, 8000);
         }
       }).catch(function (error) {
         if (!alive()) return;
@@ -851,6 +898,25 @@ export function mount(host, options) {
       });
   }
 
+  var LECTURA_CADA_MS = 3000, LECTURA_TOPE_MS = 3 * 60 * 1000;
+  var lecturaHasta = 0;  // one wait per page: past the 3 min the list stays as it is
+
+  function esperarLectura() {
+    if (!alive() || lecturaHasta) return;
+    lecturaHasta = Date.now() + LECTURA_TOPE_MS;
+    function vuelta() {
+      if (!alive()) return;
+      fetch("/api/account/lab-results/status", { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) {
+          if (!alive() || !j) return;
+          if (j.leyendo && Date.now() < lecturaHasta) { retryTimer = setTimeout(vuelta, LECTURA_CADA_MS); return; }
+          if (!j.leyendo) cargar();
+        }, function () { /* the network failed: the list stays as it is */ });
+    }
+    retryTimer = setTimeout(vuelta, LECTURA_CADA_MS);
+  }
+
   function showLoadError() {
     if (!alive()) return;
     host.innerHTML = '<p class="dcard-p" role="alert">' + T("account.mine.lab.load_error", null,
@@ -858,7 +924,7 @@ export function mount(host, options) {
   }
   ready.then(function () {
     if (!alive()) return;
-    host.innerHTML = '<p style="font-size:16px;color:var(--text);">' + T("ai.notice.lab", null, "Estos resultados se leen con inteligencia artificial. Consultalos con tu médico. Si subís una imagen, se envía completa al proveedor.") + '</p><p class="dcard-p">' + T("account.mine.lab.loading", null, "Cargando…") + '</p>';
+    host.innerHTML = '<p style="font-size:var(--fs-body);color:var(--text);">' + T("ai.notice.lab", null, "Estos resultados se leen con inteligencia artificial. Consultalos con tu médico. Si subís una imagen, se envía completa al proveedor.") + '</p><div aria-busy="true" role="status" aria-label="' + T("account.mine.lab.loading", null, "Cargando…") + '" style="height:120px;margin:0 0 14px;border-radius:14px;background:var(--panel);border:1px solid var(--border-strong);opacity:.6"></div>';
     cargar();
   }).catch(showLoadError);
   mounts.set(host, dispose);

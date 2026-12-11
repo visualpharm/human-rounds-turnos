@@ -116,6 +116,19 @@ class TestDemoRefreshLedger(DemoEnvironment):
         reseed.assert_called_once_with()
         self.assertEqual(covered.call_count, 2)
 
+    def test_a_fresh_demo_has_its_rows_before_the_pack_portraits(self):
+        # The portraits go through the file store (a WEBP each, 2026-11-30): seconds on a fresh volume.
+        # The day's rows — the demo patient /account/demo-access opens — must not wait for them: a visitor
+        # (and demo-english-carry.spec.mjs) arriving right after the boot got 503 demo_patient_not_seeded.
+        order = []
+        with mock.patch.object(demo_refresh, "reseed_assets", side_effect=lambda: order.append("portraits")), \
+             mock.patch.object(demo_refresh, "_reparar_referrals", return_value=False), \
+             mock.patch.object(demo_refresh, "_dia_ya_sembrado", side_effect=(False, True)), \
+             mock.patch.object(demo_refresh, "reseed", side_effect=lambda: order.append("rows")):
+            result = demo_refresh.refresh_once(self._today())
+        self.assertEqual(result, "success")
+        self.assertEqual(order, ["rows", "portraits"])
+
     def test_a_reseed_that_leaves_the_days_queue_empty_is_no_success(self):
         # 09.11: the Monday refresh wrote «success» over an empty queue. An
         # empty day after the reseed is a named failure in the log.
@@ -408,16 +421,27 @@ class TestDemoRefreshSafety(unittest.TestCase):
         import scripts.seed_demo_all as seed_demo_all
         _env.set_env(self, TURNOS_DEMO_MODE="1")
         with mock.patch.object(seed_demo_all, "_asegurar_catalogo_demo") as overlay, \
-             mock.patch.object(seed_demo_all, "_asegurar_turno_destacado") as turno:
+             mock.patch.object(seed_demo_all, "_asegurar_turno_destacado") as turno, \
+             mock.patch.object(seed_demo_all, "_asegurar_llegadas_demo") as llegadas, \
+             mock.patch.object(seed_demo_all, "_asegurar_perfiles_demo") as perfiles, \
+             mock.patch.object(seed_demo_all, "_asegurar_pendientes_frescos") as frescos:
             self.assertTrue(demo_refresh._mantener_escenarios())
         overlay.assert_called_once_with()
         turno.assert_called_once_with()
+        llegadas.assert_called_once_with()  # the waiting room, 2026-11-28
+        perfiles.assert_called_once_with()  # each patient's health line, 2026-11-29
+        frescos.assert_called_once_with()  # the requests list stays current, 2026-11-29
         with mock.patch.object(seed_demo_all, "_asegurar_catalogo_demo",
                                side_effect=RuntimeError("catalog down")), \
-             mock.patch.object(seed_demo_all, "_asegurar_turno_destacado") as turno, \
+             mock.patch.object(seed_demo_all, "_asegurar_turno_destacado",
+                               side_effect=RuntimeError("slot taken")), \
+             mock.patch.object(seed_demo_all, "_asegurar_llegadas_demo") as llegadas, \
+             mock.patch.object(seed_demo_all, "_asegurar_perfiles_demo"), \
+             mock.patch.object(seed_demo_all, "_asegurar_pendientes_frescos",
+                               side_effect=RuntimeError("requests down")), \
              mock.patch.object(demo_refresh, "_log"):
             self.assertTrue(demo_refresh._mantener_escenarios())  # degrades, doesn't raise
-        turno.assert_called_once_with()
+        llegadas.assert_called_once_with()
 
     def test_a_seed_that_cannot_be_loaded_does_not_kill_the_loop(self):
         # the import sits inside the guard too: the daemon and its daily

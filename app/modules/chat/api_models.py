@@ -25,12 +25,19 @@ class ChatAttachmentIn(BodyModel):
     data_b64: str | None = None
 
 
+class ChatPageIn(BodyModel):
+    """The page the widget is open on: its service and the request just created there (`chat_page`)."""
+    servicio_id: str | None = None
+    solicitud_id: int | None = None
+
+
 class ChatMessageIn(BodyModel):
-    """One turn of the patient: the text, the conversation it continues (none starts one) and, optionally,
-    the referral."""
+    """One turn of the patient: the text, the conversation it continues (none starts one), the page it was
+    written on and, optionally, the referral."""
     mensaje: str | None = None
     session_id: str | None = None
     adjunto: ChatAttachmentIn | None = None
+    pagina: ChatPageIn | None = None
 
 
 class VoiceAudioIn(BodyModel):
@@ -61,6 +68,7 @@ class ChatTurnOut(ResponseModel):
     widget's extras — quick replies (`opciones`), app-owned links (`enlaces`,
     `{label, href}`), the help pages the answer rests on (`fuentes`), the
     slots the tools returned (`turnos`) and the link to more of them, the
+    order read in this turn that those links carry to the wizard (`orden`), the
     sign-in button (`login`, anonymous only), «upload another referral»
     (`subir_otra_orden`) and the WhatsApp switch with this conversation's
     code."""
@@ -73,6 +81,15 @@ class ChatTurnOut(ResponseModel):
     fuentes: list[dict] | None = None
     turnos: list[dict] | None = None
     mas_horarios_href: str | None = None
+    # the words around the slot cards in the conversation's language
+    # (`centro_horas`, `y`, `mas`, `aria`; usability round 30, J8)
+    turnos_textos: dict | None = None
+    # the catalog's names that contain the cards' service name («Medicina
+    # general - Salud de la mujer» for «Medicina general»), so the widget
+    # hides the cards' heading only when the answer named THAT service; null
+    # when they could not be read (code review of round 30, 9)
+    turnos_otros_nombres: list | None = None
+    orden: dict | None = None
     login: bool | None = None
     subir_otra_orden: bool | None = None
     whatsapp: ChatWhatsappLink | None = None
@@ -121,8 +138,11 @@ class ChatVoiceStatusOut(ResponseModel):
 
 
 class ChatTranscriptionOut(ResponseModel):
-    """The dictated message, as text."""
-    texto: str
+    """The dictated message, as text. Where the transcription is a background job the upload answers
+    `estado` «transcribiendo» and the token to poll (GET /api/chat/transcribe/{lectura}) instead."""
+    texto: str | None = None
+    estado: str | None = None
+    lectura: str | None = None
 
 
 class ChatVoiceAdminOut(ResponseModel):

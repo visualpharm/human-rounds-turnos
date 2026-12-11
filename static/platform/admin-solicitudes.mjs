@@ -56,6 +56,9 @@ const preferencesReady = typeof window === "undefined"
   ? Promise.resolve(null)
   : importStatic("platform/admin-preferences.mjs", new URL("./admin-preferences.mjs", import.meta.url))
     .then((module) => module.load());
+// Awaited below, after the other two: a failure meanwhile is not an unhandled
+// rejection; the await still fails this module's load.
+preferencesReady.catch(() => {});
 const [I18n, Format] = await Promise.all([
   importStatic("platform/i18n.mjs", new URL("./i18n.mjs", import.meta.url)),
   importStatic("platform/format.mjs", new URL("./format.mjs", import.meta.url)),
@@ -111,6 +114,9 @@ function Tn(key, n, vars, one, other) {
     { key: "dni", label: T("admin.queue.solicitudes.col_documento", null, "Documento"), "default": false },
     { key: "servicio", label: T("admin.queue.table.servicio", null, "Servicio"), "default": true },
     { key: "centro", label: T("admin.queue.toolbar.centro", null, "Centro"), "default": true },
+    // Whom the patient asked for, or the doctor the request is with (the
+    // product owner, 2026-11-29: the list had too few columns to triage by).
+    { key: "medico", label: T("admin.queue.overlay.medico", null, "Médico"), "default": true },
     { key: "cuando", label: T("admin.queue.solicitudes.col_recibida", null, "Recibida"), "default": true, right: true },
     { key: "turno", label: T("admin.queue.solicitudes.col_turno_motivo", null, "Turno / motivo"), "default": true },
     { key: "hsi", label: "HSI", "default": true },
@@ -123,13 +129,15 @@ function Tn(key, n, vars, one, other) {
   var ANCHO = {
     paciente: "minmax(120px,1fr)",
     dni: "96px",
-    // El servicio es flexible: a 124px fijos «Ginecología y Obstetricia» se
-    // cortaba a 1440px. Toma el ancho que sobra junto con el paciente.
-    servicio: "minmax(160px,1.2fr)",
-    // «Sampleton Hospital», «Diagnostic Center» on ONE line at 16px: at 128px
-    // every second row grew to two lines. A longer name still wraps, and on a
-    // narrow laptop the track gives the 48px back before the list overflows.
-    centro: "minmax(128px,176px)",
+    // Servicio and Centro are as wide as their longest value in the list
+    // (--sol-w-*, set by queueHtml from the rows shown), never wider: the
+    // room left over goes to Paciente, not to a gap after a short service
+    // (critical review 2026-11-08, A10; ui-rules «a column is as wide as its
+    // content»). The minimum gives the room back on a narrow laptop before
+    // the list overflows; without the variable (no rows) the old tracks hold.
+    servicio: "minmax(160px,var(--sol-w-servicio,1.2fr))",
+    centro: "minmax(128px,var(--sol-w-centro,176px))",
+    medico: "minmax(120px,var(--sol-w-medico,168px))",
     // «Orden de otra persona» (165px at 16px) plus the dot, on one line.
     // A grouped pending queue has no such column at all: the group header
     // names the reason and the paperclip follows the name (queueHtml).
@@ -170,31 +178,36 @@ function Tn(key, n, vars, one, other) {
       ".adm-main:has(> .adm-content-wrap > #sec-solicitudes:not([style*=\"none\"])){min-height:0;}" +
       "}" +
 
-    // The desktop controls fit on one row in the normal case, but this band
+    // The row is the panel's Toolbar (admin-filter-controls.mjs through its
+    // Jinja mirror); what stays here is its place in THIS screen's column.
+    // The desktop controls fit on one row in the normal case, but the row
     // must remain ordinary content flow. A fixed 40px flex basis clipped the
     // now-readable filters as soon as a label wrapped or touch sizing won.
     // The list simply receives the remaining height.
     // 16px lateral: el mismo inset que .adm-topbar ahora pegada (2026-09-16),
     // para que búsqueda y filtros alineen con el título columna a columna.
     "@media (min-width:1001px){" +
-      "#sec-solicitudes .adm-band{gap:8px;padding:6px 16px;min-height:40px;box-sizing:border-box;flex:0 0 auto;" +
-        "flex-wrap:wrap;border-bottom:1px solid var(--border);margin:0;}" +
+      "#sec-solicitudes .cnt-toolbar{gap:8px;padding:6px 16px;min-height:40px;box-sizing:border-box;flex:0 0 auto;" +
+        "border-bottom:1px solid var(--border);margin:0;}" +
       "}" +
+    // Six filters at once wrap inside their own part with «Elegir columnas»
+    // kept at the right end of the first line: that is the shared search-row
+    // rule of admin-direct.css, not a rule of this list (2026-11-30).
     // The filter toggle carries no rule of its own here: it is the shared
-    // bare 44px icon of admin-direct.css (one button system, 2026-11-08).
-    // The old #sec-solicitudes override (1-1-0) beat that 0-2-0 rule and drew
-    // the only framed filter funnel of the panel.
+    // bare 44px icon of admin-direct.css (one button system, 2026-11-08),
+    // planted by admin-control-fit.mjs as on every list. Closed, the phone row
+    // is the search and that icon: «Limpiar» waits behind it with the filters.
     "@media (max-width:1000px){" +
-      "#sec-solicitudes .adm-band{padding:10px 16px;margin:0;border-bottom:1px solid var(--border);}" +
+      "#sec-solicitudes .cnt-toolbar{padding:10px 16px;margin:0;border-bottom:1px solid var(--border);}" +
       "}" +
+    "@media (max-width:640px){" +
+      "#sec-solicitudes .cnt-toolbar-filters:not(.filters-open) .adm-clear{display:none;}" +
+      "}" +
+    "@media print{#sec-solicitudes .cnt-toolbar{display:none;}}" +
 
-    // ---- lo que la cola le agrega a la banda de la pantalla ----
-    // El contenedor absorbe el espacio libre para que el `space-between` de
-    // .adm-h1row deje «Crear turno» contra el borde derecho.
-    "#adm-sol-tools{flex:1;min-width:0;display:flex;align-items:center;gap:8px;}" +
-    ".adm-sol-tools-r{margin-left:auto;display:flex;align-items:center;gap:8px;}" +
-    // The gear is the shared bare 44px icon of the screen header
-    // (admin-direct.css, one screen header 2026-11-08).
+    // «Elegir columnas» is not here: it is the tool at the right end of the
+    // Toolbar row (admin-app.js colaHeader), the bare icon of every list (A13).
+    "#adm-sol-agrupar{display:contents;}" +
     // El estado "on" de Agrupar ahora es el quiet-secondary compartido —
     // `.adm5-main :is(.btn.on,...)` en admin-direct.css — nunca un tinte
     // propio: la regla vieja pintaba un durazno con --accent-soft que le
@@ -226,6 +239,17 @@ function Tn(key, n, vars, one, other) {
     // traían la etiqueta a 12,5 y a 11,5 px y la columna a 92 y a 88 px, así
     // que ni el tamaño ni el margen izquierdo de los valores coincidían.
     ".sol-det .campos .k{font-size:13px;width:92px;}" +
+    // One grid for the whole block: label column, value column, check column.
+    // A value starts at the same x in every row (an editable value is an
+    // <input> with its own side padding, a plain one is text: both are zeroed
+    // to the column's edge) and the «coincide / vigente» marks share a column.
+    ".sol-det .campos{display:grid;grid-template-columns:92px minmax(0,1fr) fit-content(36%);column-gap:8px;}" +
+    ".sol-det .campo-row{display:grid;grid-column:1 / -1;grid-template-columns:subgrid;align-items:baseline;}" +
+    ".sol-det .campo-row-nolbl .v{grid-column:1 / 3;}" +
+    ".sol-det .campo-ck{grid-column:3;text-align:left;}" +
+    ".sol-det .campo-edit,.sol-det .campo-row-nolbl .campo-edit{padding-left:0;margin-left:0;}" +
+    ".sol-det .campo-list{padding-left:0;list-style:none;}" +
+    "@media (max-width:760px){.sol-det .campo-ck{grid-column:2;}}" +
     ".sol-det .fixes{margin:0;}" +
     ".sol-det .ai-resumen{margin:0;font-size:13px;color:var(--hint-ink);}" +
 
@@ -273,9 +297,7 @@ function Tn(key, n, vars, one, other) {
       "height:34px;padding:0 var(--adm-gutter,16px);background:var(--bg);}" +
     // No divider lines between groups or rows (responsable del producto, 2026-11-08: "don't split
     // them with dividers"): a group is set apart by space, a row by hover.
-    ".sol-row + .sol-grp,.sol-grp-more + .sol-grp{margin-top:12px;}" +
-    ".sol-grp-more{display:grid;grid-template-columns:44px 1fr;gap:10px;padding:4px var(--adm-gutter,16px) 8px;}" +
-    ".sol-grp-mas{justify-self:start;}" +
+    ".sol-row + .sol-grp{margin-top:12px;}" +
     ".sol-grp-tc{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;}" +
     // El nombre del grupo se lee: 16px en el color del texto, en una línea
     // (sin contador, responsable del producto 2026-10-14). En el teléfono el nombre baja de
@@ -299,10 +321,12 @@ function Tn(key, n, vars, one, other) {
     // botón del panel (un solo sistema de botones, 2026-11-08: antes 28px y
     // esquinas de 4px junto a botones de 36).
     ".sol-grp-btn.btn-ok:hover{background-image:var(--hover-fill);}" +
+    ".sol-grp-bs{display:none;}" +
 
     // ---- encabezado de columnas y filas: UNA regla de grilla, así no pueden
     //      desalinearse (misma disciplina que admin-hours-editor.js) ----
     ".sol-cols,.sol-row{display:grid;align-items:center;gap:10px;padding:0 var(--adm-gutter,16px);}" +
+    ".sol-comun{padding:12px var(--adm-gutter,16px) 0;}" +
     ".sol-cols{height:26px;border-bottom:1px solid var(--border-soft);font-size:13px;" +
       "color:var(--hint-ink);letter-spacing:.02em;position:sticky;top:0;background:var(--panel);z-index:1;}" +
     ".sol-ch{display:flex;align-items:center;gap:4px;min-height:24px;margin:0 -5px;padding:0 5px;" +
@@ -333,6 +357,9 @@ function Tn(key, n, vars, one, other) {
     ".sol-open{display:block;width:100%;min-width:0;min-height:24px;border:0;background:none;padding:0;text-align:left;" +
       "color:inherit;font:inherit;font-size:16px;font-weight:500;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
     ".sol-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}" +
+    // The animal of a Zoonosis request: a second line of the name, in the text ink.
+    ".sol-an{display:block;font-weight:400;color:var(--text);overflow:hidden;text-overflow:ellipsis;padding-bottom:6px;}" +
+    ".sol-open:has(.sol-an){padding-top:6px;}" +
     ".sol-cell{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
     // The center is the one contextual field that must remain legible in a
     // compact row; patient and service stay one line to keep scanning stable.
@@ -365,13 +392,19 @@ function Tn(key, n, vars, one, other) {
         "grid-template-columns:var(--sol-head,44px 140px) minmax(150px,1fr) minmax(160px,1.2fr) 140px !important;}" +
       ".sol-split:has(>.sol-det.card):has(.sol-ch-hsi) .sol-cols,.sol-split:has(>.sol-det.card):has(.sol-ch-hsi) .sol-row{" +
         "grid-template-columns:var(--sol-head,44px 140px) minmax(0,1fr) minmax(0,1.2fr) 140px 160px !important;}" +
-      ".sol-split:has(>.sol-det.card) :is(.sol-cell-dni,.sol-cell-centro,.sol-cell-resuelta_por," +
-        ".sol-ch-dni,.sol-ch-centro,.sol-ch-resuelta_por){display:none;}" +
+      ".sol-split:has(>.sol-det.card) :is(.sol-cell-dni,.sol-cell-centro,.sol-cell-medico,.sol-cell-resuelta_por," +
+        ".sol-ch-dni,.sol-ch-centro,.sol-ch-medico,.sol-ch-resuelta_por){display:none;}" +
       ".sol-split:has(>.sol-det.card) .sol-cell-hsi{white-space:normal;}" +
       // Two whole lines at most: whole-pixel line boxes, and the button grows
       // with them instead of holding its one-line height.
       ".sol-split:has(>.sol-det.card) .sol-cell-hsi .hsi-sync-btn{white-space:normal;text-align:left;" +
         "line-height:18px;padding-block:5px;height:auto;}" +
+      // Servicio said once above the list: its track leaves with the column,
+      // or every later cell slides one track left (the 2026-11-04 C1 bug).
+      ".sol-split:has(>.sol-det.card) .sol-q-sinsvc .sol-cols,.sol-split:has(>.sol-det.card) .sol-q-sinsvc .sol-row{" +
+        "grid-template-columns:var(--sol-head,44px 140px) minmax(150px,1fr) 140px !important;}" +
+      ".sol-split:has(>.sol-det.card):has(.sol-ch-hsi) .sol-q-sinsvc .sol-cols,.sol-split:has(>.sol-det.card):has(.sol-ch-hsi) .sol-q-sinsvc .sol-row{" +
+        "grid-template-columns:var(--sol-head,44px 140px) minmax(0,1fr) 140px 160px !important;}" +
     "}" +
     // The extension's hint under «Cargar en HSI» is a popover below the button:
     // the HSI cell lets it out (the column already fits the longest label).
@@ -418,9 +451,12 @@ function Tn(key, n, vars, one, other) {
     // down the list painted its detail at the top of the page, out of view,
     // and the right column looked empty (TASK-53, 26.10, 1280 px). The
     // column stays in view under the sticky top bar (admin-direct.css,
-    // 44px) and scrolls on its own when taller than the window.
+    // 44px) and scrolls on its own when taller than the window. It stops the
+    // floating Feedback/Help room short of the window's bottom: before the
+    // page scrolls the card starts ~50px lower than where it sticks, and a
+    // full-window card hid «Aprobar» under those buttons (2026-11-29).
     "@media (min-width:1201px){" +
-      ".sol-det{position:sticky;top:44px;align-self:flex-start;max-height:calc(100vh - 44px);}" +
+      ".sol-det{position:sticky;top:44px;align-self:flex-start;max-height:calc(100vh - 44px - var(--adm-float-room,0px));}" +
     "}" +
     ".sol-det-h{padding:14px 16px 12px;border-bottom:1px solid var(--border-soft);}" +
     // The name row: «Name, 73», the contact as icons (Format.contactoIconoHtml,
@@ -428,6 +464,10 @@ function Tn(key, n, vars, one, other) {
     // no separate «Volver a la lista» band (critical review 2026-11-08).
     ".sol-det-top{display:flex;align-items:center;gap:4px;min-width:0;}" +
     ".sol-det-n{flex:1 1 auto;min-width:0;font-size:18px;font-weight:700;color:var(--text);letter-spacing:-.01em;}" +
+    // The name is where focus lands for a screen reader after opening a
+    // request, not a control: a ring there read as a text field (admin
+    // review 2026-11-22). Nothing can be typed or pressed on it.
+    ".sol-det-n:focus,.sol-det-n:focus-visible{outline:none;}" +
     ".sol-det.card .sol-det-x{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;" +
       "width:32px;height:32px;min-width:0;min-height:0;margin:-4px -6px -4px 4px;padding:0;border:0;border-radius:8px;" +
       "background:none;color:var(--hint-ink);cursor:pointer;}" +
@@ -483,13 +523,6 @@ function Tn(key, n, vars, one, other) {
       ".sol-res-row > .motivo-sel{flex:1 1 96px;width:auto;min-width:0;max-width:none;}" +
     ".sol-res-row > .motivo-otro,.sol-res-row > .turno-free{flex:1 1 100%;width:100%;min-width:0;}" +
     ".sol-res-sep{margin-top:14px;}" +
-    // «Contactar»: the third answer the reference-deployment counterpart's desk gives a request (2026-10:
-    // «nos contactábamos con las personas»). There is no staff-to-patient
-    // channel in the product, so it opens the patient's WhatsApp (or a call,
-    // or mail) with the request named; the request stays pending.
-    ".sol-res-contactar{margin-top:14px;}" +
-    ".sol-res-contactar .sol-contactar{min-height:40px;display:inline-flex;align-items:center;}" +
-    "@media(pointer:coarse){.sol-res-contactar .sol-contactar{min-height:44px;}}" +
     ".sol-res .btn{flex:0 0 auto;font-size:var(--adm-btn-font,14px);min-height:var(--adm-btn-h,36px);padding:0 12px;}" +
     "@media(pointer:coarse){.sol-res .btn{min-height:44px;}}" +
 
@@ -529,6 +562,10 @@ function Tn(key, n, vars, one, other) {
     ".sol-res-aprobar>.med-vacio[hidden]{display:none;}" +
     ".sol-res-aprobar>.turno-sel{grid-column:1;min-width:0;width:100%;}" +
     ".sol-res-aprobar>.btn{grid-column:2;}" +
+    // «Primer horario libre: …» — debajo del horario, a todo el ancho; sólo cuando el
+    // campo muestra una hora posterior a la primera libre.
+    ".sol-res-aprobar>.btn.turno-primero{grid-column:1/-1;justify-self:start;max-width:100%;white-space:normal;text-align:left;}" +
+    ".sol-res-aprobar>.btn.turno-primero[hidden]{display:none;}" +
     ".sol-res-aprobar>.btn:disabled{opacity:.45;cursor:not-allowed;}" +
     ".sol-res-aprobar>.turno-free{grid-column:1/-1;}" +
     ".sol-act-err{grid-column:1/-1;margin:2px 0 0;color:var(--danger);}" +
@@ -546,22 +583,28 @@ function Tn(key, n, vars, one, other) {
     // Written to outrank the panel's own `.adm5-main .btn.btn-no` (red ink,
     // red outline): with the bare `.sol-res .btn-no` the grey lost, and
     // «Rechazar», the group's «Rechazar todas» and the selection bar's
-    // «Rechazar» wore red. Red is for the suggested rejection only.
+    // «Rechazar» wore red. Red is for errors only (critical review
+    // 2026-11-08, F14; ui-rules): rejecting is a decision, not an error, so
+    // «Rechazar» is drawn exactly as «Aprobar» — outline, the same ink and
+    // hover, and the accent fill when it is the AI's suggestion.
     // The bare `.sol-res` twin serves a card mounted outside the panel's main.
     ".sol-res .btn-no,.adm5-main .sol-res .btn.btn-no,.adm5-main .btn.sol-grp-btn.btn-no,.adm5-main .sol-selbar .btn.btn-no{" +
-      "background:var(--panel);color:var(--hint-ink);border:1px solid var(--border-strong);}" +
+      "background:var(--panel);color:var(--text);border:1px solid var(--border-strong);}" +
     ".sol-res .btn-no:hover,.adm5-main .sol-res .btn.btn-no:hover,.adm5-main .btn.sol-grp-btn.btn-no:hover,.adm5-main .sol-selbar .btn.btn-no:hover{" +
-      "background:var(--danger-soft);color:var(--danger);border-color:var(--danger-soft);}" +
-    ".sol-res .btn-no.btn-suggest,.adm5-main .sol-res .btn.btn-no.btn-suggest{background:var(--danger);color:#fff;border-color:var(--danger);}" +
+      "background:var(--hover-bg-soft);color:var(--text);border-color:var(--border-strong);}" +
+    ".sol-res .btn-no.btn-suggest,.adm5-main .sol-res .btn.btn-no.btn-suggest{background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);border-color:var(--btn-bg,var(--accent));}" +
     ".sol-res .btn-no.btn-suggest:hover,.adm5-main .sol-res .btn.btn-no.btn-suggest:hover{background-image:var(--hover-fill);color:#fff;}" +
     ".sol-res .overturn-ctl{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:13px;color:var(--hint-ink,var(--text-2));}" +
     ".sol-res .overturn-ctl[hidden]{display:none;}" +
     // Las dos ramas vienen completas y la que la IA NO sugiere se apaga —
     // nunca se esconde, y nunca se pinta un bloque de fondo debajo (responsable del producto,
     // 2026-07-22). Misma decisión que en la tarjeta vieja, en la forma nueva.
-    ".card--sug-aprobar .sol-res-sep,.card--sug-rechazar .sol-res-aprobar{opacity:.58;}" +
-    ".card--sug-aprobar .sol-res-sep:hover,.card--sug-aprobar .sol-res-sep:focus-within," +
-      ".card--sug-rechazar .sol-res-aprobar:hover,.card--sug-rechazar .sol-res-aprobar:focus-within{opacity:1;}" +
+    // Quiet by ink, not by opacity (ui-expert 16.11): at .58 the grey
+    // «Rechazar» read #95918B on the panel, 3.08:1, and «Sin turnos por ahora»
+    // looked like an empty placeholder. The branch keeps full opacity; its
+    // controls take --hint-ink (well above 4.5:1 on --panel), and the solid
+    // button of the suggested branch is the one point of attention.
+    ".card--sug-aprobar .sol-res-sep :is(select,.cmb-in),.card--sug-rechazar .sol-res-aprobar :is(select,.cmb-in,.btn-ok){color:var(--hint-ink);}" +
 
     // Vacíos: la cola sin nada, y el panel sin solicitud elegida.
     ".sol-empty{padding:24px 16px;color:var(--text);font-size:16px;}" +
@@ -570,6 +613,8 @@ function Tn(key, n, vars, one, other) {
     // No request open: no empty 428px column saying "pick one" — the list takes
     // the full width, so its last column is never cut (the product owner, 2026-09-15).
     ".sol-det.sol-det-vacia{display:none;}" +
+    // The phone sheet's dimmed backdrop (≤760px below); nothing elsewhere.
+    ".sol-det-fondo{display:none;}" +
 
     // ---- angosto: el detalle deja de ser una columna y pasa a ser una hoja
     //      encima de la cola. Una columna de 428px al lado de otra no entra
@@ -578,6 +623,11 @@ function Tn(key, n, vars, one, other) {
       ".sol-det{position:fixed;inset:0;width:auto;flex:none;z-index:40;border-left:0;" +
         "box-shadow:var(--shadow-pop);}" +
       ".sol-det.card{border-left:0;}" +
+      // The sheet ends where the «Tu opinión» / «Ayuda» tabs begin (they sit on
+      // the window's bottom edge): the tabs stay reachable and the sheet's own
+      // actions stay above them, so the trailing empty room is not needed.
+      ".sol-det{bottom:var(--adm-float-room,0px);}" +
+      ".sol-det::after{display:none;}" +
       // Under the open request's sheet the page itself does not scroll: the
       // sheet is the page (the product owner, 2026-11-08: the open request dragged the
       // whole list along).
@@ -586,8 +636,8 @@ function Tn(key, n, vars, one, other) {
       // El agrupado y el engranaje de columnas no entran en la línea del
       // título con el botón del menú, y en un teléfono la cola ya muestra
       // sólo dos columnas.
-      ".adm-sol-tools-r{display:none;}" +
-      "#adm-sol-tools{display:none;}" +
+      "#sec-solicitudes .cnt-toolbar-right{display:none;}" +
+      "#adm-sol-agrupar{display:none;}" +
       // The sheet scrolls; the name row with its ✕ stays on top.
       ".sol-det.card .sol-det-h{position:sticky;top:0;z-index:1;background:var(--panel);}" +
       "}" +
@@ -608,10 +658,19 @@ function Tn(key, n, vars, one, other) {
     // line»): en la laptop es la última ranura de la grilla, con el ancho
     // del formato más largo; en el teléfono baja a un segundo renglón de la
     // fila, debajo de la lectura y el nombre, con todo el ancho que queda.
+    // The doctor picker of a confirmed row without one floats over the row,
+    // wide enough for the select and its two buttons (a 120px cell cut «Asignar»).
+    ".sol-cell-medico.sol-asig-abierta{position:relative;overflow:visible;}" +
+    ".sol-cell-medico.sol-asig-abierta>.sol-asig-pop{position:absolute;right:0;top:0;z-index:30;display:flex;flex-wrap:wrap;" +
+      "gap:8px;align-items:center;min-width:280px;max-width:90vw;padding:8px;background:var(--surface,#fff);" +
+      "border:1px solid var(--line,#d6d1c8);border-radius:var(--btn-radius,10px);box-shadow:0 4px 16px rgba(0,0,0,.14);}" +
     "@media (max-width:1200px) and (min-width:761px){" +
       ".sol-cols,.sol-row{grid-template-columns:var(--sol-head,44px 140px) minmax(150px,1fr) minmax(160px,1.2fr) 140px !important;}" +
-      ".sol-cell-dni,.sol-cell-centro,.sol-cell-hsi,.sol-cell-resuelta_por," +
-        ".sol-ch-dni,.sol-ch-centro,.sol-ch-hsi,.sol-ch-resuelta_por{display:none;}" +
+      ".sol-q-sinsvc .sol-cols,.sol-q-sinsvc .sol-row{grid-template-columns:var(--sol-head,44px 140px) minmax(150px,1fr) 140px !important;}" +
+      ".sol-cell-dni,.sol-cell-centro,.sol-cell-medico,.sol-cell-hsi,.sol-cell-resuelta_por," +
+        ".sol-ch-dni,.sol-ch-centro,.sol-ch-medico,.sol-ch-hsi,.sol-ch-resuelta_por{display:none;}" +
+      // A confirmed turno without a doctor keeps its «Sin médico» button: on its own line below.
+      ".sol-row>.sol-cell-medico:has(.sol-sinmed),.sol-row>.sol-cell-medico.sol-asig-abierta{display:block;grid-column:2 / -1;}" +
     "}" +
     "@media (max-width:760px){" +
       ".sol-cols,.sol-row{grid-template-columns:var(--sol-head,44px 140px) minmax(0,1fr) !important;gap:8px;}" +
@@ -624,6 +683,8 @@ function Tn(key, n, vars, one, other) {
       ".sol-grp{height:auto;min-height:44px;}" +
       ".sol-grp-tc{overflow:visible;}" +
       ".sol-grp-n{white-space:normal;overflow:visible;line-height:1.25;}" +
+      // The bulk button's short verb, so the title beside it keeps one line.
+      ".sol-grp-bl{display:none;}.sol-grp-bs{display:inline;}" +
       ".sol-row{min-height:44px;row-gap:0;}" +
       ".sol-row>:first-child{grid-row:1 / span 2;align-self:start;}" +
       ".sol-row>.sol-cell-cuando,.sol-row>.sol-cell-turno{grid-column:2 / -1;grid-row:2;text-align:left;" +
@@ -634,10 +695,18 @@ function Tn(key, n, vars, one, other) {
       ".sol-ch,.sol-grp-btn,.sol-open{min-height:44px;}" +
       ".sol-ck-hit{width:44px;height:44px;}" +
       "#q{min-height:44px;}" +
-      ".sol-cell-dni,.sol-cell-servicio,.sol-cell-centro,.sol-cell-hsi,.sol-cell-resuelta_por," +
-        ".sol-ch-dni,.sol-ch-servicio,.sol-ch-centro,.sol-ch-cuando," +
+      ".sol-cell-dni,.sol-cell-servicio,.sol-cell-centro,.sol-cell-medico,.sol-cell-hsi,.sol-cell-resuelta_por," +
+        ".sol-ch-dni,.sol-ch-servicio,.sol-ch-centro,.sol-ch-medico,.sol-ch-cuando," +
         ".sol-ch-turno,.sol-ch-hsi,.sol-ch-resuelta_por{display:none;}" +
+      ".sol-row>.sol-cell-medico:has(.sol-sinmed),.sol-row>.sol-cell-medico.sol-asig-abierta{display:block;grid-column:2 / -1;}" +
       ".sol-selbar{flex-wrap:wrap;height:auto;flex:0 0 auto;padding:8px var(--adm-gutter,16px);gap:6px;}" +
+      // A phone: the open request is a sheet from the bottom, as tall as what
+      // it holds (ui-expert 16.11: a request with no order or case left two
+      // thirds of a full-screen sheet blank). The queue stays in sight above,
+      // dimmed; a tap on it closes the sheet like ✕. The page still does not
+      // scroll under it (2026-11-08); a long request scrolls inside the sheet.
+      ".sol-det.card[data-id]{top:auto;max-height:calc(100dvh - 64px - var(--adm-float-room,0px));border-radius:16px 16px 0 0;}" +
+      ".sol-det-fondo{display:block;position:fixed;inset:0 0 var(--adm-float-room,0px);z-index:39;background:rgba(26,23,20,.4);}" +
       "}";
 
   // ---- encabezado de columnas -------------------------------------------
@@ -703,8 +772,15 @@ function Tn(key, n, vars, one, other) {
         var clip = r.adjunto && sinLectura ? T("admin.queue.solicitudes.con_adjunto", null, "Con orden adjunta") : "";
         out += '<button type="button" class="sol-cell sol-cell-paciente sol-nm sol-open"'
           + ' aria-label="' + esc(T("admin.queue.solicitudes.aria_abrir", { who: r.paciente },
-            "Abrir la solicitud de " + r.paciente) + (clip ? " · " + clip : "")) + '">' + esc(r.paciente || "")
-          + (clip ? '<span class="sol-clip" aria-hidden="true"></span>' : "") + "</button>";
+            "Abrir la solicitud de " + r.paciente) + (clip ? ", " + clip : "")) + '">' + esc(r.paciente || "")
+          + (clip ? '<span class="sol-clip" aria-hidden="true"></span>' : "")
+          // A Zoonosis request is about an animal: the row names it under its owner, at every
+          // width (on a phone the service column is gone, and the owner alone says nothing).
+          + (r.animal ? '<span class="sol-an">' + esc(r.animal) + "</span>" : "") + "</button>";
+      } else if (k === "medico" && r.medico_sin && r.medico_asignable) {
+        // A confirmed turno nobody attends: the label is the way to name the doctor.
+        out += '<div class="sol-cell sol-cell-medico sol-mut"><button type="button" class="btn btn-quiet sol-sinmed" data-sol-asignar="'
+          + esc(r.id) + '">' + esc(r.medico) + "</button></div>";
       } else {
         var extra = k === "paciente" ? " sol-nm" : k === "dni" ? " sol-num" : " sol-mut";
         out += '<div class="sol-cell sol-cell-' + k + extra + '">' + esc(r[k] || "") + "</div>";
@@ -727,9 +803,17 @@ function Tn(key, n, vars, one, other) {
     var accion = "";
     if (g.bulk) {
       var cls = "btn sol-grp-btn " + (g.bulk === "rechazar" ? "btn-no" : "btn-ok");
+      // On a phone the button says the short verb (`bulkCorto`) so the
+      // group's title stays on one line; the accessible name keeps the whole
+      // «Aprobar todas» at every width.
+      var corto = g.bulkCorto && g.bulkCorto !== g.bulkLabel;
+      var rotulo = corto
+        ? '<span class="sol-grp-bl">' + esc(g.bulkLabel) + '</span><span class="sol-grp-bs" aria-hidden="true">' + esc(g.bulkCorto) + "</span>"
+        : esc(g.bulkLabel);
       accion = '<button type="button" class="' + cls + '" data-sol-grupo="' + esc(g.bulk) + '"'
-        + (g.motivo ? ' data-sol-motivo="' + esc(g.motivo) + '"' : "") + ">"
-        + esc(g.bulkLabel) + "</button>";
+        + (g.motivo ? ' data-sol-motivo="' + esc(g.motivo) + '"' : "")
+        + (corto ? ' aria-label="' + esc(g.bulkLabel) + '"' : "") + ">"
+        + rotulo + "</button>";
     }
     // El plegado es SÓLO para los grupos de resueltas dentro de «Todas»
     // (Aprobadas/Rechazadas/Canceladas, responsable del producto 2026-08-06): pendientes nunca se
@@ -744,15 +828,9 @@ function Tn(key, n, vars, one, other) {
         + ' aria-label="' + esc(T("admin.queue.solicitudes.grupo_toggle", { titulo: g.titulo },
             "Mostrar u ocultar " + g.titulo)) + '"><span class="sol-grp-car"></span></button>'
       : "<div></div>";
+    // A group lists all its rows: no «Cargar N más» inside a pending group
+    // (accessibility notes from the hospital, 2026-11-18).
     var filas = g.colapsado ? "" : g.filas.map(function (r) { return filaHtml(r, cols); }).join("");
-    // The rest of a long group is one click away, inside the group, on the
-    // same left edge as the rows' content (the product owner, 2026-11-08).
-    if (!g.colapsado && g.mas > 0) {
-      var lote = g.masLote || g.mas;
-      filas += '<div class="sol-grp-more"><div></div><button type="button" class="btn sol-grp-mas" data-sol-grp-mas="'
-        + esc(g.id) + '">' + esc(T("admin.queue.solicitudes.cargar_mas", { lote: lote }, "Cargar " + lote + " más"))
-        + "</button></div>";
-    }
     return '<div class="sol-grp">' + chevron
       + '<span class="sol-grp-tc"><span class="sol-grp-n">' + esc(g.titulo) + "</span></span>"
       + '<span class="sol-grp-a">' + accion + "</span></div>"
@@ -764,6 +842,68 @@ function Tn(key, n, vars, one, other) {
   // `pie`: {mostrando, total} — sin páginas, sólo cuántas se ven de cuántas y
   // el botón que trae el próximo lote.
 
+  // The same value in every visible row is said once, above the list, not in
+  // each row (the product owner, 2026-11-18: «factor out what you can, never
+  // repeat one content») — the panel's tables get it from their engine
+  // (admin-table.mjs), this grid gets it here. Only the plain-text columns;
+  // measured on every render, so rows that differ again bring the column
+  // back. `o.nombrados[key]`: a filter already names it, so no line either.
+  // The list must be whole: rows still to load («Cargar más» of a resolved
+  // view) or a folded group with rows could differ from the ones shown.
+  var COMUNABLES = ["servicio", "centro", "medico", "resuelta_por"];
+  // The line says the values («Cardiología · CAPS Norte»), as the tables'
+  // line does; a person's name alone would not say who it is: «Resuelta por: Ana».
+  var CON_ETIQUETA = { resuelta_por: true, medico: true };
+  function comunesDe(o, cols) {
+    var out = {};
+    if (o.sinComunes) return out;
+    if (o.pie && o.pie.total && o.pie.mostrando < o.pie.total) return out;
+    var filas = [];
+    var parcial = o.grupos.some(function (g) {
+      if (g.colapsado) return (g.total || 0) > 0;
+      filas = filas.concat(g.filas || []);
+      return false;
+    });
+    if (parcial || filas.length < 2) return out;
+    cols.forEach(function (c) {
+      if (COMUNABLES.indexOf(c.key) === -1) return;
+      // A row without a doctor carries the «Asignar médico» button in that
+      // column: it never folds into the line above the list.
+      if (c.key === "medico" && filas.some(function (r) { return r.medico_sin; })) return;
+      var v =String(filas[0][c.key] || "").trim();
+      if (!v || v === "—") return;
+      if (filas.every(function (r) { return String(r[c.key] || "").trim() === v; })) out[c.key] = v;
+    });
+    return out;
+  }
+
+  // The widths of the content-sized tracks (ANCHO servicio, centro): the
+  // longest value among the rows shown, or the column's own label, at
+  // 0.55rem a character (the rows' 16px text measures 7.2–8px a character;
+  // `rem`, not `ch`: the 13px header row and the 16px rows must resolve the
+  // same track), capped so one very long name cannot push Paciente below its
+  // minimum. Recomputed on every draw, so a filter that leaves short services
+  // narrows the column.
+  var MEDIDOS = { servicio: 34, centro: 26, medico: 26 };
+  function anchosStyle(o, cols) {
+    var decl = [];
+    cols.forEach(function (c) {
+      var tope = MEDIDOS[c.key];
+      if (!tope) return;
+      var n = String(c.label || "").length + 1;
+      o.grupos.forEach(function (g) {
+        // A folded group draws no row: its names do not widen the track.
+        if (g.colapsado) return;
+        (g.filas || []).forEach(function (r) {
+          var v = String(r[c.key] == null ? "" : r[c.key]).trim();
+          if (v.length > n) n = v.length;
+        });
+      });
+      decl.push("--sol-w-" + c.key + ":" + Math.round(Math.min(n, tope) * 55) / 100 + "rem");
+    });
+    return decl.length ? ' style="' + decl.join(";") + '"' : "";
+  }
+
   function queueHtml(o) {
     var cols = o.cols || columns();
     // The grouped pending queue names the reason in each group's title, so
@@ -771,6 +911,11 @@ function Tn(key, n, vars, one, other) {
     // paperclip follows it (ui review 2026-11-08: an empty track before
     // every name without an order).
     if (o.soloClip) cols = cols.filter(function (c) { return c.key !== "veredicto" && c.key !== "estado"; });
+    var com = comunesDe(o, cols);
+    var nombrados = o.nombrados || {};
+    var comun = cols.filter(function (c) { return com[c.key] !== undefined && !nombrados[c.key]; })
+      .map(function (c) { return (CON_ETIQUETA[c.key] ? c.label + ": " : "") + com[c.key]; }).join(", ");
+    cols = cols.filter(function (c) { return com[c.key] === undefined; });
     var vacio = o.vacio || T("admin.queue.solicitudes.vacio", null, "No hay solicitudes pendientes.");
     // Nothing listed → no header row to sort by and no columns to name
     // (progressive disclosure, product owner 2026-10-26): only the empty state.
@@ -791,7 +936,9 @@ function Tn(key, n, vars, one, other) {
           ? '<button type="button" class="btn" data-sol-mas>' + masTxt + "</button>"
           : "") + "</div>";
     }
-    return '<div class="sol-queue' + (o.soloClip ? " sol-q-clip" : "") + '">'
+    return '<div class="sol-queue' + (o.soloClip ? " sol-q-clip" : "")
+      + (com.servicio !== undefined ? " sol-q-sinsvc" : "") + '"' + anchosStyle(o, cols) + ">"
+      + (comun ? '<p class="tbl-comun sol-comun">' + esc(comun) + "</p>" : "")
       + colsHtml(cols, o.sort) + cuerpo + pie + "</div>";
   }
 
@@ -825,7 +972,9 @@ function Tn(key, n, vars, one, other) {
   // «Name, 73», the contact icons (already escaped HTML from Format) and the ✕.
   function filaNombreHtml(nombre, contactoHtml) {
     var cerrar = T("admin.queue.overlay.cerrar", null, "Cerrar");
-    return '<div class="sol-det-top"><div class="sol-det-n">' + esc(nombre) + "</div>"
+    // A heading that takes focus: opening a request moves the screen reader
+    // here, so the name is read first (hospital accessibility notes, 2026-11-18).
+    return '<div class="sol-det-top"><div class="sol-det-n" role="heading" aria-level="2" tabindex="-1">' + esc(nombre) + "</div>"
       + (contactoHtml || "")
       + '<button type="button" class="sol-det-x hr-x" data-sol-cerrar aria-label="' + esc(cerrar)
       + '" title="' + esc(cerrar) + '"></button></div>';
@@ -904,7 +1053,6 @@ function Tn(key, n, vars, one, other) {
       + '<div class="sol-res-row sol-res-aprobar">' + d.aprobarHtml + "</div>"
       + (d.sobreturnoHtml || "")
       + '<div class="sol-res-row sol-res-sep">' + d.rechazarHtml + "</div>"
-      + (d.contactarHtml ? '<div class="sol-res-row sol-res-contactar">' + d.contactarHtml + "</div>" : "")
       + "</div>";
 
     return h + "</aside>";
@@ -977,7 +1125,7 @@ function Tn(key, n, vars, one, other) {
       var nombre = esc(nombrePropio(g.medico) || T("admin.queue.group.sin_medico", null, "Sin médico asignado"));
       var totalTxt = Tn("admin.queue.group.turnos_count", n, null, "{n} turno", "{n} turnos");
       var libresTxt = libres
-        ? " · " + Tn("admin.queue.solicitudes.today_libres", libres, null, "{n} libre", "{n} libres")
+        ? ", " + Tn("admin.queue.solicitudes.today_libres", libres, null, "{n} libre", "{n} libres")
         : "";
       return "<tr><td>" + nombre + "</td><td class=\"cnt-numeric\">" + esc(totalTxt + libresTxt) + "</td></tr>";
     }).join("");
@@ -994,8 +1142,10 @@ function Tn(key, n, vars, one, other) {
 
   function render(o) {
     var det = o.detalleTipo === "resuelta" ? detalleResHtml(o.detalle) : detalleHtml(o.detalle);
+    // Behind the phone sheet: a tap outside closes it (the ✕'s own handler).
+    var fondo = o.detalle ? '<div class="sol-det-fondo" data-sol-cerrar aria-hidden="true"></div>' : "";
     return selbarHtml(o.seleccionadas, o.conSugerencia)
-      + '<div class="sol-split">' + queueHtml(o) + det + "</div>";
+      + '<div class="sol-split">' + queueHtml(o) + fondo + det + "</div>";
   }
 
   // In the panel CSS is injected by the real module; the Storybook story

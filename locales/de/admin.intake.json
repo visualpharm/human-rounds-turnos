@@ -36,5 +36,5 @@
   "admin.intake.explainer.privacy": "Bevor der Text an die KI gesendet wird, werden Name, DNI, Telefonnummer und Adresse durch Platzhalter ersetzt. Ein vom Patienten angehängtes Foto wird im Original übertragen.",
   "admin.intake.explainer.privacy_link": "Datenschutzerklärung",
   "admin.intake.explainer.privacy_strong": "Daten:",
-  "admin.intake.explainer.summary": "Was ist die Symptomerfassung?"
+  "admin.intake.explainer.summary": "Was das Vorgespräch ist"
 }

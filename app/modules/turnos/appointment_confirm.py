@@ -36,11 +36,13 @@ from datetime import datetime, timezone
 from urllib.parse import parse_qs
 
 from app.core import db_booking
+from app.core import i18n
 from app.core import static_fingerprint
 from app.core import theme
 from app.modules.turnos.appointment_page_support import (
-    center_name as _center_name, data_token_attribute as _data_token_attribute,
-    friendly_appointment as _friendly_appointment, service_name as _service_name,
+    card_host as _card_host, center_name as _center_name, data_token_attribute as _data_token_attribute,
+    friendly_appointment as _friendly_appointment, js_string as _js, service_name as _service_name,
+    t as _t,
 )
 
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -87,6 +89,7 @@ def _requested(param, query):
 
 # ---- the pages -------------------------------------------------------------
 
+
 def _page(title, body, desc):
     from app.patient_web import site_shell
     return site_shell._shell(f"{title} | {theme.brand_name()}", "solicitudes",
@@ -103,6 +106,8 @@ def _confirm_controller_script(token, auto=""):
     from app.core import static_fingerprint
     url = static_fingerprint.module_url("modules/turnos/confirm.mjs")
     auto_attr = ' data-auto="si"' if auto == "si" else ""
+    load_failed = _js(_t("page.confirm.load_failed", "No pudimos cargar esta pantalla. Recargá para intentar de nuevo."))
+    reload_label = _js(_t("page.confirm.reload", "Recargá"))
     return f'''<script {_data_token_attribute(token)}{auto_attr}>
 (function () {{
   var script = document.currentScript, token = script && script.getAttribute("data-token");
@@ -112,11 +117,11 @@ def _confirm_controller_script(token, auto=""):
   function fail() {{
     if (!msg) return;
     controls.forEach(function (el) {{ el.disabled = true; el.style.pointerEvents = "none"; el.style.opacity = "0.6"; }});
-    msg.textContent = "No pudimos cargar esta pantalla. Recargá para intentar de nuevo.";
+    msg.textContent = {load_failed};
     msg.style.color = "#a3352f";
     if (!msg.querySelector("[data-confirm-retry]")) {{
       var retry = document.createElement("button");
-      retry.type = "button"; retry.setAttribute("data-confirm-retry", ""); retry.textContent = "Recargá";
+      retry.type = "button"; retry.setAttribute("data-confirm-retry", ""); retry.textContent = {reload_label};
       retry.className = "mp-cta"; retry.style.display = "block"; retry.style.marginTop = "12px";
       retry.style.minHeight = "44px"; retry.style.fontFamily = "inherit"; retry.style.border = "none";
       retry.addEventListener("click", function () {{ location.reload(); }}); msg.appendChild(retry);
@@ -146,22 +151,23 @@ def _alternatives_html(servicio_id):
         from app.modules.turnos import appointment_offer
         return appointment_offer._alternatives_html(servicio_id)
     except Exception:  # noqa: BLE001
-        return '<p class="lede"><a href="/">Ver todos los servicios y centros</a></p>'
+        return f'<p class="lede"><a href="/">{_t("page.confirm.all_services", "Ver todos los servicios y centros")}</a></p>'
 
 
 def _expired_page(servicio_id=None):
     from app.core import jinja_env
     from markupsafe import Markup
     body = jinja_env.render("fragments/link-expired.html", alternatives=Markup(_alternatives_html(servicio_id)))
-    return _page("Link vencido", body,
-                 "Este link de confirmación ya no sirve. Mirá tus solicitudes o pedí otro turno.")
+    return _page(_t("page.link_expired.title", "Link vencido"), body,
+                 _t("page.link_expired.desc", "Este link de confirmación ya no sirve. Mirá tus solicitudes o pedí otro turno."))
 
 
 def _cancelled_page(servicio_id=None):
     from app.core import jinja_env
     from markupsafe import Markup
     body = jinja_env.render("fragments/turno-cancelled.html", alternatives=Markup(_alternatives_html(servicio_id)))
-    return _page("Turno cancelado", body, "Ese turno está cancelado.")
+    return _page(_t("page.cancelled.title", "Turno cancelado"), body,
+                 _t("page.cancelled.desc", "Ese turno está cancelado."))
 
 
 def _interview_cta_html(row, handler=None):
@@ -185,10 +191,9 @@ def _interview_cta_html(row, handler=None):
         url = site_base._esc(cta["url"])
         if notifications._interview_pending(row, handler):
             return (f'\n  <p style="margin-top:22px;">'
-                    f'<a class="mp-cta" href="{url}">{notifications._ENTREVISTA_CTA_LABEL}</a></p>\n')
-        return (f'\n  <p style="margin-top:16px;font-size:15px;">'
-                f'<a href="{url}" class="stz-link">¿Cambió algo? Actualizá lo que le '
-                f'contaste al médico</a></p>\n')
+                    f'<a class="mp-cta" href="{url}">{notifications._entrevista_cta_label(i18n.active())}</a></p>\n')
+        return (f'\n  <p style="margin-top:16px;font-size:var(--fs-body);">'
+                f'<a href="{url}" class="stz-link">{_t("page.confirm.changed", "¿Cambió algo? Actualizá lo que le contaste al médico")}</a></p>\n')
     except Exception:  # noqa: BLE001
         return ""
 
@@ -201,65 +206,74 @@ def _already_page(valor, servicio, cuando, token, servicio_id, row=None, handler
     cuando_txt = f" {site_base._esc(cuando)}" if cuando else ""
     if valor == "si":
         interview_html = _interview_cta_html(row, handler) if row else ""
+        linea = f'<p class="lede">{site_base._esc(servicio)}{cuando_txt}.</p>'
+        turno_html = _card_host(row, linea) if row else linea
         body = f"""
-  <h1 class="h1">Confirmado: te esperamos</h1>
-  <p class="lede">{site_base._esc(servicio)}{cuando_txt}.</p>
+  <h1 class="h1">{_t("page.confirm.confirmed", "Confirmado: te esperamos")}</h1>
+  {turno_html}
   {interview_html}
-  <p style="margin-top:20px;font-size:15px;">
-    <a href="#" class="stz-link" data-confirm-action="no">Cambió mi plan: no voy a poder ir</a>
+  <p style="margin-top:20px;font-size:var(--fs-body);">
+    <a href="#" class="stz-link" data-confirm-action="no">{_t("page.confirm.plan_changed", "Cambió mi plan: no voy a poder ir")}</a>
   </p>
-  <div id="confirm-msg" style="margin-top:16px;font-size:14.5px;color:var(--text-2);" role="status"></div>
-  <p class="sd-ref"><a href="/my-requests">Todos mis turnos</a></p>
+  <div id="confirm-msg" style="margin-top:16px;font-size:var(--fs-body);color:var(--text-2);" role="status"></div>
+  <p class="sd-ref"><a href="/my-requests">{_t("page.confirm.all_appts", "Todos mis turnos")}</a></p>
   {_confirm_controller_script(token)}
 """
-        return _page("Turno confirmado", body, "Ya confirmaste tu turno.")
+        return _page(_t("page.confirm.confirmed_title", "Turno confirmado"), body,
+                     _t("page.confirm.confirmed_desc", "Ya confirmaste tu turno."))
 
     body = f"""
-  <h1 class="h1">Ya nos dijiste que no podés venir</h1>
-  <p class="lede">Liberamos el turno para otra persona.</p>
+  <h1 class="h1">{_t("page.confirm.said_no", "Ya nos dijiste que no podés venir")}</h1>
+  <p class="lede">{_t("page.confirm.released", "Liberamos el turno para otra persona.")}</p>
   {_alternatives_html(servicio_id)}
-  <p class="sd-ref"><a href="/my-requests">Todos mis turnos</a></p>
+  <p class="sd-ref"><a href="/my-requests">{_t("page.confirm.all_appts", "Todos mis turnos")}</a></p>
 """
-    return _page("Turno liberado", body, "Ya avisaste que no podés venir a ese turno.")
+    return _page(_t("page.confirm.released_title", "Turno liberado"), body,
+                 _t("page.confirm.released_desc", "Ya avisaste que no podés venir a ese turno."))
 
 
-def _ask_page(token, servicio, centro, cuando, modo=""):
+def _ask_page(token, servicio, centro, cuando, modo="", row=None):
     """The question itself. `modo="no"` is the release step: same screen, but
     what it asks is "do you want to give the appointment away", because that
     click is the one that can't be taken back."""
     from app.patient_web import site_base
-    lugar = f" · {site_base._esc(centro)}" if centro else ""
-    cuando_txt = site_base._esc(cuando) if cuando else "Mañana"
+    lugar = f", {site_base._esc(centro)}" if centro else ""
+    cuando_txt = site_base._esc(cuando) if cuando else _t("page.confirm.tomorrow", "Mañana")
+    # The appointment itself is the shared card (appointment-card.mjs); the
+    # plain line inside it is what stays when that module cannot load.
+    linea = f'<p class="lede">{site_base._esc(servicio)}, {cuando_txt}{lugar}.</p>'
+    turno_html = _card_host(row, linea) if row else linea
     if modo == "no":
         body = f"""
-  <h1 class="h1">¿Liberamos tu turno?</h1>
-  <p class="lede">{site_base._esc(servicio)} · {cuando_txt}{lugar}. Si no vas a poder venir, lo damos de baja y queda disponible para otra persona.</p>
+  <h1 class="h1">{_t("page.confirm.release_q", "¿Liberamos tu turno?")}</h1>
+  {turno_html}
+  <p class="lede">{_t("page.confirm.release_explain", "Si no vas a poder venir, lo damos de baja y queda disponible para otra persona.")}</p>
   <p style="margin-top:26px;">
-    <button type="button" class="mp-cta" data-confirm-action="no" style="border:none;cursor:pointer;font-family:inherit;">No voy a poder ir</button>
+    <button type="button" class="mp-cta" data-confirm-action="no" style="border:none;cursor:pointer;font-family:inherit;">{_t("page.confirm.cant_come", "No voy a poder ir")}</button>
   </p>
-  <p style="margin-top:16px;font-size:15px;">
-    <a href="#" class="stz-link" data-confirm-action="si">Me equivoqué: sí voy a ir</a>
+  <p style="margin-top:16px;font-size:var(--fs-body);">
+    <a href="#" class="stz-link" data-confirm-action="si">{_t("page.confirm.mistake", "Me equivoqué: sí voy a ir")}</a>
   </p>
-  <div id="confirm-msg" style="margin-top:16px;font-size:14.5px;color:var(--text-2);" role="status"></div>
+  <div id="confirm-msg" style="margin-top:16px;font-size:var(--fs-body);color:var(--text-2);" role="status"></div>
   {_confirm_controller_script(token)}
 """
-        return _page("Liberar el turno", body,
-                     f"Liberá tu turno de {servicio} si no vas a poder venir.")
+        return _page(_t("page.confirm.release_title", "Liberar el turno"), body,
+                     _t("page.confirm.release_desc", "Liberá tu turno de {servicio} si no vas a poder venir.", servicio=servicio))
 
     body = f"""
-  <h1 class="h1">¿Vas a poder venir?</h1>
-  <p class="lede">{site_base._esc(servicio)} · {cuando_txt}{lugar}.</p>
+  <h1 class="h1">{_t("page.confirm.ask", "¿Vas a poder venir?")}</h1>
+  {turno_html}
   <p style="margin-top:26px;">
-    <button type="button" class="mp-cta" data-confirm-action="si" style="border:none;cursor:pointer;font-family:inherit;">Sí, voy a ir</button>
+    <button type="button" class="mp-cta" data-confirm-action="si" style="border:none;cursor:pointer;font-family:inherit;">{_t("page.confirm.yes", "Sí, voy a ir")}</button>
   </p>
-  <p style="margin-top:16px;font-size:15px;">
-    <a href="#" class="stz-link" data-confirm-action="no">No voy a poder ir</a>
+  <p style="margin-top:16px;font-size:var(--fs-body);">
+    <a href="#" class="stz-link" data-confirm-action="no">{_t("page.confirm.cant_come", "No voy a poder ir")}</a>
   </p>
-  <div id="confirm-msg" style="margin-top:16px;font-size:14.5px;color:var(--text-2);" role="status"></div>
+  <div id="confirm-msg" style="margin-top:16px;font-size:var(--fs-body);color:var(--text-2);" role="status"></div>
   {_confirm_controller_script(token, modo)}
 """
-    return _page("Confirmá tu turno", body,
-                 f"Confirmá si vas a poder venir a tu turno de {servicio}.")
+    return _page(_t("page.confirm.title", "Confirmá tu turno"), body,
+                 _t("page.confirm.desc", "Confirmá si vas a poder venir a tu turno de {servicio}.", servicio=servicio))
 
 
 # ---- GET /appointment/confirm/<token> --------------------------------------
@@ -294,7 +308,7 @@ def build_confirm_page(handler, token, query=""):
         return _already_page(ya, servicio, cuando, token, servicio_id, row, handler)
 
     modo = _requested("r", query)
-    return _ask_page(token, servicio, centro, cuando, modo)
+    return _ask_page(token, servicio, centro, cuando, modo, row)
 
 
 # ---- POST /api/confirm/<token>/{si,no} -------------------------------------

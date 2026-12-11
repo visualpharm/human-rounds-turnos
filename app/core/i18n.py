@@ -65,7 +65,7 @@ import json
 import os
 import re
 import time
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 from app.core import config
 from app.core import paths
@@ -106,6 +106,29 @@ def language_name(code):
     by hand)."""
     code = _safe_lang(code)
     return LANGUAGE_NAMES.get(code) or code.upper()
+
+
+# How the site addresses the ONE person reading it, per generated language:
+# the register most of that language's catalog already used, the way the
+# Spanish source says «vos». The catalog generator's prompt and the chat's
+# language rule both state it, so a card never says «tu» on one line and
+# «vous» on the next (usability round 50, J5).
+ADDRESS_FORMS = {
+    "pt": "address the reader as 'você', never 'o senhor'/'a senhora' nor 'tu'",
+    "fr": "address the reader with 'tu' (tutoiement: tu, ton, ta, tes, imperatives in the tu form), never 'vous'",
+    "it": "address the reader with 'tu' (tu, tuo, tua, imperatives in the tu form), never 'Lei'",
+    "de": "address the reader with 'du' (du, dich, dir, dein), never 'Sie'/'Ihr'",
+    "ru": "address the reader with '\u0442\u044b' (\u0442\u044b, \u0442\u0435\u0431\u044f, \u0442\u0432\u043e\u0439, imperatives in the \u0442\u044b form), never '\u0432\u044b'/'\u0432\u0430\u0448'",
+    "uk": "address the reader with '\u0442\u0438' (\u0442\u0438, \u0442\u0435\u0431\u0435, \u0442\u0432\u0456\u0439, imperatives in the \u0442\u0438 form), never '\u0432\u0438'/'\u0432\u0430\u0448'",
+}
+
+
+def address_form(code):
+    """The register sentence of language `code` (`ADDRESS_FORMS`), '' for a
+    language without one (Spanish says it as voseo elsewhere)."""
+    return ADDRESS_FORMS.get(str(code or "").strip().lower(), "")
+
+
 _COOKIE_MAX_AGE = 60 * 60 * 24 * 365  # 1 year — a language choice is sticky
 
 _CACHE = {}  # lang -> (signature, merged dict)
@@ -783,14 +806,16 @@ def inject_bootstrap(text, handler=None, lang=None, namespaces=None,
 #   "nav" mode's visible links point at — the difference between the two
 #   modes is only whether a switcher renders, never how switching works.
 
-def lang_switch_redirect(query_string, path):
+def lang_switch_redirect(query_string, path, keep=()):
     """Pure decision for a ``?lang=`` switch request (native-migration
     campaign, F2/F9 2026-08-26): takes an already-parsed query string and
     path, returns ``(location, set_cookie_header)`` when the switch applies,
     else ``None`` — no handler object, no write protocol. Native callers
     (`core.site_identity_router`, the patient_web routers) build the actual
-    redirect Response themselves."""
-    vals = parse_qs(query_string or "").get("lang")
+    redirect Response themselves. The redirect is clean: only the parameters
+    a caller names in `keep` (the specialty page's `center`) travel on."""
+    query = parse_qs(query_string or "")
+    vals = query.get("lang")
     if not vals:
         return None
     if switcher_mode() == "off":
@@ -802,7 +827,8 @@ def lang_switch_redirect(query_string, path):
     if lang not in enabled:
         return None
     cookie = f"{COOKIE_NAME}={lang}; Max-Age={_COOKIE_MAX_AGE}; Path=/; SameSite=Lax"
-    return (path or "/", cookie)
+    kept = urlencode([(k, query[k][0]) for k in keep if query.get(k)])
+    return ((path or "/") + ("?" + kept if kept else ""), cookie)
 
 
 # F9's routers landed referencing this name for the same decision — one

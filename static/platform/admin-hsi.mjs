@@ -45,6 +45,9 @@ export function mount(host, options) {
   var I18n = null;
   var Dates = null;
   var Format = null;
+  var HsiSync = null;
+  var Title = null;
+  var Filters = null;
 
   function alive() { return !disposed && host.isConnected !== false; }
   function owns(gen) { return alive() && gen === generation; }
@@ -175,7 +178,6 @@ export function mount(host, options) {
       ".hsi-tabla tbody td{border-bottom:0;}",
       "@media(max-width:600px){#sec-hsi>.hsi-hero,#sec-hsi>.hsi-title{margin-left:16px;margin-right:16px;}}",
       ".hsi-tabla [data-hsi-apply],#hsi-rescan-btn,#hsi-retry-btn{min-height:44px;min-width:44px;font-size:16px;}",
-      ".hsi-load-error{display:flex;align-items:center;gap:12px;flex-wrap:wrap;color:var(--text);}",
       ".hsi-status--error{color:var(--danger,#b3261e);}",
       ".hsi-tabla-wrap{container-type:inline-size;container-name:hsi-table;margin-left:0;margin-right:0;width:100%;max-width:100%;box-sizing:border-box;}",
       "@container hsi-table (max-width:900px){",
@@ -188,7 +190,6 @@ export function mount(host, options) {
       ".hsi-tabla td.hsi-td-pac::before{content:none;}",
       ".hsi-tabla td.hsi-td-prob{max-width:none;}",
       ".hsi-td-rec [data-hsi-apply]{max-width:100%;width:auto;justify-content:center;}",
-      ".hsi-title{flex-wrap:wrap;}",
       "}",
     ].join("");
     if (d.head) d.head.appendChild(st);
@@ -271,6 +272,22 @@ export function mount(host, options) {
     });
   }
 
+  // A staff action that ran as a background job (core/admin_jobs.py): the outcome of its answer,
+  // polled until it is there; the same outcome shape as the action's own.
+  function trabajoListo(r) {
+    if (!(r && r.ok && r.json && r.json.estado === "trabajando")) return Promise.resolve(r);
+    var final = r;
+    return importStatic("platform/admin-jobs.mjs").then(function (Jobs) {
+      return Jobs.esperarTrabajo(r.json, function (url) {
+        return fetchOutcome(url).then(function (o) {
+          final = o;
+          if (!o.ok && o.status === 0) throw new Error("red");
+          return o.json || {};
+        });
+      }, { tope: 31 * 60000 });  // the job's own ceiling (30 min, core/jobs.py MAX_RUNTIME_S) and a minute more
+    }).then(function () { return final; }, function () { return { ok: false, status: 0, json: null, response: null }; });
+  }
+
   function isCurrentFn(gen) {
     return function () { return owns(gen); };
   }
@@ -296,17 +313,15 @@ export function mount(host, options) {
 
   function renderLoadError(withRetry) {
     if (!alive()) return;
-    var retry = withRetry
-      ? '<button type="button" class="btn btn-quiet" id="hsi-retry-btn">' + esc(T("admin.hsi.retry", null, "Reintentar")) + "</button>"
-      : "";
-    host.innerHTML = '<p class="adm-empty hsi-load-error" role="status" aria-live="polite"><span>' +
-      esc(T("admin.hsi.load_error", null, "No se pudo cargar la sincronización con HSI.")) + "</span>" +
-      retry + "</p>";
+    host.innerHTML = window.sanaEmptyState({ kind: "error",
+      title: T("admin.hsi.load_error", null, "No se pudo cargar la sincronización con HSI."),
+      attrs: { role: "status", "aria-live": "polite" },
+      action: withRetry ? { label: T("admin.hsi.retry", null, "Reintentar"), quiet: true, attrs: { id: "hsi-retry-btn" } } : null });
   }
 
   function renderLoading() {
     if (!alive()) return;
-    host.innerHTML = '<p class="adm-empty">' + esc(T("admin.hsi.loading", null, "Cargando…")) + "</p>";
+    host.innerHTML = window.sanaEmptyState({ kind: "loading", title: T("admin.hsi.loading", null, "Cargando…") });
   }
 
   function requestLink(c) {
@@ -318,34 +333,19 @@ export function mount(host, options) {
   // With the server sending, the journal's own share already says it.
   function stateHtml() {
     if (!estado || estado.modo === "servidor" || !estado.modo_texto) return "";
-    return '<h2 class="hsi-modo" data-hsi-mode="' + esc(estado.modo) + '">' + esc(estado.modo_texto) + "</h2>" +
+    // A lead sentence under the screen's own title, never a heading larger
+    // than it: the page has one title, sections sit below it.
+    return '<p class="hsi-modo" data-hsi-mode="' + esc(estado.modo) + '">' + esc(estado.modo_texto) + "</p>" +
       (estado.motivo_texto ? '<p class="hsi-motivo">' + esc(estado.motivo_texto) + "</p>" : "");
   }
 
-  // One row per center: its HSI institution number, or «Sin número» — marked
-  // where the extension loads the turnos, because it is the one reading it.
+  // One row per center through the shared list (hsi-sync.mjs centrosHtml):
+  // its HSI institution number, or the link that opens the center on that
+  // field — marked where the extension loads the turnos, the one reading it.
   function centersHtml() {
-    var centros = (estado && estado.centros) || [];
-    if (!centros.length) return "";
-    var colCentro = T("admin.hsi.col_center", null, "Centro");
-    var colNumero = T("admin.hsi.col_institution", null, "Institución en HSI");
-    var falta = T("admin.hsi.no_number", null, "Sin número");
-    var marca = estado.modo === "extension" ? '<span class="hsi-falta-dot"></span>' : "";
-    var filas = centros.map(function (c) {
-      var name = esc(c.nombre || c.slug || "");
-      var centro = c.slug
-        ? '<a href="/admin/centers?item=' + encodeURIComponent(c.slug) + '">' + name + "</a>"
-        : name;
-      var numero = c.institucion
-        ? esc(c.institucion)
-        : '<span class="hsi-falta" data-hsi-missing>' + marca + esc(falta) + "</span>";
-      return '<tr><td data-label="' + esc(colCentro) + '">' + centro + "</td>" +
-        '<td data-label="' + esc(colNumero) + '">' + numero + "</td></tr>";
-    }).join("");
-    return '<div class="hsi-title"><h2>' + esc(T("admin.hsi.centers_heading", null, "Instituciones en HSI")) + "</h2></div>" +
-      '<div class="cnt-table-wrap"><table class="cnt-table hsi-centros"><thead><tr>' +
-      '<th class="cnt-th">' + esc(colCentro) + '</th><th class="cnt-th">' + esc(colNumero) + "</th>" +
-      "</tr></thead><tbody>" + filas + "</tbody></table></div>";
+    var lista = HsiSync.centrosHtml((estado && estado.centros) || [], { marcar: estado && estado.modo === "extension" });
+    if (!lista) return "";
+    return Title.groupHtml({ text: T("admin.hsi.centers_heading", null, "Instituciones en HSI"), cls: "hsi-title" }) + lista;
   }
 
   function render() {
@@ -375,7 +375,7 @@ export function mount(host, options) {
     var sin = '<span class="hsi-sin">—</span>';
     var cuerpo;
     if (!conflictos.length) {
-      cuerpo = '<p class="hsi-vacio">' + esc(T("admin.hsi.no_conflicts", null, "No hay conflictos que necesiten a una persona: lo demás se resuelve solo.")) + "</p>";
+      cuerpo = window.sanaEmptyState({ inline: true, title: T("admin.hsi.no_conflicts", null, "No hay conflictos que necesiten a una persona: lo demás se resuelve solo.") });
     } else {
       var filas = conflictos.map(function (c) {
         var fecha = c.fecha ? esc(hsiFecha(c.fecha)) : sin;
@@ -387,7 +387,7 @@ export function mount(host, options) {
           ? '<button type="button" class="btn" data-hsi-apply data-cf="' + esc(c.conflicto_id) + '" data-accion="' + esc(rec.accion) + '">' + esc(rec.label) + "</button>"
           : sin;
         var alt = rs.length > 1
-          ? '<select class="hsi-alt" data-cf="' + esc(c.conflicto_id) + '" aria-label="' + esc(T("admin.hsi.other_resolution_aria", null, "Otra resolución")) + '"><option value="">' + esc(T("admin.hsi.other_option", null, "Otra opción…")) + "</option>" +
+          ? '<select class="adm-sel hsi-alt" data-cf="' + esc(c.conflicto_id) + '" aria-label="' + esc(T("admin.hsi.other_resolution_aria", null, "Otra resolución")) + '"><option value="">' + esc(T("admin.hsi.other_option", null, "Otra opción…")) + "</option>" +
             rs.slice(1).map(function (r) { return '<option value="' + esc(r.accion) + '">' + esc(r.label) + "</option>"; }).join("") + "</select>"
           : sin;
         return "<tr>" +
@@ -401,21 +401,24 @@ export function mount(host, options) {
       }).join("");
       cuerpo = '<div class="cnt-table-wrap hsi-tabla-wrap"><table class="cnt-table hsi-tabla">' +
         "<thead><tr>" +
-        '<th class="cnt-th">' + esc(cols.fecha) + '</th><th class="cnt-th">' + esc(cols.paciente) + "</th>" +
-        '<th class="cnt-th">' + esc(cols.medico) + '</th><th class="cnt-th">' + esc(cols.problema) + "</th>" +
-        '<th class="cnt-th">' + esc(cols.resolucion) + '</th><th class="cnt-th">' + esc(cols.otras) + "</th>" +
+        Filters.headHtml([cols.fecha, cols.paciente, cols.medico, cols.problema, cols.resolucion, cols.otras]
+          .map(function (label) { return { label: label }; }), null, { sortable: false }) +
         "</tr></thead><tbody>" + filas + "</tbody></table></div>";
     }
     var resueltos = (panel.resueltos || []).length
       ? '<details class="hsi-resueltos"><summary>' + esc(T("admin.hsi.resolved_auto", { n: panel.resueltos.length }, "Resueltos automáticamente ({n})")) + "</summary>" +
         '<div class="cnt-table-wrap"><table class="cnt-table"><thead><tr>' +
-        '<th class="cnt-th">' + esc(T("admin.hsi.col_when", null, "Cuándo")) + '</th><th class="cnt-th">' + esc(cols.resolucion) + "</th></tr></thead><tbody>" +
+        Filters.headHtml([T("admin.hsi.col_when", null, "Cuándo"), cols.resolucion]
+          .map(function (label) { return { label: label }; }), null, { sortable: false }) + "</tr></thead><tbody>" +
         panel.resueltos.map(function (r) { return "<tr><td>" + esc(hsiCuando(r.cuando)) + "</td><td>" + esc(r.texto) + "</td></tr>"; }).join("") +
         "</tbody></table></div></details>"
       : "";
     host.innerHTML = stateHtml() + hero +
-      '<div class="hsi-title"><h2>' + esc(T("admin.hsi.conflicts_heading", null, "Conflictos")) + (conflictos.length ? " (" + conflictos.length + ")" : "") + "</h2>" +
-      '<button type="button" class="btn btn-quiet" id="hsi-rescan-btn">' + esc(T("admin.hsi.rescan", null, "Volver a revisar")) + "</button></div>" +
+      Title.groupHtml({
+        text: T("admin.hsi.conflicts_heading", null, "Conflictos") + (conflictos.length ? " (" + conflictos.length + ")" : ""),
+        action: '<button type="button" class="btn btn-quiet" id="hsi-rescan-btn">' + esc(T("admin.hsi.rescan", null, "Volver a revisar")) + "</button>",
+        cls: "hsi-title",
+      }) +
       cuerpo + resueltos + centersHtml();
   }
 
@@ -489,7 +492,7 @@ export function mount(host, options) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ accion: accion, conflictos: [Number(cf)] }),
       signal: token.controller.signal
-    }).then(function (r) {
+    }).then(trabajoListo).then(function (r) {
       if (r.aborted) return;
       return classify(r, gen).then(function (go) {
         if (!go || flight !== token) return;
@@ -523,7 +526,7 @@ export function mount(host, options) {
     return fetchOutcome("/api/admin/hsi-sync/resolver", {
       method: "POST",
       signal: token.controller.signal
-    }).then(function (r) {
+    }).then(trabajoListo).then(function (r) {
       if (r.aborted) return;
       return classify(r, gen).then(function (go) {
         if (!go || flight !== token) return;
@@ -599,6 +602,9 @@ export function mount(host, options) {
     importStatic("platform/i18n.mjs"),
     importStatic("platform/dates.mjs"),
     importStatic("platform/format.mjs"),
+    importStatic("platform/hsi-sync.mjs"),
+    importStatic("platform/admin-title.mjs"),
+    importStatic("platform/admin-filter-controls.mjs"),
   ]);
   // The page's load deadline ends when the dependencies are in; the first
   // reads after that are the screen's own waiting and failure states.
@@ -609,6 +615,9 @@ export function mount(host, options) {
     I18n = take(mods[1], "platform/i18n.mjs", function (m) { return typeof m.t === "function"; });
     Dates = take(mods[2], "platform/dates.mjs", function (m) { return typeof m.corta === "function" && typeof m.relativo === "function"; });
     Format = take(mods[3], "platform/format.mjs", function (m) { return typeof m.nombre === "function"; });
+    HsiSync = take(mods[4], "platform/hsi-sync.mjs", function (m) { return typeof m.centrosHtml === "function"; });
+    Title = take(mods[5], "platform/admin-title.mjs", function (m) { return typeof m.groupHtml === "function"; });
+    Filters = take(mods[6], "platform/admin-filter-controls.mjs", function (m) { return typeof m.headHtml === "function"; });
     return bind();
   }).catch(function (error) {
     if (!alive()) return;

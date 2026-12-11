@@ -52,11 +52,11 @@ test('F1: tres barras con nombre accesible (nivel + en cuántos turnos se basa);
   const good = F.barsHtml({ banda: 'viene-siempre', nivel: 'good', puntaje: 91, hechos: 7 }, T);
   assert.equal(segments(good), 3);
   assert.equal(filled(good), 3);
-  assert.match(good, /role="img" aria-label="Viene siempre · según 7 turnos"/);
+  assert.match(good, /role="img" aria-label="Viene siempre, según 7 turnos"/);
   assert.match(good, /queue-forecast--good/);
   const warn = F.barsHtml({ banda: 'falta-a-veces', nivel: 'warn', puntaje: 60, hechos: 1 }, T);
   assert.equal(filled(warn), 2);
-  assert.match(warn, /aria-label="Falta a veces · según 1 turno"/);
+  assert.match(warn, /aria-label="Falta a veces, según 1 turno"/);
   assert.match(warn, /queue-forecast--warn/);
   const bad = F.barsHtml({ banda: 'falta-seguido', nivel: 'bad', puntaje: 20, hechos: 5 }, T);
   assert.equal(filled(bad), 1);
@@ -74,12 +74,12 @@ test('F3 en el teléfono (sin encabezado): las barras de cada fila abren la mism
   const html = F.cellHtml(r, T);
   assert.match(html, /^<button type="button" class="forecast-bars-btn" data-forecast-info="" data-no-clip-pop aria-expanded="false" aria-controls="forecast-info-pop"/);
   assert.equal(filled(html), 2);
-  assert.match(html, /data-forecast-patient="Falta a veces · según 4 turnos"/);
+  assert.match(html, /data-forecast-patient="Falta a veces, según 4 turnos"/);
   assert.match(html, /data-forecast-why="1 ausencia\n3 turnos a los que vino"/);
   // sin historial no hay nada que explicar de ese paciente: guión, no botón
   assert.doesNotMatch(F.cellHtml({ sin_historial: true }, T), /button/);
-  const pop = F.popoverHtml(T, { patient: 'Falta a veces · según 4 turnos', why: '1 ausencia\n3 turnos a los que vino' });
-  assert.match(pop, /^<p class="forecast-pop-patient">Falta a veces · según 4 turnos<\/p><ul class="forecast-pop-why"><li>1 ausencia<\/li><li>3 turnos a los que vino<\/li><\/ul>/);
+  const pop = F.popoverHtml(T, { patient: 'Falta a veces, según 4 turnos', why: '1 ausencia\n3 turnos a los que vino' });
+  assert.match(pop, /^<p class="forecast-pop-patient">Falta a veces, según 4 turnos<\/p><ul class="forecast-pop-why"><li>1 ausencia<\/li><li>3 turnos a los que vino<\/li><\/ul>/);
 });
 
 test('F3: el botón de Información es un botón real con nombre, ícono Icons8 del pack y sin ordenar la columna', () => {
@@ -97,6 +97,22 @@ test('F3: el botón de Información es un botón real con nombre, ícono Icons8 
   const css = read('static/root/admin-direct.css');
   assert.match(css, /\.forecast-info-icon\{[^}]*mask:url\(\/static\/icons\/info-sf-regular\.svg\)/);
   assert.ok(readFileSync(new URL('static/icons/info-sf-regular.svg', ROOT)).length > 200);
+});
+
+test('Pacientes de hoy, Mis pacientes y Mis turnos draw the bars and their header from this one piece', () => {
+  assert.match(F.headerHtml(), /^<span class="med-occupancy queue-forecast queue-th-bars" aria-hidden="true">(?:<span class="med-occupancy-segment is-filled"><\/span>){3}<\/span>$/);
+  for (const path of ['static/platform/admin-queue.mjs', 'static/platform/admin-doctor-patients.mjs', 'static/platform/admin-my-appointments.mjs']) {
+    const src = read(path);
+    assert.match(src, /Forecast\.headerHtml\(\)/, path + ' draws the header from the shared piece');
+    assert.doesNotMatch(src, /queue-th-bars/, path + ' keeps no copy of the header markup');
+  }
+  // Mis turnos: the cell is the shared bars button, no dot with a word.
+  const mis = read('static/platform/admin-my-appointments.mjs');
+  const cell = /function asistenciaCell\([\s\S]*?\n  \}/.exec(mis)[0];
+  assert.match(cell, /Forecast\.cellHtml\(r, T\)/);
+  assert.match(cell, /Forecast\.bandLabel\(r, T\)/);
+  assert.doesNotMatch(cell, /attendance-dot/);
+  assert.match(mis, /key: "asistencia",[^}]*min: 44, max: 44, barras: true/);
 });
 
 test('F3: la explicación dice qué cuenta y qué dicen las tres barras; todo por catálogo', () => {

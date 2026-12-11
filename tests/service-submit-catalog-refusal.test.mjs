@@ -12,7 +12,7 @@ globalThis.SANA_COUNTRY_PHONE = JSON.parse(
 const Format = await import('../static/platform/format.mjs');
 
 const NOMBRES = ['normPhone', 'onlyDigits', 'esc', 'mismoTelefono', 'telefonoDelTurno', 'telefonoParaCuenta',
-  'cuentaAActualizar', 'saveIdent', 'loadIdent', 'casoChatListo', 'submit'];
+  'centroAnimales', 'cuentaAActualizar', 'saveIdent', 'loadIdent', 'casoChatListo', 'eligioCualquiera', 'submit'];
 
 function wizard(status, body) {
   const button = {}, message = {style: {}}, calls = {horario: 0, holds: []};
@@ -20,7 +20,7 @@ function wizard(status, body) {
     slotCuando: 'lunes 9:00', preferencia: 'mañana', token: 'orden-1'};
   const c = runtime('app/modules/turnos/service.mjs', NOMBRES, {
     Format, IDENT_KEY: 'st_identity', localStorage: storage({}), AUTH_MODE: 'native',
-    host: {}, $: selector => selector === '#wz-send' ? button : message,
+    data: {}, host: {}, $: selector => selector === '#wz-send' ? button : message,
     servicio: {id: 'svc', centro: 'center'}, wiz,
     saveHoldToken: t => calls.holds.push(t), olvidarOrdenHandoff() {}, renderSuccess() {},
     recordarSlotEnUrl() {}, evStep() {}, stepHorario: () => { calls.horario++; }, stepCuenta() {},
@@ -47,7 +47,7 @@ for (const codigo of ['medico_inexistente', 'medico_no_atiende_servicio']) {
 }
 
 test('límite de turnos: la frase del servidor y el link a Mis turnos, donde se cancela (TASK-49)', async () => {
-  const detalle = 'Ya tenés 1 turno de Cardiología pedido sin atender, que es el máximo. Para pedir otro horario, cancelá el que tenés en Mis turnos y pedí uno nuevo.';
+  const detalle = 'Ya tenés 1 turno de Cardiología pedido sin atender, que es el máximo. Para ir otro día o a otra hora, tocá «Cambiar día u hora» en ese turno, en Mis turnos. Si todavía no tiene día, cancelalo y pedí uno nuevo.';
   const w = wizard(409, {error: 'limite_turnos_activos', limite: 1, abiertas: 1, detalle,
     accion: {texto: 'Mis turnos', url: '/account#turnos'}});
   w.c.submit(usuario, usuario);

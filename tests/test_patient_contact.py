@@ -53,6 +53,17 @@ class TestContacto(unittest.TestCase):
         self.assertEqual(c, {"contacto": None, "contacto_de": None, "contacto_responsable": None,
                              "contacto_cuenta": None, "contacto_cuenta_de": None})
 
+    def test_email_de_la_cuenta_de_contacto_y_vacio_si_no_hay_o_se_repite(self):
+        cuentas = {"42000001": {"email": " ana@ejemplo.com "}, "42000002": {"email": ""},
+                   "42000003": {"email": "otro@ejemplo.com"}}
+        self.assertEqual(patient_contact.email_de("42000001", None, cuentas), "ana@ejemplo.com")
+        self.assertIsNone(patient_contact.email_de("42000002", None, cuentas))
+        self.assertIsNone(patient_contact.email_de("42000009", None, cuentas))
+        # a minor: the email is the account of whoever booked, not the child's
+        self.assertEqual(patient_contact.email_de("42000002", "42000003", cuentas), "otro@ejemplo.com")
+        # the main contact is already that address: not repeated
+        self.assertIsNone(patient_contact.email_de("42000001", None, cuentas, "ANA@ejemplo.com"))
+
 
 if __name__ == "__main__":
     unittest.main()

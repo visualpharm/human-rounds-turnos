@@ -9,6 +9,7 @@
   "nav.centers_tabs": "Centers and workshops",
   "nav.chat": "Chat with AI",
   "nav.chat_short": "Chat",
+  "nav.whatsapp": "WhatsApp",
   "nav.doctors": "Doctors",
   "nav.groups": "Workshops",
   "nav.main": "Main navigation",
@@ -18,6 +19,7 @@
   "nav.register": "Register",
   "nav.sign_in": "Sign in",
   "nav.sign_out": "Sign out",
+  "nav.skip_to_content": "Skip to content",
   "nav.studies": "Studies",
   "nav.upload_order": "Upload referral",
   "nav.whatsapp_title": "Message on WhatsApp"

@@ -158,19 +158,22 @@ function buildSection() {
 
 // ---- CSS contract -------------------------------------------------------
 test("closed filter rows hide their selects at ≤640px and no toggle survives above 640px", () => {
-  assert.match(directCss, /@media\(min-width:641px\)\{\s*\.adm5-main \.adm-filter-toggle,\.adm5-main #adm-filter-toggle\{display:none;\}/);
-  // admin-solicitudes.mjs injects «#sec-solicitudes .adm-filter-toggle» AFTER
-  // this stylesheet (same 1-1-0 specificity: order wins), so hiding the
-  // Solicitudes toggle needs a strictly higher one.
-  assert.match(directCss, /\.adm5-main #adm-filter-toggle\.adm-filter-toggle\{display:none;\}/);
-  assert.match(directCss, /\.adm5-main #tools:not\(\.filters-open\) \.adm-filter-fields\{display:none;\}/);
+  assert.match(directCss, /@media\(min-width:641px\)\{\s*\.adm5-main \.adm-filter-toggle\{display:none;\}/);
+  // Solicitudes takes the shared Toolbar and its toggle (2026-11-30): no
+  // rule for a toggle or a filter group of its own is left.
+  assert.doesNotMatch(directCss, /#adm-filter-toggle|#tools\b|\.adm-search-row|\.adm-filter-fields\{/);
   // A chooser marked .adm-picker («Mis pacientes» doctor) is not a filter: never folded.
   assert.match(directCss, /\.adm5-main :is\(\.cnt-toolbar-filters,\.queue-controls\):not\(\.filters-open\) select\.adm-sel:not\(\.adm-picker\)\{display:none;\}/);
   // The phone toggle is a 44px secondary icon button; when open, each select
   // returns inline with its measured width instead of the queue's full-width stack.
-  assert.match(directCss, /@media\(max-width:640px\)\{\s*\.adm5-main \.adm-filter-toggle,\.adm5-main #adm-filter-toggle\{width:44px;min-width:44px;height:44px;min-height:44px;padding:0;/);
-  assert.match(directCss, /\.adm5-main :is\(\.cnt-toolbar-filters,\.queue-controls\)\.filters-open select\.adm-sel,\s*\.adm5-main \.cnt-toolbar-filters:has\(#pac-q\)\.filters-open select\.adm-sel\{flex:0 1 auto;width:var\(--control-fit-width,auto\);min-width:0;max-width:100%;\}/);
-  assert.match(directCss, /\.adm5-main :is\(\.cnt-toolbar-filters,\.queue-controls\) :is\(input\[type=search\],\.cnt-search,\.adm-search\),\s*\.adm5-main \.cnt-toolbar-filters:has\(#pac-q\) #pac-q\{flex:1 1 auto;min-width:0;/);
+  assert.match(directCss, /@media\(max-width:640px\)\{\s*\.adm5-main \.adm-filter-toggle\{width:44px;min-width:44px;height:44px;min-height:44px;padding:0;/);
+  // One rule for every list's row: no Pacientes copy (#pac-q) since the module
+  // grids it overrode are gone (2026-11-30).
+  assert.match(directCss, /\.adm5-main :is\(\.cnt-toolbar-filters,\.queue-controls\)\.filters-open select\.adm-sel\{flex:0 1 auto;width:var\(--control-fit-width,auto\);min-width:0;max-width:100%;\}/);
+  assert.match(directCss, /\.adm5-main :is\(\.cnt-toolbar-filters,\.queue-controls\) :is\(input\[type=search\],\.cnt-search,\.adm-search\)\{flex:1 1 auto;min-width:0;/);
+  assert.doesNotMatch(directCss, /:has\(#pac-q\)/);
+  // The three-filter line break is for the tablet; on the phone the search shares its line with the toggle.
+  assert.match(directCss, /@media\(min-width:641px\)\{\s*@container cnt-filtros \(max-width:719px\)\{/);
 });
 
 test("the filter funnel is the Icons8 file, never a drawn svg", () => {
@@ -241,6 +244,32 @@ test("a queue row whose only folded control is «Mostrar horarios libres» still
   assert.equal(bare.querySelectorAll("[data-filter-toggle]").length, 0, "nothing to fold, no funnel");
 });
 
+test("a funnel the server already drew is wired once, not planted a second time", () => {
+  // Pacientes de hoy, 2026-11-16: the server draws the row with its funnel, so
+  // the funnel is not planted a moment later on a line of its own (360 px).
+  const sec = buildSection();
+  const { row, search, sel1, sel2 } = buildRow();
+  const drawn = new FakeEl("button", "adm-filter-toggle");
+  drawn.setAttribute("data-filter-toggle", "");
+  drawn.setAttribute("aria-expanded", "false");
+  const badge = new FakeEl("span", "adm-filter-count");
+  badge.hidden = true;
+  drawn.appendChild(badge);
+  row.insertBefore(drawn, sel1);
+  sec.appendChild(row);
+  ControlFit.enhanceFilterBars(sec);
+  ControlFit.enhanceFilterBars(sec);
+  assert.equal(row.querySelectorAll("[data-filter-toggle]").length, 1);
+  assert.equal(search.nextSibling, drawn);
+  assert.equal((drawn.listeners.click || []).length, 1, "one click handler, so one press opens the row");
+  assert.equal(badge.textContent, "1");
+  drawn.listeners.click[0]();
+  assert.ok(row.classList.contains("filters-open"));
+  assert.equal(drawn.getAttribute("aria-expanded"), "true");
+  assert.ok(sel2);
+  drawn.listeners.click[0](); // closed again: the open state is remembered per section
+});
+
 test("changing a select keeps the badge live through the shared change listener", () => {
   const sec = buildSection();
   const { row, sel1, sel2 } = buildRow();
@@ -262,6 +291,28 @@ test("changing a select keeps the badge live through the shared change listener"
   change({ target: sel2 });
   assert.equal(badge.textContent, "0");
   assert.equal(badge.hidden, true, "an empty count hides the badge");
+  assert.ok(!btn.classList.contains("on"), "no filter set: the funnel is plain");
+  sel2.selectedIndex = 1;
+  change({ target: sel2 });
+  assert.ok(btn.classList.contains("on"), "a filter set marks the funnel on every list");
+});
+
+test("Escape folds the open filters back, on every list", () => {
+  const sec = buildSection();
+  sec.id = "sec-escape";
+  const { row } = buildRow();
+  sec.appendChild(row);
+  ControlFit.enhanceFilterBars(sec);
+  const btn = row.querySelector("[data-filter-toggle]");
+  const key = row.listeners.keydown[0];
+  key({ key: "Escape" });
+  assert.ok(!row.classList.contains("filters-open"));
+  btn.listeners.click[0]();
+  key({ key: "a" });
+  assert.ok(row.classList.contains("filters-open"), "any other key leaves the filters open");
+  key({ key: "Escape" });
+  assert.ok(!row.classList.contains("filters-open"));
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
 });
 
 test("opening a row survives the module re-rendering that row", () => {
@@ -287,22 +338,19 @@ test("opening a row survives the module re-rendering that row", () => {
   assert.equal(btn2.querySelector(".adm-filter-count").textContent, "2");
 });
 
-test("Solicitudes' text button keeps its aria-label and swaps the label span for the icon", () => {
-  const tools = new FakeEl("div", "adm-tools");
-  tools.setAttribute("id", "tools");
-  const btn = new FakeEl("button", "adm-filter-toggle");
-  btn.setAttribute("id", "adm-filter-toggle");
-  btn.setAttribute("aria-label", "Filtros");
-  const label = new FakeEl("span", "adm-filter-label");
-  label.textContent = "Filtros";
-  btn.appendChild(label);
-  tools.appendChild(btn);
-
-  ControlFit.enhanceFilterBars(tools);
-  assert.equal(btn.querySelector(".adm-filter-label"), null, "text label replaced");
-  assert.equal(btn.querySelector(".adm-filter-icon").innerHTML, "");
-  assert.equal(btn.querySelector(".adm-filter-icon").getAttribute("aria-hidden"), "true");
-  assert.equal(btn.getAttribute("aria-label"), "Filtros", "i18n aria-label survives");
-  // The button itself is not re-wired: admin-app.js already owns its click.
-  assert.equal(btn.listeners.click, undefined);
+test("Solicitudes has no filter toggle of its own: its row is the Toolbar's, wired like every list", () => {
+  const read = (rel) => fs.readFileSync(new URL("../" + rel, import.meta.url), "utf8");
+  const tpl = read("templates/admin/solicitudes.html");
+  const app = read("static/root/admin-app.js");
+  const fit = read("static/platform/admin-control-fit.mjs");
+  for (const old of ["adm-filter-toggle", "adm-filter-fields", "adm-filter-label", "adm-search-row"]) {
+    assert.ok(!tpl.includes(old), "the template no longer writes " + old);
+    assert.ok(!app.includes(old), "the controller no longer wires " + old);
+  }
+  assert.doesNotMatch(app, /setFiltersOpen/);
+  assert.doesNotMatch(fit, /adm-filter-label/);
+  // The controller sets a filter from code (a link, «Limpiar»): it tells the
+  // row, so the shared badge recounts as it does after a hand-made choice.
+  assert.match(app, /function avisarFiltros\(\)\{\s*const row=\$\('#sec-solicitudes \.cnt-toolbar-filters'\);/);
+  assert.match(app, /podarFiltros\(\);\s*avisarFiltros\(\);/);
 });

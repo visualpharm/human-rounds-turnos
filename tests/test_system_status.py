@@ -625,10 +625,17 @@ class TestHsi(Base):
         self.assertIn("El conector HSI no está activo", modo["detalle"])
         centros = self._item(c, "Instituciones en HSI")
         self.assertEqual(centros["valor"], "1 de 3 centros con número")
-        self.assertEqual(centros["detalle"], "Hospital 1086 · Sin número: CAPS Norte, CAPS Sur")
+        self.assertEqual(centros["detalle"], "Hospital 1086, Sin número: CAPS Norte, CAPS Sur")
         # The extension is what reads the number: a center without it is a warning here.
         self.assertEqual(centros["estado"], "warn")
-        self.assertEqual(centros["enlace"]["href"], "/admin/hsi")
+        # The row carries the centers for the panel's one list (each missing
+        # number with the link that sets it), not a «Ver por centro» link.
+        self.assertNotIn("enlace", centros)
+        self.assertEqual([(x["slug"], x["institucion"]) for x in centros["centros"]],
+                         [("hospital", "1086"), ("caps", ""), ("sur", "")])
+        self.assertTrue(centros["marcar"])
+        # The sync is off here: the mode is neutral, never a green dot.
+        self.assertEqual(modo["estado"], "na")
         self.assertEqual(c["estado"], "warn")
 
     def test_without_a_connector_nor_the_extension_it_is_off(self):

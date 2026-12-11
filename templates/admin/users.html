@@ -32,7 +32,7 @@
     function showControllerLoadError() {
       var msg = (status && status.getAttribute("data-controller-load-error"))
         || "No se pudo cargar. Reintentá.";
-      if (sec) sec.innerHTML = '<p class="adm-empty" role="alert">' + msg + "</p>";
+      if (sec) sec.innerHTML = window.sanaEmptyState({ kind: "error", title: msg });
     }
     var url = window.SANA_STATIC && window.SANA_STATIC["platform/admin-users.mjs"];
     if (!url) {

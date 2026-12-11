@@ -10,7 +10,9 @@ opaque dated review attestation. `golden.json` records the intended workload
 outcomes used by the demo seeder and future mocked profile benchmarks.
 
 The corpus deliberately covers clean digital orders, difficult handwriting,
-folded phone photographs, foreign jurisdictions, a non-medical document,
+handwritten referrals to general medicine, psychology and nutrition,
+folded phone photographs, foreign jurisdictions, three non-medical documents
+(a grooming invoice, a pharmacy receipt, a laboratory results report),
 English and Portuguese referrals, and a valid prescriber with two professional
 registration numbers. Model output is nondeterministic, so the expected
 verdicts are review anchors rather than a promise that every hosted model will
@@ -25,6 +27,15 @@ produce identical text.
 | `bad-handwriting-traumatologia-3.jpg` | Legible handwritten ankle radiography order | `parece_correcta` |
 | `english-referral-1.jpg` | English cardiology referral from the fictional local network | `parece_correcta` |
 | `foreign-jurisdiction-chile-interconsulta.jpg` | Chilean interconsultation form | `dudosa`, foreign jurisdiction |
+| `handwritten-medicina-general-1.jpg` | Handwritten referral to general medicine for hypertension follow-up | `parece_correcta` |
+| `handwritten-medicina-general-2.jpg` | Handwritten referral to general medicine for type 2 diabetes follow-up | `parece_correcta` |
+| `handwritten-medicina-general-3.jpg` | Handwritten note to general medicine with a crossed-out line and no stamp or registration | `dudosa` |
+| `handwritten-medicina-general-4.jpg` | Handwritten surgeon's referral to general medicine for a pre-surgical evaluation | `parece_correcta` |
+| `handwritten-medicina-general-5.jpg` | Handwritten on-call referral to general medicine for a persistent cough | `parece_correcta` |
+| `handwritten-nutricion-1.jpg` | Handwritten referral to nutrition for a meal plan | `parece_correcta` |
+| `handwritten-psicologia-1.jpg` | Handwritten referral to psychology for anxiety | `parece_correcta` |
+| `negative-lab-result-1.jpg` | Laboratory results report uploaded instead of a referral | `documento_equivocado` |
+| `negative-pharmacy-receipt-1.jpg` | Pharmacy receipt uploaded instead of a referral | `documento_equivocado` |
 | `photographed-folded-imagenes-2.jpg` | Folded phone photograph of an imaging order | `parece_correcta` |
 | `photographed-folded-laboratorio-1.jpg` | Folded and glared phone photograph of a laboratory order | `parece_correcta` |
 | `portuguese-sus-referral.jpg` | Portuguese Brazilian referral | `dudosa`, foreign jurisdiction |

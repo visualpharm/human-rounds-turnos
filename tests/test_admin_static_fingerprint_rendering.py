@@ -87,24 +87,29 @@ class TestAdminStaticFingerprintRendering(unittest.TestCase):
         # resolving its loader through window.SANA_STATIC in the same commit.
         self.assertEqual(static_fingerprint.CLIENT_LOADED,
                          {"platform/nav.mjs", "platform/directory.mjs", "platform/account-form.mjs", "platform/dependents.mjs",
-                     "platform/account-requests.mjs", "platform/account-labs.mjs",
+                     "platform/account-requests.mjs", "platform/account-labs.mjs", "platform/appointment-card.mjs", "platform/animal-form.mjs",
                      "platform/dni-barcode.mjs", "platform/dni-scan.mjs", "platform/age.mjs",
-                     "platform/calendar-grid.mjs", "platform/hours.mjs", "platform/dates.mjs",
+                     "platform/calendar-grid.mjs", "platform/hours.mjs", "platform/given-names.mjs", "platform/dates.mjs",
                      "platform/format.mjs", "platform/prep.mjs", "platform/islands.mjs",
                      "platform/turnstile.mjs", "platform/passkeys.mjs", "platform/admin-combo.mjs", "platform/admin-filter-controls.mjs",
                      "platform/admin-patient-summary.mjs", "platform/admin-preferences.mjs", "platform/admin-table.mjs",
+                     "platform/admin-queue-table.mjs", "platform/admin-title.mjs", "platform/animal-form.mjs",
                      "platform/admin-session.mjs", "platform/i18n.mjs", "platform/week.mjs",
                      "platform/admin-charts.mjs", "platform/search.mjs", "platform/admin-login.mjs",
-                     "platform/listing.mjs", "platform/admin-solicitudes.mjs", "platform/admin-hours-editor.mjs",
+                     "platform/listing.mjs", "platform/listing.css", "platform/admin-solicitudes.mjs", "platform/admin-hours-editor.mjs",
+                     "platform/admin-close-wizard.mjs", "platform/account-animals.mjs",
                      "platform/admin-users.mjs",
                      "platform/admin-prompts.mjs", "platform/admin-legal.mjs", "platform/admin-knowledge.mjs",
+                     "platform/admin-jobs.mjs",
                      "platform/chat-widget.mjs",
                      "platform/chat-ui.mjs",
                      "platform/admin-create-appointment.mjs", "platform/backup-key.mjs",
                      "platform/hsi-sync.mjs",
-                     "platform/attendance-forecast.mjs",
+                     "platform/attendance-forecast.mjs", "platform/change-history.mjs", "platform/given-names.mjs",
                      "platform/intake-explainer.mjs",
-                     "platform/print-head.mjs", "platform/analytics.mjs"})
+                     "platform/print-head.mjs", "platform/a11y.mjs", "platform/analytics.mjs", "platform/animal-breeds.mjs",
+                     "platform/choice-tiles.mjs",
+                     "platform/account-animals.mjs"})
         for name in static_fingerprint.CLIENT_LOADED:
             with self.subTest(name=name):
                 self.assertTrue(os.path.isfile(static_fingerprint._physical_path(name)))
@@ -368,7 +373,9 @@ class TestPatientShellStaticFingerprintRendering(unittest.TestCase):
         # occurrence is no longer its loading tag.
         service_url = static_fingerprint.module_url("modules/turnos/service.mjs")
         self.assertIn(service_url, self.html)
-        self.assertIn('<script type="importmap">', self.html)
+        # wz-upload arrives by its fingerprinted URL (cfg.uploadUrl), no import map.
+        self.assertNotIn('<script type="importmap">', self.html)
+        self.assertIn(static_fingerprint.module_url("modules/turnos/wz-upload.mjs"), self.html)
         self.assertIn("takePendingFile: takePendingFile", self.html)
         self.assertNotIn('src="' + service_url + '" defer', self.html)
         self.assertNotIn("dependents.js", self.html)

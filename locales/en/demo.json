@@ -7,5 +7,8 @@
   "demo.banner.link_doctor_demo": "Doctor console",
   "demo.banner.link_patient_demo": "Patient",
   "demo.banner.link_public_site": "Public site",
-  "demo.banner.public": "Demo. All data is fictional."
+  "demo.banner.link_zoonosis": "Zoonosis panel",
+  "demo.banner.public": "Demo. All data is fictional.",
+  "demo.banner.link_doctor_short": "Doctor",
+  "demo.banner.link_zoonosis_short": "Zoonosis"
 }

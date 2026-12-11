@@ -4,6 +4,7 @@ Curada del git log: sólo cambios que un paciente o el hospital notan (nada de
 espaciados ni retoques menores). Link menor gris en el footer del sitio.
 """
 
+import json
 import os
 import re
 import unittest
@@ -11,7 +12,7 @@ from unittest import mock
 
 from app.core import i18n
 from app.core import site_identity, theme, translate
-from app.patient_web import site_news, site_page_doctors
+from app.patient_web import site_news, site_news_items, site_page_doctors, site_shell
 
 import _env
 
@@ -163,7 +164,7 @@ class TestNovedadesI18n(unittest.TestCase):
 
     def test_news_translation_entries_claves_unicas(self):
         entries = site_news.news_translation_entries()
-        total_items = sum(len(items) for _fecha, items in site_news._NEWS)
+        total_items = sum(len(items) for _fecha, items in site_news_items._NEWS)
         self.assertEqual(len(entries), total_items)
         keys = [k for k, _t in entries]
         self.assertEqual(len(keys), len(set(keys)))
@@ -229,7 +230,7 @@ class TestNovedadesAudiencia(unittest.TestCase):
         self.assertNotIn("Fotos reales", _plain(_demo()))
 
     def test_ninguna_entrada_del_personal_ni_retirada_en_la_pagina(self):
-        hidden = [it for _f, items in site_news._NEWS for it in items
+        hidden = [it for _f, items in site_news_items._NEWS for it in items
                   if getattr(it, "staff", False) or getattr(it, "retired", False)]
         self.assertGreater(len(hidden), 50)
         pages = [_plain(p) for p in (_demo(), _demo(True), _reference(), _reference(True))]
@@ -240,7 +241,7 @@ class TestNovedadesAudiencia(unittest.TestCase):
 
     def test_los_datos_quedan_en_el_archivo_y_en_la_traduccion(self):
         # Hiding is a filter, never a deletion: keys stay positional.
-        total = sum(len(items) for _f, items in site_news._NEWS)
+        total = sum(len(items) for _f, items in site_news_items._NEWS)
         self.assertEqual(len(site_news.news_translation_entries()), total)
 
     def test_portal_oculta_lo_que_el_portal_apaga(self):
@@ -262,7 +263,7 @@ class TestNovedadesAudiencia(unittest.TestCase):
                            TURNOS_STAFF_PORTAL_LOGIN="0")
         with _env.patched_env(own):
             pages = [_plain(_demo()), _plain(_reference())]
-            off = site_news._portal_off_features()
+            off = site_shell.portal_off_features()
         self.assertEqual(off, set())
         for page in pages:
             for phrase in (sign_up, unverified, photo, assistant):
@@ -270,10 +271,10 @@ class TestNovedadesAudiencia(unittest.TestCase):
         self.assertIn("RENAPER", pages[1])
         with _env.patched_env(gateway):
             pages = [_plain(_demo()), _plain(_reference())]
-            off = site_news._portal_off_features()
+            off = site_shell.portal_off_features()
         self.assertEqual(off, {"own_signup", "assistant_link"})
-        marked = [_plain(it)[:60] for _f, items in site_news._NEWS for it in items
-                  if it.__class__ is site_news._Item
+        marked = [_plain(it)[:60] for _f, items in site_news_items._NEWS for it in items
+                  if it.__class__ is site_news_items._Item
                   and (it.own_signup or it.assistant_link)]
         self.assertGreaterEqual(len(marked), 12)
         for page in pages:
@@ -289,17 +290,17 @@ class TestNovedadesAudiencia(unittest.TestCase):
         self.assertIn(assistant, page)
 
     def test_marcas_de_portal_se_combinan(self):
-        item = site_news.D(site_news.R(site_news.P("x")))
+        item = site_news_items.D(site_news_items.R(site_news_items.P("x")))
         self.assertTrue(item.own_signup and item.reference and item.requested)
         self.assertFalse(site_news._public(item, True, {"own_signup"}))
         self.assertTrue(site_news._public(item, True, {"assistant_link"}))
-        self.assertTrue(site_news.M("z").assistant_link)
-        self.assertFalse(site_news.S("y").own_signup)
-        for flag in site_news._FLAGS:
-            self.assertIs(getattr(site_news._Item, flag), False)
+        self.assertTrue(site_news_items.M("z").assistant_link)
+        self.assertFalse(site_news_items.S("y").own_signup)
+        for flag in site_news_items._FLAGS:
+            self.assertIs(getattr(site_news_items._Item, flag), False)
 
     def test_marcas_se_combinan(self):
-        item = site_news.R(site_news.S(site_news.P("x")))
+        item = site_news_items.R(site_news_items.S(site_news_items.P("x")))
         self.assertTrue(item.requested and item.staff and item.reference)
         self.assertFalse(item.retired)
         self.assertEqual(item, "x")
@@ -345,7 +346,8 @@ class TestNovedadesForma(unittest.TestCase):
         self.assertIn("Julio de 2026", months)
         self.assertNotIn("<details class=\"nv-mes\" open", html)
         # The newest date is never folded away.
-        self.assertLess(html.index("<h2>14 de noviembre de 2026</h2>"),
+        newest = site_news_items._NEWS[0][0]
+        self.assertLess(html.index(f"<h2>{newest}</h2>"),
                         html.index('<details class="nv-mes">'))
         # «A pedido» is short: everything open.
         self.assertNotIn('class="nv-mes"', _demo(True))
@@ -358,6 +360,27 @@ class TestNovedadesForma(unittest.TestCase):
         for item in re.findall(r"<(?:li|p)>(.*?)</(?:li|p)>", _demo()):
             first = _plain(item).lstrip("«")[:1]
             self.assertFalse(first.islower(), item[:60])
+
+
+class TestNovedadesDemoEnglish(unittest.TestCase):
+    """The demo ships its English from the pack file, not from the cache sweep:
+    a _NEWS item without a CURRENT row there shows in Spanish on /news?lang=en
+    (the nightly demo-english-carry e2e caught it twice, 2026-12-06 and 12-08)."""
+
+    def test_every_news_item_has_a_current_english_row(self):
+        path = os.path.join(_ROOT, "packs", "example-town", "l10n.en.json")
+        with open(path, encoding="utf-8") as fh:
+            rows = json.load(fh)
+        bad = []
+        for key, text in site_news.news_translation_entries():
+            row = rows.get(key)
+            if not row or row[0] != translate._hash(text):
+                bad.append(key)
+        self.assertEqual(
+            bad, [],
+            "packs/example-town/l10n.en.json lacks a current English row for these "
+            "novedades entries (translate_pack.py --lang en, then "
+            "export_pack_l10n.py --lang en): " + ", ".join(bad))
 
 
 if __name__ == "__main__":

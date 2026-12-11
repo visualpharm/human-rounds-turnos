@@ -107,6 +107,10 @@ CENTROS = [
             "Hacerte un electrocardiograma o una ergometría",
             "Vacunarte en la campaña antigripal",
         ],
+        # One entry per job: the id of the service the job IS, or None when
+        # the job names no single service (the center page links the bullet
+        # through it in every language; usability round 6, 2026-11-27, #44).
+        "jobs_servicios": ["guardia-sampleton-hospital", None, None, "vacunacion-antigripal-hospital"],
         "maps_url": "https://maps.google.com/?q=Main+Rd.+123",
         "bookable": True,
     },
@@ -124,6 +128,8 @@ CENTROS = [
             "Llevar a tu hijo al pediatra",
             "Sacar turno de ginecología o de odontología",
         ],
+        "jobs_servicios": ["vacunacion-riverside-clinic", "demanda-espontanea-riverside-clinic",
+                           "pediatria-riverside-clinic", None],
         "maps_url": "https://maps.google.com/?q=Station+St.+456",
         "bookable": True,
     },
@@ -141,6 +147,8 @@ CENTROS = [
             "Empezar kinesiología con orden",
             "Ir al taller de gimnasia para adultos mayores",
         ],
+        "jobs_servicios": ["medicina-general-lakeview-clinic", "nutricion-lakeview-clinic",
+                           "kinesiologia-lakeview-clinic", "taller-gimnasia-lakeview-clinic"],
         "maps_url": "https://maps.google.com/?q=Harbor+Ave.+789",
         "bookable": True,
     },
@@ -158,6 +166,8 @@ CENTROS = [
             "Sacar turno de pediatría",
             "Hacer la pesquisa auditiva neonatal",
         ],
+        "jobs_servicios": ["control-prenatal-maternity", "peso-talla-bebes-maternity",
+                           "pediatria-maternity", "otoemisiones-maternity"],
         "maps_url": "https://maps.google.com/?q=Garden+Ave.+500",
         "bookable": True,
     },
@@ -174,6 +184,7 @@ CENTROS = [
             "Sacarte una radiografía o una ecografía",
             "Retirar el resultado de un estudio",
         ],
+        "jobs_servicios": ["laboratorio-anexo", None, "entrega-resultados-anexo"],
         "maps_url": "https://maps.google.com/?q=Central+Dr.+234",
         "bookable": True,
     },
@@ -198,7 +209,7 @@ CLUSTERS = [
     {"id": "gineco", "nombre": "Ginecología y obstetricia", "top": 8},
     {"id": "odontologia", "nombre": "Odontología", "top": 9},
     {"id": "vacunas-prevencion", "nombre": "Vacunas y prevención", "top": 10},
-    {"id": "otorrino-fono", "nombre": "Otorrinolaringología y fonoaudiología", "top": 11},
+    {"id": "otorrino-fono", "nombre": "Oído, nariz y garganta", "top": 11},
     {"id": "grupos", "nombre": "Grupos y talleres", "top": 12},
     {"id": "otras", "nombre": "Otras especialidades", "top": 13},
     # Same shape as Pinamar's card (kind walkin + descripcion): the walk-in
@@ -441,6 +452,60 @@ def _agenda_de_sus_servicios(medicos, servicios):
     return out
 
 
+_DIAS_NOMBRE = {"lunes": 1, "martes": 2, "miércoles": 3, "jueves": 4, "viernes": 5,
+                "sábado": 6, "domingo": 0}
+
+
+def _ventana_de_horario(horario):
+    """(days, desde, hasta) of a sign like «Lunes a viernes de 7 a 10 h»."""
+    import re
+    m = re.fullmatch(r"(\w+) a (\w+) de (\d+) a (\d+) h", horario.strip(), re.I)
+    assert m, f"horario sin ventana simple: {horario!r}"
+    d0, d1 = _DIAS_NOMBRE[m.group(1).lower()], _DIAS_NOMBRE[m.group(2).lower()]
+    dias = tuple(range(d0, d1 + 1))
+    return dias, f"{int(m.group(3)):02d}:00", f"{int(m.group(4)):02d}:00"
+
+
+def _recortar_a_horario_del_servicio(medicos, servicios):
+    """The doctors of a same-day walk-in service (`apertura_mismo_dia`) never
+    work outside the service's own hours. The same-day slots come from the
+    pool's windows, so a lab open Mon-Fri 7-10 h offered «Sacar hoy» on a
+    Saturday through a technician with Saturday hours (2026-11-28)."""
+    import sys
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    from app.modules.turnos import schedule_policy
+
+    def recorta(franjas, dias_s, desde_s, hasta_s):
+        out = []
+        for f in franjas:
+            dias = [d for d in f["dias"] if d in dias_s]
+            desde, hasta = max(f["desde"], desde_s), min(f["hasta"], hasta_s)
+            if dias and desde < hasta:
+                out.append(dict(f, dias=dias, desde=desde, hasta=hasta))
+        return out
+
+    out = list(medicos)
+    for s in servicios:
+        if not (s.get("apertura_mismo_dia") and s["modo"] in _NO_APPOINTMENT_MODES):
+            continue
+        dias_s, desde_s, hasta_s = _ventana_de_horario(s["horario"])
+        for k, m in enumerate(out):
+            if not schedule_policy.belongs(m, s, peers=out):
+                continue
+            centros = []
+            for c in m["centros"]:
+                if c["centro"] == s["centro"]:
+                    fr = recorta(c["franjas"], dias_s, desde_s, hasta_s)
+                    if not fr:  # nothing left: the service's own window
+                        fr = [{"dias": list(dias_s), "desde": desde_s, "hasta": hasta_s, "cada_min": 20}]
+                    c = dict(c, franjas=fr)
+                centros.append(c)
+            propio = next((c["franjas"] for c in centros if c["centro"] == m["centro"]), [])
+            out[k] = dict(m, centros=centros, agenda={"franjas": list(propio), "excepciones": []})
+    return out
+
+
 def _agenda_de(franjas):
     """Single-band shorthand {dias,desde,hasta,cada_min} when there's only
     one band, the {franjas,excepciones} multi-band form otherwise — same
@@ -546,6 +611,9 @@ _MEDICOS_EXTRA = [
     ("Leandro", "Ojeda", "tomografia-anexo", "Diagnóstico por imágenes"),
     ("Soledad", "Vallejos", "retinografia-anexo", "Oftalmología"),
     ("Ignacio", "Peralta", "urologia-hospital", "Urología"),
+    # Appended last (2026-11-29) so every earlier doctor keeps its template.
+    ("Lorena", "Bravo", "ecografia-mamaria-maternity", "Diagnóstico por imágenes"),
+    ("Tomás", "Varela", "monitoreo-fetal-maternity", "Diagnóstico por imágenes"),
 ]
 
 
@@ -599,23 +667,40 @@ def _medicos_extra(servicios, desde):
 #               modes only), descripcion_extra.
 _NO_APPOINTMENT_MODES = ("walkin", "walkin_con_orden")
 
+# What a patient calls a vaccine or its booklet, on every vaccination room.
+_VACUNAS_LEGAS = [
+    "antitetánica", "tétanos", "doble adultos", "triple viral", "hepatitis b",
+    "antigripal", "vacuna de la gripe", "carnet de vacunas", "carnet de vacunación",
+    "libreta de vacunas", "libreta de vacunación", "calendario de vacunas",
+]
+
+# What a patient says when the family doctor should renew a prescription, on
+# every general-medicine row: «Necesito un médico para renovar mis
+# medicamentos para la presión» found only nursing and cardiology (usability
+# round 50, J7; tests/usability-round50-search.test.mjs).
+_RECETA_LEGAS = ["renovar receta", "renovar medicamentos", "receta de medicamentos", "medicación habitual"]
+
 _SERVICIOS_DEF = [
     # -- clínica (9) ----------------------------------------------------
     ("medicina-general-riverside-clinic", "Medicina general", "riverside-clinic", "solicitud",
      "clinica", "especialidades", "Consultorio 1",
-     ["médico clínico", "medicina general", "clínica médica"], dict(agenda_plantilla=_con_domingo(0))),
+     ["médico clínico", "medicina general", "clínica médica"] + _RECETA_LEGAS, dict(agenda_plantilla=_con_domingo(0))),
     ("medicina-general-lakeview-clinic", "Medicina general", "lakeview-clinic", "solicitud",
      "clinica", "especialidades", "Consultorio 1",
-     ["médico clínico", "medicina general", "clínica médica"], dict(agenda_plantilla=1)),
+     ["médico clínico", "medicina general", "clínica médica"] + _RECETA_LEGAS, dict(agenda_plantilla=1)),
     ("medicina-general-maternity", "Medicina general", "maternity-center", "solicitud",
      "clinica", "especialidades", "Consultorio 1",
-     ["médico clínico", "medicina general", "clínica médica"], dict(agenda_plantilla=2)),
+     ["médico clínico", "medicina general", "clínica médica"] + _RECETA_LEGAS, dict(agenda_plantilla=2)),
     ("demanda-espontanea-riverside-clinic", "Demanda espontánea", "riverside-clinic", "walkin",
      "clinica", "especialidades", "Consultorio 1",
-     ["demanda espontánea", "urgencia", "guardia"], dict()),
+     # a walk-in clinic is a MINOR urgency: the bare «urgencia» and «guardia» are
+     # the emergency room's own words (usability round 26, J4)
+     ["demanda espontánea", "atención sin turno", "urgencia leve", "consulta de guardia"], dict()),
     ("demanda-espontanea-lakeview-clinic", "Demanda espontánea", "lakeview-clinic", "walkin",
      "clinica", "especialidades", "Consultorio 1",
-     ["demanda espontánea", "urgencia", "guardia"], dict()),
+     # a walk-in clinic is a MINOR urgency: the bare «urgencia» and «guardia» are
+     # the emergency room's own words (usability round 26, J4)
+     ["demanda espontánea", "atención sin turno", "urgencia leve", "consulta de guardia"], dict()),
     ("curaciones-riverside-clinic", "Curaciones y control de heridas", "riverside-clinic", "walkin",
      "clinica", "especialidades", "Sala de curaciones",
      ["curaciones", "heridas", "control de herida"], dict()),
@@ -654,7 +739,20 @@ _SERVICIOS_DEF = [
      dict(edad=(None, 2))),
     ("guardia-pediatrica-hospital", "Consulta espontánea de guardia pediátrica", "sampleton-hospital", "walkin",
      "pediatria", "especialidades", "Guardia",
-     ["guardia pediátrica", "urgencia pediátrica"], dict()),
+     # The symptom a parent types (usability round 6, 2026-11-27, #45).
+     ["guardia pediátrica", "urgencia pediátrica", "fiebre", "niño con fiebre",
+      "fiebre en niños", "bebé con fiebre",
+      # a blow or a fall (usability rounds 18 and 19)
+      "niño golpeado", "dolor después de un golpe", "se cayó", "se golpeó", "golpe",
+      "muñeca hinchada", "tobillo hinchado", "no levanta el brazo", "levantar el brazo",
+      "se lastimó",
+      # a burn (usability round 28, J8: no row of the catalog said one, in
+      # any language); at the END, as the guard's words below
+      "quemadura", "se quemó", "quemado", "agua hirviendo", "ampollas"],
+     # A children's service says so in its ages, as the Pediatría rows do: the
+     # search brings it next to the guard for a child's emergency by this
+     # ceiling, not by its name (usability round 27, J13).
+     dict(edad=(None, 15))),
 
     # -- cardiología (5) --------------------------------------------------
     ("cardiologia-sampleton-hospital", "Cardiología", "sampleton-hospital", "solicitud",
@@ -704,17 +802,19 @@ _SERVICIOS_DEF = [
     # -- gineco (5) ---------------------------------------------------------
     ("ginecologia-obstetricia-maternity", "Ginecología y Obstetricia", "maternity-center", "solicitud_con_orden",
      "gineco", "especialidades", "Consultorio 3",
-     ["ginecología", "obstetricia", "embarazo"], dict(agenda_plantilla=_con_domingo(0))),
+     ["ginecología", "obstetricia", "embarazo", "embarazada", "estoy embarazada"], dict(agenda_plantilla=_con_domingo(0))),
     ("control-prenatal-maternity", "Control prenatal", "maternity-center", "solicitud",
      "gineco", "especialidades", "Consultorio 3",
-     ["control prenatal", "embarazo", "obstetricia"], dict(agenda_plantilla=1)),
+     ["control prenatal", "embarazo", "obstetricia", "embarazada", "estoy embarazada", "quedé embarazada",
+      "primer control de embarazo"], dict(agenda_plantilla=1)),
     ("pap-maternity", "Papanicolaou (PAP)", "maternity-center", "solicitud_con_orden",
      "gineco", "estudios", "Consultorio 3",
      ["papanicolaou", "pap", "colposcopía"],
      dict(agenda_plantilla=([((1, 2, 3, 4, 5), "12:00", "14:00", 15)], "Lunes a viernes de 12 a 14 h"))),
     ("planificacion-familiar-riverside-clinic", "Planificación familiar y anticoncepción", "riverside-clinic", "solicitud",
      "gineco", "especialidades", "Consultorio 4",
-     ["planificación familiar", "anticoncepción", "métodos anticonceptivos"],
+     ["planificación familiar", "anticoncepción", "métodos anticonceptivos", "anticonceptivo", "diu",
+      "implante", "implante subdérmico", "chip anticonceptivo", "pastillas anticonceptivas", "inyectable"],
      dict(agenda_plantilla=2)),
     ("ginecologia-riverside-clinic", "Ginecología", "riverside-clinic", "solicitud_con_orden",
      "gineco", "especialidades", "Consultorio 4",
@@ -723,10 +823,17 @@ _SERVICIOS_DEF = [
     # -- trauma-kine (4) ------------------------------------------------
     ("traumatologia-hospital", "Traumatología", "sampleton-hospital", "solicitud_con_orden",
      "trauma-kine", "especialidades", "Consultorio 5",
-     ["traumatología", "fractura", "esguince"], dict(agenda_plantilla=_con_domingo(0))),
+     ["traumatología", "fractura", "esguince",
+      # where it hurts and how it happened (usability rounds 18 and 19)
+      "traumatólogo", "huesos", "dolor de hombro", "dolor de muñeca", "dolor de rodilla",
+      "dolor de tobillo", "dolor de espalda", "rodilla", "dolor de brazo",
+      "dolor al levantar el brazo", "lesión deportiva", "golpe", "me golpeé", "se golpeó",
+      "muñeca hinchada", "tobillo hinchado", "hinchazón", "codo", "dolor de codo", "tobillo",
+      "se me dobló", "torcedura", "no puede levantar el brazo", "no levanta el brazo"],
+     dict(agenda_plantilla=_con_domingo(0))),
     ("yeso-fracturas-hospital", "Yeso y control de fracturas", "sampleton-hospital", "walkin",
      "trauma-kine", "especialidades", "Yesería",
-     ["yeso", "control de fractura"], dict()),
+     ["yeso", "control de fractura", "fractura", "hueso roto"], dict()),
     ("kinesiologia-lakeview-clinic", "Kinesiología y rehabilitación", "lakeview-clinic", "solicitud_con_orden",
      "trauma-kine", "especialidades", "Consultorio 6",
      ["kinesiología", "rehabilitación", "fisioterapia"],
@@ -759,17 +866,22 @@ _SERVICIOS_DEF = [
      ["otorrinolaringología", "oído", "garganta"], dict(agenda_plantilla=_SABADO)),
     ("fonoaudiologia-maternity", "Fonoaudiología", "maternity-center", "solicitud",
      "otorrino-fono", "especialidades", "Consultorio 5",
-     ["fonoaudiología", "lenguaje", "audición"], dict(agenda_plantilla=4)),
+     ["fonoaudiología", "lenguaje", "audición", "habla", "voz",
+      "ronquera", "disfonía", "afonía", "afónica", "afónico"], dict(agenda_plantilla=4)),
+    # Parents tell the problem, not the specialty (usability round 4 J56).
     ("fonoaudiologia-infantil-riverside-clinic", "Fonoaudiología infantil (lenguaje)", "riverside-clinic", "solicitud",
      "otorrino-fono", "especialidades", "Consultorio 5",
-     ["fonoaudiología infantil", "trastorno del lenguaje"],
+     ["fonoaudiología infantil", "trastorno del lenguaje", "habla", "no habla", "pronuncia",
+      "tartamudea", "tartamudez"],
      dict(edad=(None, 10), agenda_plantilla=6)),
     ("audiometria-anexo", "Audiometría", "diagnostic-center", "walkin",
      "otorrino-fono", "estudios", "Servicio de imágenes",
      ["audiometría", "evaluación auditiva"], dict()),
     ("otoemisiones-maternity", "Otoemisiones acústicas (pesquisa neonatal)", "maternity-center",
      "solicitud", "otorrino-fono", "estudios", "Consultorio 5",
-     ["otoemisiones", "pesquisa auditiva neonatal", "oea"],
+     # A mother says what she wants checked, not the test's name (round 5 J67).
+     ["otoemisiones", "pesquisa auditiva neonatal", "oea", "audición", "audición del bebé",
+      "oído del bebé", "recién nacido", "bebé", "prueba de audición", "oye", "escucha"],
      dict(edad=(None, 1), agenda_plantilla=7)),
 
     # -- salud mental (5) -----------------------------------------------
@@ -842,7 +954,9 @@ _SERVICIOS_DEF = [
      dict(horario_texto="Lunes de 12 a 14 h", foto="ansiedad.jpg")),
     ("taller-memoria-lakeview-clinic", "Taller de estimulación cognitiva", "lakeview-clinic", "walkin",
      "grupos", "consultorios", "SUM",
-     ["memoria", "estimulación cognitiva", "adultos mayores"],
+     ["memoria", "estimulación cognitiva", "adultos mayores",
+      # «grupo para ejercitar la memoria con gente de mi edad» (usability round 11 J20)
+      "ejercitar la memoria", "grupo de memoria", "gente de mi edad", "olvidos"],
      dict(edad=(60, None), horario_texto="Miércoles de 14 a 15 h",
           foto="estimulacion-cognitiva.jpg")),
     ("cesacion-tabaquica-hospital", "Cesación tabáquica", "sampleton-hospital", "walkin",
@@ -851,7 +965,9 @@ _SERVICIOS_DEF = [
      dict(horario_texto="Martes de 12:30 a 13:30 h", foto="cesacion-tabaquica.jpg")),
     ("curso-embarazo-maternity", "Curso de acompañamiento del embarazo", "maternity-center", "walkin",
      "grupos", "consultorios", "SUM",
-     ["curso de embarazo", "preparto", "acompañamiento del embarazo"],
+     ["curso de embarazo", "preparto", "acompañamiento del embarazo", "parto",
+      "preparación para el parto", "prepararse para el parto", "curso de parto",
+      "clases de parto"],
      dict(horario_texto="Miércoles de 8 a 10 h", foto="acompanamiento-embarazo.jpg")),
     ("espacio-adolescentes-riverside-clinic", "Espacio para adolescentes", "riverside-clinic", "walkin",
      "grupos", "consultorios", "4",
@@ -864,15 +980,18 @@ _SERVICIOS_DEF = [
           foto="taller-escritura.jpg")),
 
     # -- vacunas y prevención (5) -------------------------------------------
+    # The vaccination rooms answer in the patient's words (_VACUNAS_LEGAS):
+    # «quiero ponerme la antitetánica porque no sé si la tengo al día» found
+    # nothing on the demo (usability round 25).
     ("vacunacion-riverside-clinic", "Vacunación", "riverside-clinic", "walkin",
      "vacunas-prevencion", "consultorios", "Vacunatorio",
-     ["vacuna", "vacunatorio", "vacunación", "calendario de vacunación"], dict()),
+     ["vacuna", "vacunatorio", "vacunación", "calendario de vacunación"] + _VACUNAS_LEGAS, dict()),
     ("vacunacion-lakeview-clinic", "Vacunación", "lakeview-clinic", "walkin",
      "vacunas-prevencion", "consultorios", "Vacunatorio",
-     ["vacuna", "vacunatorio", "vacunación"], dict()),
+     ["vacuna", "vacunatorio", "vacunación"] + _VACUNAS_LEGAS, dict()),
     ("vacunacion-maternity", "Vacunación", "maternity-center", "walkin",
      "vacunas-prevencion", "consultorios", "Vacunatorio",
-     ["vacuna", "vacunatorio", "vacunación de bebés"], dict()),
+     ["vacuna", "vacunatorio", "vacunación de bebés"] + _VACUNAS_LEGAS, dict()),
     ("vacunacion-antigripal-hospital", "Vacunación campaña antigripal", "sampleton-hospital", "walkin",
      "vacunas-prevencion", "consultorios", "Vacunatorio",
      ["vacuna antigripal", "campaña de vacunación", "gripe"],
@@ -908,11 +1027,34 @@ _SERVICIOS_DEF = [
     # Appended last so every earlier service keeps its `top`.
     ("guardia-sampleton-hospital", "Guardia", "sampleton-hospital", "walkin",
      "clinica", "consultorios", "Guardia",
+     # singular AND plural: a translated catalog has no Spanish stemming, so
+     # each form is a word of its own there; and a cut that keeps bleeding in
+     # the words a patient types (usability round 26, J4: «cortei a mão e não
+     # para de sangrar» found nothing in any language, Spanish included).
+     # New words go at the END: a translation is stored per position
+     # (`palabras.<n>` + the hash of its text), so the shipped English layer
+     # keeps every word that did not move.
      ["guardia", "guardia del hospital", "urgencias", "emergencias", "accidente",
-      "dolor de pecho", "falta de aire"],
+      "dolor de pecho", "falta de aire", "fiebre", "fiebre alta",
+      "dolor de panza", "dolor de estómago", "dolor abdominal",
+      "urgencia", "emergencia",
+      "corte", "me corté", "corte profundo", "herida que sangra", "sangrado",
+      "no para de sangrar", "sangra mucho", "hemorragia",
+      # a burn (usability round 28, J8)
+      "quemadura", "me quemé", "se quemó", "quemado", "agua hirviendo", "ampollas"],
      dict(horario_texto="Las 24 horas, todos los días",
           cartel="No necesitás turno. Guardia las 24 horas, todos los días. "
                  "Se atiende primero a quien está más grave. Ante una emergencia llamá al {{sitio.emergency_number}}.")),
+
+    # -- estudios del centro materno (2) --------------------------------------
+    # The studies page groups by centre (2026-11-29); with one study the
+    # maternity centre read as a leftover. Appended last, same reason as above.
+    ("ecografia-mamaria-maternity", "Ecografía mamaria", "maternity-center", "solicitud_con_orden",
+     "diagnostico", "estudios", "Servicio de imágenes",
+     ["ecografía mamaria", "eco de mamas"], dict(agenda_plantilla=1)),
+    ("monitoreo-fetal-maternity", "Monitoreo fetal", "maternity-center", "solicitud_con_orden",
+     "diagnostico", "estudios", "Servicio de imágenes",
+     ["monitoreo fetal", "monitoreo del bebé"], dict(agenda_plantilla=5)),
 ]
 
 _CENTRO_NOMBRE = {c["slug"]: c["name"] for c in CENTROS}
@@ -948,6 +1090,18 @@ _DESCRIPCION_POR_MODO = {
 }
 
 
+# An area page groups services by `grupo` (else the name) and titles a group's
+# subsections by `variante` (site_page_doctors.py).
+_GRUPO_VARIANTE = {
+    "demanda-espontanea-riverside-clinic": ("Medicina general", "Demanda espontánea"),
+    "demanda-espontanea-lakeview-clinic": ("Medicina general", "Demanda espontánea"),
+    "odontologia-riverside-clinic": ("Odontología", None),
+    "odontologia-lakeview-clinic": ("Odontología", None),
+    "urgencias-odontologicas-riverside-clinic": ("Odontología", "Urgencias"),
+    "urgencias-odontologicas-lakeview-clinic": ("Odontología", "Urgencias"),
+}
+
+
 def _build_servicios():
     out = []
     for (sid, nombre, centro, modo, cluster, categoria, consultorio,
@@ -961,6 +1115,13 @@ def _build_servicios():
             "top": top,
             "top_label": nombre,
             "nombre": nombre,
+        }
+        grupo, variante = _GRUPO_VARIANTE.get(sid, (None, None))
+        if grupo:
+            s["grupo"] = grupo
+        if variante:
+            s["variante"] = variante
+        s.update({
             "centro": centro,
             "modo": modo,
             "descripcion": descripcion,
@@ -971,7 +1132,7 @@ def _build_servicios():
             "cluster": cluster,
             "palabras": list(palabras),
             "consultorio": consultorio,
-        }
+        })
         edad = extra.get("edad")
         if edad:
             s["edad"] = {"min": edad[0], "max": edad[1]}
@@ -1033,26 +1194,110 @@ def _con_icono(cl):
     return dict(cl, icon=ruta)
 
 
+# Zoonosis (2026-11-26): the animal center of the example town, its cluster, its specialty and its three
+# services, kept as written data. They join the lists in generate() AFTER the doctors are built: no
+# generated professional attends them (the veterinarian is an account of the demo's seed, not a doctor of
+# this file), and the animal center never enters the hospital's lists.
+ZOONOSIS_CENTRO = {'slug': 'sampleton-zoonosis',
+ 'name': 'Zoonosis Sampleton',
+ 'address': 'Rural Rd. 45',
+ 'phone': '(011) 4000-0006',
+ 'email': 'zoonosis@sampleton.example',
+ 'description': 'Centro ficticio de salud animal. Castración, vacunación antirrábica y tenencia '
+                'responsable; los turnos se piden en línea.',
+ 'jtbd': 'Castración y vacuna antirrábica de perros y gatos, con turno en línea a nombre del dueño.',
+ 'jobs': ['Castrar a tu perro o gato', 'Vacunar a tu mascota contra la rabia'],
+ 'maps_url': 'https://maps.google.com/?q=Rural+Rd.+45',
+ 'bookable': True,
+ 'animales': True,
+ 'hsi_off': True}
+
+ZOONOSIS_CLUSTER = {'id': 'zoonosis', 'nombre': 'Zoonosis'}
+
+ZOONOSIS_ESPECIALIDAD = ("Veterinaria", "zoonosis")
+
+ZOONOSIS_SERVICIOS = [{'id': 'castracion-perro-zoonosis',
+  'cluster': 'zoonosis',
+  'castracion': True,
+  'especie': 'perro',
+  'nombre': 'Castración de perro',
+  'centro': 'sampleton-zoonosis',
+  'modo': 'solicitud',
+  'descripcion': 'Turno en línea a nombre del dueño; elegís a tu animal al pedirlo.',
+  'cartel': 'Pedí el turno en línea y elegí a tu animal.',
+  'categoria': 'especialidades',
+  'edad': {'min': None, 'max': None},
+  'pami': None,
+  'palabras': ['castración', 'perro', 'esterilización'],
+  'consultorio': 'Zoonosis',
+  'agenda': {'franjas': [{'dias': [1, 2, 3, 4, 5], 'desde': '09:00', 'hasta': '13:00', 'cada_min': 30}],
+             'excepciones': []},
+  'horario': 'Lunes a viernes de 9 a 13 h'},
+ {'id': 'castracion-gato-zoonosis',
+  'cluster': 'zoonosis',
+  'castracion': True,
+  'especie': 'gato',
+  'nombre': 'Castración de gato',
+  'centro': 'sampleton-zoonosis',
+  'modo': 'solicitud',
+  'descripcion': 'Turno en línea a nombre del dueño; elegís a tu animal al pedirlo.',
+  'cartel': 'Pedí el turno en línea y elegí a tu animal.',
+  'categoria': 'especialidades',
+  'edad': {'min': None, 'max': None},
+  'pami': None,
+  'palabras': ['castración', 'gato', 'esterilización'],
+  'consultorio': 'Zoonosis',
+  'agenda': {'franjas': [{'dias': [1, 2, 3, 4, 5], 'desde': '09:00', 'hasta': '13:00', 'cada_min': 30}],
+             'excepciones': []},
+  'horario': 'Lunes a viernes de 9 a 13 h'},
+ {'id': 'antirrabica-zoonosis',
+  'cluster': 'zoonosis',
+  'nombre': 'Vacuna antirrábica',
+  'centro': 'sampleton-zoonosis',
+  'modo': 'solicitud',
+  'descripcion': 'Turno en línea a nombre del dueño; elegís a tu animal al pedirlo.',
+  'cartel': 'Pedí el turno en línea y elegí a tu animal.',
+  'categoria': 'especialidades',
+  'edad': {'min': None, 'max': None},
+  'pami': None,
+  'palabras': ['antirrábica', 'rabia', 'vacuna', 'vacunar', 'perro', 'gato', 'mascota'],
+  'consultorio': 'Zoonosis',
+  'agenda': {'franjas': [{'dias': [1, 2, 3, 4, 5], 'desde': '09:00', 'hasta': '12:00', 'cada_min': 15}],
+             'excepciones': []},
+  'horario': 'Lunes a viernes de 9 a 12 h'}]
+
+
+def _clusters_con_zoonosis():
+    """The clusters with Zoonosis right before the catch-all «otras»."""
+    out = []
+    for cl in CLUSTERS:
+        if cl["id"] == "otras":
+            out.append(ZOONOSIS_CLUSTER)
+        out.append(cl)
+    return out
+
+
 def generate():
     servicios = _build_servicios()
     medicos = _build_medicos(servicios)
     medicos += _medicos_extra(servicios, len(medicos))
     medicos = _agenda_de_sus_servicios(medicos, servicios)
+    medicos = _recortar_a_horario_del_servicio(medicos, servicios)
 
-    _write("centros-salud.json", {"centros": CENTROS})
+    _write("centros-salud.json", {"centros": CENTROS + [ZOONOSIS_CENTRO]})
 
     _write("especialidades.json", {
         "note": ("Catálogo canónico de especialidades médicas -> cluster "
                  "(clusters.json de este mismo pack). Generado por "
                  "scripts/generate_example_town_catalog.py — NO editar a mano."),
-        "specialties": [{"nombre": n, "cluster": c} for n, c in ESPECIALIDADES],
+        "specialties": [{"nombre": n, "cluster": c} for n, c in list(ESPECIALIDADES) + [ZOONOSIS_ESPECIALIDAD]],
     })
 
     _write("clusters.json", {
         "note": ("Agrupación de servicios y médicos en 'clusters' para el "
                  "directorio (home, /d/<id>, nav). Generado por "
                  "scripts/generate_example_town_catalog.py — NO editar a mano."),
-        "clusters": [_con_icono(c) for c in CLUSTERS],
+        "clusters": [_con_icono(c) for c in _clusters_con_zoonosis()],
     })
 
     _write("medicos.json", {
@@ -1069,6 +1314,7 @@ def generate():
         "medicos": medicos,
     })
 
+    servicios = servicios + [dict(s) for s in ZOONOSIS_SERVICIOS]
     _write("servicios.json", {"servicios": servicios})
 
     _write("example-localities.json", {
@@ -1102,17 +1348,115 @@ _DX_MEDICINA_GENERAL = [
     ("mg-lumbalgia", "Lumbago, no especificado", "M54.5"),
     ("mg-itu", "Infección de vías urinarias, sitio no especificado", "N39.0"),
     ("mg-cefalea", "Cefalea", "R51"),
+    # What the demo's triage patients actually come with (chest pain, acute
+    # abdomen, bronchitis, knee, thyroid): the general practitioner's list
+    # used to offer «Examen médico general» to a patient with chest pain.
+    ("mg-dolor-toracico", "Dolor torácico, no especificado", "R07.4",
+     ["ecg", "lab-troponina", "rx-torax"]),
+    ("mg-sca", "Síndrome coronario agudo, no especificado", "I24.9",
+     ["ecg", "lab-troponina"]),
+    ("mg-angina-inestable", "Angina inestable", "I20.0", ["ecg", "lab-troponina"]),
+    ("mg-dolor-abdominal", "Dolor abdominal agudo", "R10.0",
+     ["hemograma", "orina", "eco-abdominal"]),
+    ("mg-apendicitis", "Apendicitis aguda, no especificada", "K35.8",
+     ["hemograma", "eco-abdominal"]),
+    ("mg-bronquitis", "Bronquitis aguda, no especificada", "J20.9", ["rx-torax"]),
+    ("mg-gonartrosis", "Gonartrosis, no especificada", "M17.9", []),
+    ("mg-hipotiroidismo", "Hipotiroidismo, no especificado", "E03.9", []),
+    # What the demo doctor's other patients of the day come with
+    # (scripts/seed_demo_clinica.py): the AI's differential and the confirmed
+    # diagnosis of each visit name an entry of this list.
+    ("mg-faringitis", "Faringitis aguda, no especificada", "J02.9", []),
+    ("mg-amigdalitis", "Amigdalitis aguda, no especificada", "J03.9", []),
+    ("mg-sinusitis", "Sinusitis aguda, no especificada", "J01.9", []),
+    ("mg-rinitis-alergica", "Rinitis alérgica, no especificada", "J30.4", []),
+    ("mg-asma", "Asma, no especificada", "J45.9", ["rx-torax"]),
+    ("mg-tos-cronica", "Tos", "R05", ["rx-torax"]),
+    ("mg-neumonia", "Neumonía, no especificada", "J18.9", ["rx-torax", "hemograma"]),
+    ("mg-erge", "Enfermedad por reflujo gastroesofágico", "K21.9", []),
+    ("mg-gastritis", "Gastritis, no especificada", "K29.7", ["hemograma"]),
+    ("mg-ulcera", "Úlcera péptica, sitio no especificado", "K27.9", ["hemograma"]),
+    ("mg-gastroenteritis", "Gastroenteritis aguda", "A09", []),
+    ("mg-constipacion", "Constipación", "K59.0", []),
+    ("mg-colon-irritable", "Síndrome de colon irritable", "K58.9", []),
+    ("mg-cistitis", "Cistitis aguda", "N30.0", ["orina"]),
+    ("mg-migrana", "Migraña, no especificada", "G43.9", []),
+    ("mg-cefalea-tensional", "Cefalea tensional", "G44.2", []),
+    ("mg-ciatica", "Lumbago con ciática", "M54.4", []),
+    ("mg-esguince-tobillo", "Esguince de tobillo", "S93.4", []),
+    ("mg-fractura-tobillo", "Fractura de tobillo", "S82.8", []),
+    ("mg-tunel-carpiano", "Síndrome del túnel carpiano", "G56.0", []),
+    ("mg-tendinitis-muneca", "Tenosinovitis de la muñeca", "M65.8", []),
+    ("mg-manguito", "Síndrome del manguito rotador", "M75.1", []),
+    ("mg-bursitis", "Bursitis, no especificada", "M71.9", []),
+    ("mg-fascitis", "Fascitis plantar", "M72.2", []),
+    ("mg-tendinopatia-aquiles", "Tendinitis aquiliana", "M76.6", []),
+    ("mg-dermatitis-contacto", "Dermatitis de contacto, no especificada", "L25.9", []),
+    ("mg-eccema", "Eccema (dermatitis atópica)", "L20.9", []),
+    ("mg-picadura", "Picadura de artrópodo no venenoso", "W57", []),
+    ("mg-nevo", "Nevo melanocítico", "D22.9", []),
+    ("mg-lesion-pigmentada", "Lesión pigmentada de la piel, de comportamiento incierto", "D48.5", []),
+    ("mg-otitis-externa", "Otitis externa, no especificada", "H60.9", []),
+    ("mg-otitis-media", "Otitis media, no especificada", "H66.9", []),
+    ("mg-conjuntivitis", "Conjuntivitis, no especificada", "H10.9", []),
+    ("mg-epistaxis", "Epistaxis", "R04.0", ["hemograma"]),
+    ("mg-anemia", "Anemia, no especificada", "D64.9", ["hemograma"]),
+    ("mg-fatiga", "Malestar y fatiga", "R53", ["hemograma", "glucemia"]),
+    ("mg-insomnio", "Insomnio", "G47.0", []),
+    ("mg-ansiedad", "Trastorno de ansiedad, no especificado", "F41.9", []),
+    ("mg-depresion", "Episodio depresivo, no especificado", "F32.9", []),
+    ("mg-hipotension-ortostatica", "Hipotensión ortostática", "I95.1", ["ecg", "hemograma"]),
+    ("mg-deshidratacion", "Deshidratación", "E86", []),
+    ("mg-palpitaciones", "Palpitaciones", "R00.2", ["ecg"]),
+    ("mg-hipertiroidismo", "Hipertiroidismo, no especificado", "E05.9", []),
 ]
+
+# Studies the global catalog offers to cardiology only and a general
+# practitioner orders too: the demo's own override opens them (a real town
+# keeps the global file).
+_ESTUDIOS_TAMBIEN_GENERALES = ("ecg", "lab-troponina")
+
+
+def _write_intake_estudios():
+    base_path = os.path.join(ROOT, "packs", "global", "intake-estudios.json")
+    with open(base_path, encoding="utf-8") as fh:
+        base = json.load(fh)
+    estudios = []
+    for e in base.get("estudios") or []:
+        e = dict(e)
+        if e.get("id") in _ESTUDIOS_TAMBIEN_GENERALES:
+            e["especialidades"] = list(e.get("especialidades") or []) + ["medicina general", "geriatria"]
+        estudios.append(e)
+    _write("intake-estudios.json", {
+        "note": ("Generado por scripts/generate_example_town_catalog.py — NO editar a "
+                 "mano. El catálogo global (packs/global/intake-estudios.json) con el ECG "
+                 "y la troponina también para medicina general."),
+        "estudios": estudios,
+    })
+
+
+# The demo serves this pack ALONE (TURNOS_WEBDATA_DIR, no chain), so a catalog
+# that lives only in packs/global/ does not exist there: these three travel as
+# plain copies (tests/test_example_town_intake_catalogs.py holds them equal).
+_INTAKE_COPIAS_DEL_GLOBAL = ("intake-medicamentos.json", "intake-derivaciones.json", "intake-en.json")
+
+
+def _copy_intake_global():
+    for fname in _INTAKE_COPIAS_DEL_GLOBAL:
+        with open(os.path.join(ROOT, "packs", "global", fname), encoding="utf-8") as fh:
+            _write(fname, json.load(fh))
 
 
 def _write_intake_diagnosticos():
+    _write_intake_estudios()
+    _copy_intake_global()
     base_path = os.path.join(ROOT, "packs", "global", "intake-diagnosticos.json")
     with open(base_path, encoding="utf-8") as fh:
         base = json.load(fh)
-    propios = [{"id": i, "label": label, "sistema": "CIE-10", "codigo": codigo,
+    propios = [{"id": fila[0], "label": fila[1], "sistema": "CIE-10", "codigo": fila[2],
                 "nivel": "general", "especialidades": ["medicina general", "geriatria"],
-                "estudios_sugeridos": []}
-               for i, label, codigo in _DX_MEDICINA_GENERAL]
+                "estudios_sugeridos": list(fila[3]) if len(fila) > 3 else []}
+               for fila in _DX_MEDICINA_GENERAL]
     _write("intake-diagnosticos.json", {
         "note": ("Generado por scripts/generate_example_town_catalog.py — NO editar a "
                  "mano. El catálogo global (packs/global/intake-diagnosticos.json) más "

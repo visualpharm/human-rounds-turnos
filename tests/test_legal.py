@@ -59,6 +59,31 @@ class TestContenido(unittest.TestCase):
         self.terminos = legal.original("terminos")["cuerpo"]
         self.privacidad = legal.original("privacidad")["cuerpo"]
 
+    def test_los_dos_documentos_nombran_el_mismo_modelo_y_proveedor(self):
+        from app.ai import ai_client
+        from app.core import ai_policy
+        frases = []
+        for cuerpo in (self.terminos, self.privacidad):
+            self.assertIn("GLM 5.3 Flash", cuerpo)
+            self.assertIn("Fireworks AI", cuerpo)
+            self.assertIn("retención cero", cuerpo)
+            self.assertNotIn("Google", cuerpo)
+            frases.append(re.search(r"\*\*Modelo y proveedor\.\*\*[^\n]+", cuerpo).group(0))
+        self.assertEqual(frases[0], frases[1])
+        # lo publicado es lo que hace el código
+        self.assertEqual(ai_policy.DEFAULT_MODEL, "z-ai/glm-5.3-flash")
+        pin = ai_client.provider_pin("cloud_shared", ai_policy.DEFAULT_MODEL)
+        self.assertEqual(pin["only"], ["fireworks", "together", "deepinfra"])
+        self.assertTrue(pin["zdr"])
+        for cuerpo in (self.terminos, self.privacidad):
+            self.assertIn("Together AI", cuerpo)
+            self.assertIn("DeepInfra", cuerpo)
+
+    def test_los_dos_documentos_llevan_la_misma_fecha_de_actualizacion(self):
+        # Cambia uno, cambia el otro (2026-12-02: entran Together AI y DeepInfra como subencargados).
+        self.assertEqual(legal.original("terminos")["actualizado"], legal.original("privacidad")["actualizado"])
+        self.assertEqual(legal.original("terminos")["actualizado"], "2026-12-02")
+
     def test_dice_que_la_ia_corre_en_servidores_externos(self):
         for cuerpo in (self.terminos, self.privacidad):
             self.assertIn("externos", cuerpo)
@@ -69,8 +94,15 @@ class TestContenido(unittest.TestCase):
         self.assertIn("esfuerzo razonable", self.privacidad)
         self.assertIn("no podemos garantizar", self.privacidad.lower())
 
-    def test_dice_que_la_imagen_de_la_orden_va_sin_modificar(self):
-        self.assertIn("sin modificar", self.privacidad)
+    def test_dice_que_la_imagen_de_la_orden_se_tapa_y_que_si_no_se_puede_se_envia_igual(self):
+        # app/core/scan_mask.py + casilla TURNOS_SCAN_MASK_SEND_ANYWAY: los dos
+        # documentos dicen lo mismo; la foto del DNI sigue saliendo sin modificar.
+        frase = "tapamos los datos antes de enviar y, si no se puede, según la configuración del centro, se envía igual"
+        self.assertIn(frase, self.terminos)
+        self.assertIn("Si no se puede tapar los datos, según la configuración del centro, la imagen se envía igual",
+                      self.privacidad)
+        self.assertIn("**Qué sale sin modificar.**", self.privacidad)
+        self.assertIn("foto del DNI", self.privacidad)
         self.assertIn("orden de derivación", self.privacidad)
 
     def test_dice_que_el_chat_y_la_historia_clinica_salen_sin_datos_personales(self):
@@ -347,13 +379,13 @@ class TestMarkdown(unittest.TestCase):
 
 class _TraductorQuePierdeTokens:
     @staticmethod
-    def localized_text(source_key, text, lang, pack_lang=None):
+    def cached_text(source_key, text, lang, pack_lang=None):
         return "Hello the hospital."
 
 
 class _TraductorFiel:
     @staticmethod
-    def localized_text(source_key, text, lang, pack_lang=None):
+    def cached_text(source_key, text, lang, pack_lang=None):
         return f"[{lang}] {text}"
 
 
@@ -469,7 +501,7 @@ class TestPaginasSinRelleno(unittest.TestCase):
 
         class _Espia:
             @staticmethod
-            def localized_text(source_key, text, lang, pack_lang=None):
+            def cached_text(source_key, text, lang, pack_lang=None):
                 visto.append(text)
                 return text
 

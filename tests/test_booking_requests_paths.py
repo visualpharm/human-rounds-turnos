@@ -346,6 +346,10 @@ class TestPendingAnalyses(_ReferralsDir):
 
 FUTURE = datetime.now(timezone.utc) + timedelta(days=10)
 PAST = datetime.now(timezone.utc) - timedelta(days=1)
+# The hour a patient moves to: always ahead of today, so no test here expires by the calendar
+# (a fixed 2026-12-01 turned «turno_pasado» the day it arrived).
+NEW_AT = (datetime.now(ART) + timedelta(days=30)).replace(hour=10, minute=0, second=0, microsecond=0)
+NEW_DAY = NEW_AT.strftime("%Y-%m-%d")
 DESK = {"usuario": "mesa1", "rol": "operador"}
 
 
@@ -361,7 +365,7 @@ class _Ops(unittest.TestCase):
                     "servicio_id": "cardiologia", "centro_slug": "hospital"}
         self.patch(store, "get_booking_request", side_effect=lambda sid: self.row)
         self.patch(br, "_admin_row", side_effect=lambda row: {"id": (row or {}).get("id"), "admin": True})
-        self.patch(booking_patient, "_public_detail", side_effect=lambda row: {"id": (row or {}).get("id"), "public": True})
+        self.patch(booking_patient, "_public_detail", side_effect=lambda row, viewer_dni=None: {"id": (row or {}).get("id"), "public": True})
         self.patch(br, "_emr_sync_enabled", return_value=False)
 
     def patch(self, target, name, **kwargs):
@@ -468,7 +472,10 @@ class TestRejectAndAssign(_Ops):
         self.assertEqual(booking_decisions._reject_core(DESK, 7, {"motivo": "Sin orden"})[0], 409)
 
     def test_assign_refusals(self):
-        self.assertEqual(booking_decisions._assign_core(DESK, {"estado": "aprobada"}, 7, _broken_body)[0], 409)
+        self.assertEqual(booking_decisions._assign_core(DESK, {"estado": "rechazada"}, 7, _broken_body)[0], 409)
+        # a confirmed turno that already has a doctor is refused before the body is read
+        self.assertEqual(booking_decisions._assign_core(
+            DESK, {"estado": "aprobada", "medico_asignado_id": "d9"}, 7, _broken_body)[0], 409)
         pending = {"estado": "pendiente"}
         self.assertEqual(booking_decisions._assign_core(DESK, pending, 7, _broken_body)[0], 400)
         from app.patient_web import catalog
@@ -501,6 +508,39 @@ class TestRejectAndAssign(_Ops):
                 mock.patch.object(access_log, "record", side_effect=access_log.AccessLogUnavailable()):
             self.assertEqual(booking_decisions._assign_core(DESK, pending, 7, lambda: {"medico_id": "d1"})[0], 503)
         assign.assert_not_called()
+
+
+    def test_assign_to_a_confirmed_turno_without_doctor(self):
+        from app.core import access_log
+        from app.modules.turnos import booking_capacity
+        from app.patient_web import catalog
+        row = {"estado": "aprobada", "dni": "30111222", "servicio_id": "gine",
+               "turno_dt": "2026-12-15T09:20:00-03:00"}
+        doctors = [{"id": "d1", "nombre": "Dr. One"}]
+        assign = self.patch(store, "assign_approved_without_doctor", return_value={"id": 7})
+        requeue = self.patch(booking_decisions, "_requeue_hsi_create")
+        serves = self.patch(booking_decisions.bkr, "_doctor_serves_service", return_value=True)
+        busy = self.patch(booking_capacity, "_doctor_appointment_busy", return_value=False)
+        with mock.patch.object(catalog, "doctors", return_value=doctors), \
+                mock.patch.object(access_log, "record") as rec:
+            self.assertEqual(booking_decisions._assign_core(DESK, row, 7, lambda: {"medico_id": "d1"})[0], 200)
+            rec.assert_called_once_with(DESK, "edicion", "30111222", target_id="assign:7")
+            assign.assert_called_once()
+            self.assertEqual(assign.call_args.args[:3], (7, "Dr. One", "d1"))
+            requeue.assert_called_once()
+            # the doctor does not attend the service / has the minute taken: nothing is written
+            assign.reset_mock()
+            serves.return_value = False
+            self.assertEqual(booking_decisions._assign_core(DESK, row, 7, lambda: {"medico_id": "d1"}),
+                             (409, {"error": "medico_no_atiende_servicio"}))
+            serves.return_value, busy.return_value = True, True
+            self.assertEqual(booking_decisions._assign_core(DESK, row, 7, lambda: {"medico_id": "d1"}),
+                             (409, {"error": "turno_medico_tomado"}))
+            assign.assert_not_called()
+            # somebody named a doctor in the meantime: the statement matches nothing
+            busy.return_value = False
+            assign.return_value = None
+            self.assertEqual(booking_decisions._assign_core(DESK, row, 7, lambda: {"medico_id": "d1"})[0], 409)
 
 
 class TestDeskCancel(_Ops):
@@ -569,11 +609,26 @@ class TestWaitlistToggle(_Ops):
                              (200, {"ok": True, "activo": True}))
         opt_in.assert_called_once_with(7, "27888999", "tutor@example.com", "cardiologia", "hospital", FUTURE)
 
+    def test_pending_request_opts_in_by_its_held_time(self):
+        """Round 21 J5: a pending request has no turno_dt yet; the hour it holds counts."""
+        from app.modules.turnos import calendar_feed, waitlist
+        self.row = dict(self.row, estado="pendiente", turno_dt=None, solicitante_dni="27888999")
+        self.patch(store, "get_user", return_value={"email": "p@example.com"})
+        self.patch(store, "hold_of_booking_request", return_value=None)
+        self.assertEqual(booking_patient._waitlist_toggle_core("27888999", 7, lambda: {"activo": True}),
+                         (400, {"error": "no_aplica"}))
+        self.patch(store, "hold_of_booking_request", return_value={"dia": "2099-01-01", "hora": "09:00"})
+        with mock.patch.object(calendar_feed, "_dt_from_hold", return_value=FUTURE), \
+                mock.patch.object(waitlist, "opt_in") as opt_in:
+            self.assertEqual(booking_patient._waitlist_toggle_core("27888999", 7, lambda: {"activo": True}),
+                             (200, {"ok": True, "activo": True}))
+        opt_in.assert_called_once_with(7, "27888999", "p@example.com", "cardiologia", "hospital", FUTURE)
+
 
 class TestReschedule(_Ops):
     """POST /api/requests/<id>/reprogramar: the patient moves their own booking to a new time."""
 
-    BODY = {"dia": "2026-12-01", "hora": "10:00", "preferencia": " por la tarde "}
+    BODY = {"dia": NEW_DAY, "hora": "10:00", "preferencia": " por la tarde "}
 
     def setUp(self):
         super().setUp()
@@ -589,7 +644,13 @@ class TestReschedule(_Ops):
         self.release = self.patch(store, "hold_release")
         self.preference = self.patch(store, "reschedule_preference", return_value={"id": 7, "estado": "pendiente"})
         self.reassign = self.patch(store, "reassign_appointment", return_value={"id": 7, "estado": "aprobada"})
-        self.notify = self.patch(send, "notify_approved")
+        self.notify = self.patch(send, "notify_rescheduled")
+        self.patch(br, "_resolve_slot_doctor", return_value="d2")
+        self.calls = mock.Mock()   # one recorder for the ORDER of the hold and the move
+        for name, recorder in (("take", self.take), ("release_all", self.release_all), ("link", self.link),
+                               ("release", self.release), ("preference", self.preference),
+                               ("reassign", self.reassign)):
+            self.calls.attach_mock(recorder, name)
         self.free = self.patch(waitlist, "release_slot")
         self.enqueue = self.patch(hsi_journal, "enqueue_reassign")
         self.replay = self.patch(hsi_journal, "replay")
@@ -628,14 +689,99 @@ class TestReschedule(_Ops):
         self.assertEqual(self.go(), (409, {"error": "turno_tomado"}))
         self.link.assert_not_called()
 
-    def test_pending_moves_only_the_preference(self):
-        self.row = dict(self.row, estado="pendiente")
+    def test_pending_moves_the_minute_asked_for_its_doctor_and_the_text(self):
+        self.row = dict(self.row, estado="pendiente", requested_at=_dt(2026, 11, 30, 9))
         status, body = self.go()
         self.assertEqual(status, 200)
-        self.preference.assert_called_once_with(7, "por la tarde")
+        self.preference.assert_called_once_with(7, "por la tarde", turno_pedido=NEW_AT,
+                                                slot_medico_id="d2", actor="paciente")
         self.in_schedule.assert_not_called()
         self.reassign.assert_not_called()
-        self.assertEqual(self.link.call_args.args[1:], (7, _dt(2026, 12, 1, 10)))
+        self.assertEqual(self.link.call_args.args[1:], (7, NEW_AT))
+        # the old hold goes only after the new minute is written
+        self.assertEqual([c[0] for c in self.calls.mock_calls], ["take", "preference", "release_all", "link"])
+        self.notify.assert_not_called()
+
+    def test_pending_decided_meanwhile_moves_nothing(self):
+        self.row = dict(self.row, estado="pendiente")
+        self.preference.return_value = None
+        self.assertEqual(self.go(), (409, {"error": "no_reprogramable"}))
+        self.release_all.assert_not_called()
+        self.link.assert_not_called()
+        self.assertEqual(self.release.call_args.kwargs, {"slot": ("cardiologia", NEW_DAY, "10:00")})
+
+    def test_same_minute_moves_nothing(self):
+        self.row = dict(self.row, turno_dt=NEW_AT)
+        self.assertEqual(self.go(), (409, {"error": "mismo_horario"}))
+        self.row = dict(self.row, estado="pendiente", requested_at=NEW_AT)
+        self.assertEqual(self.go(), (409, {"error": "mismo_horario"}))
+        self.assertEqual(self.calls.mock_calls, [])
+
+    def test_the_wizards_hold_is_the_one_renewed(self):
+        self.assertEqual(self.go({"hold_token": " tok-1 "})[0], 200)
+        self.assertEqual(self.take.call_args.args, ("cardiologia", NEW_DAY, "10:00", "tok-1"))
+        from app.modules.turnos import slot_holds
+        self.patch(slot_holds, "owner_token", return_value="acct-9")
+        self.patch(br, "_user_dict", side_effect=dict)
+        status, _ = booking_patient._reschedule_core(
+            None, "27888999", 7, lambda: dict(self.BODY, hold_token="tok-1"), {"dni": "27888999"})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.take.call_args.args[3], "acct-9")   # logged in: the account's hold
+
+    def test_approved_move_keeps_the_old_turno_until_the_new_one_is_written(self):
+        self.assertEqual(self.go({"hold_token": "tok-1"})[0], 200)
+        self.assertEqual([c[0] for c in self.calls.mock_calls], ["take", "reassign", "release_all", "release"])
+        self.assertEqual(self.reassign.call_args.kwargs, {"actor": "paciente", "slot_capacity": 1})
+        self.assertEqual(self.release.call_args.kwargs, {"slot": ("cardiologia", NEW_DAY, "10:00")})
+        self.link.assert_not_called()
+        self.notify.assert_called_once()
+        self.assertIs(self.notify.call_args.kwargs.get("by_patient"), True)
+        self.free.assert_called_once_with("cardiologia", "hospital", FUTURE, handler=None)
+
+    def test_approved_move_to_a_minute_another_doctor_holds_goes_to_that_doctor(self):
+        # Usability round 21, J1: «Ver con cualquiera» offered Dr. Two's minute; the move is his.
+        from app.modules.turnos import doctor_appointments
+        self.patch(doctor_appointments, "resolve_pair", return_value=("Dr. Two", "d2"))
+        self.assertEqual(self.go({"slot_medico_id": "d2"})[0], 200)
+        self.assertEqual(self.horizon.call_args.kwargs["doctor_id"], "d2")
+        self.assertEqual(self.in_schedule.call_args.args[0], "Dr. Two")
+        self.assertEqual(self.in_schedule.call_args.args[3], "d2")
+        self.assertEqual(self.busy.call_args.kwargs, {"medico_id": "d2"})
+        self.assertEqual(self.reassign.call_args.kwargs["destino"],
+                         {"servicio_id": "cardiologia", "centro_slug": "hospital", "medico": "Dr. Two", "medico_id": "d2"})
+
+    def test_a_pick_the_minute_does_not_belong_to_keeps_the_turnos_doctor(self):
+        self.assertEqual(self.go({"slot_medico_id": "d9"})[0], 200)   # the minute's owner is d2
+        self.assertEqual(self.busy.call_args.kwargs, {"medico_id": "d1"})
+        self.assertNotIn("destino", self.reassign.call_args.kwargs)
+        self.assertEqual(self.go({"slot_medico_id": "d1"})[0], 200)
+        self.assertNotIn("destino", self.reassign.call_args.kwargs)
+
+    def test_a_move_with_no_pick_follows_the_minutes_holder(self):
+        # code review of round 21: «Ver con cualquiera» sends no doctor; the minute is Dr. Two's
+        from app.modules.turnos import doctor_appointments
+        self.patch(doctor_appointments, "resolve_pair", return_value=("Dr. Two", "d2"))
+        self.assertEqual(self.go({})[0], 200)
+        self.assertEqual(self.reassign.call_args.kwargs["destino"]["medico_id"], "d2")
+        self.assertEqual(br._resolve_slot_doctor.call_args.kwargs, {"prefer": "d1"})
+
+    def test_a_turno_whose_doctor_is_a_name_only_stays_with_the_same_person(self):
+        from app.modules.turnos import doctor_appointments
+        self.patch(doctor_appointments, "resolve_pair", return_value=("DR. TWO", "d2"))
+        self.row = dict(self.row, medico_asignado="Dr. Two", medico_asignado_id=None)
+        self.assertEqual(self.go({"slot_medico_id": "d2"})[0], 200)
+        self.assertNotIn("destino", self.reassign.call_args.kwargs)
+
+    def test_a_turno_in_hsi_moves_only_within_its_own_doctor(self):
+        from app.modules.turnos import doctor_appointments
+        self.patch(doctor_appointments, "resolve_pair", return_value=("Dr. Two", "d2"))
+        self.row = dict(self.row, hsi_appointment_id="a1")
+        self.assertEqual(self.go({"slot_medico_id": "d2"}), (409, {"error": "mismo_profesional"}))
+        self.assertEqual(self.calls.mock_calls, [])
+        self.row = dict(self.row, hsi_appointment_id=None)
+        self.reassign.side_effect = store.NotMovable("hsi")
+        self.assertEqual(self.go({"slot_medico_id": "d2"}), (409, {"error": "mismo_profesional"}))
+        self.assertEqual(self.release.call_args.kwargs, {"slot": ("cardiologia", NEW_DAY, "10:00")})
 
     def test_linked_approved_move_journals_and_survives_its_tails(self):
         self.row = dict(self.row, hsi_appointment_id="a1")
@@ -662,6 +808,8 @@ class TestReschedule(_Ops):
         self.assertEqual(self.go(), (409, {"error": "turno_tomado"}))
         self.assertEqual(self.release.call_count, 2)
         self.notify.assert_not_called()
+        self.release_all.assert_not_called()   # the old turno and its hold stay as they were
+        self.free.assert_not_called()
 
 
 class TestAdminQueue(_Ops):
@@ -720,7 +868,7 @@ class TestApprove(_Ops):
         self.resolve = self.patch(doctor_appointments, "resolve_doctor_id", return_value="d1")
 
     def approve(self, **body):
-        return booking_decisions._approve_core(DESK, self.row, 7, dict({"turno_dt": "2026-12-01T10:00:00-03:00"}, **body))
+        return booking_decisions._approve_core(DESK, self.row, 7, dict({"turno_dt": NEW_DAY + "T10:00:00-03:00"}, **body))
 
     def test_bad_input_is_400(self):
         self.assertEqual(booking_decisions._approve_core(DESK, self.row, 7, {"turno_dt": " "})[0], 400)
@@ -778,14 +926,14 @@ class TestAnalyzeReferralBytes(_ReferralsDir):
         self.assertTrue(os.path.exists(os.path.join(self.dir, "pending", f"{token}.pdf")))
 
     def test_metadata_that_cannot_be_written_still_returns_the_reading(self):
-        with mock.patch.object(br.json, "dump", side_effect=OSError("disk full")):
+        with mock.patch.object(br.referral_storage, "save_meta", side_effect=OSError("disk full")):
             token, ai_json, available = booking_referrals.analyze_referral_bytes(PDF_BYTES, "application/pdf", "o.pdf")
         self.assertTrue(available)
         self.assertIsNone(booking_referrals._load_pending(token))
 
     def test_ai_down_saves_the_file_as_pending_even_without_metadata(self):
         self.health.return_value = False
-        with mock.patch.object(br.json, "dump", side_effect=OSError("disk full")):
+        with mock.patch.object(br.referral_storage, "save_meta", side_effect=OSError("disk full")):
             token, ai_json, available = booking_referrals.analyze_referral_bytes(PDF_BYTES, "application/pdf", "o.pdf")
         self.assertFalse(available)
         self.read.assert_not_called()

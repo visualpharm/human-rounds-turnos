@@ -101,10 +101,15 @@ _epoch = 0
 
 def invalidate():
     """Forces the next styles() to re-read the sources. Called by
-    doctor_photos.py whenever a portrait is uploaded or removed."""
+    doctor_photos.py whenever a portrait is uploaded or removed. Where the
+    heavy-queue worker builds the atlas, it is asked to build it again."""
     global _epoch, _deadline
     _epoch += 1
     _deadline = 0.0
+    _manifests.clear()
+    from app.core import jobs
+    if jobs.queued_mode():
+        ask()
 
 
 # ---------------------------------------------------------------- sources
@@ -279,43 +284,32 @@ def _build(fuentes):
     return buf.getvalue(), cols, rows, fallidos
 
 
+def _area():
+    """The atlases live in core/file_store under `avatar-sprite/` (2026-11-30: no file on one process's
+    disk; every web container serves the same ones); with the local store, `SPRITE_DIR` (tests point it
+    elsewhere)."""
+    from app.core import file_store
+    return file_store.Area("avatar-sprite/", lambda: SPRITE_DIR)
+
+
 def _persistir(clave, datos):
-    """Drops the atlas next to its siblings so it survives a restart. Written
-    under a temp name and renamed, so a request arriving mid-write can only
-    ever see the whole file or no file."""
+    """Keeps the atlas so it survives a restart and another container serves it. A store write is
+    whole or nothing, so a request arriving mid-write can only ever see the whole atlas or none."""
     try:
-        os.makedirs(SPRITE_DIR, exist_ok=True)
-        final = os.path.join(SPRITE_DIR, f"{clave}.webp")
-        if os.path.isfile(final):
-            return
-        tmp = final + f".{os.getpid()}.tmp"
-        with open(tmp, "wb") as f:
-            f.write(datos)
-        os.replace(tmp, final)
+        area = _area()
+        if not area.exists(f"{clave}.webp"):
+            area.put(f"{clave}.webp", datos, "image/webp")
     except OSError:
         pass
-
-
-def _sidecar(clave):
-    return os.path.join(SPRITE_DIR, f"{clave}.empty.json")
 
 
 def _escribir_fallidos(clave, fallidos):
     """Records the slots that came out empty, next to the atlas they belong
-    to, so a process that finds the .webp already built knows about them."""
+    to, so a process that finds the atlas already built knows about them."""
     try:
-        with open(_sidecar(clave), "w", encoding="utf-8") as f:
-            json.dump(sorted(fallidos), f)
+        _area().put(f"{clave}.empty.json", json.dumps(sorted(fallidos)).encode(), "application/json")
     except OSError:
         pass
-
-
-def _leer_fallidos(clave):
-    try:
-        with open(_sidecar(clave), "r", encoding="utf-8") as f:
-            return set(json.load(f) or [])
-    except (OSError, ValueError):
-        return set()
 
 
 # An atlas is kept well past the moment it stops being current. Deleting the
@@ -328,17 +322,18 @@ def _leer_fallidos(clave):
 RETENCION_S = 6 * 3600
 
 
-def _purgar():
-    """Drops atlases nobody has asked for in a long time."""
+def _purgar(keep=()):
+    """Drops atlases nobody has asked for in a long time (by when they were written) — never one of `keep`
+    (what the published manifests name)."""
     try:
+        area = _area()
         corte = time.time() - RETENCION_S
-        for f in os.listdir(SPRITE_DIR):
-            p = os.path.join(SPRITE_DIR, f)
-            try:
-                if os.path.getmtime(p) < corte:
-                    os.remove(p)
-            except OSError:
-                pass
+        for name, when in area.entries():
+            if when and when < corte and name not in keep:
+                try:
+                    area.delete(name)
+                except OSError:
+                    pass
     except OSError:
         pass
 
@@ -358,6 +353,16 @@ def styles(ids, extra=()):
     extra = [e for e in (extra or ()) if e and e[0]]
     if (not ids and not extra) or len(ids) + len(extra) > MAX_TILES:
         return {}
+
+    from app.core import jobs
+    if jobs.queued_mode():
+        # The heavy-queue worker builds the atlas (`publish`); a request only reads what it published.
+        current = _manifest("current.json")
+        if current is None:
+            ask()
+            return {}
+        faces = current.get("styles") or {}
+        return {k: faces[k] for k in ids + [e[0] for e in extra] if k in faces}
 
     cached = _cache
     epoca = _epoch
@@ -393,17 +398,7 @@ def styles(ids, extra=()):
         _persistir(clave, datos)
         _escribir_fallidos(clave, fallidos)
         _purgar()
-        url = f"/avatar-sprite/{clave}.webp"
-        out = {}
-        for i, f in enumerate(fuentes):
-            if f[0] in fallidos:
-                continue
-            cx, cy = i % cols, i // cols
-            px = cx / (cols - 1) * 100 if cols > 1 else 0
-            py = cy / (rows - 1) * 100 if rows > 1 else 0
-            out[f[0]] = (f"background-image:url('{url}');"
-                         f"background-size:{cols * 100}% {rows * 100}%;"
-                         f"background-position:{px:.4f}% {py:.4f}%")
+        out = _css(fuentes, clave, cols, rows, fallidos)
         # The bytes stay in memory (tens of KB) so the route can answer even
         # if the file underneath disappears — a purge from another container
         # sharing the volume, a disk sweep, a wiped volume. The image the page
@@ -411,6 +406,105 @@ def styles(ids, extra=()):
         _cache = (huella, out, (clave, datos), epoca)
         _deadline = time.monotonic() + TTL
         return out
+
+
+def _css(fuentes, clave, cols, rows, fallidos):
+    """{key: css} — each face's crop out of the atlas `clave` (`cols` x `rows` tiles, in `fuentes` order)."""
+    url = f"/avatar-sprite/{clave}.webp"
+    out = {}
+    for i, f in enumerate(fuentes):
+        if f[0] in fallidos:
+            continue
+        cx, cy = i % cols, i // cols
+        px = cx / (cols - 1) * 100 if cols > 1 else 0
+        py = cy / (rows - 1) * 100 if rows > 1 else 0
+        out[f[0]] = (f"background-image:url('{url}');"
+                     f"background-size:{cols * 100}% {rows * 100}%;"
+                     f"background-position:{px:.4f}% {py:.4f}%")
+    return out
+
+
+# ---------------------------------------------------------------- the job of the heavy queue
+#
+# Where the heavy-queue worker runs (core/jobs.queued_mode; the owner, 2026-11-30: heavy work never in the
+# web process), the atlas and the doctor-page thumbnails are built by the job `avatar.assets`, never in a
+# request: `publish()` builds them over the whole roster and writes, next to the atlases, `current.json`
+# (the atlas's key and every face's css) and `thumbs.json` (each doctor's thumbnail hash; avatar_thumb.py).
+# A web process reads them, MANIFEST_TTL at most behind; until the job published, the callers fall back as
+# when the atlas could not be built. A photo uploaded or removed (`invalidate`) and the web's start ask
+# the job again; a live one is never asked twice.
+
+MANIFEST_TTL = 30.0
+_manifests = {}  # name -> (monotonic deadline, the parsed JSON or None)
+
+
+def memo_ttl():
+    """How long a caller may keep what styles() answered: the manifest's window where the worker builds."""
+    from app.core import jobs
+    return MANIFEST_TTL if jobs.queued_mode() else TTL
+
+
+def _manifest(name):
+    """A JSON the job published under `avatar-sprite/`, or None (not yet, or the store does not answer)."""
+    now = time.monotonic()
+    hit = _manifests.get(name)
+    if hit and hit[0] > now:
+        return hit[1]
+    from app.core import file_store
+    try:
+        value = json.loads(_area().get(name))
+    except (OSError, file_store.Missing, ValueError):
+        value = None
+    _manifests[name] = (now + MANIFEST_TTL, value)
+    return value
+
+
+def ask():
+    """Asks the job `avatar.assets` (one live at a time). Never fails the caller."""
+    from app.core import jobs
+    try:
+        jobs.submit("avatar.assets", "site")
+    except Exception:  # noqa: BLE001 — the database down: the next look asks again
+        pass
+
+
+def _inputs():
+    """(ids, extra) of the site's one atlas: the whole roster and the centers' faces."""
+    from app.patient_web import site_doctors
+    return site_doctors.sprite_inputs()
+
+
+def publish():
+    """The job: the atlas over the whole roster and every doctor's page thumbnail, published for every web
+    process. Returns how many faces and thumbnails."""
+    from app.patient_web import avatar_thumb
+    ids, extra = _inputs()
+    ids = [m for m in ids if m]
+    fuentes = _sources(ids) + _crop_sources([e for e in extra if e and e[0]])
+    clave, out, keep = None, {}, {"current.json", "thumbs.json"}
+    built = _build(fuentes) if fuentes and len(fuentes) <= MAX_TILES else None
+    if built:
+        datos, cols, rows, fallidos = built
+        clave = _clave(datos)
+        _persistir(clave, datos)
+        _escribir_fallidos(clave, fallidos)
+        out = _css(fuentes, clave, cols, rows, fallidos)
+        keep |= {f"{clave}.webp", f"{clave}.empty.json"}
+    thumbs = avatar_thumb.publish(ids)
+    keep |= {avatar_thumb.stored_name(mid, h) for mid, h in thumbs.items()}
+    area = _area()
+    area.put("thumbs.json", json.dumps(thumbs).encode(), "application/json")
+    area.put("current.json", json.dumps({"clave": clave, "styles": out}).encode(), "application/json")
+    _purgar(keep)
+    return {"faces": len(out), "thumbs": len(thumbs)}
+
+
+def _register_jobs():
+    from app.core import jobs
+    jobs.body("avatar.assets")(lambda subject: publish())
+
+
+_register_jobs()
 
 
 # ---------------------------------------------------------------- route
@@ -424,13 +518,13 @@ class AtlasNotFound(Exception):
 def atlas_bytes(clave):
     """The atlas bytes for a hash `_HASH_RE` already
     validated — memory first (the atlas pages being served right now point
-    at, answering even if the file underneath is gone), then disk. Raises
+    at, answering even if the file underneath is gone), then the store. Raises
     `AtlasNotFound` if neither has it."""
     cached = _cache
     if cached and cached[2] and cached[2][0] == clave:
         return cached[2][1]
+    from app.core import file_store
     try:
-        with open(os.path.join(SPRITE_DIR, f"{clave}.webp"), "rb") as f:
-            return f.read()
-    except OSError:
+        return _area().get(f"{clave}.webp")
+    except (OSError, file_store.Missing):
         raise AtlasNotFound(clave)

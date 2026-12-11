@@ -1,12 +1,14 @@
 // smoke_listing_layout.mjs — the appointment cell of the public lists, measured
 // in a real browser on the deployed site (ui review 2026-11-15).
 //
-// Two regressions only a browser sees: «Más horarios» drifting back beside
-// the booking button on a phone (its text spilling out of its own outline)
-// and the slot date breaking over two lines. For every listed page, at 390
-// and at 1440, each appointment cell must hold:
-//   - «Más horarios» on its own line under the button, its text inside its frame;
-//   - the button and the date each on one line.
+// Two regressions only a browser sees: the text of «Más horarios» spilling out
+// of its own outline (or the link landing over the booking button) and the
+// button, which carries the slot date, breaking over two lines. For every
+// listed page, at 390 and at 1440, each appointment cell must hold:
+//   - «Más horarios» in the button's row (since 2026-11-16) or, when it does
+//     not fit, on the row below — its text inside its frame, never over the button;
+//   - the button on one line. The prose note beside a button («La fecha la
+//     confirma el centro») may wrap on a phone and is not judged.
 //
 // Usage: node scripts/smoke_listing_layout.mjs <base> <path> [<path> …]
 // Basic auth, when the site asks for it, comes in SMOKE_LAYOUT_AUTH
@@ -23,19 +25,35 @@ import { fileURLToPath, pathToFileURL } from "url";
 export const WIDTHS = [390, 1440];
 
 // One cell as measured in the page → the problems it shows (empty = fine).
-// A cell: {time: rect|null, timeLines, more: rect|null, moreScroll, moreClient,
-// notes: [{lines, text}]}. A rect: {top, bottom, left, right}.
+// A cell: {time: rect|null, timeLines, more: rect|null, moreScroll, moreClient}.
+// A rect: {top, bottom, left, right}.
 export function judge(cell) {
   const out = [];
   if (cell.time && cell.timeLines > 1) out.push("el boton parte su texto en " + cell.timeLines + " lineas");
-  for (const n of cell.notes || []) {
-    if (n.lines > 1) out.push("la fecha «" + n.text + "» ocupa " + n.lines + " lineas");
-  }
   if (cell.more) {
     if (cell.moreScroll > cell.moreClient + 1) out.push("«Mas horarios» se sale de su recuadro");
-    if (cell.time && cell.more.top < cell.time.bottom - 1) out.push("«Mas horarios» al lado del boton, no debajo");
+    // Same row as the button (the product owner, 2026-11-16) or, when it does
+    // not fit, the row below — never over the button.
+    if (cell.time && cell.more.top < cell.time.bottom - 1 && cell.more.left < cell.time.right - 1
+        && cell.more.right > cell.time.left + 1) out.push("«Mas horarios» pisa el boton");
   }
   return out;
+}
+
+// A page with no appointment cell is fine only when EVERY listed row says «Sin turnos, se habilitan …»
+// (`.lst-closed`: no open slot is data). A page with no rows, or with rows that are neither a cell nor
+// closed, lost its cells: that is a failure, not «nothing to measure».
+export function judgePage({ cells, rows, closedRows }) {
+  if (cells > 0) return [];
+  if (rows === 0) return ["la pagina no lista filas ni celdas de turnos"];
+  if (closedRows < rows) return ["hay " + (rows - closedRows) + " filas sin celda de turnos ni aviso de «Sin turnos»"];
+  return [];
+}
+
+// Runs inside the page: the rows of every listing table and how many are «Sin turnos».
+function countRows() {
+  const rows = Array.from(document.querySelectorAll(".lst-table tbody tr:not(.lst-grp)"));
+  return { rows: rows.length, closedRows: rows.filter((r) => r.querySelector(".lst-closed")).length };
 }
 
 // Runs inside the page: the first cells of every listing table.
@@ -60,7 +78,6 @@ function measure() {
       more: more ? rect(more) : null,
       moreScroll: more ? more.scrollWidth : 0,
       moreClient: more ? more.clientWidth : 0,
-      notes: Array.from(tc.querySelectorAll(":scope>.lst-time-note--when")).map((n) => ({ lines: lines(n), text: n.innerText.trim() })),
     };
   });
 }
@@ -101,15 +118,22 @@ async function main() {
         let line;
         try {
           await page.goto(base + where, { waitUntil: "load", timeout: 45000 });
-          // A cell, not a «Más horarios»: whether a row offers one is data.
-          await page.waitForSelector(".lst-timecell", { timeout: 20000 });
+          // A cell, not a «Más horarios»: whether a row offers one is data. A
+          // page whose every row says «Sin turnos, se habilitan …» (.lst-closed)
+          // has no cell to measure — that is data too, not a broken page; a page
+          // with neither is still a failure.
+          await page.waitForSelector(".lst-timecell, .lst-closed", { timeout: 20000 });
           await page.evaluate(() => document.fonts.ready);
+          // The first closed row may land before the time cells of the others.
+          await page.waitForTimeout(1500);
           const cells = await page.evaluate(measure);
           const bad = [];
           cells.forEach((c, i) => judge(c).forEach((p) => bad.push("fila " + (i + 1) + ": " + p)));
+          judgePage({ cells: cells.length, ...(await page.evaluate(countRows)) }).forEach((p) => bad.push(p));
           line = bad.length
             ? "[FALLA] celda de turnos " + where + " @" + width + ": " + bad.slice(0, 3).join("; ")
-            : "[OK] celda de turnos " + where + " @" + width + " (" + cells.length + " filas)";
+            : "[OK] celda de turnos " + where + " @" + width + (cells.length
+              ? " (" + cells.length + " filas)" : " (sin turnos habilitados, nada que medir)");
           if (bad.length) fails += 1;
         } catch (e) {
           fails += 1;

@@ -219,6 +219,97 @@ class TestMerged(DataPacksTestBase):
         self.assertEqual([e["nombre"] for e in out], ["Sólo legacy"])
 
 
+class TestResolutionScope(DataPacksTestBase):
+    """A read-only request resolves the chain and each pack directory once
+    (data_packs.resolution_scope, bound by i18n_middleware on GET/HEAD): a
+    listing page asked hundreds of times, each re-reading the settings and
+    re-parsing pack.json (/d/clinica 0.68 s -> 0.12 s on pinamar, 2026-11-19)."""
+
+    def setUp(self):
+        super().setUp()
+        _write_manifest(self.packs_dir, "global", 1)
+        _write_manifest(self.packs_dir, "ar-b-pinamar", 4, "global")
+        _env.set_env(self, PACK_CHAIN="global,ar-b-pinamar")
+        _write_json(os.path.join(self.packs_dir, "global", "data.json"), {"x": 1})
+
+    def _count_private_lookups(self):
+        counter = patch.object(data_packs, "_private_pack_dir", wraps=data_packs._private_pack_dir)
+        spy = counter.start()
+        self.addCleanup(counter.stop)
+        return spy
+
+    def test_inside_the_scope_each_pack_directory_is_resolved_once(self):
+        spy = self._count_private_lookups()
+        with data_packs.resolution_scope():
+            for _ in range(5):
+                data_packs.resolve_path("data.json")
+                data_packs.active_chain()
+                data_packs.manifest("global")
+        self.assertEqual(spy.call_count, 2)  # global, ar-b-pinamar
+
+    def test_outside_the_scope_every_call_resolves_afresh(self):
+        spy = self._count_private_lookups()
+        data_packs.resolve_path("data.json")
+        first = spy.call_count
+        data_packs.resolve_path("data.json")
+        self.assertEqual(spy.call_count, 2 * first)
+
+    def test_a_change_is_seen_once_the_scope_is_over(self):
+        higher = os.path.join(self.packs_dir, "ar-b-pinamar", "data.json")
+        with data_packs.resolution_scope():
+            self.assertEqual(data_packs.resolve_path("data.json"),
+                             os.path.join(self.packs_dir, "global", "data.json"))
+            _write_json(higher, {"x": 2})
+            self.assertEqual(data_packs.resolve_path("data.json"),
+                             os.path.join(self.packs_dir, "global", "data.json"))
+        self.assertEqual(data_packs.resolve_path("data.json"), higher)
+        self.assertIsNone(data_packs._RESOLUTION_MEMO.get())
+
+    def test_an_unchanged_chain_is_not_parsed_again(self):
+        _write_json(os.path.join(self.packs_dir, "global", "especialidades.json"),
+                    {"specialties": [{"nombre": "Cardiologia"}]})
+        composed = data_packs.compose("especialidades.json")
+        with patch.object(data_packs, "_read_json", wraps=data_packs._read_json) as reads:
+            self.assertEqual(data_packs.compose("especialidades.json"), composed)
+            self.assertEqual(reads.call_count, 0)
+            merged = data_packs.merged("especialidades.json", "specialties", id_key="nombre")
+            # its own cache key: one parse per pack holding the file (ar-b-pinamar has none)
+            self.assertEqual(reads.call_count, 1)
+            self.assertEqual(
+                data_packs.merged("especialidades.json", "specialties", id_key="nombre"), merged)
+            self.assertEqual(reads.call_count, 1)
+        self.assertEqual(merged, composed)
+
+    def test_a_file_that_does_not_parse_is_not_parsed_on_every_call(self):
+        bad = os.path.join(self.packs_dir, "ar-b-pinamar", "especialidades.json")
+        os.makedirs(os.path.dirname(bad), exist_ok=True)
+        with open(bad, "w", encoding="utf-8") as f:
+            f.write("{ half written")
+        _write_json(os.path.join(self.packs_dir, "global", "especialidades.json"),
+                    {"specialties": [{"nombre": "Cardiologia"}]})
+        first = data_packs.compose("especialidades.json")
+        with patch.object(data_packs, "_read_json", wraps=data_packs._read_json) as reads:
+            self.assertEqual(data_packs.compose("especialidades.json"), first)
+            self.assertEqual(reads.call_count, 0)
+        self.assertEqual([e["nombre"] for e in first], ["Cardiologia"])
+
+    def test_a_caller_editing_the_result_does_not_edit_the_cache(self):
+        _write_json(os.path.join(self.packs_dir, "global", "especialidades.json"),
+                    {"specialties": [{"nombre": "Cardiologia"}]})
+        data_packs.compose("especialidades.json").clear()
+        data_packs.merged("especialidades.json", "specialties", id_key="nombre").clear()
+        self.assertEqual(len(data_packs.compose("especialidades.json")), 1)
+        self.assertEqual(len(data_packs.merged("especialidades.json", "specialties", id_key="nombre")), 1)
+
+    def test_invalidate_inside_the_scope_drops_the_request_memo(self):
+        higher = os.path.join(self.packs_dir, "ar-b-pinamar", "data.json")
+        with data_packs.resolution_scope():
+            data_packs.resolve_path("data.json")
+            _write_json(higher, {"x": 2})
+            data_packs.invalidate()
+            self.assertEqual(data_packs.resolve_path("data.json"), higher)
+
+
 class TestCompose(DataPacksTestBase):
     """The compose registry (data_packs._COMPOSABLE): default merge, the
     "replace" escape hatch, and tombstones — used by catalog.specialties()
@@ -484,22 +575,30 @@ class TestExampleTownCatalogIntegrity(unittest.TestCase):
         cls.cluster_ids = {c["id"] for c in cls.clusters}
         cls.especialidad_cluster = {e["nombre"]: e["cluster"] for e in cls.especialidades}
 
-    def test_five_centers_nineteen_specialties(self):
-        self.assertEqual(len(self.centros), 5)
+    def test_six_centers_twenty_specialties(self):
+        # 5 -> 6 on 2026-11-26: Zoonosis, the animal center.
+        self.assertEqual(len(self.centros), 6)
         # 18 -> 19 on 2026-10-26: Urología, for the hospital's urology service
         # that had nobody to see its patients (TASK-58).
-        self.assertTrue(15 <= len(self.especialidades) <= 19)
+        # 19 -> 20 on 2026-11-27: Veterinaria, the specialty of Zoonosis' own cluster.
+        self.assertTrue(15 <= len(self.especialidades) <= 20)
 
-    def test_sixty_eight_doctors_seventy_seven_services(self):
+    def test_seventy_doctors_eighty_two_services(self):
         # 50 -> 68 on 2026-10-26: one professional for each bookable service
         # no doctor covered — «No hay médicos de Ecografía general cargados»
         # on the demo (TASK-58, generator's _MEDICOS_EXTRA).
-        self.assertEqual(len(self.medicos), 68)
+        # 68 -> 70 on 2026-11-29: the two professionals of the maternity
+        # center's two new studies.
+        self.assertEqual(len(self.medicos), 70)
         # 70 -> 76 on 2026-08-04: the workshops cluster went from 2 services to
         # 8, so /d/grupos looks like a real one (each with its own illustration).
         # 76 -> 77 on 2026-10-18: the hospital's adult Guardia (usability study,
         # two patients could not find the guardia).
-        self.assertEqual(len(self.servicios), 77)
+        # 77 -> 80 on 2026-11-26: Zoonosis' two castrations and its rabies vaccine. No doctor of this
+        # file attends them: the veterinarian is an account of the demo's seed.
+        # 80 -> 82 on 2026-11-29: breast ultrasound and fetal monitoring at the
+        # maternity center, so its studies heading is not a single row.
+        self.assertEqual(len(self.servicios), 82)
 
     def test_walkin_cluster_card_like_pinamars(self):
         """The demo's «Más buscadas» closes with «Demanda espontánea» as

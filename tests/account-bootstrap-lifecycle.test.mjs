@@ -35,6 +35,8 @@ class Element {
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
   getAttribute(name) { return this.attributes.get(name) ?? null; }
   replaceChildren(...children) { this.children = children.flatMap((child) => child.fragment ? child.children : [child]); }
+  // The server's first-paint shell is the only `.dash-pre`; the fake has none.
+  querySelector(selector) { return selector === '.dash-pre' ? this.children.find((c) => c.className === 'dash-pre') || null : null; }
 }
 
 function accountModule({ mountGate = Promise.resolve(), ready = Promise.resolve() } = {}) {

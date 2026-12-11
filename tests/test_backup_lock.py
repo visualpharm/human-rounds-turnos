@@ -182,8 +182,52 @@ _MUTATING = collections.Counter({
     ("app/ops/data_backups.py", "_tick_unlocked", "_purge_remote", ""): 1,  # returns first on government
     ("app/ops/data_backups.py", "tick", "_upload_b2", ""): 1,  # content-addressed names on government
     ("app/ops/data_backups.py", "_purge_ops_default", "restore.delete_remote_version", ""): 1,  # refused on government
+    # The patient-file store (core/file_store.py, owner 2026-11-30), not a backup client: its own transport
+    # policy `file_store.FILES` leaves the backup lock out on purpose — retention and erasure must delete
+    # patient files on every installation (tests/test_file_store.py pins it).
+    ("app/core/file_store.py", "S3Store.put", "self.client.request", "PUT"): 1,
+    ("app/core/file_store.py", "S3Store.delete", "self.client.request", "DELETE"): 1,
+    # The order files through the store (core/referral_storage.py): retention, erasure, and the pending
+    # file a new request takes over — patient files, not backups.
+    ("app/core/referral_storage.py", "remove", "st.delete", ""): 1,
+    ("app/core/subject_erase.py", "remove_files", "referral_storage.delete", ""): 1,
+    ("app/modules/turnos/booking_create.py", "_step_referral_file", "referral_storage.delete", ""): 1,
+    ("app/modules/turnos/booking_referrals.py", "sweep_referrals", "referral_storage.delete", ""): 1,
+    # The lab files through the store (core/lab_storage.py): the patient's delete, the retention, an erasure.
+    ("app/core/lab_storage.py", "remove", "st.delete", ""): 1,
+    ("app/core/lab_storage.py", "discard", "st.delete", ""): 1,  # the files-migration's copy that lost its race
+    ("app/cuentas/account_photo.py", "_remove_key", "st.delete", ""): 1,  # an account photo, journaled first
+    ("app/modules/turnos/feedback.py", "remove_screenshot", "st.delete", ""): 1,  # a «Tu opinión» picture, journaled first
+    ("app/modules/turnos/feedback.py", "_store_image", "st.delete", ""): 1,  # a picture no row could name
+    ("app/core/file_store.py", "Area.delete", "st.delete", ""): 1,  # a file of one kind in the installation's store
+    ("app/patient_web/branding.py", "save_logo", "area.delete", ""): 1,  # the logo's other extension
+    ("app/patient_web/branding.py", "remove_logo", "_area().delete", ""): 1,  # «Marca»: back to the shipped logo
+    ("app/patient_web/doctor_photos.py", "_publish", "area.delete", ""): 1,  # a version that failed halfway
+    ("app/patient_web/doctor_photos.py", "_drop_versions", "area.delete", ""): 1,  # the versions before the shown one, a removal, an erasure
+    ("app/patient_web/avatar_sprite.py", "_purgar", "area.delete", ""): 1,  # an atlas nobody asked for in six hours
+    ("app/ai/orden_analysis_cache.py", "cleanup", "area.delete", ""): 2,  # a cached reading past its day or its cap
+    ("app/ai/orden_analysis_cache.py", "get", "_area().delete", ""): 1,  # a cached reading found expired
+    ("app/ai/orden_analysis_cache.py", "forget", "_area().delete", ""): 1,  # an erasure
+    ("app/core/referral_storage.py", "masked_drop", "area.delete", ""): 1,  # a masked copy, with its referral or replaced (journaled first)
+    ("app/cuentas/ocr_dni.py", "_quitar", "_AREA.delete", ""): 1,  # a DNI photo once the worker read it
+    ("app/cuentas/ocr_dni.py", "purge_leftovers", "_AREA.delete", ""): 1,  # a DNI photo left past an hour
+    ("app/modules/chat/voice.py", "_quitar", "_AREA.delete", ""): 1,  # a recording once transcribed
+    ("app/modules/chat/voice.py", "purge_leftovers", "_AREA.delete", ""): 1,  # a recording left past an hour
+    ("app/modules/chat/whatsapp_chat.py", "_quitar", "_AREA.delete", ""): 1,  # an envelope once processed
+    ("app/modules/chat/whatsapp_chat.py", "purge_leftovers", "_AREA.delete", ""): 1,  # an envelope left past an hour
+    ("app/admin_panel/doctor_import.py", "_quitar", "_AREA.delete", ""): 1,  # a doctors' list once imported
+    ("app/admin_panel/doctor_import.py", "purge_leftovers", "_AREA.delete", ""): 1,  # a list left past an hour
+    ("app/ops/demo_refresh_store.py", "purge_visitor_uploads", "delete", ""): 9,  # the demo's daily purge of visitor uploads
+    ("app/ops/demo_refresh_store.py", "purge_visitor_uploads", "referral_storage.delete", ""): 1,
+    ("app/core/admin_jobs.py", "take_file.remove", "_FILES.delete", ""): 1,  # a staff job's file once downloaded
+    ("app/core/admin_jobs.py", "purge_files", "_FILES.delete", ""): 1,  # a file not downloaded within the hour
+    ("app/cuentas/account_photo.py", "_quitar", "_UPLOADS.delete", ""): 1,  # a photo upload once the worker took it
+    ("app/cuentas/account_photo.py", "purge_leftovers", "_UPLOADS.delete", ""): 1,  # an upload left past an hour
+    ("app/cuentas/account_photo.py", "purge_gravatars", "_GRAVATARS.delete", ""): 1,  # a Gravatar past ten minutes
+    ("app/patient_web/doctor_photos.py", "_quitar", "_uploads().delete", ""): 1,  # a photo upload once the worker took it
+    ("app/patient_web/doctor_photos.py", "purge_leftovers", "area.delete", ""): 1,  # an upload left past an hour
     # Not backup clients (local files, a seed script's HTTP helper).
-    ("app/ai/ai_health.py", "_loop", "probe", ""): 1,
+    ("app/ai/ai_health.py", "recover", "probe", ""): 1,
     ("app/modules/turnos/study_store.py", "purge", "delete", ""): 4,
     # An HTTP route decorator, not a backup client: revokes an analytics export key in Postgres.
     # Listed by function on purpose: any OTHER `admin_router.delete` route must be read and listed too.

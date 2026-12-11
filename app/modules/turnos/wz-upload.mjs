@@ -31,16 +31,16 @@
       "padding:30px 22px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;" +
       "cursor:pointer;transition:border-color .12s,background .12s;}" +
     ".wz-uploadzone:hover,.wz-uploadzone:focus-visible{outline:none;border-color:var(--hover-bd-strong);}" +
-    ".wz-uploadzone:focus-visible .wz-up-h{outline:2px solid var(--focus-border,var(--text));outline-offset:2px;}" +
+    ".wz-uploadzone:focus-visible .wz-up-cta{outline:2px solid var(--focus-border,var(--text));outline-offset:2px;}" +
     ".wz-cam{width:64px;height:64px;border-radius:50%;background:var(--accent-soft);display:flex;" +
       "align-items:center;justify-content:center;color:var(--accent-hover);}" +
     ".wz-up-h{display:inline-flex;align-items:center;justify-content:center;min-height:52px;max-width:100%;box-sizing:border-box;" +
-      "padding:0 24px;border-radius:var(--btn-radius,14px);background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);" +
-      "font-size:18px;font-weight:600;}" +
-    ".wz-uploadzone:hover .wz-up-h{background-image:var(--hover-fill);}" +
-    ".wz-up-sub{font-size:16px;color:var(--text-2);}" +
+      "padding:0 24px;font-size:var(--fs-block);}" +
+    "@media(max-width:640px){.wz-up-h{font-size:var(--fs-body);}}" +
+    ".wz-uploadzone:hover .wz-up-cta{background-image:var(--hover-fill);}" +
+    ".wz-up-sub{font-size:var(--fs-body);color:var(--text-2);}" +
     /* pista de pegado: sólo en dispositivos con teclado (wizard-design regla 7) */
-    ".wz-up-paste{display:none;font-size:14.5px;color:var(--text-3);margin-top:2px;}" +
+    ".wz-up-paste{display:none;font-size:var(--fs-body);color:var(--text-3);margin-top:2px;}" +
     ".wz-up-desk{display:none;}" +
     "@media(hover:hover) and (pointer:fine){.wz-up-paste{display:block;}.wz-up-desk{display:inline;}.wz-up-touch,.wz-up-sub{display:none;}}";
 
@@ -48,9 +48,12 @@
   // servidor (p[data-ai-notice="order"]); los demás pasos lo ponen acá. La copia
   // de la primera pintura del asistente (data-first-paint) vive dentro del
   // host que el cliente reemplaza: no cuenta, el cliente la vuelve a dibujar.
+  // Sin lector (sin clave o TURNOS_AI_REFERRAL_READING=0) la página trae
+  // [data-ai-order-reading="off"] y no hay aviso: sería falso.
   function noticeHtml() {
-    if (typeof document !== "undefined" && document.querySelector('p[data-ai-notice="order"]:not([data-first-paint])')) return "";
-    return '<p style="font-size:16px;color:var(--text);">' + T("ai.notice.order", null, "La inteligencia artificial lee tu orden. La imagen completa se envía al proveedor; el equipo revisa la solicitud.") + '</p>';
+    if (typeof document !== "undefined" && document.querySelector(
+      'p[data-ai-notice="order"]:not([data-first-paint]), [data-ai-order-reading="off"]')) return "";
+    return '<p style="font-size:var(--fs-body);color:var(--text);">' + T("ai.notice.order", null, "La inteligencia artificial lee tu orden. La imagen completa se envía al proveedor; el equipo revisa la solicitud.") + '</p>';
   }
 
   function zoneHtml() {
@@ -58,7 +61,7 @@
         esc(T("upload.zone.aria", null, "Subir la orden")) + '">' +
       '<input id="wz-file" type="file" accept="image/*,.pdf" style="display:none">' +
       '<div class="wz-cam">' + SVG_CAM + "</div>" +
-      '<div class="wz-up-h"><span class="wz-up-touch">' + esc(T("upload.zone.heading", null, "Tomá una foto de la orden")) +
+      '<div class="wz-up-h wz-up-cta"><span class="wz-up-touch">' + esc(T("upload.zone.heading", null, "Tomá una foto de la orden")) +
         '</span><span class="wz-up-desk">' + esc(T("upload.zone.heading_file", null, "Elegí la foto o el PDF de la orden")) + '</span></div>' +
       '<div class="wz-up-sub">' + esc(T("upload.zone.sub", null, "o elegí un archivo: foto o PDF")) + '</div>' +
       '<div class="wz-up-paste">' + esc(T("upload.zone.paste", { keys: PASTE_KEYS },

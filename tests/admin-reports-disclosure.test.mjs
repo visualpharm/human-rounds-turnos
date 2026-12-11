@@ -22,13 +22,14 @@ const CHARTS_SRC = [
   "export function heatmap(g,o){return '[chart:heatmap]'}",
   "export function treemap(i,o){return '[chart:treemap]'}",
   "export function slope(r,o){return '[chart:slope]'}",
-  "export function lollipop(r,o){return '[chart:lollipop]'+(r||[]).map(function(x){return '{'+x.nombre+'='+x.valor+'}'}).join('')}",
+  "export function lollipop(r,o){return '[chart:lollipop]'+(r||[]).map(function(x){return '{'+x.nombre+'='+x.valor+'}'}).join('')+(o&&o.read?'[read:'+o.read+']':'')}",
   "export function linea(s,o){return '[chart:linea]'}",
   "export function densidad(v,o){return '[chart:densidad]'}",
   "export function piramide(l,o){return '[chart:piramide]'}",
   "export function tile(o){return '[tile:'+(o&&o.etiqueta||'')+(o&&o.pill?'|pill:'+o.pill.texto:'')+']'}",
   "export function hero(f){return (f&&f.length)?'[chart:hero'+f.map(function(x){return x.enlace?'>'+x.enlace.href:''}).join('')+']':''}",
   "export function frase(f){return f.texto+(f.enlace?'[link:'+f.enlace.href+']':'')}",
+  "export function serieCalendario(l,o){return l||[]}",
 ].join(";");
 
 class Element {
@@ -63,6 +64,8 @@ function fixture({ search = "", routes, storage = new MemoryStorage() }, t) {
       "platform/admin-charts.mjs": "data:text/javascript," + encodeURIComponent(CHARTS_SRC),
       "platform/search.mjs": "data:text/javascript,export const buscarConPuntaje=(rows,q)=>rows.length?[{row:rows[0],score:1}]:[]",
       "platform/i18n.mjs": new URL("../static/platform/i18n.mjs", import.meta.url).href,
+      "platform/admin-title.mjs": new URL("../static/platform/admin-title.mjs", import.meta.url).href,
+      "platform/admin-filter-controls.mjs": new URL("../static/platform/admin-filter-controls.mjs", import.meta.url).href,
     },
   };
   const requests = [];
@@ -221,7 +224,7 @@ test("portada with data: every one of the thirteen cards renders and no placehol
   const html = page.repBody.innerHTML;
   assert.equal(count(html, /class="rep-sumcard[ "]/g), 13);
   for (const key of ALL_KEYS) assert.match(html, new RegExp('href="/admin/reportes\\?view=' + key + '"'), key + " card missing");
-  assert.equal(count(html, /rep-empty/g), 0);
+  assert.equal(count(html, /data-empty-state=/g), 0);
   assert.doesNotMatch(html, /Sin datos|s\/d/);
   assert.deepEqual(stored(page), Object.fromEntries(ALL_KEYS.map(k => [k, true])));
   // The waiting card says what its figure is and names the oldest request only
@@ -240,7 +243,7 @@ test("portada without data: no card, no grid, exactly the single quiet sentence"
   const html = page.repBody.innerHTML;
   assert.equal(count(html, /rep-sumcard/g), 0);
   assert.doesNotMatch(html, /rep-sumgrid/);
-  assert.equal(html, '<p class="rep-empty">Los informes aparecen a medida que se cargan turnos y solicitudes.</p>');
+  assert.equal(html, '<div class="adm-empty-state" data-empty-state="empty"><p class="adm-empty-title">Los informes aparecen a medida que se cargan turnos y solicitudes.</p></div>');
   assert.deepEqual(stored(page), Object.fromEntries(ALL_KEYS.map(k => [k, false])));
 });
 
@@ -255,7 +258,7 @@ test("portada with partial data keeps only the data-bearing cards", async t => {
   assert.equal(count(html, /class="rep-sumcard[ "]/g), 2);
   assert.match(html, /reportes\?view=gestion"/);
   assert.match(html, /reportes\?view=login"/);
-  assert.equal(count(html, /rep-empty/g), 0);
+  assert.equal(count(html, /data-empty-state=/g), 0);
   const map = stored(page);
   assert.equal(map.gestion, true);
   assert.equal(map.login, true);
@@ -279,7 +282,7 @@ test("portada: a report whose headline number is zero is not shown", async t => 
   const html = page.repBody.innerHTML;
   assert.equal(count(html, /rep-sumcard/g), 0);
   assert.doesNotMatch(html, /0,0%|0\.0%/);
-  assert.equal(html, '<p class="rep-empty">Los informes aparecen a medida que se cargan turnos y solicitudes.</p>');
+  assert.equal(html, '<div class="adm-empty-state" data-empty-state="empty"><p class="adm-empty-title">Los informes aparecen a medida que se cargan turnos y solicitudes.</p></div>');
   const map = stored(page);
   assert.equal(map.medicos, false);
   assert.equal(map.capacidad, false);
@@ -451,8 +454,8 @@ test("capacidad page: with every specialty at 0 % no specialty is singled out fo
 
 test("the «no data» line is body text, not a muted gray", () => {
   const css = readFileSync(new URL("../static/root/admin-direct.css", import.meta.url), "utf8");
-  const rule = css.match(/\.rep-empty\{[^}]*\}/);
-  assert.ok(rule, ".rep-empty rule missing");
+  const rule = css.match(/\.adm-empty-state\{[^}]*\}/);
+  assert.ok(rule, ".adm-empty-state rule missing");
   assert.match(rule[0], /color:var\(--text\);/);
 });
 
@@ -463,10 +466,10 @@ test("a sub-report without data shows breadcrumb, period selector and ONE quiet 
   const html = page.repBody.innerHTML;
   assert.match(html, /<a href="\/admin\/reportes">Reportes<\/a> \/ <details class="rep-switch"><summary>Gestión</);
   assert.ok(page.repBody.children.has("rep-periodo"), "period select must survive: another period may hold data");
-  assert.equal(count(html, /rep-empty/g), 1);
+  assert.equal(count(html, /data-empty-state=/g), 1);
   assert.match(html, /Todavía no hay datos para este informe\./);
   assert.equal(count(html, /rep-section/g), 0);
-  assert.equal(count(html, /rep-h2/g), 0);
+  assert.equal(count(html, /adm-group-h/g), 0);
   assert.doesNotMatch(html, /requests\.csv/);
   assert.equal(stored(page).gestion, false);
 });
@@ -484,8 +487,26 @@ test("a sub-report with data omits only the sections that would be empty", async
   assert.doesNotMatch(html, /Solicitudes por día/);
   assert.doesNotMatch(html, /Cuándo llega la gente/);
   assert.doesNotMatch(html, /Rechazos que se pueden evitar/);
-  assert.equal(count(html, /rep-empty/g), 0);
+  assert.equal(count(html, /data-empty-state=/g), 0);
   assert.equal(stored(page).gestion, true);
+});
+
+// Admin review 2026-11-08, E6: a specialty the headline already advises on
+// is not advised on again under the scatter; the others keep their line.
+test("gestión: the advice under the scatter skips the specialty the headline names", async t => {
+  const clusters = [
+    { nombre: "Cardiología", horas_semana: 10, solicitudes: 30, solicitudes_por_hora: 3, sugerencia_horas: 4, sin_oferta: false },
+    { nombre: "Pediatría", horas_semana: 8, solicitudes: 20, solicitudes_por_hora: 2.5, sugerencia_horas: 2, sin_oferta: false },
+  ];
+  const hero = [{ texto: "Sumar horas a Cardiología.", tono: "atencion", cluster: "Cardiología" }];
+  const both = await rendered(t, "?view=gestion", { "/api/admin/reports?days=30": () => ok({ ...WITH.gestion, hero,
+    oferta_demanda: { clusters, equilibrio: 2 } }) });
+  assert.doesNotMatch(both, /a Cardiología la llevaría/);
+  assert.match(both, /Sumar ~2 h semanales a Pediatría la llevaría al equilibrio/);
+  const solo = await rendered(t, "?view=gestion", { "/api/admin/reports?days=30": () => ok({ ...WITH.gestion, hero,
+    oferta_demanda: { clusters: clusters.slice(0, 1), equilibrio: 2 } }) });
+  assert.doesNotMatch(solo, /rep-action-list/);
+  assert.doesNotMatch(solo, /Ninguna especialidad quedó/);
 });
 
 // A figure that is fine stands alone: a tile carries a pill only when the
@@ -554,6 +575,30 @@ test("visitas: rankings in words, searches counted, no empty section, API keys b
   // Every coming day has free hours: nothing to report about the agenda.
   assert.doesNotMatch(html, /no tienen ningún horario libre/);
   assert.match(html, /<details class="rep-more rep-section"><summary>Acceso por API<\/summary>/);
+  // The page rankings count pages opened, not visits: each says so.
+  assert.match(html, /no cuántas visitas/);
+});
+
+// Review 16.11: twelve rows of «Médico: Benitez hernan». A list of one kind
+// says the kind once in its title and reads the catalog's own names.
+test("visitas: pages of one kind read the catalog's names under a title that names the kind", async t => {
+  const visitas = {
+    dias: 30, visitas: 40, vistas: 90, serie: [],
+    embudo: [{ paso: "visit", n: 40 }, { paso: "done", n: 4 }],
+    busquedas: [], sin_resultados: [], origenes: [], dispositivos: [], idiomas: [],
+    paginas: [{ clave: "/doctor/:id|benitez-hernan", nombre: "Hernán Benítez", n: 5 }, { clave: "/doctor/:id|ana-perez", n: 3 }],
+    agenda: { snapshot: null, dias: [] },
+  };
+  const page = fixture({ search: "?view=visitas", routes: routesFor(WITH, {
+    "/api/admin/reports/visits?days=30": () => ok(visitas),
+    "/api/admin/analytics/keys": () => ok({ keys: [] }),
+  }) }, t);
+  await page.run().ready;
+  await settle();
+  const html = page.repBody.innerHTML;
+  assert.match(html, />Médicos más vistos</);
+  assert.doesNotMatch(html, />Páginas más vistas</);
+  assert.match(html, /\{Hernán Benítez=5\}\{Ana perez=3\}/);
 });
 
 test("recorrido with data: hero, steps chart, the loss as a phrase, the unmeasured steps named, the step setting", async t => {
@@ -565,7 +610,8 @@ test("recorrido with data: hero, steps chart, the loss as a phrase, the unmeasur
   assert.match(html, /\[chart:hero\]/);
   assert.match(html, /\[chart:lollipop\]/);
   assert.match(html, /Hasta dónde llegaron/);
-  assert.match(html, /«Fueron al turno»: 4 de 10\.<\/b> 6 no fueron\./);
+  // The losses are a table: a row per step, under it a row per reason with its count.
+  assert.match(html, /<th scope="rowgroup" colspan="2">Fueron al turno: llegaron 4 de 10<\/th><\/tr><tr><td class="rep-grupo-item">No fueron<\/td><td class="cnt-numeric">6<\/td>/);
   assert.match(html, /No se mide, porque el sistema no lo registra: Entrar al sitio\./);
   // No option lists → no filter selects; the period select and the step gear stay.
   assert.ok(page.repBody.children.has("rep-periodo"));
@@ -613,7 +659,12 @@ test("unmarked attendance: the desk gets the link to «Pacientes de hoy» in Ges
   const gestion = await rendered(t, "?view=gestion", { "/api/admin/reports?days=30": () => ok(SIN_MARCAR.gestion) });
   assert.match(gestion, /<p class="rep-action">La asistencia se marca en Pacientes de hoy: [^<]*\[link:\/admin\/cola\]<\/p>/);
   const paso = await rendered(t, "?view=recorrido", { "/api/admin/reports/funnel?days=30": () => ok(SIN_MARCAR.recorrido) });
-  assert.match(paso, /«Fueron al turno»: 4 de 10\.<\/b> 6 no fueron\. La asistencia se marca en Pacientes de hoy: [^<]*\[link:\/admin\/cola\]<\/li>/);
+  assert.match(paso, /No fueron<\/td><td class="cnt-numeric">6<\/td><\/tr><tr><td class="rep-grupo-item" colspan="2">La asistencia se marca en Pacientes de hoy: [^<]*\[link:\/admin\/cola\]<\/td>/);
+  // The reason the action names carries where it is fixed in its own cell, the count beside it.
+  const marcada = { ...WITH.recorrido, pasos: WITH.recorrido.pasos.map(p => p.key === "presente" ? { ...p, motivos: [{ key: "sin_marcar", n: 6, texto: "6 sin asistencia marcada", en_curso: false }] } : p),
+    acciones: { presente: { tono: "info", motivo: "sin_marcar", texto: "6 sin asistencia marcada — se marca en Pacientes de hoy", enlace: MARCAR.enlace } } };
+  const celda = await rendered(t, "?view=recorrido", { "/api/admin/reports/funnel?days=30": () => ok(marcada) });
+  assert.match(celda, /<td class="rep-grupo-item">Sin asistencia marcada — se marca en Pacientes de hoy\[link:\/admin\/cola\]<\/td><td class="cnt-numeric">6<\/td>/);
   const hero = await rendered(t, "?view=recorrido", { "/api/admin/reports/funnel?days=30": () => ok(SIN_MARCAR.recorridoHero) });
   assert.match(hero, /\[chart:hero>\/admin\/cola\]/);
 });
@@ -628,7 +679,7 @@ test("unmarked attendance: without that screen in the menu the sentence stays an
     const gestion = await rendered(t, "?view=gestion", { "/api/admin/reports?days=30": () => ok(SIN_MARCAR.gestion) });
     assert.match(gestion, /<p class="rep-action">La asistencia se marca en Pacientes de hoy: hasta entonces no se sabe si fueron\.<\/p>/);
     const paso = await rendered(t, "?view=recorrido", { "/api/admin/reports/funnel?days=30": () => ok(SIN_MARCAR.recorrido) });
-    assert.match(paso, /6 no fueron\. La asistencia se marca en Pacientes de hoy: hasta entonces no se sabe si fueron\.<\/li>/);
+    assert.match(paso, /<td class="rep-grupo-item" colspan="2">La asistencia se marca en Pacientes de hoy: hasta entonces no se sabe si fueron\.<\/td>/);
     const hero = await rendered(t, "?view=recorrido", { "/api/admin/reports/funnel?days=30": () => ok(SIN_MARCAR.recorridoHero) });
     assert.match(hero, /\[chart:hero\]/);
   }
@@ -689,7 +740,7 @@ test("recorrido without data: one quiet line, no chart, no unmeasured-steps note
   await page.run().ready;
   await settle();
   const html = page.repBody.innerHTML;
-  assert.equal(count(html, /rep-empty/g), 1);
+  assert.equal(count(html, /data-empty-state=/g), 1);
   assert.doesNotMatch(html, /\[chart:/);
   assert.doesNotMatch(html, /No se mide/);
   assert.equal(count(html, /rep-section/g), 0);
@@ -699,7 +750,7 @@ test("recorrido without data: one quiet line, no chart, no unmeasured-steps note
 
 test("the report list under the breadcrumb names only the other data-bearing reports", async t => {
   const storage = new MemoryStorage();
-  storage.setItem("hr.reportes.disponibles", JSON.stringify(Object.fromEntries(ALL_KEYS.map(k => [k, k === "gestion" || k === "login" || k === "sumar"]))));
+  storage.setItem("hr.reportes.disponibles", JSON.stringify(Object.fromEntries(ALL_KEYS.concat("turnos").map(k => [k, k === "gestion" || k === "login" || k === "sumar"]))));
   const page = fixture({ search: "?view=gestion", routes: routesFor(WITH), storage }, t);
   await page.run().ready;
   await settle();
@@ -724,7 +775,7 @@ test("without a stored availability map the list falls back to every other repor
   assert.deepEqual(page.requests, ["/api/admin/reports?days=30"]);
   const html = page.repBody.innerHTML;
   const nav = html.slice(html.indexOf('<nav class="rep-nav"'), html.indexOf("</nav>"));
-  assert.equal(count(nav, /<a /g), 12);
+  assert.equal(count(nav, /<a /g), 13);
   assert.doesNotMatch(nav, /view=gestion"/);
 });
 
@@ -733,13 +784,15 @@ test("the portada's availability map hides a report that only the portada knows 
   await page.run().ready;
   await settle();
   assert.equal(count(page.repBody.innerHTML, /class="rep-sumcard[ "]/g), 1);
-  // Same viewer, next page load: Gestión is the only report with data, so
-  // there is no other report to list and the nav is not drawn at all.
+  // Same viewer, next page load: Gestión is the only portada report with
+  // data; «Turnos del año» is not on the portada, so it is never known empty
+  // and stays the one other report listed.
   page.navigate("?view=gestion", routesFor(WITH));
   await page.run().ready;
   await settle();
-  assert.match(page.repBody.innerHTML, /Reportes<\/a> \/ Gestión/);
-  assert.doesNotMatch(page.repBody.innerHTML, /<nav class="rep-nav"/);
+  const nav = page.repBody.innerHTML.slice(page.repBody.innerHTML.indexOf('<nav class="rep-nav"'));
+  assert.equal(count(nav.slice(0, nav.indexOf("</nav>")), /<a /g), 1);
+  assert.match(nav, /reportes\?view=turnos"/);
 });
 
 // No data, no block (critical review 08.11 E9; product owner R30, 05.10: «Hide the
@@ -786,7 +839,22 @@ test("Estadística: with every visit marked, no «Sin marca» tile and no column
   assert.doesNotMatch(html, /data-label="Sin marca/);
   assert.match(html, /rep-esp-table/);
   // «Ausentes» has one non-zero row: the column stays, the zero cell too
-  assert.equal(count(html, /<td class="cnt-numeric" data-label="Ausentes">/g), 2);
+  assert.equal(count(html, /<td class="cnt-numeric" data-label="Ausentes" data-col="ausentes">/g), 2);
+});
+
+// Admin review 2026-11-08, E11 and E6: a good attendance stays in the
+// headline alone, no tile repeating it and no pill praising it.
+test("Estadística: the attendance tile appears only when the figure asks for a look", async t => {
+  const bien = fixture({ search: "?view=estadistica", routes: routesFor(WITH) }, t);
+  await bien.run().ready;
+  await settle();
+  assert.doesNotMatch(bien.repBody.innerHTML, /\[tile:Asistencia efectiva/);
+  assert.doesNotMatch(bien.repBody.innerHTML, /\|pill:/);
+  const statistics = mes => Object.assign(WITH.statistics(mes), { kpis: { consultas_totales: 50, presentes: 30, ausentes: 15, sin_marca: 5, pct_asistencia: 67 } });
+  const mal = fixture({ search: "?view=estadistica", routes: routesFor(Object.assign({}, WITH, { statistics })) }, t);
+  await mal.run().ready;
+  await settle();
+  assert.match(mal.repBody.innerHTML, /\[tile:Asistencia efectiva\|pill:Conviene reforzar recordatorios\]/);
 });
 
 test("Estadística: unmarked visits keep the tile and the column", async t => {
@@ -795,7 +863,7 @@ test("Estadística: unmarked visits keep the tile and the column", async t => {
   await settle();
   const html = page.repBody.innerHTML;
   assert.match(html, /\[tile:Sin marca todavía\]/);
-  assert.equal(count(html, /<th class="cnt-th cnt-numeric">Sin marca/g), 1);
+  assert.equal(count(html, /<th scope="col"[^>]*class="cnt-th cnt-numeric">Sin marca/g), 1);
 });
 
 test("Estadística: consultas per hour that print 0,00 everywhere draw no chart", async t => {
@@ -850,7 +918,7 @@ test("Estadística: points that print 0,00 leave the consultas-per-hour chart; o
   await settle();
   const html = dos.repBody.innerHTML;
   assert.equal(count(html, /\[chart:lollipop\]/g), 1);
-  assert.match(html, /data-label="Consultas\/hora">0</, "the zero specialty keeps its row in the table");
+  assert.match(html, /data-label="Consultas\/hora" data-col="por_hora"><span class="tbl-desk-only" data-export="0">0</, "the zero specialty keeps its row in the table");
   const una = fixture({ search: "?view=estadistica", routes: routesFor(Object.assign({}, WITH, {
     statistics: stats([fila, cero("Dermatología"), cero("Nutrición")]) })) }, t);
   await una.run().ready;

@@ -101,7 +101,7 @@
   function reducido(t, g) {
     return {
       id: t.id, dia: t.dia_iso, hora: t.hora, paciente: t.paciente || "",
-      dni: S.soloDigitos(t.dni), sexo: t.sexo || "", contacto: t.contacto || "",
+      dni: S.soloDigitos(t.dni), sexo: t.sexo || "", sexoProbable: t.sexo_probable || "", contacto: t.contacto || "",
       cobertura: t.cobertura || ""
     };
   }
@@ -112,7 +112,10 @@
     var grupos = (cola && cola.grupos) || [];
     for (var i = 0; i < grupos.length; i++) {
       var turnos = grupos[i].turnos || [];
-      for (var j = 0; j < turnos.length; j++) lista.push(reducido(turnos[j], grupos[i]));
+      for (var j = 0; j < turnos.length; j++) {
+        if (turnos[j].hsi_off) continue; // never offered to HSI
+        lista.push(reducido(turnos[j], grupos[i]));
+      }
     }
     chrome.runtime.sendMessage({ tipo: "cola", turnos: lista }).catch(function () {});
   }
@@ -126,9 +129,10 @@
         for (var j = 0; j < turnos.length; j++) {
           var t = turnos[j];
           if (String(t.id) !== String(id)) continue;
+          if (t.hsi_off) return null; // the center does not use HSI
           return {
             id: t.id, dia: t.dia_iso, hora: t.hora, paciente: t.paciente || "",
-            dni: S.soloDigitos(t.dni), sexo: t.sexo || "", contacto: t.contacto || "",
+            dni: S.soloDigitos(t.dni), sexo: t.sexo || "", sexoProbable: t.sexo_probable || "", contacto: t.contacto || "",
             nacimiento: t.nacimiento || "", cobertura: t.cobertura || "", servicio: t.servicio || "",
             medico: g.medico || "", especialidad: g.especialidad || "", centro: t.centro || g.centro || "",
             centroId: t.centro_id || "",
@@ -146,6 +150,7 @@
     var e = estados[id] || (hechos[id] ? { estado: "guardado" } : { estado: "reposo" });
     boton.textContent = e.estado === "reposo" ? textoReposo()
       : (disparados[id] && (e.estado === "abriendo" || e.estado === "cargando")) ? AUTO
+        : (e.estado === "en-cola" && !disparados[id]) ? "En cola para HSI"
         : (TEXTO[e.estado] || textoReposo());
     boton.dataset.estado = e.estado;
     boton.dataset.hrVisto = "1";
@@ -169,11 +174,188 @@
     repintar(estadoId);
     // A load ended (saved, failed, given up): the next waiting turno goes.
     if (ACTIVOS.indexOf(estado) === -1 && estado !== "en-cola") setTimeout(siguiente, 0);
+    pintarGrupo();
+  }
+
+  // ---- Group load: «Cargar todos en HSI (N)» -------------------------------
+  //
+  // The same per-row job, one row after another, through the queue above:
+  // every row of the day not yet saved in HSI waits «en-cola» and goes when
+  // the previous one ends (saved, failed, given up). Each row keeps every
+  // rule of its own load — it is filled, never saved (Confirmar stays the
+  // operator's unless «guardar solo»), an ambiguity waits for the operator
+  // on that row and the group goes on with the next once it is settled.
+  // Saved rows are skipped, so running it again only does what is left.
+  var grupo = null;      // { ids, pausado, nombres } while a group load runs
+  var demandaIds = {};   // id -> true: rows of a walk-in service (from the day queue)
+  var nombresCola = {};  // id -> "hora paciente", memory only
+
+  function filasPendientes(soloDemanda) {
+    var salida = [];
+    document.querySelectorAll("tr[data-cola-row] [data-hr-hsi]").forEach(function (b) {
+      var id = b.getAttribute("data-hr-hsi");
+      var e = estados[id] ? estados[id].estado : "reposo";
+      if (!id || hechos[id] || e === "guardado" || e === "en-cola" || ACTIVOS.indexOf(e) !== -1) return;
+      if (soloDemanda && !demandaIds[id]) return;
+      if (salida.some(function (x) { return x.id === id; })) return;
+      salida.push({ id: id, dia: b.getAttribute("data-hr-hsi-dia") });
+    });
+    return salida;
+  }
+
+  function leerCola() {
+    return buscarCola().then(function (cola) {
+      demandaIds = {}; nombresCola = {};
+      (cola.grupos || []).forEach(function (g) {
+        (g.turnos || []).forEach(function (t) {
+          if (t.demanda) demandaIds[t.id] = true;
+          nombresCola[t.id] = [t.hora, t.paciente].filter(Boolean).join(" · ");
+        });
+      });
+      return true;
+    }).catch(function () { return false; });
+  }
+
+  function arrancarGrupo(soloDemanda) {
+    if (grupo || modo === "manual") return;
+    var filas = filasPendientes(soloDemanda);
+    if (!filas.length) return;
+    grupo = { ids: filas.map(function (f) { return f.id; }), pausado: false };
+    filas.forEach(function (f) {
+      enCola.push(f);
+      disparados[f.id] = false;
+      poner(f.id, "en-cola");
+    });
+    siguiente();
+    pintarGrupo();
+  }
+
+  // «Solo demanda espontánea» needs the day queue's own flag, read fresh at
+  // the press (the list may have changed day since the bar was drawn); if it
+  // cannot be read nothing starts, never a guess from stale ids.
+  function empezarGrupo(soloDemanda) {
+    if (grupo || modo === "manual") return;
+    if (!soloDemanda) return arrancarGrupo(false);
+    leerCola().then(function (ok) { if (ok) arrancarGrupo(true); pintarGrupo(); });
+  }
+
+  function pausarGrupo() {
+    if (!grupo) return;
+    grupo.pausado = !grupo.pausado;
+    if (!grupo.pausado) siguiente();
+    pintarGrupo();
+  }
+
+  // Stop: what has not started goes back to its button; the row in the middle
+  // of its load is the operator's and finishes by itself.
+  function detenerGrupo() {
+    if (!grupo) return;
+    var suyos = {};
+    grupo.ids.forEach(function (id) { suyos[id] = true; });
+    var esperando = enCola.filter(function (t) { return suyos[t.id]; });
+    enCola = enCola.filter(function (t) { return !suyos[t.id]; });
+    grupo = null;
+    esperando.forEach(function (t) { if (estados[t.id] && estados[t.id].estado === "en-cola") poner(t.id, "reposo"); });
+    pintarGrupo();
+  }
+
+  function resumenGrupo() {
+    var r = { total: grupo.ids.length, hechos: 0, fallos: 0, activo: "", espera: "" };
+    grupo.ids.forEach(function (id) {
+      var e = estados[id] ? estados[id].estado : "";
+      if (hechos[id] || e === "guardado") r.hechos++;
+      else if (e === "error") r.fallos++;
+      else if (e === "esperando" || e === "alta" || e === "preguntando") r.espera = nombresCola[id] || "";
+      else if (e === "abriendo" || e === "cargando") r.activo = nombresCola[id] || "";
+    });
+    return r;
+  }
+
+  function unBoton(clase, texto, alTocar) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = clase;
+    b.textContent = texto;
+    b.addEventListener("click", alTocar);
+    return b;
+  }
+
+  var barra = null;
+  function firmaBarra() {
+    return modo + "|" + (grupo ? "grupo" : filasPendientes(false).length + "," + filasPendientes(true).length);
+  }
+
+  function pintarGrupo() {
+    if (!barra || !barra.isConnected) return;
+    barra.textContent = "";
+    barra.setAttribute("data-firma", firmaBarra());
+    if (modo === "manual") { barra.hidden = true; return; }
+    barra.hidden = false;
+    if (grupo) {
+      var r = resumenGrupo();
+      var terminadas = r.hechos + r.fallos;
+      var cola = grupo.ids.filter(function (id) { return estados[id] && estados[id].estado === "en-cola"; }).length;
+      if (terminadas >= r.total || (!cola && !r.activo && !r.espera)) {
+        var fin = document.createElement("span");
+        fin.className = "hr-hsi-grupo-texto";
+        fin.setAttribute("role", "status");
+        fin.textContent = "Listo: " + r.hechos + " de " + r.total + " guardados en HSI" +
+          (r.fallos ? ", " + r.fallos + " sin cargar (mirá cada fila)" : "") + ".";
+        barra.appendChild(fin);
+        barra.appendChild(unBoton("hr-hsi-boton", "Cerrar", function () { grupo = null; pintarGrupo(); }));
+        return;
+      }
+      var txt = document.createElement("span");
+      txt.className = "hr-hsi-grupo-texto";
+      txt.setAttribute("role", "status");
+      var k = Math.min(r.total, terminadas + 1);
+      txt.textContent = (grupo.pausado ? "En pausa — " : "") + "Cargando " + k + " de " + r.total +
+        (r.espera ? ". Te espera: " + r.espera : r.activo ? ": " + r.activo : "");
+      barra.appendChild(txt);
+      barra.appendChild(unBoton("hr-hsi-boton", grupo.pausado ? "Seguir" : "Pausar", pausarGrupo));
+      barra.appendChild(unBoton("hr-hsi-boton", "Detener", detenerGrupo));
+      return;
+    }
+    var n = filasPendientes(false).length;
+    var d = filasPendientes(true).length;
+    var todos = unBoton("hr-hsi-boton", "Cargar todos en HSI (" + n + ")", function () { empezarGrupo(false); });
+    todos.disabled = !n;
+    todos.setAttribute("data-hr-hsi-grupo", "todos");
+    barra.appendChild(todos);
+    if (d && d !== n) {
+      var solo = unBoton("hr-hsi-boton", "Solo demanda espontánea (" + d + ")", function () { empezarGrupo(true); });
+      solo.setAttribute("data-hr-hsi-grupo", "demanda");
+      barra.appendChild(solo);
+    }
+  }
+
+  function decorarGrupo() {
+    var primera = document.querySelector("tr[data-cola-row]");
+    if (!primera) { if (barra) barra.remove(); barra = null; return; }
+    // Painting the bar is itself a change of the page: only when what it
+    // shows moved, or the observer would call this forever.
+    if (barra && barra.isConnected) {
+      if (firmaBarra() !== barra.getAttribute("data-firma")) pintarGrupo();
+      return;
+    }
+    var tabla = primera.closest("table");
+    if (!tabla) return;
+    barra = document.createElement("div");
+    barra.className = "hr-hsi-grupo";
+    tabla.parentNode.insertBefore(barra, tabla);
+    pintarGrupo();
+    leerCola().then(pintarGrupo);
   }
 
   function siguiente() {
     if (ocupado() || !enCola.length) return;
-    var t = enCola.shift();
+    // Paused group: only its own rows wait; rows queued one by one still go.
+    var i = 0;
+    if (grupo && grupo.pausado) {
+      while (i < enCola.length && grupo.ids.indexOf(enCola[i].id) !== -1) i++;
+      if (i >= enCola.length) return;
+    }
+    var t = enCola.splice(i, 1)[0];
     if (hechos[t.id] || !estados[t.id] || estados[t.id].estado !== "en-cola") return siguiente();
     alTocar(t.id, t.dia);
   }
@@ -224,7 +406,9 @@
   function camposQueFaltan(turno) {
     var campos = [];
     if (!String(turno.paciente || "").trim()) campos.push({ clave: "paciente", etiqueta: "Nombre y apellido", tipo: "text" });
-    if (!S.sexoHsi(turno.sexo)) campos.push({ clave: "sexo", etiqueta: "Sexo", opciones: [["F", "Femenino"], ["M", "Masculino"], ["X", "X"]] });
+    // The name-based reading is enough to search with (content-hsi.js retries
+    // once with the other sex); the alta still asks for the real one.
+    if (!S.sexoHsi(turno.sexo) && !S.sexoHsi(turno.sexoProbable)) campos.push({ clave: "sexo", etiqueta: "Sexo", opciones: [["F", "Femenino"], ["M", "Masculino"], ["X", "X"]] });
     return campos;
   }
 
@@ -389,6 +573,8 @@
   function decorar() {
     document.querySelectorAll("tr[data-cola-row]").forEach(function (fila) {
       if (fila.querySelector("[data-hr-hsi]")) return;
+      // A center that does not use HSI (Zoonosis): no button, nothing to load.
+      if (fila.getAttribute("data-hsi-off")) return;
       var id = fila.getAttribute("data-cola-row");
       var celda = fila.querySelector('td[data-col="paciente"]') || fila.querySelector("td:nth-child(2)") || fila.lastElementChild;
       if (!id || !celda) return;
@@ -413,6 +599,7 @@
       pintar(b, b.getAttribute("data-hr-hsi"));
     });
     enviarSolos();
+    decorarGrupo();
   }
 
   // The panel reads this to know a click on its control reaches HSI here. Not

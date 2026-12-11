@@ -5,7 +5,8 @@ import { css as calendarCss } from '../static/platform/calendar-grid.mjs';
 
 const src = fs.readFileSync(new URL('../static/platform/admin-content.mjs', import.meta.url), 'utf8');
 const shell = fs.readFileSync(new URL('../templates/admin/base.html', import.meta.url), 'utf8');
-const directCss = fs.readFileSync(new URL('../static/root/admin-direct.css', import.meta.url), 'utf8');
+const filterControls = fs.readFileSync(new URL('../static/platform/admin-filter-controls.mjs', import.meta.url), 'utf8');
+const directCss =fs.readFileSync(new URL('../static/root/admin-direct.css', import.meta.url), 'utf8');
 const app = fs.readFileSync(new URL('../static/root/admin-app.js', import.meta.url), 'utf8');
 const loginScreen = fs.readFileSync(new URL('../templates/admin/login.html', import.meta.url), 'utf8');
 const contentScreen = fs.readFileSync(new URL('../templates/admin/content.html', import.meta.url), 'utf8');
@@ -52,8 +53,9 @@ test('Médicos/Servicios y el calendario del médico: filtros sólo con diez fil
   const twelve = Array.from({ length: 12 }, (_, i) => turno(i));
   const html = render(twelve);
   assert.match(html, /data-med-filter="q"/);
-  assert.match(html, /data-med-filter="servicio"><option value="">Servicio</);
-  assert.match(html, /data-med-filter="centro"><option value="">Centro</);
+  // each filter is named for a screen reader by the shared select
+  assert.match(html, /aria-label="Servicio" data-med-filter="servicio"><option value="" selected>Servicio</);
+  assert.match(html, /aria-label="Centro" data-med-filter="centro"><option value="" selected>Centro</);
   assert.doesNotMatch(src, /calendar_all_(services|centers)/);
 });
 
@@ -104,9 +106,11 @@ test('every panel form hint reads in the dark hint token', () => {
   assert.match(horas, /\.hor-limit-copy p\{[^}]*color:var\(--hint-ink,/);
 });
 
-test('los links de las tablas del catálogo son verdes y sin subrayado', () => {
-  assert.match(src, /\.cnt-table a\{color:var\(--accent\);text-decoration:none;\}/);
-  assert.match(src, /\.cnt-table a:hover\{color:var\(--accent-hover\);text-decoration:none;\}/);
+test('los links de las tablas del catálogo son verdes y sin subrayado, salvo el nombre de la fila', () => {
+  assert.match(src, /\.cnt-table td:not\(\[data-col=nombre\]\) a\{color:var\(--accent\);text-decoration:none;\}/);
+  assert.match(src, /\.cnt-table td:not\(\[data-col=nombre\]\) a:hover\{color:var\(--accent-hover\);text-decoration:none;\}/);
+  // The name looks the same in every panel list, table and card.
+  assert.match(directCss, /table\.cnt-table\.tbl-cards td:is\(\[data-col=nombre\],\[data-card=title\]\) a\{color:inherit;font-weight:inherit;\}/);
 });
 
 test('los formularios del catálogo usan controles grandes, campos proporcionados y etiquetas asociadas', () => {
@@ -116,7 +120,8 @@ test('los formularios del catálogo usan controles grandes, campos proporcionado
   assert.match(directCss, /\.cnt-row \.cnt-in,\.cnt-row \.adm-sel\{max-width:100%;box-sizing:border-box;\}/);
   assert.match(directCss, /\.adm-search\{[^}]*min-height:40px[^}]*font-size:16px/);
   assert.match(directCss, /\.adm-sel\{[^}]*font-size:16px[^}]*min-height:40px/);
-  assert.match(src, /@media\(max-width:1024px\)\{\.cnt-toolbar-filters\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\);width:100%;\}/);
+  // The search row is the shared one (admin-direct.css); no screen grid of its own.
+  assert.doesNotMatch(src, /\.cnt-toolbar-filters\{display:grid/);
   // Guardar is the panel's one button (2026-11-08, R4): the shared height,
   // 44px on touch, never the 48px of the fields above it, and never a 20px
   // type of its own (audit 2026-11-05).
@@ -194,7 +199,9 @@ test('los catálogos reservan lugar visible para Creado y Actualizado', () => {
   assert.match(src, /\.cnt-table--catalog\{table-layout:fixed;min-width:760px;\}/);
   // The doctors' rule names the LIST table: the Calendario day table in the
   // same section restacks on its own (pinamar-turnos 04.11).
-  assert.match(src, /@media\(max-width:1024px\)\{[\s\S]*?#sec-servicios \.cnt-table,#sec-centros \.cnt-table,#sec-medicos \.cnt-table--medicos\{display:block;width:100%!important;min-width:0!important;table-layout:auto!important;\}/);
+  // On a phone the three lists stack through the table engine's card rule.
+  assert.match(src, /var tableClass = "cnt-table tbl-cards" \+/);
+  assert.match(directCss, /@media\(max-width:1024px\)\{[\s\S]*?table\.cnt-table\.tbl-cards\{display:block;width:100%!important;min-width:0!important;table-layout:auto!important;\}/);
   assert.match(src, /data-col="' \+ esc\(c\.key\) \+ '"/);
   assert.match(src, /\.cnt-table--servicios \[data-col=created\],\.cnt-table--servicios \[data-col=updated\]\{width:10%;\}/);
   assert.match(src, /#sec-medicos \.cnt-table th\[data-col\]\{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;\}/);
@@ -213,27 +220,32 @@ test('doctor occupancy is the number «52%», blank for zero and no data', async
   // cells, so an all-zero column is empty and the table engine drops it.
   const I18n = await import('../static/platform/i18n.mjs');
   const cell = src.match(/function occupancyCell\(v\) \{[\s\S]*?\n  \}/);
-  assert.ok(cell, 'occupancyCell no encontrada');
-  const occupancyCell = new Function('T', 'esc', 'I18n', `${cell[0]}; return occupancyCell;`)((k, v, f) => f, String, I18n);
+  const phrase = src.match(/function cardPhrase\(bare, phrase\) \{[\s\S]*?\n  \}/);
+  assert.ok(cell && phrase, 'occupancyCell / cardPhrase no encontrada');
+  const occupancyCell = new Function('T', 'esc', 'I18n', `${cell[0]}; ${phrase[0]}; return occupancyCell;`)((k, v, f) => (f || '').replace('{pct}', v && v.pct), String, I18n);
   assert.equal(occupancyCell(0), '');
   assert.equal(occupancyCell(null), '');
   assert.match(occupancyCell(52), />52%</);
   assert.match(occupancyCell(4.25), />4,3%</);
   assert.doesNotMatch(occupancyCell(52), /med-occupancy/);
+  // The phone card reads it as a phrase; the wide table and the CSV keep «52%».
+  assert.match(occupancyCell(52), /<span class="tbl-desk-only" data-export="52%">52%<\/span><span class="tbl-card-only" data-export-omit>agenda al 52%<\/span>/);
   assert.match(src, /key: "ocupacion_14d"[^\n]*numeric: true/);
   assert.doesNotMatch(src, /function occupancySegments/);
   assert.doesNotMatch(src, /key: "turnos_14d"/);
 });
 
 test('catalog numeric metrics align by registry class, without treating digit-shaped data as numbers', () => {
-  assert.match(src, /c\.numeric \? " cnt-numeric"/);
+  // The header's class comes from the panel's one table head.
+  assert.match(src, /Filters\.headHtml\(cols, s, \{ sortable: sortable \}\)/);
+  assert.match(filterControls, /c\.numeric \? " cnt-numeric"/);
   assert.match(directCss, /\.cnt-table th\.cnt-numeric,\.cnt-table td\.cnt-numeric\{text-align:right;\}/);
   assert.doesNotMatch(directCss, /td\[data-col\*=.*number/);
 });
 
 test('blank trailing actions and resizers only appear where a row action or resizable column exists', () => {
   assert.match(src, /var hasRowActions = puedeAltaBaja\(tipo\) && visible\.some/);
-  assert.match(src, /if \(hasRowActions\) theadHtml \+= '<th class="cnt-th cnt-th-acts"><\/th>';/);
+  assert.match(src, /if \(hasRowActions\) theadHtml \+= Filters\.headCellHtml\(\{ cls: "cnt-th-acts" \}\);/);
   assert.match(src, /if \(hasRowActions\) rowsHtml \+= '<td class="cnt-td-acts"/);
   assert.match(src, /resizable: key !== "seleccion" && key !== "acciones"/);
 });
@@ -295,6 +307,13 @@ test('una pestaña vacía conserva fondo transparente y el color de las demás p
   assert.doesNotMatch(src, /\.cnt-tab\.is-empty\{[^}]*background:var\(--bg-2\)/);
 });
 
+test('la pestaña Calendario del médico no dibuja un contador (revisión crítica 2026-11-08)', () => {
+  // «Nunca hagas contadores» (2026-10-14): el número queda en title y data-count.
+  assert.doesNotMatch(src, /content:attr\(data-count\)/);
+  assert.doesNotMatch(src, /\.cnt-tab\.has-appointments:after/);
+  assert.match(src, /tab\.setAttribute\("data-count", data\.total \|\| ""\)/);
+});
+
 test('the doctor tabs stay on one line, scroll sideways and bring the chosen one into view', () => {
   const tabs = src.match(/\.cnt-tabs\{[^}]*\}/)[0];
   assert.match(tabs, /flex-wrap:nowrap/);
@@ -306,19 +325,21 @@ test('the doctor tabs stay on one line, scroll sideways and bring the chosen one
   assert.match(src, /tab\.scrollIntoView\(\{ block: "nearest", inline: "nearest" \}\)/);
 });
 
-test('three or more days in a row read as a span, anything else as a list', () => {
+test("a doctor's hours read as a service's hours: one phrase from format.mjs (B15)", async () => {
   const match = src.match(/function franjaResumen\(fr, mostrarServicio\) \{[\s\S]*?\n  \}\n/);
   assert.ok(match, 'franjaResumen not found');
-  const DIAS_UI = [['Lu', 1], ['Ma', 2], ['Mi', 3], ['Ju', 4], ['Vi', 5], ['Sá', 6], ['Do', 0]].map(([l, v]) => ({ l, v }));
-  const T = (key, vars, fallback) => fallback.replace(/\{(\w+)\}/g, (_, k) => vars[k]);
-  const franjaResumen = new Function('DIAS_UI', 'T', 'servicioNombre', `${match[0]}; return franjaResumen;`)(DIAS_UI, T, (s) => s);
-  assert.equal(franjaResumen({ dias: [1, 2, 3, 4, 5], desde: '08:00', hasta: '12:00' }), 'Lu a Vi 08:00–12:00');
-  assert.equal(franjaResumen({ dias: [6, 0, 5], desde: '08:00', hasta: '12:00' }), 'Vi a Do 08:00–12:00');
-  assert.equal(franjaResumen({ dias: [1, 3, 5], desde: '08:00', hasta: '12:00' }), 'Lu, Mi y Vi 08:00–12:00');
-  assert.equal(franjaResumen({ dias: [1, 2], desde: '08:00', hasta: '12:00' }), 'Lu y Ma 08:00–12:00');
+  globalThis.SANA_COUNTRY_PHONE ??= JSON.parse(fs.readFileSync(new URL('../packs/ar/country.json', import.meta.url), 'utf8')).phone;
+  const Format = await import('../static/platform/format.mjs');
+  const franjaResumen = new Function('Format', 'servicioNombreCatalogo', `${match[0]}; return franjaResumen;`)(Format, (s) => 'Servicio ' + s);
+  assert.equal(franjaResumen({ dias: [1, 2, 3, 4, 5], desde: '08:00', hasta: '12:00' }), 'Lunes a viernes de 8 a 12 h');
+  assert.equal(franjaResumen({ dias: [6, 0, 5], desde: '08:00', hasta: '12:00' }), 'Viernes a domingo de 8 a 12 h');
+  assert.equal(franjaResumen({ dias: [1, 3, 5], desde: '08:30', hasta: '12:00', cada_min: 15 }), 'Lunes, miércoles y viernes de 8:30 a 12 h');
+  assert.equal(franjaResumen({ dias: [1, 2], desde: '08:00', hasta: '12:00' }), 'Lunes y martes de 8 a 12 h');
   // A repeated day (a legacy single agenda) is not a span over a day off.
-  assert.equal(franjaResumen({ dias: [1, 1, 3], desde: '08:00', hasta: '12:00' }), 'Lu y Mi 08:00–12:00');
-  assert.equal(franjaResumen({ dias: [4], desde: '08:00', hasta: '12:00' }), 'Ju 08:00–12:00');
+  assert.equal(franjaResumen({ dias: [1, 1, 3], desde: '08:00', hasta: '12:00' }), 'Lunes y miércoles de 8 a 12 h');
+  assert.equal(franjaResumen({ dias: [4], desde: '08:00', hasta: '12:00', servicio: 'x' }, true), 'Jueves de 8 a 12 h, Servicio x');
+  assert.equal(franjaResumen({ dias: [] }), '—');
+  assert.doesNotMatch(match[0], /DIAS_UI|"–"/, 'no second, abbreviated way of writing the same hours');
   for (const lang of ['es', 'en']) {
     const doctor = JSON.parse(fs.readFileSync(new URL(`../locales/${lang}/admin.doctor.json`, import.meta.url), 'utf8'));
     assert.match(doctor['admin.doctor.days_span'], /\{first\}.+\{last\}/);
@@ -391,9 +412,12 @@ test('a center folds its rarely filled location and HSI fields, open only when o
   assert.match(directCss, /\.cnt-foto-av:empty:not\(\[style\]\)\{display:none;\}/);
 });
 
-test('cada médico existente tiene una pestaña de captura de síntomas', () => {
-  // El label puede venir directo o envuelto en T(key, vars, "Síntomas") (i18n).
-  assert.match(src, /tab\("intake", (?:T\([^)]*?, )?"Síntomas"\)/);
+test('cada médico existente tiene una pestaña de entrevista previa', () => {
+  // One name for the function (C2, 2026-11-08): the tab says what the screen,
+  // the menu and the panel title say, from the same key.
+  // A phone row says one word, like Horarios and Datos.
+  assert.match(src, /tab\("intake", T\("admin\.content\.catalog\.doctors\.intake_title", null, "Entrevista previa"\), T\("admin\.content\.catalog\.doctors\.tab_intake_short", null, "Entrevista"\)\)/);
+  assert.doesNotMatch(src, /tab_symptoms/);
   assert.match(src, /id="med-intake-panel"/);
   assert.match(src, /\/api\/admin\/intake\/settings/);
   assert.match(src, /data-med-intake-enabled/);
@@ -419,7 +443,7 @@ test('la ficha del médico pide otro permiso sólo a quien lo tiene, nunca por n
   assert.doesNotMatch(src, /tipo === "medicos" && esAdmin\(\)/);
 });
 
-test('Síntomas es la penúltima pestaña del médico', () => {
+test('Entrevista previa es la penúltima pestaña del médico', () => {
   const agenda = src.indexOf('tab("agenda", ');
   const calendario = src.indexOf('tab("calendario", ');
   const info = src.indexOf('tab("info", ');
@@ -428,12 +452,12 @@ test('Síntomas es la penúltima pestaña del médico', () => {
   assert.ok(agenda < calendario && calendario < info && info < intake && intake < usuario);
 });
 
-test('las acciones masivas de médicos agrupan la captura de síntomas, incluido apagarla', () => {
+test('las acciones masivas de médicos agrupan la entrevista previa, incluido apagarla', () => {
   assert.match(src, /data-med-bulk-select/);
   assert.match(src, /data-med-bulk-apply/);
-  // El label puede venir directo o envuelto en T(key, vars, "Activar captura de síntomas") (i18n).
-  assert.match(src, /value="enable-intake">[\s\S]{0,120}Activar captura de síntomas/);
-  assert.match(src, /value="disable-intake">[\s\S]{0,120}Desactivar captura de síntomas/);
+  // El label puede venir directo o envuelto en T(key, vars, "Activar entrevista previa") (i18n).
+  assert.match(src, /value="enable-intake">[\s\S]{0,120}Activar entrevista previa/);
+  assert.match(src, /value="disable-intake">[\s\S]{0,120}Desactivar entrevista previa/);
   assert.match(src, /action === "enable-intake" \|\| action === "disable-intake"/);
   assert.match(src, /medico_ids: ids, enabled: action === "enable-intake"/);
   assert.doesNotMatch(src, /<button[^>]+data-med-action="invite"/);
@@ -455,7 +479,7 @@ test('una búsqueda o filtro sin resultados ofrece limpiar la vista, sin crear r
   assert.match(src, /SERVICE_FILTERS = \{ centro: "", modo: "" \}/);
 });
 
-test('la captura de síntomas sólo muestra su PDF cuando está activa y disponible', () => {
+test('la entrevista previa sólo muestra su PDF cuando está activa y disponible', () => {
   assert.match(src, /medico\.pdf_url \|\| \(medico\.cartel_url \? medico\.cartel_url \+ "\?format=pdf"/);
   assert.doesNotMatch(src, /data-med-intake-status/);
   assert.doesNotMatch(src, /intake_activate_qr_hint/);
@@ -466,6 +490,22 @@ test('el servicio permite editar su descripción y una aclaración del horario',
   assert.match(src, /doc\.descripcion = descripcion/);
   assert.match(src, /id="svc-horario-nota"/);
   assert.match(src, /doc\.horario_nota = horarioNota/);
+});
+
+// Critical review 2026-11-08, B12: the doctor's search words were «Palabras de
+// búsqueda», the service's «Palabras clave» — one concept, one name and one key.
+test('las palabras de búsqueda del médico y del servicio llevan el mismo nombre', () => {
+  const labelBefore = (id) => {
+    const at = src.indexOf('id="' + id + '"');
+    assert.ok(at > 0, id);
+    const rowAt = src.lastIndexOf('row(T("', at);
+    return src.slice(rowAt + 7, src.indexOf('"', rowAt + 7));
+  };
+  assert.equal(labelBefore("med-palabras"), "admin.content.catalog.common.field_keywords");
+  assert.equal(labelBefore("svc-palabras"), "admin.content.catalog.common.field_keywords");
+  assert.doesNotMatch(src, /field_search_keywords|Palabras de búsqueda/);
+  // The label's tip is shared by both forms, so it names no single entity.
+  assert.match(src, /"Palabras clave": "Términos adicionales con los que la búsqueda encuentra esta ficha\."/);
 });
 
 test('los campos opcionales del catálogo dicen «opcional», nunca un ejemplo que se lea como valor', () => {
@@ -502,26 +542,29 @@ test('menú compacto usa el disclosure nativo y enlaces tocables de la shell dir
   // The retired hash-shell drawer/scrim is not a product surface.  Direct
   // pages use the native disclosure rendered by base.html and the shared
   // direct stylesheet keeps its summary and links usable on touch devices.
+  // The native disclosure is the phone's menu button; its content is the
+  // drawer, which the closed <details> hides by itself.
   assert.match(shell, /<details class="adm5-menu" open>/);
-  assert.match(directCss, /\.adm5-menu>summary\{display:flex;[^}]*min-width:44px;min-height:44px/);
-  assert.match(directCss, /\.adm5-menu:not\(\[open\]\)>.adm5-nav\{display:none;\}/);
+  assert.match(shell, /<summary aria-controls="adm5-drawer">/);
+  assert.match(directCss, /\.adm5-menu>summary\{display:flex;[^}]*width:44px;height:44px/);
   assert.match(directCss, /\.adm5-nav a\{min-height:44px/);
   assert.doesNotMatch(shell, /adm-menu-scrim|adm-drawer-logo/);
 });
 
-// Demo check 07.11: a doctor's five screens hid behind «Menú» on a phone. A
-// doctor gets a row of tabs at compact width (the disclosure stays open), the
-// person icon from the project's Icons8 pack stands for Cuenta; every other
-// role keeps the disclosure. Geometry: tests/e2e/admin-doctor-tabs.spec.mjs.
-test('a doctor gets a row of tabs instead of «Menú» at compact width', () => {
-  assert.match(shell, /\{% set nav_tabs = screen_rol\(\) == 'medico' %\}/);
-  assert.match(shell, /<aside class="adm5-side\{% if nav_tabs %\} adm5-side--tabs\{% endif %\}"/);
-  assert.match(shell, /if \(compact\.matches && !tabs\) menu\.removeAttribute\("open"\);/);
-  assert.match(directCss, /\.adm5-side--tabs \.adm5-menu>summary\{display:none;\}/);
-  assert.match(directCss, /\.adm5-side--tabs \.adm5-menu\[open\]>\.adm5-nav\{[^}]*flex-wrap:nowrap;[^}]*overflow-x:auto;/);
-  assert.match(directCss, /\.adm5-side--tabs \.adm5-nav a\.on\{[^}]*color:var\(--text\);font-weight:650;/);
+// Every role, the doctor too, gets the same drawer at compact width (the
+// product owner, 2026-11-29, replacing the doctor's row of tabs of 07.11);
+// the person icon from the project's Icons8 pack stands in for a missing
+// portrait at the foot. Geometry: tests/e2e/admin-doctor-tabs.spec.mjs.
+test('every role gets the same drawer at compact width, the doctor included', () => {
+  assert.doesNotMatch(shell, /nav_tabs|adm5-side--tabs|adm5-tab-/);
+  assert.match(shell, /<aside class="adm5-side" aria-label=/);
+  assert.match(shell, /if \(compact\.matches\) menu\.removeAttribute\("open"\);/);
+  assert.doesNotMatch(directCss, /adm5-side--tabs|adm5-tab-/);
+  assert.match(directCss, /\.adm5-nav a\.on\{background:var\(--panel\);color:var\(--text\);font-weight:600;\}/);
   assert.match(directCss, /mask:url\(\/static\/icons\/account-sf-regular\.svg\)/);
+  assert.match(directCss, /mask:url\(\/static\/icons\/menu-sf-regular\.svg\)/);
   assert.ok(fs.existsSync(new URL('../static/icons/account-sf-regular.svg', import.meta.url)));
+  assert.ok(fs.existsSync(new URL('../static/icons/menu-sf-regular.svg', import.meta.url)));
 });
 
 test('admin branding is text-only, including the sign-in gate', () => {
@@ -716,6 +759,8 @@ test('la ficha del médico con agenda del servicio no ofrece Guardar; el resto l
     const readOnly = new Function(`${match[0]}; return medicoFichaReadOnly;`)();
     assert.ok(readOnly('medicos', false, { _agendas_servicio: [{ id: 'general' }] }),
       'the medico read-only ficha drops the action row');
+    assert.ok(!readOnly('medicos', false, { _agendas_servicio: [{ id: 'general' }], _edita_cierres: true }),
+      'a medico who loads their own days off keeps Guardar');
     assert.ok(!readOnly('medicos', false, { _agendas_servicio: [] }),
       'an editable medico schedule keeps Guardar');
     assert.ok(!readOnly('medicos', false, { centros: [] }),
@@ -812,7 +857,7 @@ test('Cuenta del médico: el perfil se ve y se edita en la propia Cuenta, con su
 test('an empty catalog a role cannot fill shows one empty state, no toolbar, gear or header', () => {
   const shell = src.slice(src.indexOf('function renderListaShell'), src.indexOf('function renderListaRows'));
   const empty = shell.indexOf('if (!data.items.length) {');
-  assert.ok(empty > 0 && empty < shell.indexOf('<div class="cnt-toolbar">'), 'returns before any toolbar markup');
+  assert.ok(empty > 0 && empty < shell.indexOf('Filters.toolbarHtml('), 'returns before any toolbar markup');
   assert.match(shell, /Filters\.applyDisclosure\(sec, "empty"\);\s*sec\.innerHTML = Filters\.emptyStateHtml\(\{\s*title: T\("admin\.content\.catalog\.list\.empty_readonly"/);
   for (const [label, catalog] of [['es', contentEs], ['en', contentEn]]) {
     assert.ok(catalog['admin.content.catalog.list.empty_readonly'], label);
@@ -855,6 +900,52 @@ test('a column with nothing in any row of the list is not drawn', () => {
   assert.equal(rows.split('catalogPicker(tipo).activas()').length, 2, 'the header and the rows use the same columns');
   // The doctors' account cell is empty, not a dash, where there is no account.
   assert.match(src, /return label \? esc\(label\) : "";/);
+});
+
+test('the services search finds a subtype by its group and its full name', () => {
+  // The row of a subtype shows only «Nino sano»; a desk that types the group
+  // must still get it (usability round 2026-11-26: the subtypes vanished).
+  const start = src.indexOf('function matchesSearch');
+  const build = new Function('renderCell', 'COLS', 'Format',
+    src.slice(start, src.indexOf('// ====', start)) + '; return matchesSearch;');
+  const Format = { coincide: (hay, q) => hay.toLowerCase().includes(q.toLowerCase()) };
+  const cell = (tipo, col, item) => '<a href="#">' + item.shown + '</a>';
+  const matches = build(cell, { servicios: [{ key: 'nombre' }], centros: [{ key: 'nombre' }] }, Format);
+  const sub = { shown: 'Nino sano', nombre: 'Pediatria - Nino sano', grupo: 'Pediatria', variante: 'Nino sano' };
+  assert.equal(matches('servicios', sub, 'pediatria'), true);
+  assert.equal(matches('servicios', sub, 'sano'), true);
+  assert.equal(matches('servicios', sub, 'cardio'), false);
+  // Only services carry a group: another list is matched by what it shows.
+  assert.equal(matches('centros', sub, 'pediatria'), false);
+});
+
+test('the doctors list filters and shows every centre a doctor works in', () => {
+  // By the first centre alone, a doctor just added to a second centre was
+  // missing under that centre's filter (usability round 2, 2026-11-27).
+  const a = src.indexOf('function medCentros');
+  const b = src.indexOf('function matchesFiltrosMed');
+  const build = new Function('MED_FILTERS', 'medStat',
+    src.slice(a, src.indexOf('var MED_STATS', a))
+    + src.slice(b, src.indexOf('\n  }\n', b) + 5)
+    + '; return { medCentros: medCentros, matches: matchesFiltrosMed };');
+  const filters = { centro: '', especialidad: '', agenda: '' };
+  const api = build(filters, () => null);
+  const doc = { centro: 'hospital', centros: [{ centro: 'hospital' }, { centro: 'caps-ostende' }, { centro: 'hospital' }] };
+  assert.deepEqual(api.medCentros(doc), ['hospital', 'caps-ostende']);
+  assert.deepEqual(api.medCentros({ centro: 'hospital' }), ['hospital']);
+  assert.deepEqual(api.medCentros({}), []);
+  filters.centro = 'caps-ostende';
+  assert.equal(api.matches(doc), true, 'found under the second centre too');
+  assert.equal(api.matches({ centro: 'hospital' }), false);
+  // The column and both filter builders read the same list.
+  assert.match(src, /var todos = medCentros\(it\);/);
+  assert.equal(src.split('var usados = medCentrosUsados(items);').length - 1, 2);
+});
+
+test('a saved service or a published doctor links to its public page', () => {
+  assert.match(src, /var publica = \(isNew \|\| item\._borrado\) \? "" : \(tipo === "servicios" \? "\/service\/" : \(tipo === "medicos" && !item\.incompleto \? "\/doctor\/" : ""\)\);/);
+  assert.match(src, /<a id="cnt-public" href="' \+ esc\(publica \+ encodeURIComponent\(idOf\(tipo, item\)\)\) \+ '" target="_blank" rel="noopener">/);
+  assert.match(src, /T\("admin\.content\.catalog\.common\.public_page", null, "Página pública"\)/);
 });
 
 test('a folded field that the browser or the server rejects is put on screen', () => {
@@ -910,4 +1001,105 @@ test('a service announcement shows its title and text only while «Mostrar aviso
   check.checked = false; check.handlers.change();
   assert.equal(dependent.hidden, true, "unchecked again: hidden again");
   assert.match(src, /wireServiceAnnouncement\(sec\)/);
+});
+
+test('a service announcement carries a structured «closed» flag, saved only when ticked', () => {
+  assert.match(src, /id="svc-announcement-closed"' \+ \(anuncio\.closed \? " checked" : ""\)/);
+  assert.match(src, /if \(\$\("#svc-announcement-closed", sec\)\.checked\) doc\.announcement\.closed = true;/);
+  assert.match(src, /T\("admin\.content\.catalog\.services\.announcement_closed", null, "El servicio no atiende mientras dure el aviso"\)/);
+});
+
+test('the service form asks for the public notice before «Cartel»', () => {
+  const notice = src.indexOf('T("admin.content.catalog.services.announcement_label", null, "Aviso público")');
+  const poster = src.indexOf('T("admin.content.catalog.services.field_poster", null, "Cartel")');
+  assert.ok(notice > 0 && poster > 0);
+  assert.ok(notice < poster, "two staff typed the notice into «Cartel», the first box they met");
+});
+
+test('a «Cartel» nobody rewrote follows the way the service is attended; a hand-written one stays', () => {
+  const start = src.indexOf('  function cartelTemplate(modo, horario, nombreCentro) {');
+  const end = src.indexOf('\n  }\n', src.indexOf('  function cartelParaModo(', start)) + 4;
+  const [cartelTemplate, cartelParaModo] = new Function(src.slice(start, end) + '; return [cartelTemplate, cartelParaModo];')();
+  const wireStart = src.indexOf('  function wireCartelRegen(sec) {');
+  const wireSrc = src.slice(wireStart, src.indexOf('\n  }\n', wireStart) + 4);
+  const boxes = [{ handlers: {} }, { handlers: {} }];
+  const cartel = { value: 'Pedí tu turno acá y el centro te lo confirma.' };
+  const fields = { '#svc-cartel': cartel, '#svc-horario': { value: 'Lunes de 8 a 12' }, '#svc-centro': { value: 'caps' }, '#svc-cartel-regen': { handlers: {} } };
+  let modo = 'solicitud';
+  const wire = new Function('$', '$$', 'listen', 'modoActual', 'centroNombre', 'cartelParaModo', 'autoGrowTextarea',
+    wireSrc + '; return wireCartelRegen;')(
+    (sel) => fields[sel], () => boxes, (el, ev, fn) => { el.handlers[ev] = fn; }, () => modo, () => 'CAPS Norte', cartelParaModo, () => {});
+  wire({});
+  modo = 'solicitud_con_orden'; boxes[0].handlers.change();
+  assert.match(cartel.value, /^Necesitás una orden de derivación\./, 'the generated text moves with the mode');
+  modo = 'solicitud'; boxes[0].handlers.change();
+  assert.equal(cartel.value, 'Pedí tu turno acá y el centro te lo confirma.', 'unticking gives back the very text the tick replaced');
+  modo = 'solicitud_con_orden'; boxes[0].handlers.change();
+  assert.match(cartel.value, /^Necesitás una orden de derivación\./);
+  cartel.value = 'Traé la libreta sanitaria.';
+  modo = 'solicitud'; boxes[0].handlers.change();
+  assert.equal(cartel.value, 'Traé la libreta sanitaria.', 'a text written by hand is never replaced, nor by the remembered one');
+  modo = 'walkin'; boxes[1].handlers.change();
+  assert.equal(cartel.value, 'Traé la libreta sanitaria.');
+
+  // the catalog's texts only OPEN with the stock sentence: it is swapped, the rest is kept
+  const orden = cartelTemplate('solicitud_con_orden', '', 'Hospital');
+  const ped = 'Pedí tu turno acá y el hospital te lo confirma. Se atiende: martes de 10 a 12 h.';
+  assert.equal(cartelParaModo(ped, 'solicitud', 'solicitud_con_orden', '', 'Hospital'), orden + ' Se atiende: martes de 10 a 12 h.');
+  assert.equal(cartelParaModo(orden + ' Se atiende: martes de 10 a 12 h.', 'solicitud_con_orden', 'solicitud', '', 'Hospital'),
+    'Pedí tu turno acá y el centro te lo confirma. Se atiende: martes de 10 a 12 h.');
+  // who confirms is kept on the way back to a plain appointment
+  assert.equal(cartelParaModo('Necesitás una orden de derivación. Subí la orden acá y el CAPS Ostende te confirma la fecha del turno. Lunes de 8 a 12.',
+    'solicitud_con_orden', 'solicitud', '', 'CAPS Ostende'), 'Pedí tu turno acá y el CAPS Ostende te lo confirma. Lunes de 8 a 12.');
+  // the generated text with its hours keeps them (the with-order text has none of its own)
+  assert.equal(cartelParaModo(cartelTemplate('solicitud', 'Lunes de 8 a 12', 'Hospital'), 'solicitud', 'solicitud_con_orden', 'Lunes de 8 a 12', 'Hospital'),
+    orden + ' Se atiende lunes de 8 a 12.');
+  // a centre whose name carries dots leaves no fragment behind
+  const caps = cartelTemplate('solicitud_con_orden', '', 'C.A.P.S. Dr. Pérez');
+  assert.equal(cartelParaModo(caps + ' Traé DNI.', 'solicitud_con_orden', 'solicitud', '', 'C.A.P.S. Dr. Pérez'), 'Pedí tu turno acá y el centro te lo confirma. Traé DNI.');
+  // towards or from walk-in only the generated text moves
+  assert.equal(cartelParaModo(ped, 'solicitud', 'walkin', '', 'Hospital'), null);
+  assert.equal(cartelParaModo(cartelTemplate('solicitud', 'Lunes', 'Hospital'), 'solicitud', 'walkin', 'Lunes', 'Hospital'), cartelTemplate('walkin', 'Lunes', 'Hospital'));
+  assert.equal(cartelParaModo('', 'solicitud', 'solicitud_con_orden', '', 'Hospital'), null);
+  assert.equal(cartelParaModo('Turno programado.', 'solicitud', 'solicitud_con_orden', '', 'Hospital'), null);
+  assert.equal(cartelParaModo('Necesitás una orden de derivación. Subí la orden acá y el servicio te llama para acordar los días.', 'solicitud_con_orden', 'solicitud', '', 'Hospital'), null);
+});
+
+// 2026-12-01, English demo: the names were shown in English but the lists were
+// ordered by the canonical Spanish ones («Smoking cessation» before «Pediatric»).
+// A list is ordered by what it shows, locale-aware; Spanish keeps its order.
+test('Servicios, Centros y Médicos: el orden sigue el nombre que se muestra, en el idioma de la pantalla', async () => {
+  const vm = await import('node:vm');
+  const take = (name) => src.match(new RegExp(`  function ${name}\\([^]*?\\n  \\}\\n`))[0];
+  const build = (lang) => vm.runInNewContext(
+    `var I18n = { activeLang: function () { return ${JSON.stringify(lang)}; } }; var COLLATORS = {};` +
+    `${take('cmpText')}${take('shownField')}${take('compararCol')}` +
+    `({ cmpText, shownField, compararCol })`, { Intl });
+  const colNombre = (m) => ({ sort: (it) => m.shownField(it, 'nombre').toLowerCase() });
+  const names = (lang, rows) => {
+    const m = build(lang);
+    const col = colNombre(m);
+    return rows.slice().sort((a, b) => m.compararCol(col, a, b, 1)).map((it) => it.nombre);
+  };
+  // Spanish names in the pack, English names the panel shows.
+  const rows = [
+    { nombre: 'Cesación tabáquica', _nombre_vista: 'Smoking cessation' },
+    { nombre: 'Consultorio de enfermería', _nombre_vista: 'Nursing consultation' },
+    { nombre: 'Pediatría', _nombre_vista: 'Pediatric' },
+    { nombre: 'Control del niño sano', _nombre_vista: 'Well-child' },
+    { nombre: 'Álgebra', _nombre_vista: 'abdominal ultrasound' },
+  ];
+  assert.deepEqual(names('en', rows), ['Álgebra', 'Consultorio de enfermería', 'Pediatría', 'Cesación tabáquica', 'Control del niño sano']);
+  // ties keep the incoming order (stable)
+  const tie = [{ nombre: 'b', _nombre_vista: 'Same' }, { nombre: 'a', _nombre_vista: 'same' }];
+  assert.deepEqual(names('en', tie), ['b', 'a']);
+  // Spanish: unchanged, the canonical code-unit order the lists always had
+  const es = [{ nombre: 'Pediatría' }, { nombre: 'Cesación' }, { nombre: 'Álgebra' }, { nombre: 'Control' }];
+  assert.deepEqual(names('es', es), ['Cesación', 'Control', 'Pediatría', 'Álgebra']);
+  // in Spanish the panel's view IS the canonical name
+  assert.deepEqual(names('es', rows.map((r) => ({ nombre: r.nombre, _nombre_vista: r.nombre }))).slice(0, 2), ['Cesación tabáquica', 'Consultorio de enfermería']);
+  // the three column registries read the shown text
+  assert.match(src, /key: "nombre", get label\(\) \{ return T\("admin\.content\.catalog\.columns\.service"[^]*?sort: function \(it\) \{ return shownField\(it, "nombre"\)/);
+  assert.match(src, /columns\.center", null, "Centro"\); \}, always: true, sort: function \(it\) \{ return \(shownField\(it, "nombre"\) \|\| shownField\(it, "name"\)\)/);
+  assert.match(src, /sort: function \(it\) \{ return shownField\(it, "especialidad"\)\.toLowerCase\(\); \}/);
 });

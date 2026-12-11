@@ -121,14 +121,17 @@ def _snapshot_of(url):
 def _connect_new_boot_path(url):
     """Runs `db._connect()` (the NEW, Alembic-driven boot path) against
     `url`, restoring `DATABASE_URL`/`db_schema._ensured` afterward so this doesn't
-    leak into any other test in the same process."""
+    leak into any other test in the same process. A refused boot's retry pause
+    (`db_schema._failed`) goes too: every call is a fresh process."""
     db_schema._ensured.clear()
+    db_schema._failed.clear()
     try:
         with _env.patched_env(DATABASE_URL=url):
             conn = db._connect()
             conn.close()
     finally:
         db_schema._ensured.clear()
+        db_schema._failed.clear()
 
 
 _BASELINE_SHA256 = "6a6064cd06d330d317c66394770b4a1290fab0e5aaaa66aa541c3cd8dc616edf"
@@ -1429,3 +1432,261 @@ class TestBookingReminderSkippedRevision(unittest.TestCase):
         command.stamp(db_schema._alembic_config(self.db_url), "0040_feed_token_hash")
         _connect_new_boot_path(self.db_url)
         self.assertEqual(self._rows(), [(True, False), (False, False)])
+
+
+class TestServiceSubtypeLabelsRevision(unittest.TestCase):
+    """0056_service_subtype_labels: the three child-care services whose panel row still holds the
+    sub-type «Infantil» take the label that reads alone in a flat list; a row the staff already
+    edited, a row that is not there and a second run change nothing (the product owner's hub,
+    2026-11-26)."""
+
+    ROWS = (
+        ("admision-psicologia-infantil-valeria", "Psicología", "Infantil"),
+        ("psicologia-infantil-ostende", "Psicología", "Infantil"),
+        ("psiquiatria-infantil-valeria", "Psiquiatría", "Infantil"),
+        ("otro-servicio-infantil", "Pediatría", "Infantil"),
+    )
+
+    def setUp(self):
+        if not HAVE_DB:
+            self.skipTest(DB_SKIP_REASON or "sin base de datos")
+        self.db_name = _dbtest.run_scoped("sana_turnos_test_alembic_subtypelabels")
+        self.db_url = _fresh_db_url(self.db_name)
+        self.addCleanup(_drop_db, self.db_name)
+
+    def _variantes(self):
+        import psycopg
+        with psycopg.connect(self.db_url) as conn, conn.cursor() as cur:
+            cur.execute("SELECT version_num FROM alembic_version")
+            self.assertEqual(cur.fetchone()[0], _HEAD)
+            cur.execute("SELECT id, doc ->> 'grupo', doc ->> 'variante' FROM catalog"
+                        " WHERE type = 'servicios' ORDER BY id")
+            return cur.fetchall()
+
+    def test_exactly_infantil_rows_are_relabelled_and_staff_edits_stay(self):
+        import json
+        import psycopg
+        from alembic import command
+        _build_existing_schema(self.db_url)
+        command.stamp(db_schema._alembic_config(self.db_url), "0055_patient_animals")
+        with psycopg.connect(self.db_url, autocommit=True) as c, c.cursor() as cur:
+            for sid, grupo, variante in self.ROWS:
+                cur.execute("INSERT INTO catalog (type, id, doc) VALUES ('servicios', %s, %s::jsonb)",
+                            (sid, json.dumps({"id": sid, "grupo": grupo, "variante": variante})))
+            # the staff already wrote their own value on this one: it stays
+            cur.execute("UPDATE catalog SET doc = jsonb_set(doc, '{variante}', '\"Salud mental infantil\"')"
+                        " WHERE id = 'psiquiatria-infantil-valeria'")
+        _connect_new_boot_path(self.db_url)
+        once = self._variantes()
+        self.assertEqual(once, [
+            ("admision-psicologia-infantil-valeria", "Psicología", "Admisión infantil"),
+            ("otro-servicio-infantil", "Pediatría", "Infantil"),
+            ("psicologia-infantil-ostende", "Psicología", "Admisión infantil"),
+            ("psiquiatria-infantil-valeria", "Psiquiatría", "Salud mental infantil"),
+        ])
+        command.stamp(db_schema._alembic_config(self.db_url), "0055_patient_animals")
+        _connect_new_boot_path(self.db_url)
+        self.assertEqual(self._variantes(), once)
+
+    def test_install_without_those_rows_gains_nothing(self):
+        from alembic import command
+        _build_existing_schema(self.db_url)
+        command.stamp(db_schema._alembic_config(self.db_url), "0055_patient_animals")
+        _connect_new_boot_path(self.db_url)
+        self.assertEqual(self._variantes(), [])
+
+
+class TestZoonosisRolesAnimalesRevision(unittest.TestCase):
+    """0057_zoonosis_roles_animales: the two built-in Zoonosis role rows seeded before the Animales
+    screen gain `animales`; a custom role, a row already holding it and a second run stay as they
+    are (the product owner's hub, 2026-11-27)."""
+
+    def setUp(self):
+        if not HAVE_DB:
+            self.skipTest(DB_SKIP_REASON or "sin base de datos")
+        self.db_name = _dbtest.run_scoped("sana_turnos_test_alembic_zooroles")
+        self.db_url = _fresh_db_url(self.db_name)
+        self.addCleanup(_drop_db, self.db_name)
+
+    def _roles(self):
+        import psycopg
+        with psycopg.connect(self.db_url) as conn, conn.cursor() as cur:
+            cur.execute("SELECT version_num FROM alembic_version")
+            self.assertEqual(cur.fetchone()[0], _HEAD)
+            cur.execute("SELECT slug, builtin, permissions FROM roles"
+                        " WHERE slug IN ('zoonosis_admin', 'zoonosis_mesa', 'zoo_custom') ORDER BY slug")
+            return [(s, b, sorted(p)) for s, b, p in cur.fetchall()]
+
+    def test_builtin_rows_gain_animales_once_and_custom_rows_stay(self):
+        import psycopg
+        from alembic import command
+        _build_existing_schema(self.db_url)
+        command.stamp(db_schema._alembic_config(self.db_url), "0056_service_subtype_labels")
+        with psycopg.connect(self.db_url, autocommit=True) as c, c.cursor() as cur:
+            cur.execute("DELETE FROM roles WHERE slug IN ('zoonosis_admin', 'zoonosis_mesa', 'zoo_custom')")
+            cur.execute("INSERT INTO roles (slug, name, builtin, permissions) VALUES"
+                        " ('zoonosis_admin', 'A', true, ARRAY['solicitudes','cola']),"
+                        " ('zoonosis_mesa', 'M', true, ARRAY['solicitudes','animales']),"
+                        " ('zoo_custom', 'C', false, ARRAY['solicitudes'])")
+        _connect_new_boot_path(self.db_url)
+        once = self._roles()
+        self.assertEqual(once, [
+            ("zoo_custom", False, ["solicitudes"]),
+            ("zoonosis_admin", True, ["animales", "cola", "solicitudes"]),
+            ("zoonosis_mesa", True, ["animales", "solicitudes"]),
+        ])
+        command.stamp(db_schema._alembic_config(self.db_url), "0056_service_subtype_labels")
+        _connect_new_boot_path(self.db_url)
+        self.assertEqual(self._roles(), once)
+
+
+def _procrastinate_39_schema(url):
+    """procrastinate 3.9.0's schema as the installations hold it (its bundled schema.sql, applied by
+    the old queue_infra.ensure_schema): built from procrastinate's own migration files 0000..0037,
+    which dump the same schema as that schema.sql (checked 2026-11-30; only the column order of
+    `priority`/`queueing_lock` differs)."""
+    import importlib
+    import importlib.resources
+    import pkgutil
+    import psycopg
+    from procrastinate.contrib.alembic import versions
+    names = sorted(m.name for m in pkgutil.iter_modules(versions.__path__)
+                   if m.name.startswith("procrastinate_") and int(m.name.split("_")[1]) <= 37)
+    with psycopg.connect(url, autocommit=True) as c:
+        for n in names:
+            f = importlib.import_module(f"{versions.__name__}.{n}").MIGRATION_FILE
+            c.execute(importlib.resources.files("procrastinate.sql.migrations").joinpath(f)
+                      .read_text(encoding="utf-8"))
+
+
+def _queue_facts(url):
+    """What tells the procrastinate schema's state apart: (jobs table, lock_mode type, the v1 defer
+    function 3.9 code calls, the v2 one 3.12 code calls, the (lock) index of 3.12, valid)."""
+    import psycopg
+    with psycopg.connect(url) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT to_regclass('public.procrastinate_jobs') IS NOT NULL,"
+            " EXISTS (SELECT 1 FROM pg_type WHERE typname = 'procrastinate_lock_mode'),"
+            " EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'procrastinate_defer_jobs_v1'),"
+            " EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'procrastinate_defer_jobs_v2'),"
+            " EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid"
+            "         WHERE c.relname = 'procrastinate_jobs_todo_doing_lock_idx_v1' AND i.indisvalid)")
+        return cur.fetchone()
+
+
+_QUEUE_AT_312_PRE = (True, True, True, True, True)
+
+
+def _defer_like_39(url):
+    """Defers one job the way procrastinate 3.9 code does (procrastinate_defer_jobs_v1): a 3.9 worker
+    still running during a deploy, or a rollback to 3.9 code, must keep deferring."""
+    import psycopg
+    with psycopg.connect(url, autocommit=True) as c, c.cursor() as cur:
+        cur.execute(
+            "SELECT procrastinate_defer_jobs_v1(ARRAY[ROW('q39', 't39', 0, NULL, NULL, '{}'::jsonb, NULL)"
+            "::procrastinate_job_to_defer_v1])")
+        cur.execute("SELECT count(*) FROM procrastinate_jobs WHERE task_name = 't39'")
+        return cur.fetchone()[0]
+
+
+class TestProcrastinateSchemaRevisions(unittest.TestCase):
+    """0063_procrastinate_schema and 0064_procrastinate_312_pre: the queue library's schema is part
+    of the chain. A fresh install gets it on its first boot (it used to wait for the first worker);
+    an install that already has procrastinate 3.9's schema keeps it and its jobs and gains 3.12's
+    pre-migrations; the 3.9 defer function stays (the post-migrations that drop it are not in the
+    chain); anything else under that name is refused."""
+
+    def setUp(self):
+        if not HAVE_DB:
+            self.skipTest(DB_SKIP_REASON or "sin base de datos")
+        self.db_name = _dbtest.run_scoped("sana_turnos_test_alembic_procrastinate")
+        self.db_url = _fresh_db_url(self.db_name)
+        self.addCleanup(_drop_db, self.db_name)
+
+    def _version(self):
+        import psycopg
+        with psycopg.connect(self.db_url) as conn, conn.cursor() as cur:
+            cur.execute("SELECT version_num FROM alembic_version")
+            return cur.fetchone()[0]
+
+    def test_a_fresh_install_gets_the_queue_schema_on_its_first_boot(self):
+        _connect_new_boot_path(self.db_url)
+        self.assertEqual(self._version(), _HEAD)
+        self.assertEqual(_queue_facts(self.db_url), _QUEUE_AT_312_PRE)
+        self.assertEqual(_defer_like_39(self.db_url), 1)
+
+    def test_an_install_with_the_39_schema_keeps_its_jobs_and_gains_the_pre_migrations(self):
+        import psycopg
+        from alembic import command
+        _build_existing_schema(self.db_url)
+        command.stamp(db_schema._alembic_config(self.db_url), "0062_interview_summary_keys")
+        _procrastinate_39_schema(self.db_url)
+        self.assertEqual(_queue_facts(self.db_url), (True, False, True, False, False))
+        with psycopg.connect(self.db_url, autocommit=True) as c, c.cursor() as cur:
+            cur.execute("INSERT INTO procrastinate_jobs (queue_name, task_name, status, args)"
+                        " VALUES ('waitlist', 'kept', 'todo', '{\"a\": 1}')")
+        _connect_new_boot_path(self.db_url)
+        self.assertEqual(self._version(), _HEAD)
+        self.assertEqual(_queue_facts(self.db_url), _QUEUE_AT_312_PRE)
+        with psycopg.connect(self.db_url) as conn, conn.cursor() as cur:
+            cur.execute("SELECT queue_name, status::text, args, lock_mode::text FROM procrastinate_jobs"
+                        " WHERE task_name = 'kept'")
+            self.assertEqual(cur.fetchall(), [("waitlist", "todo", {"a": 1}, "ordered")])
+        self.assertEqual(_defer_like_39(self.db_url), 1)
+
+    def test_a_second_boot_changes_nothing(self):
+        _connect_new_boot_path(self.db_url)
+        import psycopg
+        with psycopg.connect(self.db_url, autocommit=True) as c, c.cursor() as cur:
+            cur.execute("INSERT INTO procrastinate_jobs (queue_name, task_name, status)"
+                        " VALUES ('waitlist', 'kept', 'todo')")
+        from alembic import command
+        command.stamp(db_schema._alembic_config(self.db_url), "0062_interview_summary_keys")
+        _connect_new_boot_path(self.db_url)
+        self.assertEqual(self._version(), _HEAD)
+        self.assertEqual(_queue_facts(self.db_url), _QUEUE_AT_312_PRE)
+        with psycopg.connect(self.db_url) as conn, conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM procrastinate_jobs WHERE task_name = 'kept'")
+            self.assertEqual(cur.fetchone()[0], 1)
+
+    def test_a_procrastinate_jobs_table_that_is_not_the_39_schema_is_refused(self):
+        import psycopg
+        from alembic import command
+        _build_existing_schema(self.db_url)
+        command.stamp(db_schema._alembic_config(self.db_url), "0062_interview_summary_keys")
+        with psycopg.connect(self.db_url, autocommit=True) as c, c.cursor() as cur:
+            cur.execute("CREATE TABLE procrastinate_jobs (id bigserial PRIMARY KEY)")
+        with self.assertRaisesRegex(RuntimeError, "not procrastinate 3.9's schema"):
+            command.upgrade(db_schema._alembic_config(self.db_url), "head")
+        self.assertEqual(self._version(), "0062_interview_summary_keys")
+
+
+class TestReferralKeyRevision(unittest.TestCase):
+    """0065_referral_key: an install stamped at 0064 gains `booking_requests.referral_key`, NULL on every
+    existing row (their files stay named by `referral_path`); a second boot changes nothing."""
+
+    def setUp(self):
+        if not HAVE_DB:
+            self.skipTest(DB_SKIP_REASON or "sin base de datos")
+        self.db_name = _dbtest.run_scoped("sana_turnos_test_alembic_referralkey")
+        self.db_url = _fresh_db_url(self.db_name)
+        self.addCleanup(_drop_db, self.db_name)
+
+    def test_existing_0064_install_gains_the_column_and_keeps_its_paths(self):
+        import psycopg
+        from alembic import command
+        _build_existing_schema(self.db_url)
+        command.stamp(db_schema._alembic_config(self.db_url), "0064_procrastinate_312_pre")
+        with psycopg.connect(self.db_url, autocommit=True) as c, c.cursor() as cur:
+            cur.execute("ALTER TABLE booking_requests DROP COLUMN IF EXISTS referral_key")
+            cur.execute("INSERT INTO booking_requests (dni, referral_path, referral_mime)"
+                        " VALUES ('20444001', '/app/data/ordenes/1.jpg', 'image/jpeg') RETURNING id")
+            sid = cur.fetchone()[0]
+        for _ in range(2):
+            command.stamp(db_schema._alembic_config(self.db_url), "0064_procrastinate_312_pre")
+            _connect_new_boot_path(self.db_url)
+            with psycopg.connect(self.db_url) as conn, conn.cursor() as cur:
+                cur.execute("SELECT version_num FROM alembic_version")
+                self.assertEqual(cur.fetchone()[0], _HEAD)
+                cur.execute("SELECT referral_path, referral_key FROM booking_requests WHERE id = %s", (sid,))
+                self.assertEqual(cur.fetchone(), ("/app/data/ordenes/1.jpg", None))

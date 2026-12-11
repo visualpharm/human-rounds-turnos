@@ -414,15 +414,70 @@ def _digits(value):
 _WA_META_SHOW_S = 24 * 3600   # a pause that ended, or an error, stays on the card for a day
 
 
+def _wa_last_code(otp_send, estado, ahora, hora):
+    """«Último código»: what Meta said became of the last verification code (its webhook `statuses`), or None
+    before the first one. A failure is red for a day, like the last error; the time is Meta's."""
+    paso = estado.get("otp_estado")
+    if paso not in otp_send.OTP_ESTADOS:
+        return None
+    try:
+        cuando = float(estado.get("otp_estado_en") or 0)
+    except (TypeError, ValueError):
+        cuando = 0
+    try:
+        when = hora(cuando) if cuando else "—"
+    except (ValueError, OverflowError, OSError):
+        when = "—"
+    valores = {
+        "accepted": ("wa.otp_accepted", "Aceptado por Meta: {when}"),
+        "sent": ("wa.otp_sent", "Enviado: {when}"),
+        "delivered": ("wa.otp_delivered", "Entregado: {when}"),
+        "read": ("wa.otp_read", "Leído: {when}"),
+        "failed": ("wa.otp_failed", "No llegó: {when}"),
+    }
+    clave, es = valores[paso]
+    item = {"label": _t("wa.otp_last", "Último código"), "valor": _t(clave, es, when=when),
+            "estado": "ok" if paso in ("delivered", "read") else "na"}
+    if paso == "failed":
+        codigo = estado.get("otp_error_codigo")
+        motivo = estado.get("otp_motivo")
+        item["estado"] = "error" if ahora - cuando < _WA_META_SHOW_S else "na"
+        if motivo == "pausa":
+            item["detalle"] = _t("wa.otp_paused", "No salió: los envíos por Meta estaban en pausa.")
+        elif motivo == "sin_respuesta":
+            item["detalle"] = _t("wa.otp_no_answer",
+                                 "Meta no confirmó el envío: no respondió o respondió sin el id del mensaje.")
+        elif codigo is not None:
+            item["detalle"] = f"{codigo}: {otp_send.meta_error_reason(codigo)}"
+        else:
+            item["detalle"] = otp_send.meta_error_reason(None)
+    return item
+
+
 def _wa_meta_items(otp_send):
-    """The rows only Meta has: the approved template of the verification code, the pause after a Meta rate
+    """The rows only Meta has: the approved template of the verification code, what became of the last code
+    (`_wa_last_code`), the pause after a Meta rate
     limit (and when it ended), and the last error Meta returned with its cause in words. The state is the
     file both processes write (`otp_send.meta_estado`)."""
     from datetime import datetime
     from app.core import clock
 
+    import math
+
     def _hora(ts):
         return datetime.fromtimestamp(float(ts), tz.tzinfo()).strftime("%Y-%m-%d %H:%M")
+
+    def _epoch(valor):
+        # The state file is ours, but a damaged one (text, a list, NaN, a year-10^22 number) must leave its
+        # row out, never take the whole «Sistema» page down: 0 unless it is a time `_hora` can print.
+        try:
+            n = float(valor or 0)
+            if not math.isfinite(n):
+                return 0
+            _hora(n)
+        except (TypeError, ValueError, OverflowError, OSError):
+            return 0
+        return n
 
     items = []
     plantilla = otp_send.otp_plantilla()
@@ -439,11 +494,14 @@ def _wa_meta_items(otp_send):
 
     estado = otp_send.meta_estado()
     ahora = clock.utcnow().timestamp()
-    try:
-        hasta = float(estado.get("pausa_hasta") or 0)
-    except (TypeError, ValueError):
-        hasta = 0
-    codigo_pausa = estado.get("pausa_codigo")
+    ultimo = _wa_last_code(otp_send, estado, ahora, _hora)
+    if ultimo:
+        items.append(ultimo)
+    def _codigo(valor):
+        return valor if isinstance(valor, (int, str)) and not isinstance(valor, bool) else None
+
+    hasta = _epoch(estado.get("pausa_hasta"))
+    codigo_pausa = _codigo(estado.get("pausa_codigo"))
     if otp_send.meta_pausa_restante() > 0:
         items.append({"label": _t("wa.meta_sends", "Envíos por Meta"),
                       "valor": _t("wa.paused_until", "En pausa hasta {when}", when=_hora(hasta)),
@@ -451,20 +509,19 @@ def _wa_meta_items(otp_send):
                       "detalle": _t("wa.pause_reason",
                                     "Meta frenó los envíos ({code}: {reason}). Mientras dura no sale ningún mensaje por WhatsApp.",
                                     code=codigo_pausa, reason=otp_send.meta_error_reason(codigo_pausa))})
-    elif hasta and ahora - hasta < _WA_META_SHOW_S:
+    elif hasta and 0 <= ahora - hasta < _WA_META_SHOW_S:
         items.append({"label": _t("wa.meta_sends", "Envíos por Meta"),
                       "valor": _t("wa.pause_ended", "La pausa terminó: {when}", when=_hora(hasta)),
                       "estado": "ok",
                       "detalle": _t("wa.pause_reason_past", "Meta había frenado los envíos ({code}: {reason}).",
                                     code=codigo_pausa, reason=otp_send.meta_error_reason(codigo_pausa))})
 
-    try:
-        error_en = float(estado.get("error_en") or 0)
-        ok_en = float(estado.get("ok_en") or 0)
-    except (TypeError, ValueError):
-        error_en = ok_en = 0
-    if error_en and ahora - error_en < _WA_META_SHOW_S:
-        codigo = estado.get("error_codigo")
+    error_en = _epoch(estado.get("error_en"))
+    ok_en = _epoch(estado.get("ok_en"))
+    # A refused code writes the error and «Último código» in one step (same time): one row says it.
+    ya_dicho = bool(ultimo) and estado.get("otp_estado") == "failed" and estado.get("otp_estado_en") == error_en
+    if error_en and 0 <= ahora - error_en < _WA_META_SHOW_S and not ya_dicho:
+        codigo = _codigo(estado.get("error_codigo"))
         if codigo is not None:
             detalle = f"{codigo}: {otp_send.meta_error_reason(codigo)}"
         else:
@@ -476,6 +533,19 @@ def _wa_meta_items(otp_send):
                       "estado": "error" if grave else "na",
                       "detalle": detalle})
     return items
+
+
+def whatsapp_notices_on():
+    """Do the hospital's WhatsApp notices (confirmation, move, cancellation, reminder) reach
+    patients here? A provider (`otp_send.wa_provider()`, the one the sender uses) and «Avisos a
+    pacientes» on, as the WhatsApp card reads them; a demo without its test phones sends none.
+    The panel warns where it promises a patient a message when this is False (2026-11-26)."""
+    from app.notifications import otp_send
+    if not otp_send.wa_provider():
+        return False
+    if (_env("TURNOS_WA_NOTIFY") or "").lower() not in ("1", "true", "yes", "on"):
+        return False
+    return bool(otp_send._destinatarios_prueba() or not otp_send.demo_installation.enabled())
 
 
 def _cluster_whatsapp():
@@ -580,12 +650,14 @@ def _cluster_whatsapp():
     avisos_on = (_env("TURNOS_WA_NOTIFY") or "").lower() in ("1", "true", "yes", "on")
     prueba = otp_send._destinatarios_prueba()
     if not avisos_on or (not prueba and otp_send.demo_installation.enabled()):
-        valor = "Apagados"
+        valor = _t("wa.notify_off", "Apagados")
     elif prueba:
-        valor = f"Sólo a {len(prueba)} teléfono{'s' if len(prueba) != 1 else ''} de prueba"
+        valor = (_t("wa.notify_test_one", "Sólo a {n} teléfono de prueba", n=len(prueba))
+                 if len(prueba) == 1 else
+                 _t("wa.notify_test", "Sólo a {n} teléfonos de prueba", n=len(prueba)))
     else:
-        valor = "A todos los pacientes"
-    items.append({"label": "Avisos a pacientes", "valor": valor, "estado": "ok"})
+        valor = _t("wa.notify_all", "A todos los pacientes")
+    items.append({"label": _t("wa.notify_label", "Avisos a pacientes"), "valor": valor, "estado": "ok"})
 
     peor = _worst([i["estado"] for i in items])
     resumen = {"error": _t("wa.summary_error", "Falta configuración de WhatsApp: revisá los detalles."),
@@ -977,6 +1049,30 @@ def _b2_purge_items():
     return items
 
 
+_KEY_COPY_DAYS = 90
+
+
+def _key_copy_item(tr):
+    """When the second copy of the recovery key was last checked (`manage.py backup key-check`): without
+    it, losing the server loses every archive. Shown once a key exists; warns when never or long ago."""
+    from app.core import backup_settings, db_backup
+    if not backup_settings.key_status().get("configured"):
+        return []
+    try:
+        at = db_backup.recovery_key_checked_at()
+    except Exception:  # noqa: BLE001 — «Sistema» never fails over one line
+        at = None
+    import datetime as dt
+    days = None if at is None else (dt.datetime.now(dt.timezone.utc) - at).days
+    value = (tr("key_copy.never", "Sin verificar") if days is None
+             else tr("key_copy.days", "Verificada hace {n} días").replace("{n}", str(days)))
+    return [{"label": tr("key_copy.label", "Segunda copia de la clave"), "valor": value,
+             "estado": "ok" if days is not None and days <= _KEY_COPY_DAYS else "warn",
+             "campo": "TURNOS_BACKUP_RECOVERY_KEY",
+             "detalle": tr("key_copy.detail", "Guardá la clave fuera del servidor y verificala con "
+                           "python3 -m app.manage backup key-check (cada 90 días y después de cada rotación).")}]
+
+
 def _cluster_backup():
     from app.core import backup_settings, backup_journal, i18n
     cfg = backup_settings.snapshot()
@@ -1009,8 +1105,9 @@ def _cluster_backup():
         facts.append(tr("pg_dump_missing", "Falta pg_dump en el servidor"))
     item = {"label": tr("last_backup", "Última copia"), "valor": value,
             "estado": "ok" if evidence["state"] == "ok" and not plaintext and not unavailable else "warn",
-            "campo": "TURNOS_BACKUP_S3_ENDPOINT", "detalle": " · ".join(facts), "backup": evidence}
+            "campo": "TURNOS_BACKUP_S3_ENDPOINT", "detalle": ", ".join(facts), "backup": evidence}
     items = [item]
+    items += _key_copy_item(tr)
     from app.ops import purge_guard
     if purge_guard.rotation_ignored():
         # The municipal installation deletes no backup (core/backup_lock): the
@@ -1076,12 +1173,17 @@ def _hsi_centers_item(estado_hsi):
         estado = "na" if estado_hsi["modo"] == hsi_status.OFF else "ok"
     else:
         estado = "warn" if estado_hsi["modo"] == hsi_status.EXTENSION else "na"
+    # `centros` + `marcar` feed the panel's one centers list (hsi-sync.mjs
+    # centrosHtml — the same rows /admin/hsi and Ajustes › Conectores show,
+    # each missing number with the link that sets it), so the row needs no
+    # «Ver por centro» link; `detalle` stays the plain-text reading.
     return {
         "label": _t("hsi.centers", "Instituciones en HSI"),
         "valor": estado_hsi["centros_texto"],
         "estado": estado,
         "detalle": estado_hsi["centros_detalle"],
-        "enlace": {"href": "/admin/hsi", "texto": _t("hsi.centers_link", "Ver por centro →")},
+        "centros": estado_hsi["centros"],
+        "marcar": estado_hsi["modo"] == hsi_status.EXTENSION,
     }
 
 
@@ -1120,8 +1222,12 @@ def _cluster_hsi():
     items = [{
         "label": _t("hsi.mode", "Modo"),
         "valor": estado_hsi["modo_texto"],
-        # «Apagado» is neutral, not a fault: an installation may not use HSI.
-        "estado": "na" if modo == hsi_status.OFF else "ok",
+        # Green only where the server sends: «Apagado» and the extension mode
+        # (the sync is off, the desk loads by hand) are neutral, not a fault
+        # and not a working sync either (review 16.11: a green dot beside a
+        # switched-off connector). Whether the extension can work is the
+        # centers row's warning, below.
+        "estado": "ok" if modo == hsi_status.SERVER else "na",
         "detalle": estado_hsi["motivo_texto"],
     }]
     centros = _hsi_centers_item(estado_hsi)

@@ -40,13 +40,15 @@ test("direct screen renders grouped server-owned navigation with real URLs", () 
   const result = renderedDirectNav();
   assert.equal(result.queue_status, 200);
   assert.match(result.queue, /<nav class="adm5-nav"/);
-  assert.equal((result.queue.match(/class="adm5-nav-group(?: |")/g) || []).length, 5);
+  // Four titled groups in the scrolling list; the account group is the foot.
+  assert.equal((result.queue.match(/class="adm5-nav-group(?: |")/g) || []).length, 4);
   assert.match(result.queue, /id="adm-nav-group-care">Atención<\/span>/);
   assert.match(result.queue, /id="adm-nav-group-organization">Organización<\/span>/);
   assert.match(result.queue, /id="adm-nav-group-chat">Chat<\/span>/);
   assert.match(result.queue, /id="adm-nav-group-system">Sistema<\/span>/);
   assert.equal((result.queue.match(/adm5-nav-group-title/g) || []).length, 4);
-  assert.match(result.queue, /adm5-nav-group--standalone[\s\S]*?data-nav="cuenta"/);
+  assert.match(result.queue, /<div class="adm5-foot">[\s\S]*?data-nav="novedades"[\s\S]*?data-nav="cuenta"[\s\S]*?<\/div>\s*<\/nav>/);
+  assert.doesNotMatch(result.queue, /data-nav="opinion"|adm5-nav-group--standalone/);
   assert.doesNotMatch(result.queue, /data-nav="consulta"/);
   assert.match(result.queue, /href="\/admin\/solicitudes"/);
   assert.doesNotMatch(result.queue, /href="#/);
@@ -56,20 +58,20 @@ test("direct screen renders grouped server-owned navigation with real URLs", () 
 test("account direct screen retains the accessible real sign-out control", () => {
   const result = renderedDirectNav();
   assert.equal(result.account_status, 200);
-  assert.match(result.account, /id="adm-logout"/);
-  assert.match(result.account, /aria-label="[^"]+"/);
+  // In the page header, left of the triage bell, a real button with its text.
+  assert.match(result.account, /<div class="adm-h1row">[\s\S]*?<\/h1>\s*<button class="btn adm-title-action adm-logout" id="adm-logout" type="button">Cerrar sesión<\/button>/);
+  assert.doesNotMatch(result.queue, /id="adm-logout"/);
 });
 
 test("grouped navigation keeps rows compact without reducing compact touch targets", () => {
   const css = readFileSync(join(ROOT, "static", "root", "admin-direct.css"), "utf8");
-  assert.match(css, /\.adm5-nav-group\{display:flex;flex-direction:column;gap:0;\}/);
-  assert.match(css, /\.adm5-nav a\{display:block;padding:6px 10px;border-radius:8px/);
-  assert.match(css, /\.adm5-nav-group\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:0;\}/);
-  assert.match(css, /\.adm5-nav a\{min-height:44px;display:flex;align-items:center;white-space:normal;padding:8px 10px;\}/);
+  assert.match(css, /\.adm5-nav-group\{display:flex;flex-direction:column;\}/);
+  assert.match(css, /\.adm5-nav a\{display:block;min-height:32px;box-sizing:border-box;padding:6px 10px;border-radius:8px;/);
+  // The drawer's rows are 44px to the finger, on the desktop column's 18px text edge.
+  assert.match(css, /\.adm5-nav a\{min-height:44px;padding:10px;\}/);
 });
 
-test("the shell restores the native navigation disclosure when leaving compact mode", () => {
+test("the shell restores the open column when leaving compact mode", () => {
   const shell = readFileSync(join(ROOT, "templates/admin/base.html"), "utf8");
-  // A doctor's row of tabs (adm5-side--tabs) is the one disclosure that never closes.
-  assert.match(shell, /if \(compact\.matches && !tabs\) menu\.removeAttribute\("open"\);\s*else menu\.setAttribute\("open", ""\);/);
+  assert.match(shell, /if \(compact\.matches\) menu\.removeAttribute\("open"\);\s*else menu\.setAttribute\("open", ""\);/);
 });

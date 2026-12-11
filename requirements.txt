@@ -88,10 +88,10 @@ alembic==1.19.0
 # pulled in transitively via its `psycopg[pool]` extra — resolves against
 # the SAME pinned psycopg above, no separate pin needed) lets the task body
 # call db.py's synchronous query functions directly, no async rewrite. Its
-# OWN schema is applied lazily and only when TURNOS_WAITLIST_QUEUE=1 (see
-# waitlist_queue.py) — never on every boot, never part of the Alembic
-# chain (design's own explicit call).
-procrastinate==3.9.0
+# OWN schema is part of the Alembic chain since 2026-11-30 (revisions
+# 0063/0064 run procrastinate's migration files; 3.12 is the first release
+# that ships them as Alembic revisions, procrastinate.contrib.alembic).
+procrastinate==3.12.0
 
 # Tier 4 slice 7 (docs/roadmap/tier4-replatform-design.md, "/health +
 # /ready + graceful shutdown + optional Sentry") — OPTIONAL, shipped

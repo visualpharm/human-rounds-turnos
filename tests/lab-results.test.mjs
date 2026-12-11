@@ -105,50 +105,76 @@ function reglaCss(sel) {
 test('detalle: el título del estudio respira como encabezado de página', () => {
   const title = reglaCss('.lr-detail-title');
   assert.ok(title, 'existe la regla .lr-detail-title');
-  assert.match(title, /font-size:20px/);
+  assert.match(title, /font-size:var\(--fs-block\)/);
   assert.match(title, /text-wrap:balance/);
   assert.match(title, /letter-spacing:-\.01em/);
-  // aire debajo del encabezado antes del resumen (era 6px)
-  assert.match(reglaCss('.lr-detail-head'), /margin:0 0 12px/);
+  // la cabecera es la franja de la tarjeta: sin margen, con el aire del grupo
+  assert.match(reglaCss('.lr-detail-head'), /margin:0;padding:16px var\(--lr-pad\)/);
 });
 
-test('lista: el link "Ver todos los resultados" no se pega al borde de la tabla', () => {
+// 2026-11-30 (responsable del producto, demo en 1440: "todo desparramado, no se
+// ve que la tabla es una tabla"): cada informe es UN grupo con borde, cabecera
+// en franja, tabla real con encabezados y bandas, y el pie dentro del grupo.
+test('lista: cada informe es un grupo con borde y su cabecera en franja', () => {
+  const grupo = reglaCss('.lr-report');
+  assert.match(grupo, /border:1px solid var\(--border-strong\)/);
+  assert.match(grupo, /border-radius:14px/);
+  assert.match(grupo, /overflow:hidden/);
+  const cab = reglaCss('.lr-report-head');
+  assert.match(cab, /background:var\(--bg-2\)/);
+  // sin línea bajo la franja: el fondo ya separa (regla de divisores 2026-11-29)
+  assert.doesNotMatch(cab, /border-bottom/);
+});
+
+test('lista: "Ver todos los resultados" y el conteo viven en el pie del grupo', () => {
   const showAll = reglaCss('.lr-show-all');
   assert.ok(showAll, 'existe la regla .lr-show-all');
-  // margin-top generoso (12px, era 8) + peso medio: separa el atajo de la
-  // última fila sin un divisor que merguearía con el borde propio de la tabla.
-  assert.match(showAll, /margin:12px 0 0/);
+  assert.match(showAll, /margin:0 0 0 auto/);
   assert.match(showAll, /font-weight:500/);
+  assert.match(reglaCss('.lr-report-foot'), /padding:14px var\(--lr-pad\)/);
+  assert.doesNotMatch(reglaCss('.lr-report-foot'), /border-top/);
 });
 
-test('mobile: la tabla de determinaciones va a los dos bordes de la tarjeta — sólo ella y sólo <768px', () => {
-  const fullBleed = reglaCss('@media(max-width:767px)');
-  assert.ok(fullBleed, 'existe el bloque @media(max-width:767px)');
-  // el margen negativo cancela el padding horizontal del .dcard
-  assert.match(fullBleed, /\.lr-report-table\{margin:0 -28px;--lst-row-pad-x:28px;\}/);
-  // scoped: fuera de ese media query la tabla nunca arrastra márgenes
-  // negativos (desktop queda intacto; un informe sin tabla tampoco cambia).
-  const resto = js.replace(/"@media\(max-width:767px\)\{[^"]*\}"/, '');
-  assert.doesNotMatch(resto, /lr-report-table\{[^"]*margin:0 -/);
+test('tabla: encabezados oscuros, bandas, y el valor fuera de rango sobre su lavado', () => {
+  assert.match(reglaCss('.lr-report-table .lst-table th'), /color:var\(--text\);font-weight:600/);
+  assert.match(reglaCss('.lr-report-table .lst-table tbody tr:nth-child(even) td'), /background:var\(--bg\)/);
+  assert.match(reglaCss('.lr-report-table .lst-txt.lst-txt--out'), /background:var\(--warn-soft\)/);
 });
 
-test('mobile: las filas de la tabla a los dos bordes recuperan el aire que canceló el margen', () => {
-  // Bug 21/10 (demo, teléfono): con margin:0 -28px las filas apiladas del
-  // listado (padding lateral 0) quedaban pegadas al borde de la tarjeta.
-  // El margen negativo y el aire de la fila tienen que ser el MISMO número.
-  const fullBleed = reglaCss('@media(max-width:767px)');
-  const m = fullBleed.match(/margin:0 -(\d+)px;--lst-row-pad-x:(\d+)px;/);
-  assert.ok(m, 'la tabla full-bleed fija --lst-row-pad-x');
-  assert.equal(m[1], m[2]);
+test('teléfono: la tabla sigue siendo tabla, sin scroll lateral; el grupo gana el aire', () => {
+  const apilada = reglaCss('@media(max-width:900px)');
+  assert.match(apilada, /\.lr-report-table \.lst-table\{display:table;\}/);
+  assert.match(js, /\.lr-report-table \.lst-table thead\{display:table-header-group;\}/);
+  assert.match(js, /overflow-wrap:break-word/);
+  const tel = reglaCss('@media(max-width:767px)');
+  assert.match(tel, /\.lr-report\{--lr-pad:14px;margin-left:-12px;margin-right:-12px;\}/);
+  // la columna Estado del detalle se aparta en el teléfono: el valor fuera de
+  // rango ya está sobre su lavado
+  // (oculta a la vista, no al lector de pantalla)
+  assert.match(js, /:is\(th,td\):nth-child\(4\)\{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect\(0 0 0 0\)/);
+  assert.doesNotMatch(js, /nth-child\(4\)\{display:none/);
+  // A fixed layout keeps a column slot for the out-of-flow Status cell and
+  // squeezes Reference into one letter per line; the phone layout is auto.
+  assert.match(js, /@media\(max-width:767px\)\{[^"]*"\s*\+\s*"\.lr-report-table \.lst-table\{table-layout:auto;\}/);
+  // la tabla nunca arrastra márgenes negativos propios
+  assert.doesNotMatch(js, /lr-report-table\{[^"]*margin:0 -/);
+});
+
+test('motor de listados: las filas apiladas guardan el aire del anillo de foco', () => {
   // y el motor de listados lo aplica a cada forma de fila apilada (<=900px):
   // fila común, fila con avatar, encabezado de grupo y fila agrupada.
-  const listing = readFileSync(join(ROOT, 'static/platform/listing.mjs'), 'utf8');
-  const stacked = listing.slice(listing.indexOf('"@media(max-width:900px){"'));
+  const listing = readFileSync(join(ROOT, 'static/platform/listing.mjs'), 'utf8') +
+    '\n' + readFileSync(join(ROOT, 'static/platform/listing.css'), 'utf8');
+  const stacked = listing.slice(listing.indexOf('@media(max-width:900px){'));
+  // Cada fila suma 4px de aire para el anillo de foco y la caja de la lista
+  // los devuelve con margin:0 -4px, así que el texto queda en --lst-row-pad-x.
+  const AIRE = 'calc\\(var\\(--lst-row-pad-x,0px\\) \\+ 4px\\)';
+  assert.ok(stacked.includes('.lst-scroll{overflow-x:visible;margin:0 -4px;}'));
   for (const regla of [
-    /"\.lst-table tr\{padding:14px var\(--lst-row-pad-x,0\);/,
-    /"\.lst-table tr\.lst-row-av\{padding-left:var\(--lst-row-pad-x,0\);\}"/,
-    /tr\.lst-grp\{padding:22px var\(--lst-row-pad-x,0\) 6px;\}/,
-    /tr:not\(\.lst-grp\)\{padding:11px var\(--lst-row-pad-x,0\);\}/,
+    new RegExp('\\.lst-table tr\\{padding:14px ' + AIRE + ';border-bottom'),
+    new RegExp('\\.lst-table tr\\.lst-row-av\\{padding-left:' + AIRE + ';\\}'),
+    new RegExp('tr\\.lst-grp\\{padding:22px ' + AIRE + ' 6px;\\}'),
+    new RegExp('tr:not\\(\\.lst-grp\\)\\{padding:11px ' + AIRE + ';\\}'),
   ]) assert.match(stacked, regla);
   // ninguna fila apilada vuelve a fijar un padding lateral literal 0
   assert.doesNotMatch(stacked, /\.lst-table[^"]*tr[^"{]*\{padding:\d+px 0[;}]/);
@@ -633,6 +659,19 @@ test('pending retry replaces its history listener and popstate never creates his
 });
 
 
+// NVDA + Chrome (2026-11-20): a live region that enters the page already holding
+// its text is never announced, so «Subiendo tu resultado…» was silent. The
+// status line is part of the upload zone from the start, empty.
+test('the upload status line is in the page, empty, before its first message', async () => {
+  const m = montar({informes: [], series: [], analisis_pendiente: 0});
+  await afterPaint(m);
+  const zona = m.created.find((e) => e.className === 'lr-upload');
+  assert.ok(zona, 'the upload zone is mounted');
+  const estado = zona.children.find((e) => e.getAttribute('role') === 'status');
+  assert.ok(estado, 'the status line is mounted with the zone');
+  assert.equal(estado.textContent, '');
+});
+
 test('AI notice renders before report content and upload controls', async () => {
   const m = montar({informes: [], series: [], analisis_pendiente: 0});
   await afterPaint(m);
@@ -677,4 +716,28 @@ test('sin laboratorio_href no hay botón', async () => {
   const m = montar({ informes: [INFORME_OK], series: [], analisis_pendiente: 0, laboratorio_href: null });
   await afterPaint(m);
   assert.equal(botonProveedor(m), undefined);
+});
+
+test('with the heavy worker the view polls the cheap status, then asks the list once more', async () => {
+  // core/jobs (lab.read, lab.analyze, 2026-11-30): `cola` says the worker reads; the status answers
+  // `leyendo` until it is done, and only then the whole list is asked again.
+  const asked = [];
+  let reading = true;
+  const m = montar({}, {
+    fetch: (url) => {
+      asked.push(url);
+      const body = url.endsWith('/status')
+        ? { ok: true, leyendo: reading, cola: true }
+        : { informes: [], analisis_pendiente: asked.filter((u) => !u.endsWith('/status')).length === 1 ? 1 : 0, cola: true };
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+    },
+  });
+  await until(() => m.timers.length === 1, 'the first status ask waits its 3 s');
+  m.timers[0]();
+  await until(() => m.timers.length === 2, 'still reading: another 3 s');
+  assert.deepEqual(asked, ['/api/account/lab-results', '/api/account/lab-results/status']);
+  reading = false;
+  m.timers[1]();
+  await until(() => asked.length === 4, 'the list is asked once more');
+  assert.deepEqual(asked.slice(2), ['/api/account/lab-results/status', '/api/account/lab-results']);
 });

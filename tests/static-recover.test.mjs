@@ -109,7 +109,7 @@ test("the admin loader hands a recovering page a promise that never settles, and
   const shell = readFileSync(new URL("../static/root/admin-shell.js", import.meta.url), "utf8");
   for (const leaving of [true, false]) {
     const added = [];
-    const doc = { querySelector: () => ({ appendChild: (n) => added.push(n) }), getElementById: () => null, createElement: () => ({ setAttribute() {} }), body: {} };
+    const doc = { querySelector: () => ({ appendChild: (n) => added.push(n) }), getElementById: () => null, createElement: () => ({ setAttribute() {}, querySelector: () => null, children: [{ querySelector: () => null }] }), body: {} };
     const win = { SANA_STATIC: { "platform/x.mjs": "data:text/javascript,throw new Error('boom')" }, sanaRecoverStatic: async () => leaving };
     win.window = win;
     vm.runInNewContext(shell, { window: win, document: doc, console: { error() {} }, Promise, setTimeout, clearTimeout });

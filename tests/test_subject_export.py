@@ -117,6 +117,14 @@ class TestExport(DbCase):
             for col in e.secret:
                 self.assertFalse(f'"{col}"' in everything, f"{e.label}.{col} leaked")
 
+    def test_the_photo_in_the_store_is_the_one_exported(self):
+        from app.cuentas import account_photo
+        [pid] = account_photo.user_ids(P)
+        account_photo.put(pid, b"\xff\xd8\xff the stored photo")
+        _, _, blob = self._export()
+        _, files = _zip_json(blob)
+        self.assertEqual(files["files/profile-photo.jpg"], b"\xff\xd8\xff the stored photo")
+
     def test_nobody_elses_data_is_in_the_copy(self):
         _, _, blob = self._export()
         _, files = _zip_json(blob)

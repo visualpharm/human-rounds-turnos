@@ -28,7 +28,7 @@ from app.core import i18n
 # Account is intentionally outside the named groups and always last.
 _NAV_GROUPS = (
     ("care", "admin.shell.nav.group.care", "Atención", (
-        "solicitudes", "cola", "mis-turnos", "mis-pacientes", "my-schedules", "pacientes",
+        "solicitudes", "cola", "mis-turnos", "mis-pacientes", "my-schedules", "pacientes", "animales",
     )),
     ("organization", "admin.shell.nav.group.organization", "Organización", (
         "medicos", "servicios", "centros", "preparaciones",
@@ -43,7 +43,7 @@ _NAV_GROUPS = (
         "reportes", "plan", "configuracion", "settings", "legal",
         "entrevistas", "sistema", "hsi", "usuarios", "roles",
     )),
-    ("account", None, None, ("cuenta",)),
+    ("account", None, None, ("novedades", "opinion", "cuenta")),
 )
 _NAV_POSITION = {
     section_id: (group_index, section_index)

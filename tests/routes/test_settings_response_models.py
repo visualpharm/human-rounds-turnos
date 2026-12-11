@@ -209,6 +209,45 @@ class TestDemoAnswers(_AreaCase):
         self.assertTrue(self._answer("get", "/api/demo")["demo"])
 
 
+class TestSupportChatAnswers(_AreaCase):
+    """The panel's «Ayuda» button: its Chatwoot settings for every staff role."""
+
+    @classmethod
+    def setUpClass(cls):
+        _env.set_env(cls, TURNOS_SUPPORT_CHAT_URL="https://chat.example.org",
+                     TURNOS_SUPPORT_CHAT_TOKEN="routesWebsite" + "Token01")
+        super().setUpClass()
+
+    @answers(("get", "/api/admin/support-chat"))
+    def test_the_support_chat(self):
+        on = self._answer("get", "/api/admin/support-chat",
+                          headers=self._staff("dr.ayuda", "medico", medico_id=_MEDICO_ID))
+        self.assertTrue(on["enabled"])
+        self.assertEqual(on["attributes"]["role"], "medico")
+        with _env.patched_env(TURNOS_SUPPORT_CHAT_TOKEN=""):
+            from app.core import config
+            config._reset_cache_para_tests()
+            off = self._answer("get", "/api/admin/support-chat", headers=self._staff())
+        self.assertEqual(off, {"enabled": False})
+
+    @answers(("get", "/api/admin/trabajos/{lectura}"))
+    def test_a_staff_job(self):
+        from app.core import admin_jobs, jobs
+        _env.set_env(self, TURNOS_QUEUE_WORKER="1", TURNOS_WORKER_GROUPS=None)
+        deferred = []
+        real = jobs.submit
+        self.enterContext(patch.object(jobs, "submit", lambda *a, **k: real(
+            *a, defer=lambda job_result_id, conn, lock=None: deferred.append(job_result_id), **k)))
+        cookie = self._staff("staff.jobs")
+        _status, asked = admin_jobs.run("knowledge.properties", "kn", {"body": {"content": "Vacunas."}},
+                                        {"usuario": "staff.jobs"}, lambda: (200, {}))
+        path = f"/api/admin/trabajos/{asked['lectura']}"
+        self.assertEqual(self._answer("get", "/api/admin/trabajos/{lectura}", path, headers=cookie),
+                         {"estado": "trabajando"})
+        jobs.run(deferred[0])
+        self.assertTrue(self._answer("get", "/api/admin/trabajos/{lectura}", path, headers=cookie)["properties"]["title"])
+
+
 class TestStaffSignInAnswers(_AreaCase):
 
     @answers(("get", "/api/admin/whoami"), ("get", "/api/admin/account"), ("post", "/api/admin/logout"))
@@ -420,6 +459,18 @@ class TestContentAnswers(_AreaCase):
                 self.assertTrue(self._answer("get", "/api/admin/{entity}/{eid}/photo", path,
                                              headers=cookie)["has_upload"])
                 self._answer("delete", "/api/admin/{entity}/{eid}/photo", path, headers=cookie)
+
+
+    @answers(("get", "/api/admin/animals"), ("get", "/api/admin/animal-questions"),
+             ("put", "/api/admin/animal-questions"))
+    def test_the_animals_screen(self):
+        from app.auth import admin_auth
+        cookie = admin_cookie(usuario=admin_auth._admin_user(), rol="admin")  # the owner edits the questions
+        self.assertIn("animales", self._answer("get", "/api/admin/animals", headers=cookie))
+        got = self._answer("get", "/api/admin/animal-questions", headers=cookie)
+        saved = self._answer("put", "/api/admin/animal-questions", headers=cookie,
+                             body={"preguntas": got["preguntas"]})
+        self.assertEqual(len(saved["preguntas"]), len(got["preguntas"]))
 
 
 class TestSettingsAreaAnswers(_AreaCase):

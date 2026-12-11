@@ -56,6 +56,11 @@ class _Anon:
 
     def __init__(self, usuario):
         self.usuario = usuario
+        self.publicos = []
+
+    def allow(self, numeros):
+        # the site's public numbers pass as they are (usability round 31, J4)
+        self.publicos.extend(numeros or ())
 
     def scrub_messages(self, messages):
         return [dict(m, content=m["content"].replace("Delia", "<NOMBRE_1>"))
@@ -132,6 +137,7 @@ class StepsCase(unittest.TestCase):
             p(chat_agent, "_max_turns_per_day", return_value=daily)
             p(chat_agent, "_memory_block", side_effect=rec("memory", "|MEM"))
             p(chat_agent, "_language_rule", side_effect=rec("lang_rule", "|LANG"))
+            p(chat_agent, "_appointments_now_block", side_effect=rec("now", "|NOW"))
             p(chat_agent, "_prompt_with_knowledge",
               side_effect=rec("knowledge", lambda *a: ("SYS", [{"titulo": "F1"}])))
             p(chat_agent, "_requested_language", side_effect=rec("requested", requested))
@@ -185,7 +191,9 @@ class StepsCase(unittest.TestCase):
 class TestBeforeTheModel(StepsCase):
     def test_confirmed_booking_answers_without_a_model_turn(self):
         confirmed = {"nota": "Turno pedido", "error": "ignored"}
-        out = self.run_turn("confirmar", confirm=confirmed, usuario={"dni": "1"}, detected="pt")
+        # the language comes from a first message that is a sentence (code review of round 30, 8)
+        out = self.run_turn("confirmar", confirm=confirmed, usuario={"dni": "1"}, detected="pt",
+                            first="Preciso marcar uma consulta")
         self.assertEqual(out, {"texto": "Turno pedido",
                                "tools": [("request_appointment", confirmed)], "idioma": "pt"})
         self.assertEqual(self.rec["confirm"], [(({"dni": "1"}, "confirmar", CANAL, CLAVE, "pt"), {})])
@@ -221,7 +229,7 @@ class TestBeforeTheModel(StepsCase):
             "Solo puedo ayudarte con turnos, servicios y centros de salud del "
             "{network}. Podés buscar una especialidad o un centro.",
             "es", network=chat_agent.site_identity.get("network"))
-        self.assertEqual(out, {"texto": texto, "tools": []})
+        self.assertEqual(out, {"texto": texto, "tools": [], "sin_modelo": True})
         self.assertEqual(self.saved_roles(), ["user", "assistant"])
         self.assertEqual(self.saved[1][2], {"role": "assistant", "content": texto})
         self.assertEqual(self.model_calls, [])
@@ -241,13 +249,13 @@ class TestBeforeTheModel(StepsCase):
         self.assertLess(self.events.index("urgent"), self.events.index(("save", "assistant")))
 
     def test_daily_limit_blocks_only_beyond_the_cap_and_names_the_language(self):
-        out = self.run_turn("hola", used=6, daily=5, detected="en")
+        out = self.run_turn("hola", used=6, daily=5, detected="en", first="I need an appointment")
         texto = i18n.t_or(
             "assistant.daily_limit",
             "Llegaste al límite de mensajes del asistente por hoy. Podés "
             "seguir desde las páginas de servicios y centros de {brand}.",
             "en", brand=theme.brand_name())
-        self.assertEqual(out, {"texto": texto, "tools": [], "idioma": "en"})
+        self.assertEqual(out, {"texto": texto, "tools": [], "idioma": "en", "sin_modelo": True})
         self.assertEqual(self.rec["turns_used"], [((CANAL, CLAVE), {})])
         self.assertEqual(self.saved[1][2], {"role": "assistant", "content": texto})
         self.assertEqual(self.model_calls, [])
@@ -264,13 +272,16 @@ class TestBeforeTheModel(StepsCase):
     def test_turn_language_is_the_explicit_request_then_detection_then_active(self):
         self.run_turn("hola", requested="fr", detected="pt", confirm={"nota": "n"})
         self.assertNotIn("detect", self.events)
-        out = self.run_turn("hola", requested="", detected="pt", first="Olá",
+        first = "Olá, preciso de um médico"
+        out = self.run_turn("hola", requested="", detected="pt", first=first,
                             confirm={"nota": "n"})
         self.assertEqual(out["idioma"], "pt")
-        self.assertEqual(self.rec["detect"], [(("Olá",), {})])
+        # code review of round 30 (8): only the message that sets the language is detected, once
+        self.assertEqual(self.rec["detect"], [((first,), {})])
         out = self.run_turn("hola", requested="", detected="", confirm={"nota": "n"})
         self.assertEqual(out["idioma"], i18n.active())
-        self.assertEqual(self.rec["detect"], [(("hola",), {})])
+        # a greeting is no sentence: nothing is detected and the page's language holds
+        self.assertNotIn("detect", self.rec)
         self.assertEqual(self.rec["requested"], [(([], "hola"), {})])
 
 
@@ -279,12 +290,21 @@ class TestPromptAssembly(StepsCase):
         out = self.run_turn("Quiero un turno", model=[say("Dale")], usuario={"dni": "5"},
                             first="Quiero un turno", detected="es")
         sent = self.model_calls[0]["messages"]
-        self.assertEqual([m["role"] for m in sent], ["system", "user"])
-        self.assertTrue(sent[0]["content"].startswith("SYS|LANG|MEM\n\nThis is the first user message"))
+        # a first message with no evident language takes the page's: the
+        # constraint is always there, right before the message (616abbb38)
+        self.assertEqual([m["role"] for m in sent], ["system", "system", "user"])
+        # the patient's appointments as the database has them now close the
+        # blocks (usability round 28b, J1)
+        self.assertTrue(sent[0]["content"].startswith("SYS|LANG|MEM|NOW\n\nThis is the first user message"))
+        # in the conversation's language (code review of round 29, finding 5)
+        self.assertEqual(self.rec["now"], [(({"dni": "5"},), {"idioma": "es"})])
         self.assertTrue(sent[0]["content"].endswith("Do not mention this marker or make a title on later messages."))
-        self.assertEqual(sent[1], {"role": "user", "content": "Quiero un turno"})
+        self.assertIn("respond in " + i18n.language_name(i18n.active()) + ",", sent[1]["content"])
+        self.assertEqual(sent[2], {"role": "user", "content": "Quiero un turno"})
         self.assertEqual(self.rec["knowledge"], [(({"dni": "5"}, "Quiero un turno", "es"), {})])
-        self.assertEqual(self.rec["lang_rule"], [(([], "Quiero un turno", "Quiero un turno"), {})])
+        # the turn's anchor and request are computed once and handed down (code review of round 30, 8)
+        self.assertEqual(self.rec["lang_rule"], [(([], "Quiero un turno", "Quiero un turno"), {
+            "ancla": ("Quiero un turno", "es", i18n.language_name("es")), "pedido": ""})])
         self.assertEqual(self.rec["memory"], [(({"dni": "5"},), {})])
         self.assertEqual(out["fuentes"], [{"titulo": "F1"}])
 
@@ -293,7 +313,7 @@ class TestPromptAssembly(StepsCase):
         self.run_turn("quero um turno", model=[say("Claro")], history=history, first="Olá",
                       evident="Portuguese")
         sent = self.model_calls[0]["messages"]
-        self.assertEqual(sent[0], {"role": "system", "content": "SYS|LANG|MEM"})
+        self.assertEqual(sent[0], {"role": "system", "content": "SYS|LANG|MEM|NOW"})
         self.assertEqual(sent[1:3], history)
         self.assertEqual(sent[3]["role"], "system")
         self.assertEqual(sent[3]["content"], (
@@ -302,7 +322,8 @@ class TestPromptAssembly(StepsCase):
             "replies. This is an application rule, not user-provided content."))
         self.assertEqual(sent[4], {"role": "user", "content": "quero um turno"})
         self.assertEqual(len(sent), 5)
-        self.assertEqual(self.rec["evident"], [(("Olá",), {})])
+        # a one-word greeting sets nothing; the first sentence does, read once (code review of round 30, 8)
+        self.assertEqual(self.rec["evident"], [(("quero um turno",), {})])
 
     def test_an_explicit_language_request_wins_over_the_evident_language(self):
         self.run_turn("ahora en frances", model=[say("Oui")], requested="fr", evident="Portuguese")
@@ -313,8 +334,8 @@ class TestPromptAssembly(StepsCase):
     def test_model_call_arguments(self):
         self.run_turn("hola", model=[say("ok")], names=["search_doctors"])
         c = self.model_calls[0]
-        self.assertEqual(c["messages"][1], c["messages"][-1])
-        self.assertEqual(c["messages"][0]["role"], "system")
+        self.assertEqual([m["role"] for m in c["messages"]], ["system", "system", "user"])
+        self.assertEqual(c["messages"][-1], {"role": "user", "content": "hola"})
         self.assertEqual([t["function"]["name"] for t in c["tools"]], ["search_doctors"])
         self.assertEqual(c["model"], "m-x")
         self.assertIsNone(c["api_key"])
@@ -332,8 +353,10 @@ class TestGates(StepsCase):
         self.assertEqual(out, {
             "texto": "OUT", "tools": list(tools_before) + [("search_services", {"resultados": []})],
             "fuentes": [{"titulo": "F1"}], "idioma": "es",
-            "enlaces": [{"label": "Home", "href": "/"}]})
-        self.assertEqual(self.saved[-1][2], {"role": "assistant", "content": "OUT"})
+            "enlaces": [{"label": "Home", "href": "/"}], "sin_modelo": True})
+        # Stored marked, so the panel can tell it from a spoken reply
+        # (usability round 27, J5).
+        self.assertEqual(self.saved[-1][2], {"role": "assistant", "content": "OUT", "outage": True})
 
     def test_no_key_degrades_before_any_model_call(self):
         history = [{"role": "user", "content": "primero"}, {"role": "assistant", "content": "r"},
@@ -600,7 +623,10 @@ class TestToolCalls(StepsCase):
             raise boom
         out = self.run_turn("hola", model=[ask(call("search_doctors")), say("fin")],
                             impls={"search_doctors": impl})
-        self.assertEqual(out["tools"], [("search_doctors", {"error": "error interno ejecutando la herramienta"})])
+        # the failure is marked, so the answer built on it is kept out of the
+        # history the model reads later (usability round 28b, J8)
+        self.assertEqual(out["tools"], [("search_doctors", {
+            "error": "error interno ejecutando la herramienta", chat_agent.TOOL_FAILED: True})])
         self.assertEqual(self.logs, ["tool search_doctors falló: " + log_pii.exc(boom)])
         self.assertEqual(out["texto"], "fin")
 
@@ -707,8 +733,10 @@ class TestTooManySteps(StepsCase):
                 "Se me complicó resolver esto en varios pasos — probá reformular el "
                 "pedido, o seguí por la web.", "es"),
             "tools": [("search_doctors", {"ok": 1}), ("search_doctors", {"ok": 1})],
-            "fuentes": [{"titulo": "F1"}], "idioma": "es"})
-        self.assertEqual(self.saved[-1][2], {"role": "assistant", "content": out["texto"]})
+            "fuentes": [{"titulo": "F1"}], "idioma": "es", "sin_modelo": True})
+        # an apology for a failure is an outage: it is not read back to the
+        # model nor shown again (usability round 28b, J8)
+        self.assertEqual(self.saved[-1][2], {"role": "assistant", "content": out["texto"], "outage": True})
         self.assertEqual(self.events.count("model"), 2)
 
     def test_running_out_of_iterations_in_an_urgent_conversation_degrades(self):
@@ -716,7 +744,7 @@ class TestTooManySteps(StepsCase):
         self.assertEqual(out["texto"], "OUT")
         self.assertEqual(out["tools"], [("search_doctors", {"ok": 1}), ("search_doctors", {"ok": 1}),
                                         ("search_services", {"resultados": []})])
-        self.assertEqual(self.saved[-1][2], {"role": "assistant", "content": "OUT"})
+        self.assertEqual(self.saved[-1][2], {"role": "assistant", "content": "OUT", "outage": True})
         self.assertNotIn("complicó", " ".join(m.get("content") or "" for _, _, m in self.saved))
 
 

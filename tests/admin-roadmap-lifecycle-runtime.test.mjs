@@ -10,6 +10,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { mount } from "../static/platform/admin-roadmap.mjs";
 import { placeHost, withScreenBoot, withSiblings } from "./screen-boot-fixture.mjs";
+import { installEmptyState } from "./helpers/shell-empty-state.mjs";
 
 const planTemplate = await readFile(new URL("../templates/admin/plan.html", import.meta.url), "utf8");
 const bootstrapScript = /<script type="module">\n([\s\S]*?)<\/script>/.exec(planTemplate)?.[1];
@@ -25,6 +26,8 @@ function deferred() {
 }
 const moduleUrl = code => "data:text/javascript," + encodeURIComponent(code);
 const I18N_ES = moduleUrl("export const t=(key,vars,fallback)=>fallback");
+// The group headings come from the panel's one renderer, the real module.
+const TITLE = new URL("../static/platform/admin-title.mjs", import.meta.url).href;
 const I18N_EN = moduleUrl("export const t=(key,vars,fallback)=>'EN::'+fallback");
 let urlCounter = 0;
 
@@ -73,7 +76,7 @@ function fixture({ i18n = "es", search = "" } = {}, t) {
   if (search) applyUrl("/admin/plan" + search);
   const previous = Object.fromEntries(["window", "document", "location", "history", "__roadmapI18nGate"]
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  const staticMap = {};
+  const staticMap = { "platform/admin-title.mjs": TITLE };
   let gate = null;
   if (i18n === "es") staticMap["platform/i18n.mjs"] = I18N_ES;
   else if (i18n === "en") staticMap["platform/i18n.mjs"] = I18N_EN;
@@ -95,7 +98,7 @@ function fixture({ i18n = "es", search = "" } = {}, t) {
       if (at !== -1) list.splice(at, 1);
     },
   };
-  globalThis.window = {
+  globalThis.window = installEmptyState({
     SANA_STATIC: staticMap,
     addEventListener(name, fn) { (winListeners.get(name) || winListeners.set(name, []).get(name)).push(fn); },
     removeEventListener(name, fn) {
@@ -103,7 +106,7 @@ function fixture({ i18n = "es", search = "" } = {}, t) {
       const at = list.indexOf(fn);
       if (at !== -1) list.splice(at, 1);
     },
-  };
+  });
   globalThis.location = location;
   globalThis.history = {
     pushState(state, title, url) { historyCalls.push({ method: "pushState", url }); applyUrl(url); },
@@ -427,11 +430,11 @@ function bootstrapPage(t, { controllerUrl = realModuleUrl, i18n = "es", emrFlag 
   retry.setAttribute("data-retry", "");
   const recoveryClone = {
     fragment: true,
-    children: [Object.assign(new Element(), { className: "adm-empty", role: "alert" }), retry],
+    children: [Object.assign(new Element(), { className: "adm-empty-state", role: "alert" }), retry],
     querySelector(selector) { return selector === "[data-retry]" ? retry : null; },
   };
   nodes.set("plan-load-recovery", { content: { cloneNode() { return recoveryClone; } } });
-  const staticMap = {};
+  const staticMap = { "platform/admin-title.mjs": TITLE };
   let gate = null;
   if (i18n === "es") staticMap["platform/i18n.mjs"] = I18N_ES;
   else if (i18n === "gated") {
@@ -454,7 +457,7 @@ function bootstrapPage(t, { controllerUrl = realModuleUrl, i18n = "es", emrFlag 
       if (at !== -1) list.splice(at, 1);
     },
   };
-  globalThis.window = {
+  globalThis.window = installEmptyState({
     SANA_STATIC: staticMap,
     SANA_EMR_SYNC_ENABLED: emrFlag,
     addEventListener(name, fn) { (winListeners.get(name) || winListeners.set(name, []).get(name)).push(fn); },
@@ -463,7 +466,7 @@ function bootstrapPage(t, { controllerUrl = realModuleUrl, i18n = "es", emrFlag 
       const at = list.indexOf(fn);
       if (at !== -1) list.splice(at, 1);
     },
-  };
+  });
   globalThis.location = location;
   globalThis.history = {
     pushState(state, title, url) { historyCalls.push({ method: "pushState", url }); applyUrl(url); },

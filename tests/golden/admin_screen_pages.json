@@ -1096,8 +1096,44 @@
        "total": 0
       }
      },
-     "queue_display_name": "<function>",
-     "queue_name_age": "<function>",
+     "queue_view": {
+      "keys": [
+       "date_label",
+       "demo",
+       "dia",
+       "elegido",
+       "empty_day",
+       "empty_text",
+       "entrevista_cfg",
+       "filters",
+       "gear",
+       "hoy",
+       "hsi",
+       "libres",
+       "medico",
+       "print_href",
+       "results_empty",
+       "servicio_comun",
+       "sin_turno",
+       "table"
+      ],
+      "scalars": {
+       "date_label": "Lun 16 nov",
+       "demo": false,
+       "elegido": null,
+       "empty_day": true,
+       "empty_text": "",
+       "entrevista_cfg": null,
+       "hoy": true,
+       "hsi": null,
+       "libres": false,
+       "medico": false,
+       "print_href": null,
+       "results_empty": null,
+       "servicio_comun": "",
+       "table": null
+      }
+     },
      "rol": "admin"
     }
    ],
@@ -1151,8 +1187,44 @@
        "total": 0
       }
      },
-     "queue_display_name": "<function>",
-     "queue_name_age": "<function>",
+     "queue_view": {
+      "keys": [
+       "date_label",
+       "demo",
+       "dia",
+       "elegido",
+       "empty_day",
+       "empty_text",
+       "entrevista_cfg",
+       "filters",
+       "gear",
+       "hoy",
+       "hsi",
+       "libres",
+       "medico",
+       "print_href",
+       "results_empty",
+       "servicio_comun",
+       "sin_turno",
+       "table"
+      ],
+      "scalars": {
+       "date_label": "Lun 16 nov",
+       "demo": false,
+       "elegido": null,
+       "empty_day": true,
+       "empty_text": "",
+       "entrevista_cfg": null,
+       "hoy": true,
+       "hsi": null,
+       "libres": false,
+       "medico": false,
+       "print_href": null,
+       "results_empty": null,
+       "servicio_comun": "",
+       "table": null
+      }
+     },
      "rol": "admin"
     }
    ],
@@ -1206,8 +1278,44 @@
        "total": 0
       }
      },
-     "queue_display_name": "<function>",
-     "queue_name_age": "<function>",
+     "queue_view": {
+      "keys": [
+       "date_label",
+       "demo",
+       "dia",
+       "elegido",
+       "empty_day",
+       "empty_text",
+       "entrevista_cfg",
+       "filters",
+       "gear",
+       "hoy",
+       "hsi",
+       "libres",
+       "medico",
+       "print_href",
+       "results_empty",
+       "servicio_comun",
+       "sin_turno",
+       "table"
+      ],
+      "scalars": {
+       "date_label": "Lun 16 nov",
+       "demo": false,
+       "elegido": null,
+       "empty_day": true,
+       "empty_text": "",
+       "entrevista_cfg": null,
+       "hoy": true,
+       "hsi": null,
+       "libres": false,
+       "medico": false,
+       "print_href": null,
+       "results_empty": null,
+       "servicio_comun": "",
+       "table": null
+      }
+     },
      "rol": "admisionista"
     }
    ],
@@ -1261,8 +1369,44 @@
        "total": 0
       }
      },
-     "queue_display_name": "<function>",
-     "queue_name_age": "<function>",
+     "queue_view": {
+      "keys": [
+       "date_label",
+       "demo",
+       "dia",
+       "elegido",
+       "empty_day",
+       "empty_text",
+       "entrevista_cfg",
+       "filters",
+       "gear",
+       "hoy",
+       "hsi",
+       "libres",
+       "medico",
+       "print_href",
+       "results_empty",
+       "servicio_comun",
+       "sin_turno",
+       "table"
+      ],
+      "scalars": {
+       "date_label": "Lun 16 nov",
+       "demo": false,
+       "elegido": null,
+       "empty_day": true,
+       "empty_text": "",
+       "entrevista_cfg": null,
+       "hoy": true,
+       "hsi": null,
+       "libres": false,
+       "medico": false,
+       "print_href": null,
+       "results_empty": null,
+       "servicio_comun": "",
+       "table": null
+      }
+     },
      "rol": "admisionista"
     }
    ],
@@ -1316,8 +1460,44 @@
        "total": 0
       }
      },
-     "queue_display_name": "<function>",
-     "queue_name_age": "<function>",
+     "queue_view": {
+      "keys": [
+       "date_label",
+       "demo",
+       "dia",
+       "elegido",
+       "empty_day",
+       "empty_text",
+       "entrevista_cfg",
+       "filters",
+       "gear",
+       "hoy",
+       "hsi",
+       "libres",
+       "medico",
+       "print_href",
+       "results_empty",
+       "servicio_comun",
+       "sin_turno",
+       "table"
+      ],
+      "scalars": {
+       "date_label": "Lun 16 nov",
+       "demo": false,
+       "elegido": null,
+       "empty_day": true,
+       "empty_text": "",
+       "entrevista_cfg": null,
+       "hoy": true,
+       "hsi": null,
+       "libres": false,
+       "medico": true,
+       "print_href": null,
+       "results_empty": null,
+       "servicio_comun": "",
+       "table": null
+      }
+     },
      "rol": "medico"
     }
    ],
@@ -1371,8 +1551,44 @@
        "total": 0
       }
      },
-     "queue_display_name": "<function>",
-     "queue_name_age": "<function>",
+     "queue_view": {
+      "keys": [
+       "date_label",
+       "demo",
+       "dia",
+       "elegido",
+       "empty_day",
+       "empty_text",
+       "entrevista_cfg",
+       "filters",
+       "gear",
+       "hoy",
+       "hsi",
+       "libres",
+       "medico",
+       "print_href",
+       "results_empty",
+       "servicio_comun",
+       "sin_turno",
+       "table"
+      ],
+      "scalars": {
+       "date_label": "Lun 16 nov",
+       "demo": false,
+       "elegido": null,
+       "empty_day": true,
+       "empty_text": "",
+       "entrevista_cfg": null,
+       "hoy": true,
+       "hsi": null,
+       "libres": false,
+       "medico": true,
+       "print_href": null,
+       "results_empty": null,
+       "servicio_comun": "",
+       "table": null
+      }
+     },
      "rol": "medico"
     }
    ],

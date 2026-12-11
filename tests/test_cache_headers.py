@@ -51,11 +51,11 @@ from app.services import static_assets  # noqa: E402
 from _fstime import restore_mtime_after_ctime_moves  # noqa: E402
 
 
-def _request(path, method="GET"):
+def _request(path, method="GET", headers=None):
     app = FastAPI()
     app.include_router(native_terminal.router)
     with TestClient(app) as client:
-        return client.request(method, path, follow_redirects=False)
+        return client.request(method, path, headers=headers, follow_redirects=False)
 
 
 def _dir_status(path):
@@ -114,7 +114,8 @@ class TestCacheControlFingerprinted(unittest.TestCase):
                     self.assertEqual(response.headers["content-type"], "image/webp")
                     self.assertNotIn("content-disposition", response.headers)
                     self.assertEqual(response.headers["content-length"], str(len(expected)))
-                    self.assertEqual(response.headers["cache-control"], "public, max-age=86400")
+                    self.assertEqual(response.headers["cache-control"],
+                                     "public, max-age=86400, stale-while-revalidate=604800")
                     self.assertEqual(response.content, expected if method == "GET" else b"")
 
     def test_hash_desactualizado_no_se_sirve_ni_se_cachea(self):
@@ -378,24 +379,29 @@ class TestCacheControlFingerprintedClientLoaded(unittest.TestCase):
     and `url()`, so it can never publish a URL that would 404."""
 
     _NAMES = ("platform/nav.mjs", "platform/directory.mjs", "platform/account-form.mjs", "platform/dependents.mjs",
-              "platform/account-requests.mjs", "platform/account-labs.mjs",
+              "platform/account-requests.mjs", "platform/account-labs.mjs", "platform/appointment-card.mjs", "platform/animal-form.mjs",
               "platform/dni-barcode.mjs", "platform/dni-scan.mjs", "platform/age.mjs",
               "platform/calendar-grid.mjs", "platform/hours.mjs", "platform/dates.mjs", "platform/format.mjs",
               "platform/prep.mjs", "platform/islands.mjs", "platform/turnstile.mjs", "platform/passkeys.mjs",
-              "platform/admin-combo.mjs", "platform/admin-filter-controls.mjs", "platform/admin-patient-summary.mjs",
+              "platform/admin-combo.mjs", "platform/admin-filter-controls.mjs", "platform/admin-title.mjs", "platform/admin-patient-summary.mjs",
               "platform/admin-preferences.mjs", "platform/admin-session.mjs", "platform/admin-table.mjs",
+              "platform/admin-queue-table.mjs",
               "platform/admin-prompts.mjs", "platform/admin-legal.mjs", "platform/admin-knowledge.mjs",
+              "platform/admin-jobs.mjs",
               "platform/i18n.mjs", "platform/week.mjs", "platform/admin-charts.mjs", "platform/search.mjs",
               "platform/admin-solicitudes.mjs",
-              "platform/admin-login.mjs", "platform/listing.mjs", "platform/admin-hours-editor.mjs",
+              "platform/admin-login.mjs", "platform/listing.mjs", "platform/listing.css", "platform/admin-hours-editor.mjs",
+              "platform/admin-close-wizard.mjs", "platform/account-animals.mjs", "platform/animal-breeds.mjs",
+              "platform/choice-tiles.mjs",
+              "platform/given-names.mjs",
               "platform/admin-users.mjs",
               "platform/chat-widget.mjs",
               "platform/chat-ui.mjs",
               "platform/admin-create-appointment.mjs", "platform/backup-key.mjs",
               "platform/hsi-sync.mjs",
-              "platform/attendance-forecast.mjs",
+              "platform/attendance-forecast.mjs", "platform/change-history.mjs",
               "platform/intake-explainer.mjs",
-              "platform/print-head.mjs", "platform/analytics.mjs")
+              "platform/print-head.mjs", "platform/a11y.mjs", "platform/analytics.mjs")
 
     def test_the_cohort_is_closed_and_inside_migrated(self):
         self.assertEqual(static_fingerprint.CLIENT_LOADED, set(self._NAMES))
@@ -700,7 +706,7 @@ class TestCacheControlFingerprintedClientLoaded(unittest.TestCase):
         for name, value in manifest.items():
             with self.subTest(name=name):
                 self.assertEqual(value, static_fingerprint.url(name))
-                self.assertRegex(value, r"^/static/(?:[a-z0-9-]+/)*[a-z0-9-]+\.[0-9a-f]{8}\.(?:m?js)$")
+                self.assertRegex(value, r"^/static/(?:[a-z0-9-]+/)*[a-z0-9-]+\.[0-9a-f]{8}\.(?:m?js|css)$")
                 # Every published URL is a CURRENT fingerprint — resolvable
                 # by the serving side right now, never a 404-to-be.
                 self.assertEqual(static_fingerprint._resolve(value), name)
@@ -720,7 +726,7 @@ class TestCacheControlFingerprintedClientLoaded(unittest.TestCase):
         # plus JSON punctuation, so no escaping and no `</script>` possible.
         self.assertEqual(payload, json.dumps(static_fingerprint.manifest(),
                                              separators=(",", ":"), sort_keys=True))
-        entry = r'"(?:[a-z0-9-]+/)*[a-z0-9-]+\.(?:m?js)":"/static/(?:[a-z0-9-]+/)*[a-z0-9-]+\.[0-9a-f]{8}\.(?:m?js)"'
+        entry = r'"(?:[a-z0-9-]+/)*[a-z0-9-]+\.(?:m?js|css)":"/static/(?:[a-z0-9-]+/)*[a-z0-9-]+\.[0-9a-f]{8}\.(?:m?js|css)"'
         self.assertRegex(payload, rf'^\{{({entry},?)+\}}$')
         self.assertEqual(script.count("<script>"), 1)
 
@@ -800,6 +806,27 @@ class TestRetiredFormatJsPath(unittest.TestCase):
         response = _request("/static/tokens.css")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers.get("content-type"), "text/css")
+
+    def test_tokens_css_revalidates_in_the_background_with_a_304(self):
+        # The @import of every stylesheet: a returning browser keeps its copy
+        # while it revalidates, and the revalidation is a 304, not the file.
+        response = _request("/static/tokens.css")
+        self.assertEqual(response.headers.get("cache-control"),
+                         "public, max-age=300, stale-while-revalidate=3600")
+        last_modified = response.headers.get("last-modified")
+        self.assertTrue(last_modified)
+        again = _request("/static/tokens.css", headers={"If-Modified-Since": last_modified})
+        self.assertEqual(again.status_code, 304)
+        self.assertEqual(again.content, b"")
+        self.assertEqual(again.headers.get("cache-control"),
+                         "public, max-age=300, stale-while-revalidate=3600")
+
+    def test_an_unversioned_icon_revalidates_in_the_background(self):
+        response = _request("/static/icons/search-sf-regular.svg")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get("cache-control"),
+                         "public, max-age=86400, stale-while-revalidate=604800")
+        self.assertTrue(response.headers.get("last-modified"))
 
     def test_static_format_js_no_get_no_se_maneja(self):
         response = _request("/static/format.js", "POST")

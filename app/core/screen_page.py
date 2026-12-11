@@ -11,6 +11,7 @@ needs and the early exits (a hidden section is a 404, a role a 403...).
 from fastapi import Response
 
 from app.core import i18n, jinja_env, screen_nav, theme
+from app.ops import demo_installation
 
 
 def admin_html(identity, template, section, /, *, namespaces=("admin",), **context):
@@ -27,7 +28,7 @@ def admin_html(identity, template, section, /, *, namespaces=("admin",), **conte
     rendered = i18n.inject_html_lang(rendered, lang)
     rendered = i18n.inject_bootstrap(
         rendered, None, lang, namespaces=list(i18n.client_namespaces()) + list(namespaces))
-    return theme.inject(rendered)
+    return demo_installation.inject_tab_role(theme.inject(rendered))
 
 
 def admin_page(identity, template, section, /, *, namespaces=("admin",), **context):

@@ -80,6 +80,7 @@ const FILES = {
   [MODULE_PATH]: "static/platform/admin-create-appointment.mjs",
   [MODULE_RETRY_PATH]: "static/platform/admin-create-appointment.mjs",
   "/admin-app.js": "static/root/admin-app.js",
+  "/admin-shell.js": "static/root/admin-shell.js",
   "/static/platform/admin-content.mjs": "static/platform/admin-content.mjs",
   "/static/platform/dates.mjs": "static/platform/dates.mjs",
   "/static/platform/format.mjs": "static/platform/format.mjs",
@@ -89,6 +90,7 @@ const FILES = {
   "/static/platform/admin-preferences.mjs": "static/platform/admin-preferences.mjs",
   "/static/platform/admin-session.mjs": "static/platform/admin-session.mjs",
   "/static/platform/admin-table.mjs": "static/platform/admin-table.mjs",
+  "/static/platform/admin-queue-table.mjs": "static/platform/admin-queue-table.mjs",
   "/static/platform/hours.mjs": "static/platform/hours.mjs",
   "/static/platform/calendar-grid.mjs": "static/platform/calendar-grid.mjs",
   "/static/platform/islands.mjs": "static/platform/islands.mjs",
@@ -102,7 +104,9 @@ const FILES = {
   "/static/platform/admin-solicitudes.mjs": "static/platform/admin-solicitudes.mjs",
   "/static/platform/admin-hours-editor.mjs": "static/platform/admin-hours-editor.mjs",
   "/static/platform/admin-users.mjs": "static/platform/admin-users.mjs",
+  "/static/platform/admin-title.mjs": "static/platform/admin-title.mjs",
   "/static/platform/hsi-sync.mjs": "static/platform/hsi-sync.mjs",
+  "/static/platform/screen-boot.mjs": "static/platform/screen-boot.mjs",
 };
 const STATIC = {
   "platform/dates.mjs": "/static/platform/dates.mjs",
@@ -113,6 +117,7 @@ const STATIC = {
   "platform/admin-preferences.mjs": "/static/platform/admin-preferences.mjs",
   "platform/admin-session.mjs": "/static/platform/admin-session.mjs",
   "platform/admin-table.mjs": "/static/platform/admin-table.mjs",
+  "platform/admin-queue-table.mjs": "/static/platform/admin-queue-table.mjs",
   "platform/hours.mjs": "/static/platform/hours.mjs",
   "platform/calendar-grid.mjs": "/static/platform/calendar-grid.mjs",
   "platform/islands.mjs": "/static/platform/islands.mjs",
@@ -124,6 +129,7 @@ const STATIC = {
   "platform/admin-solicitudes.mjs": "/static/platform/admin-solicitudes.mjs",
   "platform/admin-hours-editor.mjs": "/static/platform/admin-hours-editor.mjs",
   "platform/admin-users.mjs": "/static/platform/admin-users.mjs",
+  "platform/admin-title.mjs": "/static/platform/admin-title.mjs",
   "platform/hsi-sync.mjs": "/static/platform/hsi-sync.mjs",
   "platform/admin-create-appointment.mjs": MODULE_PATH,
 };
@@ -135,7 +141,14 @@ function deferred() {
   return { promise, release() { if (!done) { done = true; release(); } } };
 }
 
-function pageHtml(kind) {
+// The page's own press holder (templates/admin/base.html, #hold-clicks), the
+// exact script the panel shell ships.
+// (Missing, the held-press test below fails on its own assertions.)
+const HOLD_CLICKS = (read("templates/admin/base.html").match(/<script id="hold-clicks">[\s\S]*?<\/script>/) || [""])[0];
+
+// `boot`: the queue boots through the shared loader exactly as
+// templates/admin/cola.html does, with the shell's press holder on the page.
+function pageHtml(kind, { boot: viaLoader = false } = {}) {
   // The queue screen mirrors templates/admin/cola.html's ownership: the
   // DOCUMENT owns the native stylesheet (a <link>, not controller-injected
   // CSS), and an inline module script imports the fingerprinted controller
@@ -143,7 +156,17 @@ function pageHtml(kind) {
   const queueHead = kind === "queue"
     ? `<link id="cola-css" rel="stylesheet" href="${QUEUE_CSS_URL}">`
     : "";
-  const boot = kind === "queue"
+  const boot = kind === "queue" && viaLoader
+    ? `<script type="module">
+import { bootScreen } from "/static/platform/screen-boot.mjs";
+bootScreen({
+  host: document.getElementById("sec-cola"),
+  recovery: "queue-load-recovery",
+  load: () => import(${JSON.stringify(QUEUE_MODULE_URL)}),
+  mount: (Queue) => Queue.mount(document),
+});
+</script>`
+    : kind === "queue"
     ? `<script type="module">
 const queue = await import(${JSON.stringify(QUEUE_MODULE_URL)});
 const owner = queue.mount(document);
@@ -172,22 +195,27 @@ await owner.ready;
          </div>`;
   return `<!doctype html><html lang="es"><head><meta charset="utf-8">
 ${queueHead}
+${viaLoader ? HOLD_CLICKS : ""}
+<script src="/admin-shell.js"></script>
 <script>
 window.SANA_ADMIN_SCREEN=${JSON.stringify(screen)};
 window.CURRENT_ROLE="admin";
 window.SANA_COUNTRY_PHONE=${JSON.stringify(COUNTRY_PHONE)};
 window.SANA_I18N={lang:"es",catalog:{}};
 window.SANA_STATIC=${JSON.stringify(STATIC)};
+// the shell's loader without its page-level error line; a failed load is
+// marked as one, as the shell marks it (sanaQuietLoad drops only those)
 window.sanaImportStatic=function(name){
   var u=window.SANA_STATIC[name];
-  return u?import(u):Promise.reject(new Error("[static] "+name+" is not in window.SANA_STATIC"));
+  var mark=function(e){ e.sanaModuleLoad=true; throw e; };
+  return (u?import(u):Promise.reject(new Error("[static] "+name+" is not in window.SANA_STATIC"))).catch(mark);
 };
 window.toast=function(msg){ window.__toasts=(window.__toasts||[]).concat([String(msg)]); };
 </script></head><body>
 <nav id="adm-nav"><a data-nav="${screen}" href="/admin/${kind === "queue" ? "cola" : kind === "doctors" ? "doctors" : "solicitudes"}">Nav</a></nav>
 <header class="adm-topbar"><div class="adm-h1row">
   <h1 id="adm-h1" class="adm-h1"></h1>
-  <button type="button" class="btn btn-accent" id="adm-crear-turno">Crear turno</button>
+  <button type="button" class="btn btn-accent" id="adm-crear-turno"${viaLoader ? ' data-hold-click="sec-cola"' : ""}>Crear turno</button>
 </div></header>
 ${extra}
 ${boot}
@@ -205,6 +233,27 @@ async function fulfill(route, opts) {
   if (opts.onRequest) opts.onRequest(pathname);
   const hold = opts.holdModule;
   if (opts.abortModule && pathname === MODULE_PATH) return route.abort("failed");
+  if (opts.abortSession && pathname === "/static/platform/admin-session.mjs") return route.abort("failed");
+  if (opts.abortStatic && pathname === opts.abortStatic) return route.abort("failed");
+  // The network drops while «Crear turno» reads its catalog (Safari: «A network
+  // error occurred.»); `hold` keeps the read in flight until the test lets it fail.
+  if (opts.catalogDrop && pathname === "/api/admin/content/services" && opts.catalogDrop.hold) {
+    const held = opts.catalogDrop.hold;
+    opts.catalogDrop.hold = null;
+    held.requested.release();
+    await held.release.promise;
+  }
+  // `fail` is read after the hold: the test decides how the held read ends.
+  if (opts.catalogDrop && opts.catalogDrop.fail && pathname === "/api/admin/content/services") {
+    if (opts.catalogDrop.status) {
+      return route.fulfill({ status: opts.catalogDrop.status, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) });
+    }
+    return route.abort("failed");
+  }
+  if (opts.holdQueue && pathname === QUEUE_MODULE_URL) {
+    opts.holdQueue.requested.release();
+    await opts.holdQueue.release.promise;
+  }
   if (hold && pathname === MODULE_PATH) {
     hold.requested.release();
     await hold.release.promise;
@@ -216,6 +265,11 @@ async function fulfill(route, opts) {
   // has it ticked, which is what offers «Dar este turno».
   if (pathname === "/api/admin/preferences") return jsonOk(route, { items: { "day_queue.filters": { verLibres: true } } });
   if (pathname === "/api/admin/requests") return jsonOk(route, { solicitudes: opts.requestRows || [] });
+  const oneRequest = pathname.match(/^\/api\/admin\/requests\/([^/]+)$/);
+  if (oneRequest) {
+    const row = (opts.requestRows || []).find(r => String(r.id) === oneRequest[1]);
+    return row ? jsonOk(route, { solicitud: row }) : route.fulfill({ status: 404, contentType: "application/json", body: "{}" });
+  }
   if (pathname === "/api/admin/day-queue") {
     if (opts.queueReads) opts.queueReads.push(url.searchParams.get("dia"));
     if (opts.savedQueue && opts.posts.length) return jsonOk(route, opts.savedQueue);
@@ -250,6 +304,25 @@ async function fulfill(route, opts) {
       { id: "carlos", nombre: DOCTOR_NO_POOL, cluster: "cardiologia", centro: "hospital", centros: [{ centro: "hospital" }], _servicios_pool: [] },
     ];
     return jsonOk(route, { items: docs, medicos: docs });
+  }
+  // The hours read fails the same way; `hold` keeps it in flight, `fail` is
+  // read after the hold.
+  if (opts.slotsDrop && pathname === "/api/admin/appointment-slots") {
+    // Only the window's own read (the month calendar, `calendario=1`) takes the
+    // hold. The suggestion list asks the same endpoint for each service's first
+    // free time ~300 ms after typing rests; whichever of the two reached the
+    // mock first used to swallow the hold, so «Recargar» was checked against
+    // the wrong request under load.
+    if (opts.slotsDrop.hold && url.searchParams.get("calendario") === "1") {
+      const held = opts.slotsDrop.hold;
+      opts.slotsDrop.hold = null;
+      held.requested.release();
+      await held.release.promise;
+    }
+    if (opts.slotsDrop.fail && opts.slotsDrop.status) {
+      return route.fulfill({ status: opts.slotsDrop.status, contentType: "application/json", body: JSON.stringify({ error: opts.slotsDrop.error || "unavailable" }) });
+    }
+    if (opts.slotsDrop.fail) return route.abort("failed");
   }
   if (pathname === "/api/admin/appointment-slots" && opts.slotsBody) return jsonOk(route, opts.slotsBody);
   if (pathname === "/api/admin/appointment-slots") {
@@ -338,7 +411,7 @@ async function fulfill(route, opts) {
       || pathname === "/admin/doctors" || pathname.startsWith("/admin/doctors")) {
     const kind = pathname.includes("cola") ? "queue"
       : pathname.includes("doctors") ? "doctors" : "app";
-    return route.fulfill({ contentType: "text/html; charset=utf-8", body: pageHtml(kind) });
+    return route.fulfill({ contentType: "text/html; charset=utf-8", body: pageHtml(kind, { boot: url.searchParams.has("boot") }) });
   }
   return route.fulfill({ status: 404, body: "" });
 }
@@ -357,8 +430,8 @@ let browser;
 test.before(async () => { browser = await chromium.launch(); }, hookOptions());
 test.after(async () => { await browser?.close(); });
 
-async function withPage(run, { now } = {}) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+async function withPage(run, { now, viewport = { width: 1280, height: 900 } } = {}) {
+  const context = await browser.newContext({ viewport });
   try {
     const page = await context.newPage();
     if (now) await page.clock.setFixedTime(now);
@@ -374,6 +447,15 @@ async function withPage(run, { now } = {}) {
     await context.close();
   }
 }
+
+// «Médico» inside «Crear turno» is the panel's combo (admin-combo.mjs): the
+// text field opens the list, a row is picked, the value rides in the hidden
+// `.ct-med-sel`.
+async function chooseTurnoDoctor(page, value) {
+  await page.click("#ct-med-turno");
+  await page.locator(`.ct-med-turno .cmb-it[data-v="${value}"]`).click();
+}
+const turnoDoctor = (page) => page.locator(".ct-med-turno .ct-med-sel").inputValue();
 
 // The day is one flat list (2026-11-08): a doctor is picked with the link in
 // its row's Médico cell. A list already narrowed to one doctor has no Médico
@@ -601,9 +683,20 @@ test("Minutes with no doctor ask which of the service's doctors gives the turno"
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), "ct-med-turno",
       "the press takes the desk to the doctor choice");
     assert.match(await page.locator("#ct-med-turno").getAttribute("class"), /ct-falta/);
-    const options = await page.locator("#ct-med-turno option").allInnerTexts();
+    // the choice is the panel's combo, not a browser select; the focus the
+    // press gave it already shows the list
+    assert.equal(await page.locator(".ct-med-turno select").count(), 0, "no browser select");
+    assert.equal(await page.locator(".ct-med-turno .cmb").count(), 1);
+    await page.locator(".ct-med-turno .cmb-list:not([hidden])").waitFor({ state: "visible" });
+    const options = await page.locator(".ct-med-turno .cmb-it").allInnerTexts();
     assert.ok(options.includes(DOCTOR_A) && options.includes(DOCTOR_B), options.join(" | "));
-    await page.selectOption("#ct-med-turno", DOCTOR_B);
+    // Escape closes the list, not the window with everything chosen
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".ct-med-turno .cmb-list:not([hidden])").count(), 0, "the list closed");
+    assert.equal(await page.locator("#ct-modal").count(), 1, "the window stays");
+    await page.locator("#ct-med-turno").press("ArrowDown");
+    await chooseTurnoDoctor(page, DOCTOR_B);
+    assert.equal(await page.locator("#ct-med-turno").inputValue(), DOCTOR_B, "the field shows the name");
     assert.equal(await page.locator("#ct-ok").getAttribute("aria-disabled"), null);
     assert.equal(await page.locator("#ct-falta-medico").count(), 0);
     await crear(page);
@@ -614,14 +707,14 @@ test("Minutes with no doctor ask which of the service's doctors gives the turno"
   await withPage(async (page) => {
     const posts = await book(page, unnamed([DOCTOR_A]));
     await page.locator("#ct-med-turno").waitFor({ state: "visible" });
-    assert.equal(await page.locator("#ct-med-turno").inputValue(), DOCTOR_A);
+    assert.equal(await turnoDoctor(page), DOCTOR_A);
     await crear(page);
     assert.equal(posts[0].medico, DOCTOR_A);
   });
   // «A asignar» stays a deliberate choice (the server allows no doctor)
   await withPage(async (page) => {
     const posts = await book(page, unnamed([DOCTOR_A, DOCTOR_B]));
-    await page.selectOption("#ct-med-turno", "-");
+    await chooseTurnoDoctor(page, "-");
     await crear(page);
     assert.equal(posts[0].medico, "");
   });
@@ -631,6 +724,340 @@ test("Minutes with no doctor ask which of the service's doctors gives the turno"
     assert.equal(await page.locator("#ct-med-turno").count(), 0);
     await crear(page);
     assert.equal(posts[0].medico, "");
+  });
+});
+
+// The «Crear turno» window with the month open (salud-dic, 2026-11-16). One
+// page per case: patient, service, then the calendar.
+async function openCalendar(page, slotsBody, posts = []) {
+  await page.route(`${ORIGIN}/**`, (route) => fulfill(route, { posts, slotsBody }));
+  await page.goto(ORIGIN + "/admin/solicitudes", { waitUntil: "domcontentloaded" });
+  await page.click("#adm-crear-turno");
+  await page.fill("#ct-pac", "Mesa");
+  await page.click("#ct-pac-sug li[data-nota]");
+  await page.fill("#ct-svc", "cardio");
+  await page.click("#ct-svc-sug li[data-svc]");
+  await page.locator("#ct-vermas").click();
+  await page.locator(".ct-cal").waitFor({ state: "visible" });
+  return posts;
+}
+const NEXT_DAY = "2026-09-09";
+const fullMonth = () => {
+  const libres = [];
+  for (let d = 8; d <= 28; d += 1) {
+    for (let h = 8; h < 14; h += 1) {
+      for (const m of ["00", "20", "40"]) {
+        for (const medico of [DOCTOR_A, DOCTOR_B]) {
+          libres.push({ dia: `2026-09-${String(d).padStart(2, "0")}`, hora: `${String(h).padStart(2, "0")}:${m}`, medico });
+        }
+      }
+    }
+  }
+  return { libres, sobreturnos: [] };
+};
+
+// 1) With the month open the window ran past the screen (977 px on 1440×900,
+// 1122 px on 390×844) and «Crear turno» sat below the edge. The window fits:
+// the steps scroll inside it, the button stays in its pinned bottom, and
+// picking an hour keeps the place the desk scrolled to.
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`With the month open the window fits the screen and «Crear turno» stays visible (${viewport.width}×${viewport.height})`, async () => {
+    await withPage(async (page) => {
+      await openCalendar(page, fullMonth());
+      await page.locator(".slot-time").first().waitFor({ state: "visible" });
+      const box = () => page.evaluate(() => {
+        const r = (id) => document.getElementById(id).getBoundingClientRect();
+        return { modal: r("ct-modal").bottom, ok: r("ct-ok").bottom, top: r("ct-modal").top, vh: innerHeight, scroll: (document.getElementById("ct-cuerpo") || {}).scrollTop || 0 };
+      });
+      const first = await box();
+      assert.ok(first.top >= 0, `window top ${first.top}`);
+      assert.ok(first.modal <= first.vh, `window bottom ${first.modal} > ${first.vh}`);
+      assert.ok(first.ok <= first.vh, `«Crear turno» bottom ${first.ok} > ${first.vh}`);
+      // an hour far down the body: the body scrolls to it, and the pressed
+      // hour stays where it was on the screen although the text above changes
+      const last = page.locator(".slot-time").last();
+      await last.scrollIntoViewIfNeeded();
+      assert.ok((await box()).scroll > 0, "the steps scroll inside the window");
+      const before = (await last.boundingBox()).y;
+      await last.click();
+      await page.locator(".slot-time.on").waitFor({ state: "visible" });
+      const lit = await page.locator(".slot-time.on").boundingBox();
+      assert.ok(Math.abs(lit.y - before) <= 1, `the pressed hour moved from ${before} to ${lit.y}`);
+      const after = await box();
+      assert.ok(after.ok <= after.vh);
+    }, { viewport });
+  });
+}
+
+// The panel's combo is an ARIA combobox (admin-combo.mjs), proven here from
+// the keyboard alone in «Crear turno»: the label names it, ↑/↓ move the
+// announced option, Escape closes the list and leaves the window, Enter picks,
+// and the next Escape, list closed, closes the window.
+test("«Médico» in «Crear turno» works from the keyboard as an ARIA combobox", async () => {
+  await withPage(async (page) => {
+    const posts = [];
+    const slotsBody = {
+      libres: [{ dia: DAY, hora: HOUR, medico: "" }], sobreturnos: [], medicos: [DOCTOR_A, DOCTOR_B],
+    };
+    await page.route(`${ORIGIN}/**`, (route) => fulfill(route, { posts, slotsBody }));
+    await page.goto(ORIGIN + "/admin/solicitudes", { waitUntil: "domcontentloaded" });
+    await page.click("#adm-crear-turno");
+    await page.fill("#ct-pac", "Mesa");
+    await page.click("#ct-pac-sug li[data-nota]");
+    await page.fill("#ct-svc", "cardio");
+    await page.click('#ct-svc-sug li[data-svc]');
+    const field = page.getByRole("combobox", { name: "Médico" });
+    await field.waitFor({ state: "visible" });
+    assert.equal(await field.getAttribute("id"), "ct-med-turno", "the label's for= reaches the field");
+    const listId = await field.getAttribute("aria-controls");
+    assert.equal(await page.locator(`#${listId}`).getAttribute("role"), "listbox");
+    const expanded = () => field.getAttribute("aria-expanded");
+    const active = async () => {
+      const id = await field.getAttribute("aria-activedescendant");
+      if (!id) return null;
+      const opt = page.locator(`#${id}`);
+      return { role: await opt.getAttribute("role"), sel: await opt.getAttribute("aria-selected"), v: await opt.getAttribute("data-v") };
+    };
+
+    await field.focus();
+    await until(async () => (await expanded()) === "true", "focus opens the list");
+    assert.equal(await active(), null, "no option is active before a key");
+    await page.keyboard.press("ArrowDown");
+    assert.deepEqual(await active(), { role: "option", sel: "true", v: DOCTOR_A });
+    await page.keyboard.press("ArrowDown");
+    assert.deepEqual(await active(), { role: "option", sel: "true", v: DOCTOR_B });
+    await page.keyboard.press("ArrowUp");
+    assert.deepEqual(await active(), { role: "option", sel: "true", v: DOCTOR_A });
+    assert.equal(await page.locator(`#${listId} [role=option][aria-selected=true]`).count(), 1);
+
+    await page.keyboard.press("Escape");
+    assert.equal(await expanded(), "false");
+    assert.equal(await page.locator(`#${listId}:not([hidden])`).count(), 0, "the list closed");
+    assert.equal(await page.locator("#ct-modal").count(), 1, "the window stays");
+    assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), "ct-med-turno");
+
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await expanded(), "true", "ArrowDown reopens the list");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    assert.equal(await turnoDoctor(page), DOCTOR_B);
+    assert.equal(await field.inputValue(), DOCTOR_B);
+    assert.equal(await expanded(), "false");
+    assert.equal(await page.locator("#ct-modal").count(), 1, "Enter picked, it did not submit the window");
+    assert.equal(posts.length, 0);
+
+    // with the list closed, Escape from the combo closes the window as from any field
+    await page.keyboard.press("Escape");
+    await until(async () => (await page.locator("#ct-modal").count()) === 0, "Escape on a closed list closes the window");
+    assert.equal(posts.length, 0);
+  });
+});
+
+// 2) A day chosen in the calendar: the proposal is that day's first free hour
+// and only that hour is lit; before, the first free turno of the month stayed
+// in the box while another day was open, and nothing was lit.
+test("A day chosen in the calendar becomes the proposal, with one lit hour", async () => {
+  await withPage(async (page) => {
+    const posts = await openCalendar(page, {
+      libres: [
+        { dia: DAY, hora: HOUR, medico: DOCTOR_A },
+        { dia: NEXT_DAY, hora: "10:00", medico: DOCTOR_A },
+        // the same hour with another doctor: a second button, not a second light
+        { dia: NEXT_DAY, hora: "10:00", medico: DOCTOR_B },
+        { dia: NEXT_DAY, hora: "10:30", medico: DOCTOR_A },
+      ],
+      sobreturnos: [],
+    });
+    const lit = () => page.locator(".slot-time.on").allInnerTexts();
+    assert.deepEqual(await lit(), [HOUR]);
+    await page.click(`[data-dia="${NEXT_DAY}"]`);
+    await page.locator(".slot-time", { hasText: "10:30" }).waitFor({ state: "visible" });
+    assert.equal(await page.locator(".ct-prop").count(), 1);
+    assert.match(await page.locator(".ct-prop-cuando").innerText(), /9 de septiembre.*10:00/);
+    assert.deepEqual(await lit(), ["10:00"], "the proposed hour is the one lit");
+    assert.equal(await page.locator("#ct-hoy-sin-lugar").count(), 0, "«Hoy no hay» is about the first free turno only");
+    await page.click('.slot-time:has-text("10:30")');
+    assert.deepEqual(await lit(), ["10:30"]);
+    assert.match(await page.locator(".ct-prop-cuando").innerText(), /10:30/);
+    // back to the first day: a pick from another day does not follow it
+    await page.click(`[data-dia="${DAY}"]`);
+    await page.locator(".slot-time", { hasText: HOUR }).waitFor({ state: "visible" });
+    assert.deepEqual(await lit(), [HOUR]);
+    await page.click(`[data-dia="${NEXT_DAY}"]`);
+    await page.locator(".slot-time", { hasText: "10:30" }).waitFor({ state: "visible" });
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/admin/appointments"));
+    await page.locator("#ct-ok:not([disabled])").click();
+    await saved;
+    assert.equal(posts[0].dia, NEXT_DAY);
+    assert.equal(posts[0].hora, "10:00");
+  });
+});
+
+// 3) A service whose minutes name nobody, given by several doctors: the
+// calendar lists each doctor's free hours under the doctor's name (an hour a
+// doctor already has elsewhere is not under that doctor), and a press books
+// with that doctor; before, they came as one nameless group.
+test("Several doctors' hours are grouped under each name and a press picks the doctor", async () => {
+  await withPage(async (page) => {
+    const posts = await openCalendar(page, {
+      libres: [{ dia: DAY, hora: HOUR, medico: "" }, { dia: DAY, hora: "09:00", medico: "" }],
+      sobreturnos: [],
+      medicos: [DOCTOR_A, DOCTOR_B],
+      medicos_ocupados: { [DOCTOR_A]: [`${DAY} ${HOUR}`] },
+    });
+    await page.locator(".ct-cal-med").first().waitFor({ state: "visible" });
+    const names = await page.locator(".ct-cal-med").allInnerTexts();
+    assert.equal(names.length, 2, names.join(" | "));
+    assert.match(names[0], /Ana/);
+    assert.match(names[1], /Bruno/);
+    const hoursOf = (name) => page.locator(`.slot-time[data-med="${name}"]`).allInnerTexts();
+    assert.deepEqual(await hoursOf(DOCTOR_A), ["09:00"], "the hour Ana already has elsewhere is not hers to give");
+    assert.deepEqual(await hoursOf(DOCTOR_B), [HOUR, "09:00"]);
+    await page.click(`.slot-time[data-med="${DOCTOR_B}"]:has-text("09:00")`);
+    // the press chose the doctor: «Crear turno» no longer waits for one
+    assert.equal(await turnoDoctor(page), DOCTOR_B);
+    assert.equal(await page.locator("#ct-med-turno").inputValue(), DOCTOR_B);
+    assert.equal(await page.locator("#ct-falta-medico").count(), 0, "no «Elegí el médico» after an hour under a name");
+    assert.equal(await page.locator("#ct-ok").getAttribute("aria-disabled"), null);
+    assert.equal(await page.locator(".slot-time.on").count(), 1, "one lit hour, in Bruno's group");
+    assert.equal(await page.locator(`.slot-time.on[data-med="${DOCTOR_B}"]`).innerText(), "09:00");
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/admin/appointments"));
+    await page.locator("#ct-ok:not([disabled])").click();
+    await saved;
+    assert.equal(posts[0].medico, DOCTOR_B);
+    assert.equal(posts[0].hora, "09:00");
+  });
+});
+
+// On a phone (ui-expert, 2026-11-16): «Crear turno» broke into two lines
+// inside the button with «Elegí el médico…» squeezed beside it, and the
+// chosen service read as three glued columns (name | centre | doctors, the
+// doctors in five lines). Now the hint sits above a full-width one-line
+// button, and the service is its name with «centre, doctors» under it.
+test("On a phone «Crear turno» is one line under its hint and the service reads name, then centre, doctors", async () => {
+  await withPage(async (page) => {
+    await openCalendar(page, {
+      libres: [{ dia: DAY, hora: HOUR, medico: "" }, { dia: DAY, hora: "09:00", medico: "" }],
+      sobreturnos: [], medicos: [DOCTOR_A, DOCTOR_B],
+    });
+    await page.locator("#ct-falta-medico").waitFor({ state: "visible" });
+    const geo = await page.evaluate(() => {
+      const r = (el) => el.getBoundingClientRect();
+      const ok = document.getElementById("ct-ok");
+      const range = document.createRange();
+      range.selectNodeContents(ok);
+      const lines = new Set(Array.from(range.getClientRects()).map((x) => Math.round(x.top))).size;
+      const label = range.getBoundingClientRect();
+      const okBox = r(ok);
+      const labelOffCentre = Math.abs((label.left + label.right) / 2 - (okBox.left + okBox.right) / 2);
+      // the panel's .btn is a flex box: the full-width button centres its label itself
+      const okStyle = getComputedStyle(ok);
+      const centred = okStyle.justifyContent === "center" && okStyle.textAlign === "center";
+      const fila = document.querySelectorAll(".ct-elegido")[1];
+      return {
+        lines, labelOffCentre, centred, ok: r(ok).toJSON(), hint: r(document.getElementById("ct-falta-medico")).toJSON(),
+        modal: r(document.getElementById("ct-modal")).toJSON(),
+        name: r(fila.querySelector("b")).toJSON(), nameText: fila.querySelector("b").textContent,
+        det: fila.querySelector(".ct-det") && r(fila.querySelector(".ct-det")).toJSON(),
+        detText: fila.querySelector(".ct-det") && fila.querySelector(".ct-det").textContent,
+        subs: fila.querySelectorAll(".ct-sub").length,
+        cambiar: Array.from(document.querySelectorAll(".ct-elegido > .ct-cambiar")).map((b) => ({
+          right: Math.round(r(b).right), rowRight: Math.round(r(b.parentElement).right),
+          lines: (() => { const rg = document.createRange(); rg.selectNodeContents(b); return new Set(Array.from(rg.getClientRects()).map((x) => Math.round(x.top))).size; })(),
+          fontSize: parseFloat(getComputedStyle(b).fontSize),
+          // the invisible target: 21px above and below the label's centre
+          // still lands on the link
+          hit: (() => {
+            const box = r(b), cx = box.left + box.width / 2, cy = box.top + box.height / 2;
+            return [cy - 21, cy + 21].every((y) => b.contains(document.elementFromPoint(cx, y)));
+          })(),
+        })),
+      };
+    });
+    // every «Cambiar» on its row's right edge, on one line, not trailing each name
+    assert.ok(geo.cambiar.length >= 2, `${geo.cambiar.length} «Cambiar»`);
+    for (const c of geo.cambiar) {
+      assert.equal(c.right, c.rowRight, `«Cambiar» on the row's right edge: ${JSON.stringify(geo.cambiar)}`);
+      assert.equal(c.lines, 1, "«Cambiar» on one line");
+      assert.equal(c.fontSize, 14, "«Cambiar» at the size of the window's other links");
+      assert.ok(c.hit, "«Cambiar» answers a tap 44px tall");
+    }
+    assert.equal(geo.lines, 1, "«Crear turno» on one line");
+    assert.ok(geo.labelOffCentre <= 2, `the label is centred in the full-width button (${geo.labelOffCentre}px off)`);
+    assert.ok(geo.centred, "the full-width button centres its label whatever display the panel gives .btn");
+    assert.ok(geo.hint.bottom <= geo.ok.top, `the hint ${JSON.stringify(geo.hint)} sits above the button ${JSON.stringify(geo.ok)}`);
+    assert.ok(geo.ok.width >= geo.modal.width - 2 * 16 - 1, `the button takes the width: ${geo.ok.width} of ${geo.modal.width}`);
+    assert.equal(geo.nameText, "Cardiología");
+    assert.ok(geo.det, "centre and doctors under the name");
+    assert.match(geo.detText, new RegExp(`; ${DOCTOR_A}, ${DOCTOR_B}$`));
+    assert.ok(geo.det.top >= geo.name.bottom - 1, "under the name, not beside it");
+    assert.ok(geo.name.height <= 24, `the service name is one line (${geo.name.height}px)`);
+    assert.equal(geo.subs, 0, "no glued columns");
+  }, { viewport: { width: 390, height: 844 } });
+});
+
+// A doctor chosen in the «Médico» list who already gives the proposed minute
+// elsewhere: the proposal moves to that doctor's first free minute instead of
+// booking one the server refuses (`turno_medico_tomado`).
+test("Choosing a pool doctor proposes that doctor's first free minute, not one they already give", async () => {
+  await withPage(async (page) => {
+    const posts = await openCalendar(page, {
+      libres: [{ dia: DAY, hora: HOUR, medico: "" }, { dia: DAY, hora: "09:00", medico: "" }],
+      sobreturnos: [],
+      medicos: [DOCTOR_A, DOCTOR_B],
+      medicos_ocupados: { [DOCTOR_A]: [`${DAY} ${HOUR}`] },
+    });
+    await chooseTurnoDoctor(page, DOCTOR_A);
+    await page.locator(`.slot-time.on[data-med="${DOCTOR_A}"]`).waitFor({ state: "visible" });
+    assert.match(await page.locator(".ct-prop-cuando").innerText(), /09:00/);
+    // a press under Bruno, then Ana chosen again: the minute Ana has is let go
+    await page.click(`.slot-time[data-med="${DOCTOR_B}"]:has-text("${HOUR}")`);
+    await chooseTurnoDoctor(page, DOCTOR_A);
+    await page.locator(`.slot-time.on[data-med="${DOCTOR_A}"]`).waitFor({ state: "visible" });
+    assert.deepEqual(await page.locator(".slot-time.on").allInnerTexts(), ["09:00"]);
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/admin/appointments"));
+    await page.locator("#ct-ok:not([disabled])").click();
+    await saved;
+    assert.equal(posts[0].medico, DOCTOR_A);
+    assert.equal(posts[0].hora, "09:00");
+  });
+});
+
+// A day with sobreturnos only, chosen and then the calendar hidden: the
+// proposal goes back to the first free turno instead of «Sin horarios libres».
+test("Hiding the calendar after a day with no free hour proposes the first free turno again", async () => {
+  await withPage(async (page) => {
+    await openCalendar(page, {
+      libres: [{ dia: DAY, hora: HOUR, medico: DOCTOR_A }],
+      sobreturnos: [{ dia: NEXT_DAY, hora: "10:00", medico: DOCTOR_A, restantes: 1 }],
+    });
+    await page.click(`[data-dia="${NEXT_DAY}"]`);
+    await page.locator(".slot-time--over").waitFor({ state: "visible" });
+    await page.locator("#ct-vermas").click();
+    await page.locator(".ct-cal").waitFor({ state: "hidden" });
+    assert.match(await page.locator(".ct-prop-cuando").innerText(), new RegExp(HOUR));
+    assert.equal(await page.locator("#ct-ok").isDisabled(), false);
+  });
+});
+
+// 4) «Crear turno» pressed on /admin/cola before the queue's module is ready
+// was lost (the queue's rows come with the page, so the button looks ready).
+// The page holds the press and the window opens once the screen is ready.
+test("«Crear turno» pressed before the queue is ready opens the window once it is", async () => {
+  await withPage(async (page) => {
+    const requested = deferred();
+    const release = deferred();
+    await page.route(`${ORIGIN}/**`, (route) => fulfill(route, { posts: [], holdQueue: { requested, release } }));
+    await page.goto(ORIGIN + "/admin/cola?boot=1", { waitUntil: "domcontentloaded" });
+    await within(requested.promise, "request of the queue module");
+    await page.click("#adm-crear-turno");
+    assert.equal(await page.locator("#adm-crear-turno").getAttribute("aria-busy"), "true", "the press is held, and says so");
+    assert.equal(await page.locator("#ct-back").count(), 0);
+    release.release();
+    await page.locator("#ct-pac").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#adm-crear-turno").getAttribute("aria-busy"), null);
+    assert.equal(await page.locator("#ct-back").count(), 1, "one press, one window");
   });
 });
 
@@ -793,6 +1220,8 @@ test("Without HSI connected, «Turno creado» offers «Cargar en HSI»; with no 
     const text = await page.locator("#ct-back").innerText();
     assert.match(text, /Herrera, Sofía/);
     assert.match(text, new RegExp(DOCTOR_A));
+    assert.match(await page.locator(".ct-creado-quien").innerText(), /Cardiología, Hospital/,
+      "the confirmation names the centre the patient goes to");
     const load = page.locator("#ct-hsi");
     assert.equal(await load.getAttribute("data-hr-hsi"), "91", "the extension's own hook carries the turno id");
     assert.equal(await load.getAttribute("data-hr-hsi-dia"), DAY, "and its day, for a turno on any day");
@@ -846,6 +1275,124 @@ test("Queue disposal also closes «Turno creado»", async () => {
   });
 });
 
+// Round 5 (J4): closing «Crear turno» hands the keyboard back to what opened
+// it; when that control is gone, to the screen's own «Crear turno» — never
+// to <body> and never to the closed window's submit.
+const focusId = (page) => page.evaluate(() => {
+  const a = document.activeElement;
+  if (!a || a === document.body) return "body";
+  return a.id || a.getAttribute("data-cola-dar") || a.tagName;
+});
+
+for (const way of ["Escape", "Cerrar"]) {
+  test(`Closing «Crear turno» with ${way} returns the focus to «Crear turno» on the screen`, async () => {
+    await withPage(async (page) => {
+      await page.route(`${ORIGIN}/**`, (route) => fulfill(route, {}));
+      await page.goto(ORIGIN + "/admin/cola", { waitUntil: "domcontentloaded" });
+      await page.locator("#adm-crear-turno").waitFor({ state: "visible" });
+      await page.click("#adm-crear-turno");
+      await page.locator("#ct-modal").waitFor({ state: "visible" });
+      if (way === "Escape") await page.keyboard.press("Escape");
+      else await page.click("#ct-close");
+      assert.equal(await page.locator("#ct-back").count(), 0);
+      await until(async () => (await focusId(page)) === "adm-crear-turno", "focus back on the opener");
+    });
+  });
+}
+
+// The doctor's calendar hands its container as the opener: the pressed button
+// inside it is what gets the keyboard back, not the screen title.
+test("An opener that is the pressed control's container gives the focus back to the control", async () => {
+  await withPage(async (page) => {
+    await page.route(`${ORIGIN}/**`, (route) => fulfill(route, {}));
+    await page.goto(ORIGIN + "/admin/cola", { waitUntil: "domcontentloaded" });
+    await page.locator("#adm-crear-turno").waitFor({ state: "visible" });
+    await page.evaluate(async ({ url }) => {
+      const box = document.createElement("div");
+      box.innerHTML = '<button type="button" id="probe-day-create">Crear turno</button>';
+      document.body.appendChild(box);
+      box.firstChild.focus();
+      const overlay = await import(url);
+      overlay.abrir({}, { opener: box });
+    }, { url: MODULE_PATH });
+    await page.locator("#ct-modal").waitFor({ state: "visible" });
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#ct-back").count(), 0);
+    await until(async () => (await focusId(page)) === "probe-day-create", "focus back on the pressed button");
+  });
+});
+
+test("«Listo» on «Turno creado» returns the focus to the free hour that opened it", async () => {
+  await withPage(async (page) => {
+    await createForPatient(page, { conectado: false, estado: "skip", extension: STORE });
+    await page.click("#ct-listo");
+    assert.equal(await page.locator("#ct-back").count(), 0);
+    await until(async () => (await focusId(page)) === "08:30", "focus back on the free hour");
+  });
+});
+
+test("When the free hour that opened «Crear turno» is booked away, the focus goes to «Crear turno», never the page", async () => {
+  await withPage(async (page) => {
+    const posts = [];
+    const savedQueue = structuredClone(QUEUE_DAY);
+    savedQueue.grupos[0].turnos.push({ id: "new-91", hora: HOUR, paciente: "Herrera, Sofía", servicio: "Cardiología", centro: "Hospital", elegible_asistencia: true });
+    savedQueue.grupos[0].libres = [];
+    await page.addInitScript(() => { window.EventSource = undefined; });
+    await page.route(`${ORIGIN}/**`, (route) => fulfill(route, {
+      posts, patients: [PATIENT], savedQueue,
+      saveResponse: { body: { ok: true, id: 91, hsi: { conectado: false, estado: "skip", extension: STORE } } },
+    }));
+    await page.goto(ORIGIN + "/admin/cola", { waitUntil: "domcontentloaded" });
+    await pickDoctor(page, "ana");
+    await page.click('button.queue-give[data-cola-dar="08:30"]');
+    await page.fill("#ct-pac", "30111222");
+    await page.click('#ct-pac-sug li[data-dni="30111222"]');
+    await page.locator("#ct-ok:not([disabled])").click();
+    await page.locator("#ct-back h2").filter({ hasText: "Turno creado" }).waitFor({ state: "visible" });
+    await page.locator('button.queue-give[data-cola-dar="08:30"]').waitFor({ state: "detached" });
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#ct-back").count(), 0);
+    await until(async () => (await focusId(page)) === "adm-crear-turno", "focus on the screen's «Crear turno»");
+  });
+});
+
+// «Crear otro turno» starts the next booking in the same window: a fresh
+// patient field with the keyboard on it, the owner still able to close it.
+test("«Crear otro turno» on «Turno creado» opens a fresh form for the next patient, still owned by the screen", async () => {
+  await withPage(async (page) => {
+    const posts = await createForPatient(page, { conectado: false, estado: "skip", extension: STORE });
+    assert.equal(posts.length, 1);
+    await page.click("#ct-otro");
+    await page.locator("#ct-back h2").filter({ hasText: "Crear turno" }).waitFor({ state: "visible" });
+    assert.equal(await page.locator("#ct-pac").inputValue(), "");
+    await until(async () => (await focusId(page)) === "ct-pac", "focus on the new patient field");
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    assert.equal(await page.locator("#ct-back").count(), 0);
+  });
+});
+
+// A save with no record closes at once, and the queue redraws under it: the
+// focus still lands on a control, never on the page.
+test("A note saved straight from a free hour leaves the focus on «Crear turno» once the hour is gone", async () => {
+  await withPage(async (page) => {
+    const posts = [];
+    const savedQueue = structuredClone(QUEUE_DAY);
+    savedQueue.grupos[0].turnos.push({ id: "new-91", hora: HOUR, paciente: "Mesa", servicio: "Cardiología", centro: "Hospital", elegible_asistencia: true });
+    savedQueue.grupos[0].libres = [];
+    await page.addInitScript(() => { window.EventSource = undefined; });
+    await page.route(`${ORIGIN}/**`, (route) => fulfill(route, { posts, savedQueue }));
+    await page.goto(ORIGIN + "/admin/cola", { waitUntil: "domcontentloaded" });
+    await pickDoctor(page, "ana");
+    await page.click('button.queue-give[data-cola-dar="08:30"]');
+    await page.fill("#ct-pac", "Mesa");
+    await page.click('#ct-pac-sug li[data-nota]');
+    await page.locator("#ct-ok:not([disabled])").click();
+    await page.locator("#sec-cola tr.cnt-tr").filter({ hasText: "Mesa" }).waitFor({ state: "visible" });
+    assert.equal(await page.locator("#ct-back").count(), 0);
+    await until(async () => (await focusId(page)) === "adm-crear-turno", "focus on the screen's «Crear turno»");
+  });
+});
+
 // Truthful-acknowledgement boundary cluster. The backend returns {ok:true}
 // only AFTER the appointment is persisted, so the desk overlay owns exactly
 // this contract: no created claim, no onCreated and no owner refresh before
@@ -874,6 +1421,13 @@ test("A held create announces success only after the acknowledgement, then refre
     try {
       await page.locator("#ct-ok:not([disabled])").click();
       await requested.promise;
+      // the window stays open while the save is in flight and says so
+      assert.equal(await page.locator("#ct-back").count(), 1, "the window is not closed before the answer");
+      assert.equal(await page.locator("#ct-modal").getAttribute("aria-busy"), "true");
+      assert.equal(await page.locator("#ct-ok").isDisabled(), true);
+      assert.equal((await page.locator("#ct-ok").innerText()).trim(), "Guardando…");
+      assert.equal(await page.evaluate(() => document.querySelector("#ct-cuerpo").inert), true,
+        "nothing in the window changes under a save in flight");
       const inFlight = await page.evaluate(() => window.__toasts || []);
       assert.ok(!inFlight.some((t) => /creado/i.test(t)),
         `a save still in flight cannot claim creation, toasts were: ${JSON.stringify(inFlight)}`);
@@ -1187,6 +1741,175 @@ test("Requests rejected import shows localized recovery without duplicate handle
   });
 });
 
+// Every promise rejection nobody handled, as Sentry's browser SDK sees it
+// (`pageerror` is not enough: the shared filter above drops «Failed to fetch»).
+const recordUnhandled = (page) => page.addInitScript(() => {
+  window.__unhandled = [];
+  window.addEventListener("unhandledrejection", (event) => {
+    window.__unhandled.push(String((event.reason && event.reason.message) || event.reason));
+  });
+});
+
+// Sentry salud: «A network error occurred.» on /admin/solicitudes — the
+// catalog read of an open «Crear turno» failed with nobody listening, and the
+// window stayed on an empty service step with no word.
+test("A dropped catalog read says so inside «Crear turno», offers a reload and leaves no unhandled rejection", async () => {
+  await withPage(async (page) => {
+    const catalogDrop = { fail: true, hold: null };
+    await recordUnhandled(page);
+    await page.route(`${ORIGIN}/**`, (route) => fulfill(route, { catalogDrop, posts: [] }));
+    await page.goto(ORIGIN + "/admin/solicitudes", { waitUntil: "domcontentloaded" });
+    await page.locator("#adm-crear-turno").waitFor({ state: "visible" });
+    await page.click("#adm-crear-turno");
+    await page.locator("#ct-err").waitFor({ state: "visible" });
+    assert.match(await page.locator("#ct-err").innerText(), /No se pudo cargar/);
+    assert.deepEqual(await page.evaluate(() => window.__unhandled), []);
+    // Another render (a patient chosen) keeps the word: it is the window's state.
+    await page.fill("#ct-pac", "Mesa");
+    await page.click("#ct-pac-sug li[data-nota]");
+    await page.locator("#ct-err").waitFor({ state: "visible" });
+    assert.match(await page.locator("#ct-err").innerText(), /No se pudo cargar/);
+    // While the reload runs the word stays and «Recargar» is off.
+    const hold = { requested: deferred(), release: deferred() };
+    catalogDrop.hold = hold;
+    await page.click("#ct-cat-retry");
+    await hold.requested.promise;
+    assert.match(await page.locator("#ct-err").innerText(), /No se pudo cargar/);
+    assert.equal(await page.locator("#ct-cat-retry").isDisabled(), true);
+    catalogDrop.fail = false;
+    hold.release.release();
+    await page.fill("#ct-svc", "cardio");
+    await page.locator('#ct-svc-sug li[data-svc="cardiologia-hospital"]').waitFor({ state: "visible" });
+    assert.equal(await page.locator("#ct-err").isVisible(), false);
+    assert.deepEqual(await page.evaluate(() => window.__unhandled), []);
+  });
+});
+
+test("A catalog read that fails after «Crear turno» was closed stays quiet", async () => {
+  await withPage(async (page) => {
+    const hold = { requested: deferred(), release: deferred() };
+    const catalogDrop = { fail: true, hold };
+    await recordUnhandled(page);
+    await page.route(`${ORIGIN}/**`, (route) => fulfill(route, { catalogDrop, posts: [] }));
+    await page.goto(ORIGIN + "/admin/solicitudes", { waitUntil: "domcontentloaded" });
+    await page.locator("#adm-crear-turno").waitFor({ state: "visible" });
+    await page.click("#adm-crear-turno");
+    await hold.requested.promise;
+    await page.click("#ct-close");
+    await page.locator("#ct-back").waitFor({ state: "detached" });
+    const failed = page.waitForEvent("requestfailed", (r) => r.url().includes("/api/admin/content/services"));
+    hold.release.release();
+    await failed;
+    const unhandled = () => page.evaluate(() => window.__unhandled.length === 0 && !document.querySelector("#ct-back"));
+    await stays(unhandled, "no window and no unhandled rejection after the late failure", 300);
+    assert.deepEqual(await page.evaluate(() => window.__toasts || []), []);
+  });
+});
+
+test("A server failure of the catalog read is a failed read too, not an empty service step", async () => {
+  await withPage(async (page) => {
+    const catalogDrop = { fail: true, hold: null, status: 503 };
+    await recordUnhandled(page);
+    await page.route(`${ORIGIN}/**`, (route) => fulfill(route, { catalogDrop, posts: [] }));
+    await page.goto(ORIGIN + "/admin/solicitudes", { waitUntil: "domcontentloaded" });
+    await page.locator("#adm-crear-turno").waitFor({ state: "visible" });
+    await page.click("#adm-crear-turno");
+    await page.locator("#ct-err").waitFor({ state: "visible" });
+    assert.match(await page.locator("#ct-err").innerText(), /No se pudo cargar/);
+    // nothing of the failed read was kept: «Recargar» reads the catalog again
+    catalogDrop.fail = false;
+    await page.click("#ct-cat-retry");
+    await page.locator("#ct-err").waitFor({ state: "hidden" });
+    await page.fill("#ct-pac", "Mesa");
+    await page.click("#ct-pac-sug li[data-nota]");
+    await page.fill("#ct-svc", "cardio");
+    await page.locator('#ct-svc-sug li[data-svc="cardiologia-hospital"]').waitFor({ state: "visible" });
+    assert.deepEqual(await page.evaluate(() => window.__unhandled), []);
+  });
+});
+
+// The hours of the chosen service did not arrive: before, the window said
+// «no tiene horarios con lugar» — a wrong fact for the desk.
+for (const [name, status] of [["a dropped connection", 0], ["a 503", 503]]) {
+  test(`A failed hours read (${name}) says «No se pudo cargar» with «Recargar», never «no hours»`, async () => {
+    await withPage(async (page) => {
+      const slotsDrop = { fail: true, hold: null, status };
+      await recordUnhandled(page);
+      await page.route(`${ORIGIN}/**`, (route) => fulfill(route, { slotsDrop, posts: [] }));
+      await page.goto(ORIGIN + "/admin/solicitudes", { waitUntil: "domcontentloaded" });
+      await page.locator("#adm-crear-turno").waitFor({ state: "visible" });
+      await page.click("#adm-crear-turno");
+      await page.fill("#ct-pac", "Mesa");
+      await page.click("#ct-pac-sug li[data-nota]");
+      await page.fill("#ct-svc", "cardio");
+      await page.click('#ct-svc-sug li[data-svc]');
+      await page.locator("#ct-slots-retry").waitFor({ state: "visible" });
+      assert.match(await page.locator("#ct-err").innerText(), /No se pudo cargar/);
+      assert.equal(await page.getByText("no tiene horarios").count(), 0);
+      assert.equal(await page.locator("#ct-err").getAttribute("role"), "alert");
+      // while «Recargar» reads again the word stays and the button is off
+      const hold = { requested: deferred(), release: deferred() };
+      slotsDrop.hold = hold;
+      await page.click("#ct-slots-retry");
+      await hold.requested.promise;
+      assert.match(await page.locator("#ct-err").innerText(), /No se pudo cargar/);
+      assert.equal(await page.locator("#ct-slots-retry").isDisabled(), true);
+      slotsDrop.fail = false;
+      hold.release.release();
+      await page.locator(".ct-prop").waitFor({ state: "visible" });
+      assert.equal(await page.locator("#ct-err").isVisible(), false);
+      assert.deepEqual(await page.evaluate(() => window.__unhandled), []);
+    });
+  });
+}
+
+test("A refused hours read shows the server's word, neither «no hours» nor «Recargar»", async () => {
+  await withPage(async (page) => {
+    const slotsDrop = { fail: true, hold: null, status: 400, error: "Ese servicio ya no existe." };
+    await recordUnhandled(page);
+    await page.route(`${ORIGIN}/**`, (route) => fulfill(route, { slotsDrop, posts: [] }));
+    await page.goto(ORIGIN + "/admin/solicitudes", { waitUntil: "domcontentloaded" });
+    await page.locator("#adm-crear-turno").waitFor({ state: "visible" });
+    await page.click("#adm-crear-turno");
+    await page.fill("#ct-pac", "Mesa");
+    await page.click("#ct-pac-sug li[data-nota]");
+    await page.fill("#ct-svc", "cardio");
+    await page.click('#ct-svc-sug li[data-svc]');
+    await page.locator("#ct-err").waitFor({ state: "visible" });
+    assert.doesNotMatch(await page.locator("#ct-err").innerText(), /No se pudo cargar/);
+    assert.equal(await page.locator("#ct-slots-retry").count(), 0);
+    assert.equal(await page.getByText("no tiene horarios").count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.__unhandled), []);
+  });
+});
+
+test("A session module that fails to load leaves no unhandled rejection before any API call needs it", async () => {
+  await withPage(async (page) => {
+    await recordUnhandled(page);
+    await page.route(`${ORIGIN}/**`, (route) => fulfill(route, { abortSession: true, posts: [] }));
+    await page.goto(ORIGIN + "/admin/solicitudes", { waitUntil: "load" });
+    await page.locator("#adm-crear-turno").waitFor({ state: "visible" });
+    await stays(() => page.evaluate(() => window.__unhandled.length === 0), "no unhandled rejection", 300);
+  });
+});
+
+// Every module the panel loads at start: a failed load is seen by whoever
+// awaits it, never left as an unhandled rejection.
+for (const name of ["format", "admin-filter-controls", "admin-combo", "admin-preferences", "admin-table", "admin-solicitudes"]) {
+  test(`A ${name} module that fails to load leaves no unhandled rejection`, async () => {
+    await withPage(async (page) => {
+      await recordUnhandled(page);
+      const failed = page.waitForEvent("requestfailed", (r) => new URL(r.url()).pathname === `/static/platform/${name}.mjs`);
+      await page.route(`${ORIGIN}/**`, (route) => fulfill(route, { abortStatic: `/static/platform/${name}.mjs`, posts: [] }));
+      await page.goto(ORIGIN + "/admin/solicitudes", { waitUntil: "load" });
+      await failed;
+      // the screen's boot, which awaits the load, still sees the failure
+      await page.getByText("No pudimos cargar las solicitudes").waitFor({ state: "visible" });
+      await stays(() => page.evaluate(() => window.__unhandled.length === 0), "no unhandled rejection", 300);
+    });
+  });
+}
+
 test("Desk DNI readers load the fingerprinted platform pair and apply canonical scanner data", async () => {
   await withPage(async (page) => {
     const posts = [];
@@ -1213,7 +1936,10 @@ test("Desk DNI readers load the fingerprinted platform pair and apply canonical 
     // everything the document says: nothing is retyped, nothing is dropped.
     const leido = () => page.evaluate(() => ["dni", "apellido", "nombre", "nac", "sexo"]
       .map((k) => document.querySelector("#ct-alta-" + k).value));
-    await page.locator("#ct-pac").fill(DNI_PAYLOAD);
+    // the gun types at machine speed and ends with Enter (a person typing it slowly is not read)
+    await page.locator("#ct-pac").focus();
+    await page.keyboard.type(DNI_PAYLOAD, { delay: 0 });
+    await page.keyboard.press("Enter");
     await page.locator("#ct-alta-dni").waitFor({ state: "visible" });
     assert.deepEqual(await leido(), ["12345678", "Perez", "Ana Maria", "01/02/1990", "F"],
       "keyboard wedge fills every field HSI asks for");
@@ -1226,10 +1952,18 @@ test("Desk DNI readers load the fingerprinted platform pair and apply canonical 
     await page.locator("#ct-alta-dni").waitFor({ state: "visible" });
     assert.deepEqual(await leido(), ["12345678", "Perez", "Ana Maria", "01/02/1990", "F"],
       "photo decoder fills the same fields");
+    // The phone the desk has in front of it goes with the record (optional):
+    // an e-mail typed there is said in the form, a number is saved.
+    await page.fill("#ct-alta-tel", "ana@example.org");
+    await page.click("#ct-alta-ok");
+    await page.locator("#ct-alta-err").waitFor({ state: "visible" });
+    assert.match(await page.locator("#ct-alta-err").innerText(), /no es un teléfono/);
+    assert.deepEqual(altas, [], "nothing is created with a wrong phone");
+    await page.fill("#ct-alta-tel", "2254 44-5566");
     await page.click("#ct-alta-ok");
     await page.locator(".ct-elegido").waitFor({ state: "visible" });
-    assert.deepEqual(altas, [{ dni: "12345678", apellido: "Perez", nombre: "Ana Maria", nacimiento: "1990-02-01", sexo: "F" }],
-      "the patient is created once, with the document's data");
+    assert.deepEqual(altas, [{ dni: "12345678", apellido: "Perez", nombre: "Ana Maria", nacimiento: "1990-02-01", sexo: "F", contacto: "2254 44-5566" }],
+      "the patient is created once, with the document's data and the phone");
     assert.match(await page.locator(".ct-elegido").innerText(), /Perez, Ana Maria/);
     assert.deepEqual(requestedPaths.filter((path) => /dni-(?:scan|barcode)/.test(path)), [DNI_SCAN_URL, DNI_BARCODE_URL],
       "only the two manifest-published fingerprint URLs may load the DNI pair");
@@ -1792,10 +2526,10 @@ async function routeDoctorAccounts(page, state) {
       state.accounts = [...state.accounts, { usuario: state.createdUser, rol: "medico", medico_id: state.createdId, ...state.createdAccount }];
       return jsonOk(route, { ok: true, item, cuenta: { usuario: state.createdUser, ...state.cuenta } });
     }
-    if (pathname === "/api/admin/users/actions/invite") {
+    if (pathname === "/api/admin/users/actions/invite-link") {
       state.invites.push(request.postDataJSON());
       state.accounts = state.accounts.map(a => a.medico_id === state.createdId ? { ...a, activo: true, cuenta_estado: "invitado" } : a);
-      return jsonOk(route, { ok: true, resultados: [{ ok: true, medico_id: state.createdId, usuario: state.createdUser, email_enviado: false, enlace: INVITE_LINK }] });
+      return jsonOk(route, { ok: true, resultados: [{ ok: true, medico_id: state.createdId, usuario: state.createdUser, email_enviado: false, solo_enlace: true, nombre_pila: "Nora", dias: 7, enlace: INVITE_LINK }] });
     }
     return fulfill(route, { posts: [] });
   });
@@ -1834,7 +2568,7 @@ test("Doctors list shows each doctor's account and marks a doctor still off the 
     assert.equal(await (await doctorRow(page, DOCTOR_A)).locator('td[data-col="cuenta"]').textContent(), "Perfil completo");
     const nameless = await doctorRow(page, "Médico sin nombre");
     assert.equal(await nameless.locator('td[data-col="cuenta"]').textContent(), "Invitado");
-    assert.match(await nameless.locator('td[data-col="nombre"]').textContent(), /Médico sin nombre · Todavía no está en el sitio/);
+    assert.match(await nameless.locator('td[data-col="nombre"]').textContent(), /Médico sin nombre, Todavía no está en el sitio/);
     assert.doesNotMatch(await (await doctorRow(page, DOCTOR_A)).locator('td[data-col="nombre"]').textContent(), /sitio/);
   });
 });
@@ -1910,9 +2644,9 @@ test("Nuevo médico saves with no field filled, stays on the doctor and offers I
     assert.equal(await page.locator("#med-account-outcome").isVisible(), true);
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), "med-account-outcome");
     await page.click("#med-account-invite");
-    await page.locator("#med-account-outcome .doctor-user-link-input").waitFor();
+    await page.locator("#med-account-outcome .doctor-user-message-input").waitFor();
     assert.deepEqual(state.invites, [{ medico_ids: ["nueva-doctora"] }]);
-    assert.equal(await page.inputValue("#med-account-outcome .doctor-user-link-input"), INVITE_LINK);
+    assert.ok((await page.inputValue("#med-account-outcome .doctor-user-message-input")).includes(INVITE_LINK));
   });
 });
 

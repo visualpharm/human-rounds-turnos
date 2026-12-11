@@ -9,7 +9,7 @@
 // loader (test_static_manifest.py); this file pins the loaders themselves.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { patientSiteSource } from './helpers/patient-site-source.mjs';
@@ -24,10 +24,13 @@ const CLIENT_LOADED = ['platform/directory.mjs', 'platform/account-form.mjs', 'p
 // loader file -> the CLIENT_LOADED names it resolves through the manifest.
 CLIENT_LOADED.push('platform/account-requests.mjs', 'platform/account-labs.mjs');
 CLIENT_LOADED.push('platform/nav.mjs');
+CLIENT_LOADED.push('platform/admin-queue-table.mjs');
+CLIENT_LOADED.push('platform/admin-close-wizard.mjs');
+CLIENT_LOADED.push('platform/appointment-card.mjs', 'platform/animal-form.mjs');
 const LOADERS = {
   'static/platform/account.mjs': ['platform/nav.mjs'],
   'static/platform/account-labs.mjs': ['platform/listing.mjs', 'platform/dates.mjs'],
-  'static/platform/account-requests.mjs': ['platform/directory.mjs', 'platform/account-form.mjs', 'platform/dates.mjs', 'platform/prep.mjs'],
+  'static/platform/account-requests.mjs': ['platform/directory.mjs', 'platform/account-form.mjs', 'platform/dates.mjs', 'platform/prep.mjs', 'platform/appointment-card.mjs'],
   'static/platform/chat-widget.mjs': ['platform/account-form.mjs', 'platform/dates.mjs', 'platform/chat-ui.mjs'],
   'app/modules/intake/entrevista.js': ['platform/i18n.mjs', 'platform/chat-ui.mjs'],
   'static/platform/account-form.mjs': ['platform/dni-barcode.mjs'],
@@ -35,7 +38,7 @@ const LOADERS = {
   'app/modules/turnos/service.mjs': ['platform/age.mjs', 'platform/calendar-grid.mjs', 'platform/dates.mjs', 'platform/format.mjs', 'platform/prep.mjs', 'platform/turnstile.mjs', 'platform/account-form.mjs', 'platform/dependents.mjs'],
   'app/modules/turnos/upload-order.mjs': ['platform/prep.mjs', 'platform/turnstile.mjs', 'platform/search.mjs', 'platform/listing.mjs'],
   'static/platform/admin-login.mjs': ['platform/passkeys.mjs'],
-  'static/platform/admin-content.mjs': ['platform/admin-combo.mjs', 'platform/calendar-grid.mjs', 'platform/hours.mjs', 'platform/dates.mjs', 'platform/format.mjs', 'platform/islands.mjs', 'platform/admin-hours-editor.mjs', 'platform/admin-users.mjs', 'platform/admin-create-appointment.mjs'],
+  'static/platform/admin-content.mjs': ['platform/admin-combo.mjs', 'platform/calendar-grid.mjs', 'platform/hours.mjs', 'platform/dates.mjs', 'platform/format.mjs', 'platform/islands.mjs', 'platform/admin-hours-editor.mjs', 'platform/admin-users.mjs', 'platform/admin-create-appointment.mjs', 'platform/admin-close-wizard.mjs'],
 };
 
 test('native staff Account resolves required dependencies fail-closed and keeps Users optional', () => {
@@ -187,7 +190,9 @@ test('every admin formatter consumer uses the shared fail-closed ESM loader', ()
   assert.match(shell, /window\.sanaImportStatic = function \(name\)/);
   assert.match(shell, /window\.SANA_STATIC && window\.SANA_STATIC\[name\]/);
   assert.match(shell, /admin-module-load-error/);
-  assert.match(shell, /role", "alert"/);
+  // The load-error line is the empty state of kind "error": role=alert.
+  assert.match(shell, /EMPTY_ROLE = \{ loading: "status", error: "alert" \}/);
+  assert.match(shell, /sanaEmptyState\(\{ kind: "error"/);
   for (const file of FORMAT_IMPORTERS) {
     const src = read(file);
     assert.match(src, /(?:sanaImportStatic|importStatic|importDep)\(["']platform\/format\.mjs["'](?:\)|,)|SANA_STATIC\[["']platform\/format\.mjs["']\]/,
@@ -285,7 +290,11 @@ test('a missing manifest entry takes the same path a failed load takes (no throw
   assert.match(read('static/platform/account-form.mjs'), /function importStatic\(name\) \{\s*var u = staticUrl\(name\);\s*return u \? import\(u\) : Promise\.reject\(/);
   assert.match(read('static/platform/admin-create-appointment.mjs'), /function importDep\(name, nodeUrl\) \{/);
   assert.match(read('static/platform/admin-create-appointment.mjs'), /return Promise\.reject\(new Error\("\[static\] " \+ name \+ " is not in window\.SANA_STATIC"\)\)/);
-  assert.match(read('app/modules/turnos/service.mjs'), /function importStatic\(name\) \{\s*var u = staticUrl\(name\);\s*return u \? import\(u\) : Promise\.reject\(/);
+  // The wizard's controllers import through the page boot's importUrl (one
+  // retry, then the page's one «Recargar la página» line).
+  for (const controller of ['app/modules/turnos/service.mjs', 'app/modules/turnos/upload-order.mjs']) {
+    assert.match(read(controller), /function importStatic\(name\) \{\s*var u = staticUrl\(name\);\s*return u \? importUrl\(u, name\) : Promise\.reject\(/, controller);
+  }
   assert.match(read('static/platform/admin-content.mjs'), /var u = staticUrl\(name\);\s*return u \? import\(u\)\.then\(function \(m\) \{\s*if \(disposed\) throw cancelled\(\);\s*return m;\s*\}\) : Promise\.reject\(/);
   assert.match(read('static/platform/account-requests.mjs'), /function importStatic\(name\) \{\s*var u = staticUrl\(name\);\s*return u \? import\(u\) : Promise\.reject\(/);
   assert.match(read('static/platform/chat-widget.mjs'), /function importStatic\(name\) \{\s*var u = staticUrl\(name\);\s*return u \? import\(u\) : Promise\.reject\(/);
@@ -318,7 +327,7 @@ test('the reports screen imports canonical platform/admin-charts.mjs and awaits 
   const src = read('static/platform/admin-reports.mjs');
   assert.match(src, /importStatic\(["']platform\/admin-charts\.mjs["']\)/);
   assert.match(src, /chartsReady/);
-  assert.match(src, /Promise\.all\(\[i18nReady, datesReady, chartsReady, searchReady, sessionReady, tableReady\]\)/);
+  assert.match(src, /Promise\.all\(\[i18nReady, datesReady, chartsReady, searchReady, sessionReady, tableReady, titleReady, filtersReady\]\)/);
   assert.doesNotMatch(src, /SanaCharts|admin-charts\.js/);
   const module = read('static/platform/admin-charts.mjs');
   assert.match(module, /export \{/);
@@ -365,7 +374,7 @@ test('listing, reports, combo, create-appointment and upload-order import native
   assert.doesNotMatch(module, /window\.SanaSearch|module\.exports/);
 });
 
-test('the Reports screen boots the native module with all five manifest dependencies and lifecycle recovery', () => {
+test('the Reports screen boots the native module with all its manifest dependencies and lifecycle recovery', () => {
   const tpl = read('templates/admin/reportes.html');
   // Fixed native import: the server-fingerprinted module URL resolved by the
   // template itself, never a classic script tag, never the retired root file.
@@ -378,11 +387,11 @@ test('the Reports screen boots the native module with all five manifest dependen
   assert.match(src, /export function mountReports\(options\)/);
   // Local fail-closed resolver: a missing entry rejects, never a fallback URL.
   assert.match(src, /function importStatic\(name\) \{\s*\n\s*var url = window\.SANA_STATIC && window\.SANA_STATIC\[name\];\s*\n\s*return url \? import\(url\) : Promise\.reject\(new Error\("Missing Reports dependency: " \+ name\)\);/);
-  for (const dep of ['platform/i18n.mjs', 'platform/dates.mjs', 'platform/admin-charts.mjs', 'platform/search.mjs', 'platform/admin-session.mjs']) {
+  for (const dep of ['platform/i18n.mjs', 'platform/dates.mjs', 'platform/admin-charts.mjs', 'platform/search.mjs', 'platform/admin-session.mjs', 'platform/admin-filter-controls.mjs']) {
     assert.ok(src.includes(`importStatic("${dep}")`), `${dep} must be resolved through window.SANA_STATIC`);
     assert.ok(CLIENT_LOADED.includes(dep), `${dep} must be in CLIENT_LOADED`);
   }
-  assert.match(src, /var dependencies = Promise\.all\(\[i18nReady, datesReady, chartsReady, searchReady, sessionReady, tableReady\]\);/);
+  assert.match(src, /var dependencies = Promise\.all\(\[i18nReady, datesReady, chartsReady, searchReady, sessionReady, tableReady, titleReady, filtersReady\]\);/);
   // The table engine (its «Descargar» button) is optional: a missing module
   // paints the report without the button, never fails the screen.
   assert.match(src, /var tableReady = importStatic\("platform\/admin-table\.mjs"\)\.then\(function \(m\) \{ Table = m; return m; \}, function \(\) \{ return null; \}\);/);
@@ -591,10 +600,16 @@ test('account pages, wizard, chat, requests and dependents import native Account
   const service = read('app/modules/turnos/service.mjs');
   assert.match(service, /function loadAccountForm\(\)/);
   assert.match(service, /importStatic\(["']platform\/account-form\.mjs["']\)/);
-  const mountAuth = /function mountAuth\(\) \{[\s\S]*?\n    \}/.exec(service);
+  const mountAuth = /function mountAuth\(formulario\) \{[\s\S]*?\n    \}/.exec(service);
   assert.ok(mountAuth, 'mountAuth() must exist');
-  assert.match(mountAuth[0], /wz-booking-summary/);
-  assert.match(mountAuth[0], /loadAccountForm\(\)/);
+  // The summary and the form's place are one layout, painted by the session
+  // wait first and by mountAuth() after (no-flash, 2026-11-19).
+  const layout = /function authLayoutHtml\(inner\) \{[\s\S]*?\n    \}/.exec(service);
+  assert.ok(layout, 'authLayoutHtml() must exist');
+  assert.match(layout[0], /wz-booking-summary/);
+  assert.match(mountAuth[0], /authLayoutHtml\('<div class="wz-spin">/);
+  assert.match(service, /function stepCuenta\(\) \{[\s\S]{0,300}authLayoutHtml\('<div class="wz-spin">/);
+  assert.match(mountAuth[0], /\(formulario \|\| loadAccountForm\(\)\)/);
   assert.match(mountAuth[0], /mod\.renderAuth/);
   assert.match(mountAuth[0], /currentStep !== "auth"/);
   assert.match(mountAuth[0], /host\.contains\(authHost\)/);
@@ -635,4 +650,34 @@ test('classic T() consumers look platform/i18n.mjs up through window.SANA_STATIC
     assert.match(read(file), /SANA_STATIC\[["']platform\/i18n\.mjs["']\]/,
       `${file} must resolve platform/i18n.mjs through the fingerprint manifest`);
   }
+});
+
+// 2026-11-16: admin-queue.mjs began to ask for platform/admin-queue-table.mjs by name while the
+// file was only in the fingerprinted registry, not in the published cohort: the queue screen
+// fell to «No se pudo cargar» in the browser and every node test (fixtures stub the loader)
+// stayed green. Any name handed to window.sanaImportStatic must be in the real cohort.
+test('every window.sanaImportStatic("<name>") literal is published in the real CLIENT_LOADED cohort', () => {
+  const fingerprint = read('app/core/static_fingerprint.py');
+  const cohort = /^CLIENT_LOADED = frozenset\(\{([\s\S]*?)^\}\)/m.exec(fingerprint)?.[1];
+  assert.ok(cohort, 'must locate the exact client-loaded cohort');
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+      const rel = dir + '/' + entry.name;
+      if (entry.isDirectory()) walk(rel);
+      else if (/\.(?:m?js)$/.test(entry.name)) files.push(rel);
+    }
+  };
+  walk('static');
+  walk('app/modules');
+  const missing = [];
+  let seen = 0;
+  for (const file of files) {
+    for (const m of read(file).matchAll(/sanaImportStatic\(\s*["']([^"']+)["']/g)) {
+      seen += 1;
+      if (!cohort.includes('"' + m[1] + '"')) missing.push(file + ' -> ' + m[1]);
+    }
+  }
+  assert.ok(seen > 5, 'the scan must find the loaders');
+  assert.deepEqual(missing, []);
 });

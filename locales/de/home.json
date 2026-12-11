@@ -19,6 +19,7 @@
   "home.meta.description": "Finde Angebote, Ärzte, Untersuchungen, Impfungen und Gruppen von {{sitio.network}}. Öffnungszeiten prüfen und Termine online buchen.",
   "home.meta.title": "Termine und öffentliche Dienste in {{sitio.city}} | {{sitio.brand}}",
   "home.results.empty": "Wir haben nichts für „{q}“ gefunden. Probier es mal mit einem anderen Wort.",
+  "home.results.empty_guide": "Wir haben nichts für „{q}“ gefunden. Wenn du nicht sicher bist, welche Fachrichtung du brauchst, fang am besten mit Allgemeinmedizin an: Dort wirst du beraten und bei Bedarf weiterverwiesen.",
   "home.results.unavailable": "Wir konnten die Termine gerade nicht suchen. Lade die Seite neu, um es noch einmal zu versuchen.",
   "home.results.description": "Beschreibung",
   "home.results.info": "Information",

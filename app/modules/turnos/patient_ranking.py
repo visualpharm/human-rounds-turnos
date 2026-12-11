@@ -110,6 +110,7 @@ console never goes down over an auxiliary piece of data.
 from datetime import datetime, timedelta, timezone
 
 from app.core import config
+from app.core import i18n
 from app.core import tz as _tz
 
 _ART = _tz.tzinfo()  # installation timezone (zoneinfo, DST-safe — see tz.py)
@@ -368,8 +369,10 @@ def _mark_redundant(rows, eventos, ahora):
     return eventos
 
 
-def _plural(n, singular, plural):
-    return f"{n} {singular if n == 1 else plural}"
+def _line(key, n, uno, varios):
+    """«N + noun» line in the active language (Spanish one/many fallbacks)."""
+    return i18n.tn_or("admin.queue.ranking.reason." + key, n,
+                      "{n} " + uno, "{n} " + varios, i18n.active())
 
 
 def _reasons(crudos):
@@ -377,25 +380,26 @@ def _reasons(crudos):
     score without the "why" doesn't help anyone see patients."""
     fuera = []
     if crudos["falto_confirmado"]:
-        fuera.append(_plural(crudos["falto_confirmado"],
-                             "vez que confirmó y no vino",
-                             "veces que confirmó y no vino"))
+        fuera.append(_line("confirmed_no_show", crudos["falto_confirmado"],
+                           "vez que confirmó y no vino",
+                           "veces que confirmó y no vino"))
     if crudos["falto"]:
-        fuera.append(_plural(crudos["falto"], "ausencia", "ausencias"))
+        fuera.append(_line("no_show", crudos["falto"], "ausencia", "ausencias"))
     if crudos["redundante"]:
-        fuera.append(_plural(crudos["redundante"],
-                             "turno repetido del mismo servicio",
-                             "turnos repetidos del mismo servicio"))
+        fuera.append(_line("repeated", crudos["redundante"],
+                           "turno repetido del mismo servicio",
+                           "turnos repetidos del mismo servicio"))
     if crudos["cancelo_tarde"]:
-        fuera.append(_plural(crudos["cancelo_tarde"],
-                             "cancelación sobre la hora",
-                             "cancelaciones sobre la hora"))
+        fuera.append(_line("late_cancel", crudos["cancelo_tarde"],
+                           "cancelación sobre la hora",
+                           "cancelaciones sobre la hora"))
     if crudos["vino"]:
-        fuera.append(_plural(crudos["vino"], "turno al que vino",
-                             "turnos a los que vino"))
+        fuera.append(_line("attended", crudos["vino"], "turno al que vino",
+                           "turnos a los que vino"))
     if crudos["cancelo_temprano"] or crudos["cancelo_medio"]:
         n = crudos["cancelo_temprano"] + crudos["cancelo_medio"]
-        fuera.append(_plural(n, "cancelación avisada", "cancelaciones avisadas"))
+        fuera.append(_line("early_cancel", n, "cancelación avisada",
+                           "cancelaciones avisadas"))
     return fuera[:3]
 
 
@@ -496,9 +500,12 @@ def from_requests(rows, ahora=None):
     return score(events_from_requests(rows, ahora), ahora)
 
 
-def by_dnis(dnis, ahora=None):
+def by_dnis(dnis, ahora=None, mundo=None):
     """Score for several patients in ONE query (the console's list is 200
     rows: a request per patient isn't an option).
+
+    `mundo` (`booking_requests_store.attendance_world`) keeps the history
+    inside Zoonosis or inside the hospital: neither scores the other's visits.
 
     Best-effort by contract: without a DB, or if the query fails, everyone
     comes back with the neutral score. An auxiliary piece of data doesn't
@@ -509,8 +516,9 @@ def by_dnis(dnis, ahora=None):
     if not limpios:
         return out
     try:
-        from app.core import db_booking
-        filas = db_booking.booking_requests_for_ranking(limpios, int(WINDOW_DAYS()))
+        from app.core import db_attendance
+        filas = (db_attendance.booking_requests_for_ranking(limpios, int(WINDOW_DAYS()), mundo=mundo)
+                 if mundo else db_attendance.booking_requests_for_ranking(limpios, int(WINDOW_DAYS())))
     except Exception:  # noqa: BLE001 — see docstring: never breaks the caller
         return out
     por_dni = {}
@@ -521,5 +529,5 @@ def by_dnis(dnis, ahora=None):
     return out
 
 
-def by_dni(dni, ahora=None):
-    return by_dnis([dni], ahora).get(str(dni or "").strip(), neutral())
+def by_dni(dni, ahora=None, mundo=None):
+    return by_dnis([dni], ahora, mundo).get(str(dni or "").strip(), neutral())

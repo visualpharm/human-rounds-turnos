@@ -1,0 +1,12 @@
+{
+  "booking.error.animal_required": "Выбери своего питомца или добавь его в свой профиль, чтобы записаться на этот прием.",
+  "booking.error.animal_required_action": "Добавить питомца",
+  "booking.error.animal_neutered": "{nombre} уже кастрирован.",
+  "booking.error.animal_has_booking": "{nombre} уже записан(а) на эту услугу. Чтобы изменить время, отмени запись в разделе «Мои записи» и создай новую.",
+  "booking.error.question_unanswered": "Нужно ответить на вопрос: {pregunta}",
+  "booking.error.question_unanswered_action": "Вернуться к вопросам",
+  "booking.error.animal_neutered_f": "{nombre} уже стерилизована.",
+  "booking.error.animal_wrong_species": "Услуга «{servicio}» не подходит для {nombre}.",
+  "booking.error.animal_wrong_species_action": "Записаться на {servicio}",
+  "booking.error.animal_choose_other_action": "Выбрать другое животное"
+}

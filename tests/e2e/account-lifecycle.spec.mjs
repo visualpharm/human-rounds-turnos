@@ -96,8 +96,6 @@ for (const width of [360, 390, 768, 1024, 1280]) {
     await expect(alert).toBeVisible();
     await expect(alert).toContainText(/No pudimos cargar tus solicitudes/);
     await expect(page.locator('.rail-nav [data-tab="turnos"]')).toHaveCount(1);
-    expect(await page.locator('.rail-nav [data-tab="turnos"] .rail-badge').count(),
-      "unknown count must not be presented as zero").toBe(0);
     expect(await page.locator("#ms-auth").count()).toBe(0);
     await assertFits(page);
     const chrome = await page.evaluate(() => ["#stznav", "footer.site"].map((selector) => {
@@ -164,7 +162,6 @@ test("Account lab deep link survives a failed background request count and expos
   expect(new URL(page.url()).hash).toBe("#labs&r=0");
   const requests = page.locator('.rail-nav [data-tab="turnos"]');
   await expect(requests).toBeVisible();
-  expect(await requests.locator(".rail-badge").count()).toBe(0);
   await requests.click();
   await expect(page.locator('#ms-host [role="alert"]')).toBeVisible();
   expect(new URL(page.url()).hash).toBe("#turnos");

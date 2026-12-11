@@ -9,6 +9,7 @@ so this router needs `Depends(deps.require_module_enabled("turnos"))`, same
 as every other router in this family.
 
   GET/POST /api/admin/patient-summary
+  GET      /api/admin/patient-summary/estado/{lectura}   the background job's state
 
 Staff auth via `core.deps.require_admin(permitir_medico=True)` — the exact
 same role flag `admin_auth.require_admin` always got from `chart_summary.
@@ -60,12 +61,25 @@ async def _patient_summary(identity: dict, dni, medico_param, force):
         return _json_response(body, status=status)
 
     try:
-        out = await run_in_threadpool(chart_summary.generate, dni, medico_id, force)
+        out = await run_in_threadpool(chart_summary.ask, dni, medico_id, force)
     except db.DbUnavailable:
         return deps.answer_db_unavailable()
     if not out:
         return _json_response({"error": "no se pudo generar"}, status=500)
     return _json_response(out)
+
+
+async def patient_summary_state(
+    lectura: str,
+    identity: dict = Depends(deps.require_admin(permitir_medico=True)),
+):
+    """The state of a summary's background job, by the id its request answered: no patient data, so no
+    access-log row per poll (the summary itself is read again, and logged, once it is «listo»)."""
+    status, out = await run_in_threadpool(chart_summary.job_state, lectura)
+    response = _json_response(out, status=status)
+    if out.get("estado") == "generando":
+        response.headers["Retry-After"] = "3"
+    return response
 
 
 async def patient_summary(
@@ -99,3 +113,6 @@ router.add_api_route(
         "refresh": api_body.Query("`1`: generate it again instead of the stored one",
                                   {"type": "string", "enum": ["1"]}),
     }))
+router.add_api_route(
+    "/api/admin/patient-summary/estado/{lectura}", patient_summary_state, methods=["GET"],
+    openapi_extra=api_body.docs(get=(None, api_models.PatientSummaryStateOut)))

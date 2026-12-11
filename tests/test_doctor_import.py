@@ -104,6 +104,16 @@ class Import(unittest.TestCase):
         self.assertEqual([r['fila'] for r in result['rows']], [2, 3, 4, 5, 6, 7, 8, 9])
         self.assertEqual(db_operators.operators_list().__len__(), 2)
 
+    def test_a_job_title_row_is_refused_with_the_remedy(self):
+        # Ivan, 2026-11-19: «Tecnica/o» is not a doctor; the row says how to fix it, never the code.
+        rows = 'Tecnica/o,Clínica médica,Centro de prueba,\n' + 'Enfermería,Clínica médica,Centro de prueba,\n'
+        result = self.run_import(rows + ROW_NO_EMAIL, dry=False)
+        self.assertEqual((result['creadas'], result['errores']), (1, 2))
+        for row in result['rows'][:2]:
+            self.assertEqual((row['estado'], row['detalle']),
+                             ('error', 'Escribí nombre y apellido del profesional.'))
+        self.assertEqual([d['doc']['nombre'] for d in db_catalog.catalog_list('medicos')], ['Beto Prueba'])
+
     def test_a_pasted_list_without_header_creates_incomplete_doctors(self):
         text = 'Gala;Prueba;gala@example.test\nHugo Prueba\n'
         result = importer.import_file(text.encode(), 'lista.txt', False)

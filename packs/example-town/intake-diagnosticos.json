@@ -361,6 +361,662 @@
         "geriatria"
       ],
       "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-dolor-toracico",
+      "label": "Dolor torácico, no especificado",
+      "sistema": "CIE-10",
+      "codigo": "R07.4",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "ecg",
+        "lab-troponina",
+        "rx-torax"
+      ]
+    },
+    {
+      "id": "mg-sca",
+      "label": "Síndrome coronario agudo, no especificado",
+      "sistema": "CIE-10",
+      "codigo": "I24.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "ecg",
+        "lab-troponina"
+      ]
+    },
+    {
+      "id": "mg-angina-inestable",
+      "label": "Angina inestable",
+      "sistema": "CIE-10",
+      "codigo": "I20.0",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "ecg",
+        "lab-troponina"
+      ]
+    },
+    {
+      "id": "mg-dolor-abdominal",
+      "label": "Dolor abdominal agudo",
+      "sistema": "CIE-10",
+      "codigo": "R10.0",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "hemograma",
+        "orina",
+        "eco-abdominal"
+      ]
+    },
+    {
+      "id": "mg-apendicitis",
+      "label": "Apendicitis aguda, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "K35.8",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "hemograma",
+        "eco-abdominal"
+      ]
+    },
+    {
+      "id": "mg-bronquitis",
+      "label": "Bronquitis aguda, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "J20.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "rx-torax"
+      ]
+    },
+    {
+      "id": "mg-gonartrosis",
+      "label": "Gonartrosis, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "M17.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-hipotiroidismo",
+      "label": "Hipotiroidismo, no especificado",
+      "sistema": "CIE-10",
+      "codigo": "E03.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-faringitis",
+      "label": "Faringitis aguda, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "J02.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-amigdalitis",
+      "label": "Amigdalitis aguda, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "J03.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-sinusitis",
+      "label": "Sinusitis aguda, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "J01.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-rinitis-alergica",
+      "label": "Rinitis alérgica, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "J30.4",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-asma",
+      "label": "Asma, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "J45.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "rx-torax"
+      ]
+    },
+    {
+      "id": "mg-tos-cronica",
+      "label": "Tos",
+      "sistema": "CIE-10",
+      "codigo": "R05",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "rx-torax"
+      ]
+    },
+    {
+      "id": "mg-neumonia",
+      "label": "Neumonía, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "J18.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "rx-torax",
+        "hemograma"
+      ]
+    },
+    {
+      "id": "mg-erge",
+      "label": "Enfermedad por reflujo gastroesofágico",
+      "sistema": "CIE-10",
+      "codigo": "K21.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-gastritis",
+      "label": "Gastritis, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "K29.7",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "hemograma"
+      ]
+    },
+    {
+      "id": "mg-ulcera",
+      "label": "Úlcera péptica, sitio no especificado",
+      "sistema": "CIE-10",
+      "codigo": "K27.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "hemograma"
+      ]
+    },
+    {
+      "id": "mg-gastroenteritis",
+      "label": "Gastroenteritis aguda",
+      "sistema": "CIE-10",
+      "codigo": "A09",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-constipacion",
+      "label": "Constipación",
+      "sistema": "CIE-10",
+      "codigo": "K59.0",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-colon-irritable",
+      "label": "Síndrome de colon irritable",
+      "sistema": "CIE-10",
+      "codigo": "K58.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-cistitis",
+      "label": "Cistitis aguda",
+      "sistema": "CIE-10",
+      "codigo": "N30.0",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "orina"
+      ]
+    },
+    {
+      "id": "mg-migrana",
+      "label": "Migraña, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "G43.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-cefalea-tensional",
+      "label": "Cefalea tensional",
+      "sistema": "CIE-10",
+      "codigo": "G44.2",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-ciatica",
+      "label": "Lumbago con ciática",
+      "sistema": "CIE-10",
+      "codigo": "M54.4",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-esguince-tobillo",
+      "label": "Esguince de tobillo",
+      "sistema": "CIE-10",
+      "codigo": "S93.4",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-fractura-tobillo",
+      "label": "Fractura de tobillo",
+      "sistema": "CIE-10",
+      "codigo": "S82.8",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-tunel-carpiano",
+      "label": "Síndrome del túnel carpiano",
+      "sistema": "CIE-10",
+      "codigo": "G56.0",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-tendinitis-muneca",
+      "label": "Tenosinovitis de la muñeca",
+      "sistema": "CIE-10",
+      "codigo": "M65.8",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-manguito",
+      "label": "Síndrome del manguito rotador",
+      "sistema": "CIE-10",
+      "codigo": "M75.1",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-bursitis",
+      "label": "Bursitis, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "M71.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-fascitis",
+      "label": "Fascitis plantar",
+      "sistema": "CIE-10",
+      "codigo": "M72.2",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-tendinopatia-aquiles",
+      "label": "Tendinitis aquiliana",
+      "sistema": "CIE-10",
+      "codigo": "M76.6",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-dermatitis-contacto",
+      "label": "Dermatitis de contacto, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "L25.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-eccema",
+      "label": "Eccema (dermatitis atópica)",
+      "sistema": "CIE-10",
+      "codigo": "L20.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-picadura",
+      "label": "Picadura de artrópodo no venenoso",
+      "sistema": "CIE-10",
+      "codigo": "W57",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-nevo",
+      "label": "Nevo melanocítico",
+      "sistema": "CIE-10",
+      "codigo": "D22.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-lesion-pigmentada",
+      "label": "Lesión pigmentada de la piel, de comportamiento incierto",
+      "sistema": "CIE-10",
+      "codigo": "D48.5",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-otitis-externa",
+      "label": "Otitis externa, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "H60.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-otitis-media",
+      "label": "Otitis media, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "H66.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-conjuntivitis",
+      "label": "Conjuntivitis, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "H10.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-epistaxis",
+      "label": "Epistaxis",
+      "sistema": "CIE-10",
+      "codigo": "R04.0",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "hemograma"
+      ]
+    },
+    {
+      "id": "mg-anemia",
+      "label": "Anemia, no especificada",
+      "sistema": "CIE-10",
+      "codigo": "D64.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "hemograma"
+      ]
+    },
+    {
+      "id": "mg-fatiga",
+      "label": "Malestar y fatiga",
+      "sistema": "CIE-10",
+      "codigo": "R53",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "hemograma",
+        "glucemia"
+      ]
+    },
+    {
+      "id": "mg-insomnio",
+      "label": "Insomnio",
+      "sistema": "CIE-10",
+      "codigo": "G47.0",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-ansiedad",
+      "label": "Trastorno de ansiedad, no especificado",
+      "sistema": "CIE-10",
+      "codigo": "F41.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-depresion",
+      "label": "Episodio depresivo, no especificado",
+      "sistema": "CIE-10",
+      "codigo": "F32.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-hipotension-ortostatica",
+      "label": "Hipotensión ortostática",
+      "sistema": "CIE-10",
+      "codigo": "I95.1",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "ecg",
+        "hemograma"
+      ]
+    },
+    {
+      "id": "mg-deshidratacion",
+      "label": "Deshidratación",
+      "sistema": "CIE-10",
+      "codigo": "E86",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
+    },
+    {
+      "id": "mg-palpitaciones",
+      "label": "Palpitaciones",
+      "sistema": "CIE-10",
+      "codigo": "R00.2",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": [
+        "ecg"
+      ]
+    },
+    {
+      "id": "mg-hipertiroidismo",
+      "label": "Hipertiroidismo, no especificado",
+      "sistema": "CIE-10",
+      "codigo": "E05.9",
+      "nivel": "general",
+      "especialidades": [
+        "medicina general",
+        "geriatria"
+      ],
+      "estudios_sugeridos": []
     }
   ]
 }

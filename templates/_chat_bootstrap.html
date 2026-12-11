@@ -25,30 +25,43 @@
    answers with the services and centers links instead (chat_agent._outage). #}
 {% if ai_chat_configured() -%}
 <style>
-  #stz-chat-launcher{position:fixed;right:20px;bottom:20px;z-index:8999;height:52px;padding:0 17px;border:0;border-radius:var(--btn-radius,14px);cursor:pointer;background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);box-shadow:var(--shadow-pop);display:inline-flex;align-items:center;justify-content:center;gap:9px;font:650 14px var(--font);white-space:nowrap;max-width:calc(100vw - 32px);transition:background .12s;}
+  #stz-chat-launcher{position:fixed;right:20px;bottom:20px;z-index:8999;height:52px;padding:0 17px;border:0;border-radius:var(--btn-radius,14px);cursor:pointer;background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);box-shadow:var(--shadow-pop);display:inline-flex;align-items:center;justify-content:center;gap:9px;font:650 var(--fs-body) var(--font);white-space:nowrap;max-width:calc(100vw - 32px);transition:background .12s;}
   {# Un solo "Chateá con IA" visible (responsable del producto, 2026-09-19): con el site nav en
      pantalla — #stznav existe desde este HTML, sin flash — el launcher
      flotante no se pinta; el botón de la barra hace ese trabajo. Vuelve
      cuando el nav colapsa al burger (compacto incluido: el botón de chat
      queda dentro del desplegable cerrado) o en páginas sin nav. #}
   body:has(#stznav:not(.stznav--collapsed):not(.stznav--compact)) #stz-chat-launcher:not(.stzc-booking-inline){display:none;}
+  {# The inline launcher (480-1100 px, home and booking) yields too when the
+     expanded nav shows its own chat button, and its anchor gives the room
+     back: two chat buttons on one screen (code review of round 36, finding 9). #}
+  body:has(#stznav:not(.stznav--collapsed):not(.stznav--compact) .stznav-btn--chat:not([hidden])) #stz-chat-launcher.stzc-booking-inline{display:none;}
+  body:has(#stznav:not(.stznav--collapsed):not(.stznav--compact) .stznav-btn--chat:not([hidden])) .stzc-booking-launcher-anchor:not(.stzc-booking-recovery){min-height:0;margin:0;}
   #stz-chat-launcher:hover{background-image:var(--hover-fill);}
   #stz-chat-launcher img{width:22px;height:22px;aspect-ratio:1/1;flex-shrink:0;filter:brightness(0) invert(1);}
-  #stz-chat-launcher.stzc-booking-inline{position:static;right:auto;bottom:auto;width:auto;height:52px;min-height:52px;margin:var(--space-3,24px) 0 0;padding:0 17px;max-width:100%;}
+  {# Inside the booking flow the step's own action is the one filled button
+     (round 29, J14): the inline launcher wears the site's secondary look,
+     the same as in chat-widget.mjs (tests/usability-round29-ui.test.mjs). #}
+  #stz-chat-launcher.stzc-booking-inline{position:static;right:auto;bottom:auto;width:auto;height:52px;min-height:52px;margin:var(--space-3,24px) 0 0;padding:0 17px;max-width:100%;background:var(--btn2-bg,var(--panel));color:var(--btn2-fg,var(--text));border:1.5px solid var(--btn2-bd,var(--border-strong));box-shadow:none;font-weight:400;}
+  #stz-chat-launcher.stzc-booking-inline:hover{background-image:none;background:var(--btn2-bg-hover,var(--hover-bg-soft));border-color:var(--hover-bd-strong);color:var(--hover-ink);}
+  #stz-chat-launcher.stzc-booking-inline img{filter:brightness(0);}
   @media (max-width:480px) {
     {# Phones keep the caption (the product owner, 2026-10-17: an icon-only button told nobody
        it was the AI chat): same pill, tighter, label always visible. #}
-    #stz-chat-launcher{right:12px;bottom:12px;height:44px;padding:0 14px;gap:7px;font-size:14px;}
+    #stz-chat-launcher{right:12px;bottom:12px;height:44px;padding:0 14px;gap:7px;font-size:var(--fs-body);}
   }
   #stz-chat-launcher[hidden]{display:none;}
-  body:has(#stznav.open) #stz-chat-launcher:not(.stzc-booking-inline){display:none;}
-  {# El pie guarda sus 76px para el launcher desde 601px, en la misma condición
-     en que el launcher se dibuja (nav colapsado/compacto o página sin nav; el
-     inline del booking queda afuera). La regla vive también en chat-widget.mjs,
-     pero ese módulo llega después del primer cuadro: sin esta copia, en una
-     conexión lenta el botón tapaba el texto del pie hasta que el módulo cargaba
-     (test/ui-evals.test.mjs y public-chrome.spec.mjs la mantienen igual). #}
-  @media (min-width:601px){body:has(#stz-chat-launcher:not(.stzc-booking-inline)):not(:has(#stznav:not(.stznav--collapsed):not(.stznav--compact))) :is(footer.site,footer.about-footer,.wrap>footer){padding-bottom:76px;}}
+  body:has(#stznav.open) #stz-chat-launcher{display:none;}
+  {# One page-level room for the launcher at every width: the footer ends with
+     the launcher's band plus 16px (88px, phones 72px), in the same condition
+     in which the launcher is drawn (nav collapsed/compact or no nav; the
+     inline booking variant is out). The rule also lives in chat-widget.mjs
+     (with the room under a page that has no footer), but that module arrives
+     after the first frame: without this copy, on a slow connection the button
+     sat on the footer text until the module loaded (tests/ui-evals.test.mjs
+     keeps the two equal). #}
+  @media screen{body:has(#stz-chat-launcher:not(.stzc-booking-inline):not([hidden])):not(:has(#stznav:not(.stznav--collapsed):not(.stznav--compact))) :is(footer.site,footer.about-footer,.wrap>footer){padding-bottom:88px;}}
+  @media screen and (max-width:480px){body:has(#stz-chat-launcher:not(.stzc-booking-inline):not([hidden])):not(:has(#stznav:not(.stznav--collapsed):not(.stznav--compact))) :is(footer.site,footer.about-footer,.wrap>footer){padding-bottom:72px;}}
   .stzc-booking-launcher-anchor.stzc-booking-recovery{display:block;}
 </style>
 <button type="button" id="stz-chat-launcher"
@@ -60,9 +73,9 @@
 </button>
 <div id="chat-boot-error" role="alert"
      style="display:none;position:fixed;right:20px;bottom:20px;z-index:8999;flex-direction:column;gap:10px;max-width:min(300px,calc(100vw - 40px));padding:14px 16px;border:1px solid var(--border-strong);border-radius:14px;background:var(--panel);box-shadow:var(--shadow-pop);">
-  <p style="margin:0;font-size:16px;line-height:1.5;color:var(--text-2);">{{ t('chat.connect_error', 'No pudimos conectar. Probá de nuevo en un rato.') }}</p>
+  <p style="margin:0;font-size:var(--fs-body);line-height:1.5;color:var(--text-2);">{{ t('chat.connect_error', 'No pudimos conectar. Probá de nuevo en un rato.') }}</p>
   <button type="button" id="chat-boot-retry"
-          style="align-self:flex-start;height:38px;padding:0 16px;border:none;border-radius:var(--btn-radius,10px);background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);font:600 14.5px var(--font);cursor:pointer;">{{ t('chat.open', 'Abrir Chat con IA') }}</button>
+          style="align-self:flex-start;height:38px;padding:0 16px;border:none;border-radius:var(--btn-radius,10px);background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);font:600 var(--fs-body) var(--font);cursor:pointer;">{{ t('chat.open', 'Abrir Chat con IA') }}</button>
 </div>
 <script>
 (function () {
@@ -185,6 +198,10 @@
     placeBootstrapControls();
   }
   bookingMedia.addEventListener("change", placeBootstrapControls);
+  // A page whose anchor sits high (the home, under its search) places the
+  // button as soon as the anchor is parsed, so the first paint already has it
+  // in the page (usability round 36, J5); DOMContentLoaded stays the fallback.
+  window.stzcPlaceChatControls = placeBootstrapControls;
   ensureLoad();
 })();
 </script>

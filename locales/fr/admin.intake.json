@@ -36,5 +36,5 @@
   "admin.intake.explainer.privacy": "avant d'envoyer le texte à l'IA, le nom, le DNI, le téléphone et l'adresse sont remplacés par des étiquettes. Une photo jointe par le patient est envoyée telle quelle.",
   "admin.intake.explainer.privacy_link": "Politique de confidentialité",
   "admin.intake.explainer.privacy_strong": "Données :",
-  "admin.intake.explainer.summary": "Qu'est-ce que la saisie des symptômes"
+  "admin.intake.explainer.summary": "Qu'est-ce que l'entretien préalable"
 }

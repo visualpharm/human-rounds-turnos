@@ -150,9 +150,12 @@ test("J25 — the admin invites a doctor with a name only; the doctor signs in o
   await test.step("4. the doctor opens the link, sees his username, sets a password and is taken to the onboarding", async () => {
     const link = new URL(run.link);
     await doctor.page.goto(link.pathname + link.search, { waitUntil: "load" });
-    await expect(doctor.page.locator(".reset-user")).toHaveText(`Tu usuario: ${NEWCOMER.usuario}`);
+    // The first visit of an invited doctor is a registration (2026-11-25): own email and one
+    // password; the username travels in a hidden field for the password manager.
+    await expect(doctor.page.getByRole("heading", { name: "Creá tu acceso" })).toBeVisible();
+    await expect(doctor.page.locator('input[name="username"]')).toHaveValue(NEWCOMER.usuario);
+    await doctor.page.fill("#reset-email", NEWCOMER.email);
     await doctor.page.fill("#reset-pass", LOGIN_PHRASE);
-    await doctor.page.fill("#reset-confirm", LOGIN_PHRASE);
     await doctor.page.locator('#reset-form button[type="submit"]').click();
     await doctor.page.waitForURL((url) => url.pathname === "/admin/onboarding");
     await expect(doctor.page.locator('input[name="nombre_pila"]')).toHaveValue(NEWCOMER.nombre_pila);
@@ -187,13 +190,14 @@ test("J25 — the admin invites a doctor with a name only; the doctor signs in o
   await test.step("8. the server refuses to finish and names exactly what is missing; filling specialty and email narrows it to the center", async () => {
     const refused = await doctor.page.request.post(COMPLETE_URL, { data: {}, failOnStatusCode: false });
     expect(refused.status()).toBe(400);
+    // The email was given at the registration (2026-11-25), so it is no longer missing.
     expect(await refused.json()).toEqual({
-      error: "Antes de empezar, completá tu especialidad, tu email, dónde atendés.",
-      faltan: ["especialidad", "email", "centro"],
+      error: "Antes de empezar, completá tu especialidad, dónde atendés.",
+      faltan: ["especialidad", "centro"],
     });
-    // The doctor's own self-service save of the two fields (the onboarding form sends the same PUT).
+    // The doctor's own self-service save of the specialty (the onboarding form sends the same PUT).
     const saved = await doctor.page.request.put(`/api/admin/content/doctors/${NEWCOMER.id}`, {
-      data: { especialidad: SPECIALTY, email: NEWCOMER.email }, failOnStatusCode: false });
+      data: { especialidad: SPECIALTY }, failOnStatusCode: false });
     expect(saved.status(), await saved.text()).toBe(200);
     const narrowed = await doctor.page.request.post(COMPLETE_URL, { data: {}, failOnStatusCode: false });
     expect(narrowed.status()).toBe(400);
@@ -288,9 +292,11 @@ test("J25 — the first agenda: the onboarding completes, the hours reach the wi
     const summaries = await doctor.page.locator(".dw-summary").allInnerTexts();
     expect(summaries.length).toBe(7);
     // The shared length is said once above the cards (the product owner, 02.11).
-    for (const line of summaries) expect(line).toMatch(/10:00 a 12:00$/);
+    for (const line of summaries) expect(line).toMatch(/ de 10 a 12 h$/);
     await expect(doctor.page.locator(".dw-common")).toHaveText("Turnos de 30 min");
-    expect(summaries.map((s) => s.split(",")[0]).sort()).toEqual(["Dom", "Jue", "Lun", "Mar", "Mié", "Sáb", "Vie"].sort());
+    // One phrase per day, the same wording as a service's hours: «Lunes de 10 a 12 h».
+    expect(summaries.map((s) => s.split(" de ")[0]).sort())
+      .toEqual(["Domingo", "Jueves", "Lunes", "Martes", "Miércoles", "Sábado", "Viernes"].sort());
     await expect(doctor.page.locator(".dw-closure"), "no closure yet").toHaveCount(0);
   });
 

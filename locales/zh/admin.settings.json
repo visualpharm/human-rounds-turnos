@@ -1,4 +1,6 @@
 {
+  "admin.settings.doctors_may_book": "医生可以预约挂号",
+  "admin.settings.doctors_edit_schedule": "医生自行编辑日程",
   "admin.settings.horizon_days": "提前预约天数",
   "admin.settings.opening_time": "放号时间",
   "admin.settings.horizon_range": "提前预约天数必须在 1 到 365 天之间。",
@@ -17,5 +19,7 @@
   "admin.settings.holidays.bad_date": "每个节假日都需要一个有效的日期。",
   "admin.settings.holidays.no_name": "每个节假日都需要一个名称。",
   "admin.settings.holidays.long_name": "节假日名称最多只能包含 {max} 个字符。",
-  "admin.settings.holidays.too_many": "最多只能加载 {max} 个节假日。"
+  "admin.settings.holidays.too_many": "最多只能加载 {max} 个节假日。",
+  "admin.settings.doctors_book_invalid": "医生预约设置无效。",
+  "admin.settings.doctors_schedule_invalid": "医生排班设置无效。"
 }

@@ -591,7 +591,7 @@ class TestResultadosSubidosPorElPaciente(unittest.TestCase):
         self.assertEqual(len(propias), 1)
         self.assertTrue(propias[0]["tercero"])
         partes = chart_summary._fuentes_linea([], [], historia, estados)
-        self.assertTrue(any(p.startswith("Aportado por el paciente: 1 registros")
+        self.assertTrue(any(p.startswith("Aportado por el paciente: 1 registro")
                             for p in partes))
 
 

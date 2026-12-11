@@ -193,3 +193,67 @@ test("un médico con un solo servicio llega con ese servicio ya elegido, tambié
   const fatal = errors.filter((e) => !e.includes("favicon"));
   expect(fatal, "sin errores de página en 390px").toEqual([]);
 });
+
+/** The suggestion list of `input` after two ArrowDown: which option is marked, for the eye and for a screen reader. */
+async function marcaDeFlechas(page, input, list) {
+  await page.press(input, "ArrowDown");
+  await page.press(input, "ArrowDown");
+  return page.evaluate(([i, l]) => {
+    const el = document.querySelector(i);
+    const rows = [...document.querySelectorAll(l + " li")];
+    return {
+      expanded: el.getAttribute("aria-expanded"), controls: el.getAttribute("aria-controls"),
+      active: el.getAttribute("aria-activedescendant"),
+      rows: rows.map((li) => ({ id: li.id, on: li.classList.contains("on"), selected: li.getAttribute("aria-selected"),
+        bg: getComputedStyle(li).backgroundColor })),
+    };
+  }, [input, list]);
+}
+
+// Ronda de usabilidad 2026-11-26: las flechas no movían la marca y Enter tomaba siempre la primera opción.
+test("con las flechas y Enter se elige la tercera sugerencia, de paciente y de servicio, también en teléfono", async ({ page, app }) => {
+  const errors = collectErrors(page);
+  await loginAdmin(page, app.baseUrl);
+  for (const [dni, nombre] of [["30330001", "Ana"], ["30330002", "Beto"], ["30330003", "Carla"]]) {
+    const alta = await page.request.post(app.baseUrl + "/api/admin/patients", { data: {
+      dni, nombre, apellido: "Flechas", nacimiento: "1980-01-01", sexo: "F",
+    } });
+    expect(alta.status()).toBe(200);
+  }
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width > 900 ? 900 : 844 });
+    await page.goto(app.baseUrl + "/admin/solicitudes", { waitUntil: "load", timeout: 20_000 });
+    await expect(page.locator("#adm-crear-turno")).toBeVisible({ timeout: 10_000 });
+    await page.evaluate(async () => (await import(window.SANA_STATIC["platform/admin-create-appointment.mjs"])).abrir({}));
+    await expect(page.locator("#ct-pac")).toBeVisible({ timeout: 10_000 });
+    await page.fill("#ct-pac", "flechas");
+    await expect(page.locator("#ct-pac-sug li[data-dni]")).toHaveCount(3, { timeout: 10_000 });
+
+    const pac = await marcaDeFlechas(page, "#ct-pac", "#ct-pac-sug");
+    const tercera = pac.rows[2];
+    expect(pac.expanded, `${width}: la lista está abierta`).toBe("true");
+    expect(pac.controls).toBe("ct-pac-sug");
+    expect(pac.active, `${width}: el lector sigue la marca`).toBe(tercera.id);
+    expect(pac.rows.map((r) => r.on), `${width}: sólo la tercera está marcada`).toEqual([false, false, true, false]);
+    expect(tercera.selected).toBe("true");
+    expect(tercera.bg, `${width}: la marca se ve`).not.toBe(pac.rows[0].bg);
+    await page.press("#ct-pac", "Enter");
+    const paciente = page.locator(".ct-paso", { has: page.locator('[data-cambiar="paciente"]') }).first();
+    await expect(paciente.locator("b"), `${width}: Enter elige la marcada`).toHaveText("Flechas, Carla");
+
+    await expect(page.locator("#ct-svc")).toBeVisible({ timeout: 10_000 });
+    await page.fill("#ct-svc", PINNED_QUERY);
+    await expect.poll(() => page.locator("#ct-svc-sug li[data-svc]").count(), { timeout: 10_000 }).toBeGreaterThan(2);
+    const svc = await marcaDeFlechas(page, "#ct-svc", "#ct-svc-sug");
+    expect(svc.controls).toBe("ct-svc-sug");
+    expect(svc.active, `${width}: el lector sigue la marca del servicio`).toBe(svc.rows[2].id);
+    expect(svc.rows.filter((r) => r.on).map((r) => r.id)).toEqual([svc.rows[2].id]);
+    expect(svc.rows[2].bg).not.toBe(svc.rows[0].bg);
+    const nombre = await page.locator(`#${svc.rows[2].id}`).evaluate((li) => li.firstChild.textContent.trim());
+    await page.press("#ct-svc", "Enter");
+    const servicio = page.locator(".ct-paso", { has: page.locator('[data-cambiar="servicio"]') }).first();
+    await expect(servicio.locator("b"), `${width}: Enter elige el servicio marcado`).toHaveText(nombre);
+  }
+  const fatal = errors.filter((e) => !e.includes("favicon"));
+  expect(fatal, "sin errores de página").toEqual([]);
+});

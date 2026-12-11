@@ -9,6 +9,7 @@
   "nav.centers_tabs": "Centros e oficinas",
   "nav.chat": "Converse com a IA",
   "nav.chat_short": "Chat",
+  "nav.whatsapp": "WhatsApp",
   "nav.doctors": "Médicos",
   "nav.groups": "Oficinas",
   "nav.main": "Navegação principal",
@@ -18,6 +19,7 @@
   "nav.register": "Cadastrar-se",
   "nav.sign_in": "Entrar",
   "nav.sign_out": "Sair",
+  "nav.skip_to_content": "Pular para o conteúdo",
   "nav.studies": "Exames",
   "nav.upload_order": "Envie seu pedido médico",
   "nav.whatsapp_title": "Escrever pelo WhatsApp"

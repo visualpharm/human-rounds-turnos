@@ -76,6 +76,7 @@ DECIDED = {
     "endpoints.json": "(c) PUCO/REFEPS/RENAPER connectors keep their hardcoded national URLs",
     "msd-institutions.json": "(c) MiSalud Digital is PBA/Pinamar-only; connector map moot for the demo",
     "msd_turnos.json": "(c) booking wizard falls back to solicitud-con-orden (msd_data.py:6)",
+    "postal-codes.json": "(c) province postal codes: the patient forms' Localidad suggests its towns after the installation's own and fills their code (site_identity.localities()); the demo's fictional towns have none and the form leaves the code to the patient",
     # --- by-design degradation: surfaces that don't apply to the demo town
     "clinicas.json": "(c) demo medicos.json has zero `clinica` values — private-clinics surface structurally N/A",
     "clinic-maps-urls.json": "(c) same as clinicas.json",

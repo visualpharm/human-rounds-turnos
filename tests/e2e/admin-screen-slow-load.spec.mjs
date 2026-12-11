@@ -48,10 +48,16 @@ test("queue: the module held past eight seconds still hydrates the table and tak
   await expect(page.locator("#queue-load-status")).not.toContainText("No se pudo cargar");
   await expect(copy).toHaveText("Recargar");
   await expect(page.locator("#sec-cola table").first(), "the server's table stays readable").toBeVisible();
+  // The late strip floats over the list (2026-11-16): the first row keeps its place when it goes.
+  const firstRow = page.locator("#sec-cola tr[data-cola-row]").first();
+  const before = await firstRow.boundingBox();
   gate.release();
-  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12000 });
+  // mounted: the controller's render() drops the server's marker from the live region
+  await expect(page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout: 12000 });
   await expect(copy).toHaveCount(0);
   await expect(page.locator("#sec-cola")).not.toHaveAttribute("aria-busy", "true");
+  const after = await firstRow.boundingBox();
+  expect(Math.abs(after.y - before.y), "the first row stays put when the strip goes").toBeLessThanOrEqual(1);
   expect(errors).toEqual([]);
 });
 

@@ -79,7 +79,47 @@ def _centers_reviews():
     """Curated reviews per center (webdata/centros-resenas.json, Google Maps via
     serper.dev): rating, count, maps, quotes, tips. {} if the center isn't in
     the file — degrades silently (no rating, no reviews)."""
-    return site_base._load("centros-resenas.json") or {}
+    raw = site_base._load("centros-resenas.json") or {}
+    from app.core import translate
+    lang = i18n.active()
+    pack_lang = translate.pack_language()
+    if not raw or translate._primary(lang) == translate._primary(pack_lang):
+        return raw
+    out = {}
+    for slug, entry in raw.items():
+        if not isinstance(entry, dict) or slug.startswith("_"):
+            out[slug] = entry
+            continue
+        copy = dict(entry)
+        copy["quotes"] = [
+            dict(q, text=translate.cached_text(review_key(slug, "quote", n), q["text"], lang, pack_lang))
+            if isinstance(q, dict) and q.get("text") else q
+            for n, q in enumerate(entry.get("quotes") or [])]
+        copy["tips"] = [
+            translate.cached_text(review_key(slug, "tip", n), t, lang, pack_lang) if t else t
+            for n, t in enumerate(entry.get("tips") or [])]
+        out[slug] = copy
+    return out
+
+
+def review_key(slug, kind, n):
+    """Cache key of one neighbour quote ("quote") or tip ("tip") of a center."""
+    return f"resenas.{slug}.{kind}.{n}"
+
+
+def review_entries():
+    """[(cache_key, text)] for the sweeps: every neighbour quote and tip."""
+    out = []
+    for slug, entry in (site_base._load("centros-resenas.json") or {}).items():
+        if not isinstance(entry, dict) or slug.startswith("_"):
+            continue
+        for n, q in enumerate(entry.get("quotes") or []):
+            if isinstance(q, dict) and str(q.get("text") or "").strip():
+                out.append((review_key(slug, "quote", n), q["text"]))
+        for n, t in enumerate(entry.get("tips") or []):
+            if isinstance(t, str) and t.strip():
+                out.append((review_key(slug, "tip", n), t))
+    return out
 
 
 def _centers_gallery():
@@ -122,21 +162,6 @@ def center_href(slug):
     return _center_pages().get(slug) or f"/center/{slug}"
 
 
-def _directions_url(c):
-    """Google Maps ROUTE to the center (the home's icon button): the address +
-    the site's locality/province as destination. '' for a center with no fixed
-    place — no address, or a `location_note` (the mobile unit moves)."""
-    address = str(c.get("address") or "").strip().rstrip(".").strip()
-    if not address or c.get("location_note"):
-        return ""
-    base = "https://www.google.com/maps/dir/?api=1&destination="
-    lat, lng = c.get("lat"), c.get("lng")
-    if isinstance(lat, (int, float)) and isinstance(lng, (int, float)):
-        return base + f"{lat:.6f},{lng:.6f}"
-    parts = [address, site_identity.get("city"), site_identity.get("province")]
-    return base + urllib.parse.quote(", ".join(p for p in parts if p))
-
-
 def _center_locality(c):
     """The area a center belongs to (Pinamar, Ostende, Valeria del Mar…): the
     one set in the panel (`locality`); otherwise the first known locality named
@@ -156,26 +181,61 @@ def _center_locality(c):
     return ""
 
 
-def _place_key(c):
-    """Same-place key: the street part of the address (up to the first comma,
-    accents/case/spacing ignored), so «Av. Shaw 255» and «Av. Shaw 255,
-    Hospital Comunitario de Pinamar.» are one place. '' when there is no
-    fixed address."""
-    if c.get("location_note"):
-        return ""
-    street = str(c.get("address") or "").split(",")[0]
+def address_with_town(c):
+    """The address and, after it, the centre's town (`locality`, as the pack
+    sets it) unless the address already names it: «Av. del Parque y España»
+    alone did not say the office is in Ostende, not in Pinamar (usability
+    round 49, J3). The centre page and the guides that list it read this.
+    A temporary place reads «<place>, <town>, hasta el <date>» (code review
+    of round 49, N3)."""
+    place, until = address_parts(c)
+    return f"{place}, {until}" if place and until else place or until
+
+
+def address_parts(c):
+    """(place with its town, «hasta el <date>» or ''): the two parts a screen
+    that links the place to the map keeps apart (`_with_until_text`), the town
+    inside the place. The town is added unless the place names it as a whole
+    word — «Av. Ostendeña 12» does not name Ostende (code review of round 49,
+    N2)."""
+    until = str(c.get("address_until") or "") if c.get("address_place") else ""
+    place = str((c.get("address_place") if until else c.get("address")) or "")
+    town = str(c.get("locality") or "").strip()
+    folded = " ".join(site_base._norm_name(town).split())
+    if not folded or re.search(r"(?<!\w)" + r"\s+".join(map(re.escape, folded.split())) + r"(?!\w)",
+                               " ".join(site_base._norm_name(place).split())):
+        return place, until
+    return (f"{place}, {town}" if place else town), until
+
+
+def _street_key(c):
+    """The street part of the address (up to the first comma, the «hasta el …»
+    of a dated place included, accents/case/spacing ignored), so «Av. Shaw 255»
+    and «Av. Shaw 255, Hospital Comunitario de Pinamar.» are one street. ''
+    without an address."""
+    street = str(c.get("address_place") or c.get("address") or "").split(",")[0]
     street = unicodedata.normalize("NFKD", street)
     street = "".join(ch for ch in street if not unicodedata.combining(ch))
     return re.sub(r"\s+", " ", street).strip(" .").lower()
 
 
+def _place_key(c):
+    """Same-place key (`_street_key`) of a center with a FIXED address; '' for
+    one that moves (`location_note`: CAPS Móvil) — it shares its dot and its
+    row with nobody."""
+    if c.get("location_note"):
+        return ""
+    return _street_key(c)
+
+
 def _centers_web():
     """Centers with their `foto` attached (if any), for the home and /centers
-    tiles; `href` only when the center's page is not /center/<slug>.
-    `directions_url` (the route in Google Maps, '' when the center has no fixed
-    place) and `place` (centers at the same street address share it; the main
-    center of the site goes first in its place, `place_main`) feed the home's
-    compact list."""
+    tiles; `href` only when the center's page is not /center/<slug>. `place`
+    (centers at the same street address share it; the main center of the site
+    goes first in its place, `place_main`) and the point on the pack's map
+    feed the home's map and compact list. Nothing here leads to Google Maps
+    (the product owner, 2026-11-19): every name on the home opens our own
+    center page, and the route lives on that page."""
     info = _centers_info()
     paginas = _center_pages()
     out = []
@@ -187,10 +247,7 @@ def _centers_web():
             cc["foto"] = foto
         if c["slug"] in paginas:
             cc["href"] = paginas[c["slug"]]
-        cc["directions_url"] = _directions_url(c)
-        # The address's own Maps link for every screen that writes the address
-        # (the search row of a center): the data's maps_url, else built.
-        cc["maps_url"] = _maps_url(c) if c.get("address") else ""
+        cc.pop("maps_url", None)
         cc["locality"] = _center_locality(c)
         place = _place_key(c)
         if place:
@@ -207,6 +264,14 @@ def _centers_web():
     for cc in out:
         if cc.get("place") and not cc["locality"]:
             cc["locality"] = area.get(cc["place"], "")
+    # A unit hosted by the main center (`host`, its slug) and the name it
+    # reads under it (`sub_name`): the client's list rows draw the same
+    # hierarchy as center_cell (search.mjs servRow).
+    for cc in out:
+        host = _host_center(cc)
+        if host:
+            cc["host"] = host["slug"]
+            cc["sub_name"] = sub_center_name(cc.get("name"))
     spec = _map_spec()
     if spec:
         for cc in out:
@@ -214,6 +279,80 @@ def _centers_web():
             if pt:
                 cc["map_x"], cc["map_y"] = pt
     return out
+
+
+_SUB_SHORT = re.compile(r"^(de|del|la|el|los|las|y|e|en|a|con)$", re.I)
+
+
+def sub_center_name(name):
+    """A unit's name as it reads under the center that hosts it, the server
+    twin of tiles.mjs `subName`: no «Servicio de» (obvious under the
+    hospital), the dash before a subtitle becomes a comma, short words glued
+    to the next with a no-break space («Oncología, Hospital de Día»)."""
+    n = re.sub(r"^\s*servicio\s+de\s+", "", str(name or ""), flags=re.I)
+    n = re.sub(r"\s+[-–—]\s+", ", ", n).strip()
+    n = n[:1].upper() + n[1:]
+    words = n.split()
+    return "".join(w + ("" if i == len(words) - 1 else (" " if _SUB_SHORT.match(w) else " "))
+                   for i, w in enumerate(words))
+
+
+def _host_center(c):
+    """The site's main center when `c` is another center at its very address
+    (Hemoterapia and Oncología at Av. Shaw 255 are units of the Hospital),
+    else None — the same grouping as the home's list (`place`/`place_main`)."""
+    main = site_identity.get("main_center")
+    if not main or not isinstance(c, dict) or c.get("slug") == main:
+        return None
+    host = _centers_by_slug().get(main)
+    if not host:
+        return None
+    place = _place_key(c)
+    return host if place and place == _place_key(host) else None
+
+
+def center_cell(c, sede=None):
+    """The «Centro» cell of a public list row as a hierarchy, never one long
+    line joined by «·» (product owner, 2026-11-24, search «endocrinólogo» on
+    salud): `centro` (+ `centro_href`) is the place a patient walks to, and
+    `centro_sub` (+ `centro_sub_href` when it has its own page) the unit or
+    venue inside it — a unit hosted by the hospital («Hospital de Pinamar» →
+    «Oncología, Hospital de Día») or the service's `sede` («CAPS Ostende» →
+    «Sala de usos múltiples»)."""
+    c = c if isinstance(c, dict) else {}
+    out = {"centro": c.get("name") or "",
+           "centro_href": center_href(c["slug"]) if c.get("slug") else ""}
+    subs, sub_href = [], ""
+    host = _host_center(c)
+    if host:
+        subs.append(sub_center_name(c.get("name")))
+        sub_href = out["centro_href"]
+        out["centro"] = host.get("name") or ""
+        out["centro_href"] = center_href(host["slug"]) if host.get("slug") else ""
+    sede = str(sede or "").strip()
+    if sede:
+        if out["centro"]:
+            subs.append(sede)
+        else:
+            out["centro"] = sede
+    if subs:
+        out["centro_sub"] = ", ".join(subs)
+        if sub_href:
+            out["centro_sub_href"] = sub_href
+    return out
+
+
+def center_sub_html(cell):
+    """The `centro_sub` line of a center_cell as its own line under the place
+    (a link when the unit has its own page), '' without one."""
+    sub = (cell or {}).get("centro_sub") or ""
+    if not sub:
+        return ""
+    href = cell.get("centro_sub_href") or ""
+    txt = site_base._esc(sub)
+    if href:
+        return f'<a class="stz-link lst-under" href="{site_base._esc(href)}">{txt}</a>'
+    return f'<span class="lst-under">{txt}</span>'
 
 
 # The home's map of the centers (the product owner, 2026-11-05: a handsome black-and-white map).
@@ -264,18 +403,23 @@ def _map_fraction(spec, lat, lng):
 
 def _map_point(c, spec):
     """Where center `c` sits on the map, as (x, y) fractions of the drawing,
-    or None. Only a center with a route (`directions_url`: a fixed place) is
-    drawn. The coordinates typed in the panel win; otherwise the pack's pin,
-    but only while the center is still at the address the pin was taken for
-    (`place`): a center moved in the panel leaves the map for the list under
-    it instead of pointing at its old door."""
-    if not c.get("directions_url"):
+    or None. Only a center with an address is drawn. The coordinates typed in
+    the panel win; otherwise the pack's pin, but only while the center is
+    still at the street the pin was taken for (`place`): a center moved in the
+    panel leaves the map for the list under it instead of pointing at its old
+    door. A center that moves (`location_note`: CAPS Móvil) takes only the
+    pin: the panel's coordinates do not say for which stop they were typed,
+    while the pin names its street, so the dot moves with the address the
+    card writes, and leaves with it when its «hasta …» date has passed
+    (`catalog.expire_center_locations` drops the address)."""
+    if not str(c.get("address") or "").strip():
         return None
     lat, lng = c.get("lat"), c.get("lng")
-    if isinstance(lat, (int, float)) and isinstance(lng, (int, float)):
+    if (not c.get("location_note") and isinstance(lat, (int, float))
+            and isinstance(lng, (int, float))):
         return _map_fraction(spec, lat, lng)
     pin = spec["pins"].get(c.get("slug"))
-    if not isinstance(pin, dict) or not pin.get("place") or pin.get("place") != _place_key(c):
+    if not isinstance(pin, dict) or not pin.get("place") or pin.get("place") != _street_key(c):
         return None
     lat, lng = pin.get("lat"), pin.get("lng")
     if not isinstance(lat, (int, float)) or not isinstance(lng, (int, float)):
@@ -464,24 +608,61 @@ def _center_faces():
         return []
 
 
-def _room_text(valor):
-    """A service's room, read once (TASK-57, 26.10). The packs already write
-    «Consultorio 1» or «Sala de curaciones»; only a bare number («4», «12B»)
-    needs the label in front of it."""
+def _bare_room(valor):
+    """«Consultorio 3» as the pack writes it -> «3»: the label is the visitor's
+    language's («Room 3»), the number is the data. Anything else is returned
+    untouched (a named place, a bare number)."""
     v = str(valor or "").strip()
-    if v[:1].isdigit():
-        return f'{i18n.t_or("page.hours.room", "Consultorio", i18n.active())} {v}'
+    head, _sep, rest = v.partition(" ")
+    if head.lower() == "consultorio" and rest[:1].isdigit():
+        return rest.strip()
     return v
+
+
+def _room_text(valor, inline=False):
+    """A service's room, read once (TASK-57, 26.10). The packs write
+    «Consultorio 1» or «Sala de curaciones»; a number («4», «12B», or the
+    pack's «Consultorio 4») gets the label in the visitor's language, a named
+    place stays as written. `inline`: the room after a comma inside a line
+    («CAPS Sur, consultorio 9» on the workshops page), the label in lower
+    case; a named room prints alone there too («CAPS Sur, Salón de usos
+    múltiples (SUM)», usability round 51, J5)."""
+    v = _bare_room(valor)
+    if v[:1].isdigit():
+        if inline:
+            return i18n.t_or("page.workshop.room", "consultorio {n}", i18n.active(), n=v)
+        return f'{i18n.t_or("page.hours.room", "Consultorio", i18n.active())} {v}'
+    return _room_name(v)
 
 
 def _room_line_html(valor):
     """The room line of a service page: the label as its key only when the
-    value is a bare number, the named place by itself otherwise."""
-    v = str(valor or "").strip()
+    value is a number, the named place by itself otherwise."""
+    v = _bare_room(valor)
     if v[:1].isdigit():
         return (f'<div class="ci"><span class="ci-k">'
                 f'{i18n.t_or("page.hours.room", "Consultorio", i18n.active())}</span> {site_base._esc(v)}</div>')
-    return f'<div class="ci">{site_base._esc(v)}</div>'
+    return f'<div class="ci">{site_base._esc(_room_name(v))}</div>'
+
+
+def _room_key(name):
+    return pack_l10n.key("salas", name, "nombre")
+
+
+def _room_name(name):
+    """A NAMED room («Servicio de imágenes», «Sala de curaciones») in the
+    visitor's language when the sweep cached it — usability round 23 J5
+    (2026-11-30): the Portuguese demo printed the Spanish name on the service
+    page, the receipt and the card. Keyed by the name itself, like the
+    specialties: one place, one translation, whichever services share it.
+    Cache-only, a miss shows the pack's words."""
+    if not name:
+        return name
+    try:
+        from app.core import translate
+        return translate.cached_text(_room_key(name), name, i18n.active())
+    except Exception:  # noqa: BLE001 — never break a page over a room
+        return name
 
 
 def _maps_url(centro):
@@ -561,20 +742,150 @@ def main_center_place():
     """`main_center()` as the hints show it: name, address, its page and one
     contact (WhatsApp, else phone), plain values for the browser to render.
     No opening hours: the pack's centers carry none for the admission desk."""
-    c = main_center()
+    return center_place(main_center())
+
+
+def center_place(c):
+    """A center as a place to go or to write to: name, address, its page and one contact (WhatsApp,
+    else phone). None without a center."""
     if not c:
         return None
     wa = str(c.get("whatsapp") or "").strip()
     tel = str(c.get("phone") or "").strip()
+    # a number that does not format is no contact: fall from WhatsApp to the phone, then to none
+    wa_num = format.tel_wa(wa) if wa else ""
+    tel_num = format.tel_e164(tel) if tel else ""
+    if wa_num:
+        shown, href = wa, f"https://wa.me/{wa_num}"
+    elif tel_num:
+        shown, href = tel, f"tel:{tel_num}"
+    else:
+        shown, href = "", ""
     return {
         "nombre": c.get("name") or "",
         "direccion": c.get("address") or "",
-        "maps_url": _maps_url(c) if c.get("address") else "",
         "url": f'/center/{c["slug"]}',
-        "telefono": format.tel_text(wa or tel) if (wa or tel) else "",
-        "telefono_href": (f"https://wa.me/{format.tel_wa(wa)}" if wa
-                          else (f"tel:{format.tel_e164(tel)}" if tel else "")),
+        "telefono": format.tel_text(shown) if shown else "",
+        "telefono_href": href,
     }
+
+
+# A period, the spaces after it and the next character; `sentences` decides
+# from the word before it and that character whether a sentence ends there.
+_PERIOD_GAP = re.compile(r"\.\s+(?=\S)")
+
+
+def sentences(text):
+    """`text` cut at its real sentence ends: a period followed by a capital,
+    unless the word before it is abbreviation-shaped — a capitalised word of up
+    to three letters («Av.», «Dra.», «Lun.») — so «Dra. Ruiz atiende los
+    martes» is never cut into «Dra.» and a fragment that reads as the hours
+    (code review of round 49, R2). A period before a lower-case word or a
+    digit («Lun. a Vie.», «hs. 2.º piso») never ends one."""
+    out, start = [], 0
+    for m in _PERIOD_GAP.finditer(text):
+        before = re.search(r"(\w+)$", text[start:m.start()])
+        word = before.group(1) if before else ""
+        if not text[m.end()].isupper() or (word[:1].isupper() and len(word) <= 3):
+            continue
+        out.append(text[start:m.start() + 1].strip())
+        start = m.end()
+    out.append(text[start:].strip())
+    return [x for x in out if x]
+
+
+def pack_center(c):
+    """Centre `c` in the pack's own words (not localized), found by slug; `c`
+    itself when the pack has no such row (a centre built in a test)."""
+    slug = (c or {}).get("slug")
+    try:
+        for row in _centers(localize=False):
+            if slug and row.get("slug") == slug:
+                return row
+    except Exception:  # noqa: BLE001 — a page never fails for a centre's words
+        return {}
+    return c or {}
+
+
+def opening_hours(c):
+    """When centre `c` is open as ONE hours text the walk-in cell and the week
+    grid read («Lunes a viernes de 8 a 12»): its own `horario`, else the first
+    sentence of its pack jtbd or description that the hours parser reads as a
+    weekly opening; '' when nothing states them. A walk-in service with no
+    posted hours reads its centre's (usability round 56, J1)."""
+    from app.core import hours_parse
+    if not c:
+        return ""
+    horario = str(c.get("horario") or "").strip()
+    if horario:
+        return horario
+    pack = pack_center(c) or {}
+    for field in ("jtbd", "description"):
+        for s in sentences(str(pack.get(field) or "")):
+            if _ROUND_THE_CLOCK_RE.search(s):
+                continue
+            if hours_parse.parse(s):
+                return s
+    return ""
+
+
+# A sentence about the emergency ward or a round-the-clock service is somebody
+# else's hours: «Guardia de lunes a domingo de 8 a 20» parses as a week, and a
+# walk-in reading it would say «Atiende ahora» when only the Guardia is open
+# (review of round 56, R3). The fallback skips it; a centre's own `horario`
+# field is curated and stays as written.
+_ROUND_THE_CLOCK_RE = re.compile(r"\bguardia\b|\b24\s*(?:h|hs|horas)\b|\bde\s+0\s+a\s+24\b", re.I)
+
+
+def ask_hours(c):
+    """The one line a walk-in with no hours anywhere (not its own, not its
+    centre's) says instead of a time: «Preguntá el horario por WhatsApp
+    +54 2254 60-2222», or «… al <teléfono>», with where the number leads.
+    `(text, href)`; ('', '') when the centre has no number either
+    (usability round 56, J1)."""
+    lugar = center_place(c)
+    if not lugar or not lugar["telefono"]:
+        return "", ""
+    href = lugar["telefono_href"]
+    lang = i18n.active()
+    if href.startswith("https://wa.me/"):
+        texto = i18n.t_or("page.walkin.ask_whatsapp", "Preguntá el horario por WhatsApp {phone}", lang, phone=lugar["telefono"])
+    else:
+        texto = i18n.t_or("page.walkin.ask_phone", "Preguntá el horario al {phone}", lang, phone=lugar["telefono"])
+    return texto, href
+
+
+def sees_animals(slug):
+    """True for a center that sees animals (Zoonosis): its pages name veterinarians, not doctors,
+    and never speak of a medical order."""
+    from app.patient_web import catalog
+    return catalog.center_animals(slug)
+
+
+def professionals_wording(animals):
+    """(title, column override) of a professionals' listing: «Veterinarios» / «Veterinario» where
+    every professional listed sees animals, the usual «Médicos y profesionales» / «Médico» elsewhere."""
+    if animals:
+        return (i18n.t_or("page.doctors.title_animals", "Veterinarios", i18n.active()),
+                {"medico": {"col_key": "veterinario", "label": "Veterinario"}})
+    return i18n.t_or("page.doctors.title", "Médicos y profesionales", i18n.active()), {}
+
+
+def animal_center_place(servicio_id):
+    """`center_place` of the service's own center when that center sees animals (Zoonosis), else None:
+    a person booking for an animal is sent to that desk, never to the installation's main center."""
+    from app.patient_web import catalog
+    # Read from the catalog itself: site_catalog sits a layer above this module.
+    sid = str(servicio_id or "")
+    slug = next((s.get("centro") for s in catalog.services() or []
+                 if isinstance(s, dict) and s.get("id") == sid), None)
+    if not slug or not catalog.center_animals(slug):
+        return None
+    return center_place(_centers_by_slug().get(slug))
+
+
+def place_text(p):
+    return ", ".join(x for x in (p["nombre"], p["direccion"]) if x) if p else ""
 
 
 site_identity.register_main_center_place(main_center_place)
@@ -583,10 +894,7 @@ site_identity.register_main_center_place(main_center_place)
 def main_center_text():
     """«Hospital de Pinamar, Av. Shaw 255» for a plain-text message; '' when
     there is no main center (the caller keeps its generic wording)."""
-    p = main_center_place()
-    if not p:
-        return ""
-    return ", ".join(x for x in (p["nombre"], p["direccion"]) if x)
+    return place_text(main_center_place())
 
 
 def help_contact_html(centro=None, nombre_fallback=""):
@@ -602,7 +910,7 @@ def help_contact_html(centro=None, nombre_fallback=""):
     if sitio_link:
         return (i18n.t_or("wizard.contact.whatsapp_site",
                           "¿Te trabás en algún paso? Escribinos por WhatsApp:", lang) + ' '
-                f'<a href="https://wa.me/{sitio_link}">{site_base._esc(format.tel_text(sitio_wa))}</a>')
+                + _help_num(f'<a href="https://wa.me/{sitio_link}">{site_base._esc(format.tel_text(sitio_wa))}</a>'))
     c = centro or {}
     nombre_c = site_base._esc(c.get("name") or nombre_fallback)
     wa = str(c.get("whatsapp") or "").strip()
@@ -613,12 +921,19 @@ def help_contact_html(centro=None, nombre_fallback=""):
         return (i18n.t_or("wizard.contact.whatsapp",
                           "¿Te trabás en algún paso? Escribile a {name} por WhatsApp:",
                           lang, name=nombre_c) + ' '
-                f'<a href="https://wa.me/{wa_link}">{site_base._esc(format.tel_text(wa))}</a>')
+                + _help_num(f'<a href="https://wa.me/{wa_link}">{site_base._esc(format.tel_text(wa))}</a>'))
     if tel_link:
         return (i18n.t_or("wizard.contact.call", "¿Te trabás en algún paso? Llamá a {name}:",
                           lang, name=nombre_c) + ' '
-                f'<a href="tel:{tel_link}">{site_base._esc(format.tel_text(tel))}</a>')
+                + _help_num(f'<a href="tel:{tel_link}">{site_base._esc(format.tel_text(tel))}</a>'))
     return ""
+
+
+def _help_num(link):
+    """The number is a key fact: it sits in full ink (`.help-num`) while the
+    phrase around it stays the descriptive grey. The link keeps its theme
+    colour (--link:currentColor inherits the span's ink on humanrounds)."""
+    return f'<span class="help-num">{link}</span>'
 
 
 # MODE_LABEL / CATEGORY_LABEL / CATEGORY_ORDER / MODE_SECTION vivían acá:
@@ -636,13 +951,23 @@ def help_contact_html(centro=None, nombre_fallback=""):
 def _age_text(servicio):
     e = servicio.get("edad") or {}
     lo, hi = e.get("min"), e.get("max")
+    # «año» agrees with the number it follows: «Hasta 1 año», «Hasta los 14 años»
     if lo and hi:
-        return i18n.t_or("page.age.between", "De {lo} a {hi} años", i18n.active(), lo=lo, hi=hi)
+        return i18n.tn_or("page.age.between", hi, "De {lo} a {hi} año", "De {lo} a {hi} años",
+                          i18n.active(), lo=lo, hi=hi)
     if hi:
-        return i18n.t_or("page.age.upto", "Hasta los {hi} años", i18n.active(), hi=hi)
+        return i18n.tn_or("page.age.upto", hi, "Hasta {hi} año", "Hasta los {hi} años", i18n.active(), hi=hi)
     if lo:
-        return i18n.t_or("page.age.from", "Desde los {lo} años", i18n.active(), lo=lo)
+        return i18n.tn_or("page.age.from", lo, "Desde {lo} año", "Desde los {lo} años", i18n.active(), lo=lo)
     return ""
+
+
+def workshop_note(servicio):
+    """The one thing a walk-in group adds on top of the shared template (e.g. a first visit is
+    a brief interview): its own `nota` field, already in the visitor's language (`nota` is a
+    pack_l10n field). Said on the groups page AND on the group's own service page through this
+    one helper (usability round 52, J3: the service page dropped it)."""
+    return str((servicio or {}).get("nota") or "").strip()
 
 
 # ---- Per-page search examples (the product owner, 2026-07-23) ----------------------------
@@ -691,8 +1016,17 @@ def _links(localize=True):
     # `{{sitio.emergency_number}}` and friends resolve AFTER the translation
     # lookup, which is keyed on the pack's own text (placeholder included).
     rows = site_identity.expand(pack_l10n.localize("enlaces", rows))
+    from app.ai import ai_referral
+    if not ai_referral.reading_enabled():
+        # Reading switched off (TURNOS_AI_REFERRAL_READING=0): no result leads to the assistant,
+        # the pack's own enlace to /upload-order included.
+        return [r for r in rows if not _is_upload_order(r)]
     builtin = _upload_order_link(rows)
     return rows + [builtin] if builtin else rows
+
+
+def _is_upload_order(row):
+    return isinstance(row, dict) and (row.get("href") or "").split("?")[0].rstrip("/") == "/upload-order"
 
 
 # What people type when they look for the referral reader: the platform's own
@@ -713,8 +1047,7 @@ def _upload_order_link(rows):
     installation: «Subí tu orden» must be findable by search even when the
     pack declares no enlace for it. A pack that does declare one (any enlace
     whose href is /upload-order) wins — its wording and keywords are kept."""
-    if any((r.get("href") or "").split("?")[0].rstrip("/") == "/upload-order"
-           for r in rows if isinstance(r, dict)):
+    if any(_is_upload_order(r) for r in rows):
         return None
     lang = i18n.active()
     return {
@@ -754,5 +1087,5 @@ def _center_call_links(c, cls):
     if wa:
         out.append(f'<a class="{cls}" href="https://wa.me/{wa}">'
                    '<img src="/static/icons/whatsapp-sf-regular.svg" alt="" width="14" height="14">'
-                   f'WhatsApp · {site_base._esc(format.tel_text(c["whatsapp"]))}</a>')
+                   f'WhatsApp {site_base._esc(format.tel_text(c["whatsapp"]))}</a>')
     return out

@@ -41,10 +41,12 @@ class QrStartOut(ResponseModel):
 
 
 class InterviewMessageOut(ResponseModel):
-    """The interviewer's next turn; `fin` closes the interview."""
+    """The interviewer's next turn; `fin` closes the interview; `urgente`
+    marks the closing that sends the patient to the staff right now."""
     texto: str
     fin: bool
     opciones: list
+    urgente: bool | None = None
 
 
 class CaseMessageIn(BodyModel):
@@ -69,6 +71,8 @@ class ConsultConfirmIn(BodyModel):
     estudios: list | None = None
     medicacion: list | None = None
     notas: str | None = None
+    derivaciones: list | None = None
+    examen: str | None = None
     profile_reviewed: bool | None = None
     profile: dict | None = None
     patient_reviewed: dict | None = None
@@ -109,10 +113,12 @@ class IntakeMySettingsIn(BodyModel):
 class InterviewLine(ResponseModel):
     """One message of the interview as the patient saw it: `role` "user" or
     "assistant", the text without the agent's markers, and the options of the
-    question that brought them (only on that message)."""
+    question that brought them (only on that message); `urgente` only on the
+    closing that sends the patient to the staff right now."""
     role: str
     texto: str
     opciones: list[str] | None = None
+    urgente: bool | None = None
 
 
 class InterviewTranscriptOut(ResponseModel):
@@ -143,6 +149,7 @@ class IntakeDoctorRow(ResponseModel):
     id: str
     nombre: str
     especialidad: str
+    especialidad_vista: str | None = None
     override: bool | None
     efectivo: bool
     cartel_url: str
@@ -198,6 +205,9 @@ class RedAlert(ResponseModel):
     medico: str | None
     fecha: str | None
     request_id: int | None
+    nacimiento: str | None = None
+    resumen: str | None = None
+    resumen_claves: list[str] = []
 
 
 class RedAlertsOut(ResponseModel):
@@ -225,6 +235,7 @@ class ConsultCatalogs(ResponseModel):
     diagnosticos: list[dict]
     medicamentos: list[dict]
     frecuencias: list[str]
+    derivaciones: list[dict]
 
 
 class ConfirmedConsultation(ResponseModel):
@@ -237,6 +248,8 @@ class ConfirmedConsultation(ResponseModel):
     estudios: list
     medicacion: list
     notas: str
+    derivaciones: list
+    examen: str
     receta_url: str
     orden_url: str
     reemplazos: int
@@ -258,6 +271,7 @@ class ConsultOut(ResponseModel):
     matched: bool
     nombre: str
     dni: str | None
+    edad: int | None
     medico: ConsultDoctor
     session_key: str | None
     status: str | None
@@ -276,4 +290,5 @@ class ConsultOut(ResponseModel):
     catalogos: ConsultCatalogs
     perfil: dict
     perfil_propuesta: dict
+    examen_previo: str = ""
     confirmada: ConfirmedConsultation | None

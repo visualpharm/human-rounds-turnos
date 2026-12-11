@@ -70,6 +70,13 @@ core_deps.install_gate_handlers(app)
 app.add_exception_handler(terminal_response.TerminalNotFound,
                           terminal_response.render_terminal_not_found)
 
+
+async def _render_absent_path(request, _exc):
+    return await native_terminal.terminal(request.url.path.lstrip("/"), request)
+
+
+app.add_exception_handler(terminal_response.AbsentPath, _render_absent_path)
+
 # The user-middleware stack, innermost first (order and why: core/middleware_stack.py).
 middleware_stack.install(app)
 

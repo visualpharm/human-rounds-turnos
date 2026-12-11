@@ -168,9 +168,9 @@ class LogoTestCase(unittest.TestCase):
 
     def test_quitar_vuelve_al_logo_del_sitio(self):
         branding.save_logo(b"\x89PNG\r\n\x1a\n uno")
-        self.assertIsNotNone(branding._logo_path())
+        self.assertIsNotNone(branding._logo_name())
         branding.remove_logo()
-        self.assertIsNone(branding._logo_path())
+        self.assertIsNone(branding._logo_name())
 
 
 class FakeHandler:

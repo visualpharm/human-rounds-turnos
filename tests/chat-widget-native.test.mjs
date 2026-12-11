@@ -85,11 +85,10 @@ async function fulfillFiles(route, {
     holdChatUi.requested.release();
     await holdChatUi.release.promise;
   }
-  if (pathname === "/api/chat/whatsapp") {
-    if (whatsapp && whatsapp.link) {
-      return route.fulfill({ json: { link: whatsapp.link } });
-    }
-    return route.fulfill({ status: 404, json: { error: "not found" } });
+  // The widget's code-less WhatsApp link rides on /api/ai-status (round 31, J13).
+  if (pathname === "/api/ai-status") {
+    return route.fulfill({ json: whatsapp && whatsapp.link
+      ? { disponible: true, whatsapp: whatsapp.link } : { disponible: true } });
   }
   if (pathname === "/api/chat/history") {
     return route.fulfill({ json: { mensajes: [] } });
@@ -532,4 +531,128 @@ test("delayed widget mount without a focused field still wraps and mounts normal
       bodyOpen: document.body.classList.contains("stzc-chat-open"),
     })), { wrapped: true, panelAttached: true, expanded: "false", bodyOpen: false });
   });
+});
+
+// ---- usability round 26, J8: a link inside an answer shows where it leads ----
+// On a phone the open chat IS the screen: a link that keeps it open (or that
+// lets it reopen over the next page) changes nothing the person can see.
+async function chatWithLinks(page) {
+  await page.route(`${ORIGIN}/**`, (route) => fulfillFiles(route));
+  await page.goto(ORIGIN + "/", { waitUntil: "load" });
+  await page.locator("#stz-chat-launcher").waitFor({ state: "attached" });
+  await page.evaluate(() => {
+    const now = Date.now();
+    sessionStorage.setItem("stz_chat_sidebar_v2", JSON.stringify({
+      open: true,
+      activeId: "chat-links",
+      conversations: [{
+        id: "chat-links",
+        title: "Turnos",
+        messages: '<div class="stzc-msg stzc-msg--user">Quiero un turno</div>' +
+          '<div class="stzc-msg stzc-msg--bot">Mirá <a id="l-home" href="/">Servicios y turnos</a>, ' +
+          '<a id="l-hash" href="/#lista">la lista</a>, <a id="l-other" href="/about.html">Centros de salud</a> y ' +
+          '<a id="l-out" href="https://example.test/x" target="_blank" rel="noopener">otro sitio</a>.</div>',
+        hasUserMessage: true,
+        welcomed: true,
+        hidratado: true,
+        whatsapp: "",
+        createdAt: now,
+        updatedAt: now,
+      }],
+    }));
+  });
+  await page.goto(ORIGIN + "/", { waitUntil: "load" });
+  await page.locator("#stz-chat-panel").waitFor({ state: "visible" });
+  await page.evaluate(() => {
+    const main = document.querySelector("main");
+    const tall = document.createElement("div");
+    tall.style.height = "3000px";
+    main.appendChild(tall);
+    const lista = document.createElement("section");
+    lista.id = "lista";
+    lista.textContent = "Lista de servicios";
+    lista.style.height = "1500px";
+    main.appendChild(lista);
+    window.__sameDocument = true;
+  });
+}
+const chatState = (page) => page.evaluate(() => ({
+  panelOpen: !document.getElementById("stz-chat-panel").hidden,
+  stored: JSON.parse(sessionStorage.getItem("stz_chat_sidebar_v2") || "{}").open === true,
+  sameDocument: window.__sameDocument === true,
+  path: location.pathname,
+}));
+
+test("J8 on a phone: a hash link of the page already shown folds the chat and the browser navigates (hashchange fires)", async () => {
+  await withPage(async (page) => {
+    await chatWithLinks(page);
+    // what a page's own tabs listen to (account.mjs): the widget must not eat it
+    await page.evaluate(() => { window.addEventListener("hashchange", () => { window.__hashchanges = (window.__hashchanges || 0) + 1; }); });
+    await page.locator("#l-hash").click();
+    await page.waitForFunction(() => window.__hashchanges === 1);
+    assert.deepEqual(await chatState(page), { panelOpen: false, stored: false, sameDocument: true, path: "/" });
+    assert.equal(await page.evaluate(() => location.hash), "#lista");
+    await page.waitForFunction(() => {
+      const top = document.getElementById("lista").getBoundingClientRect().top;
+      return top >= -2 && top < window.innerHeight / 2;
+    });
+  }, { width: 390, height: 844 });
+});
+
+test("J8 on a phone: a link to the page already shown folds the chat and loads the page again", async () => {
+  await withPage(async (page) => {
+    await chatWithLinks(page);
+    // the list the chat just changed (/my-requests after a booking) must be read again
+    await page.locator("#l-home").click();
+    // the launcher is mounted before the panel: wait for both, the state reads the panel
+    await page.waitForFunction(() => window.__sameDocument !== true && !!document.getElementById("stz-chat-launcher") && !!document.getElementById("stz-chat-panel"));
+    assert.deepEqual(await chatState(page), { panelOpen: false, stored: false, sameDocument: false, path: "/" });
+  }, { width: 390, height: 844 });
+});
+
+test("J8 on a phone: a chat link to another page of the site does not reopen the chat over it", async () => {
+  await withPage(async (page) => {
+    await chatWithLinks(page);
+    await Promise.all([
+      page.waitForURL(ORIGIN + "/about.html"),
+      page.locator("#l-other").click(),
+    ]);
+    await page.locator("#stz-chat-launcher").waitFor({ state: "visible" });
+    assert.deepEqual(await chatState(page), { panelOpen: false, stored: false, sameDocument: false, path: "/about.html" });
+    assert.equal(await page.locator("h1").innerText(), "About");
+  }, { width: 390, height: 844 });
+});
+
+test("J8 on a phone: a link that opens another tab leaves the chat as it was", async () => {
+  await withPage(async (page) => {
+    await chatWithLinks(page);
+    await page.route("https://example.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<p>out</p>" }));
+    const popup = page.waitForEvent("popup");
+    await page.locator("#l-out").click();
+    await (await popup).close();
+    assert.deepEqual(await chatState(page), { panelOpen: true, stored: true, sameDocument: true, path: "/" });
+  }, { width: 390, height: 844 });
+});
+
+test("J8 on a wide screen: the chat is a rail beside the page, so it stays and the page beside it moves", async () => {
+  await withPage(async (page) => {
+    await chatWithLinks(page);
+    // The rail does not cover the page: the page column ends where the rail starts.
+    // (the column narrows in a short transition: a retrying wait, not a pause)
+    await page.waitForFunction(() =>
+      document.getElementById("stzc-page").getBoundingClientRect().right <=
+      document.getElementById("stz-chat-panel").getBoundingClientRect().left + 1);
+    await page.locator("#l-hash").click();
+    assert.deepEqual(await chatState(page), { panelOpen: true, stored: true, sameDocument: true, path: "/" });
+    await page.waitForFunction(() => {
+      const top = document.getElementById("lista").getBoundingClientRect().top;
+      return top >= -2 && top < window.innerHeight / 2;
+    });
+    await Promise.all([
+      page.waitForURL(ORIGIN + "/about.html"),
+      page.locator("#l-other").click(),
+    ]);
+    await page.locator("#stz-chat-panel").waitFor({ state: "visible" });
+    assert.equal(await page.locator("h1").innerText(), "About");
+  }, { width: 1440, height: 900 });
 });

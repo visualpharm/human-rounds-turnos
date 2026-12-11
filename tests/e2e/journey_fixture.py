@@ -116,7 +116,8 @@ def cmd_seed_visit(args):
     already past -- the day queue lists the whole day) or "+N"/"-N" days (10:00);
     `at` ("HH:MM", installation time) overrides the hour. One doctor can hold
     one appointment per minute, so a journey seeding several visits spreads them.
-    With "account": true the patient also gets an account and a session.
+    With "account": true the patient also gets an account and a session; "solicitante" (a holder's
+    DNI) files it from that account for a person in their care.
     Same functions fixture.py --doctor-patients uses; nothing is hand-built."""
     from app.core import db_accounts
     from app.core import db_booking
@@ -134,7 +135,7 @@ def cmd_seed_visit(args):
         out["session"] = db_accounts.create_session(dni)
     sid = db_booking.create_booking_request(
         dni, s["nombre"], s["apellido"], s.get("nacimiento", "1984-03-02"), s.get("contacto"),
-        s["servicio_id"], s["centro"], solicitante_dni=dni)
+        s["servicio_id"], s["centro"], solicitante_dni=s.get("solicitante", dni))
     if s.get("pending"):
         # Still waiting for the desk; optionally already parked on a doctor (the queue's
         # suggestion / the desk's combo), exactly what /api/admin/requests/<id>/assign stores.
@@ -162,7 +163,10 @@ def cmd_seed_visit(args):
             doctor_id=s["doctor_id"], entry_mode="post_booking", request_id=sid, dni=dni,
             entered_name=s["nombre"], entered_surname=s["apellido"], matched=True)
         db_clinical.interview_update_analysis(iv["id"], "VERDE", "Synthetic journey interview.", {}, [], [], [], "fake-model")
-        db_clinical.interview_set_status(iv["id"], "done")
+        # "interview_done": false leaves it unfinished: the row's name then opens the appointment
+        # card (a finished interview opens the visit itself, 2026-11-29).
+        if s.get("interview_done", True):
+            db_clinical.interview_set_status(iv["id"], "done")
         intake_admin.set_doctor_override(s["doctor_id"], True)
         out["interview_id"] = iv["id"]
     _out(out)
@@ -427,7 +431,8 @@ def cmd_door(args):
     import hashlib
     from app.modules.intake import intake_admin
     token, doc = intake_admin.get_or_create_door_token(args.doctor)
-    out = {"token": token}
+    from app.core import site_identity
+    out = {"token": token, "entry_url": f"{site_identity.base_url()}/e/{token}"}
     if args.url:
         out["qr_svg"] = intake_admin._qr_svg(args.url)
         # Pillow stamps the creation/modification second into the file: leave those two entries out.

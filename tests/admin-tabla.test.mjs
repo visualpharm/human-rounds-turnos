@@ -4,7 +4,8 @@ import fs from 'node:fs';
 
 const src = fs.readFileSync(new URL('../static/platform/admin-table.mjs', import.meta.url), 'utf8');
 const cola = fs.readFileSync(new URL('../static/platform/admin-queue.mjs', import.meta.url), 'utf8');
-const colaTpl = fs.readFileSync(new URL('../templates/admin/cola.html', import.meta.url), 'utf8');
+const colaTable = fs.readFileSync(new URL('../static/platform/admin-queue-table.mjs', import.meta.url), 'utf8');
+const colaTpl =fs.readFileSync(new URL('../templates/admin/cola.html', import.meta.url), 'utf8');
 const directCss = fs.readFileSync(new URL('../static/root/admin-direct.css', import.meta.url), 'utf8');
 const content = fs.readFileSync(new URL('../static/platform/admin-content.mjs', import.meta.url), 'utf8');
 const patients = fs.readFileSync(new URL('../static/platform/admin-patients.mjs', import.meta.url), 'utf8');
@@ -27,19 +28,19 @@ test('la presentación de tabla y el selector de columnas existen antes del comp
 });
 
 test('la cola dejó de tener su propia copia y consume el motor compartido', () => {
-  assert.match(cola, /m\.crear\(\{/);
+  assert.match(cola, /m\.crear\(QueueTable\.engineConfig\(\{/);
   // lo propio de la pantalla se queda: columnas y prioridad de caída
   // (COLS as they are; with the HSI extension's button, the patient column
   // gets its room — launch plan P2, colsConHsi)
   assert.match(cola, /cols: colsConHsi,/);
   assert.match(cola, /function colsConHsi\(\) \{\n    var td = celdaHsi\(\);\n    if \(!td\) return COLS;/);
-  assert.match(cola, /drop: DROP/);
+  assert.match(colaTable, /drop: DROP\.slice\(\)/);
   // lo genérico se fue: nada de medir/arrastrar/persistir acá
   ['function autoFit\\(\\) \\{\\n    var host', 'USER_W', 'aplicarAnchos', 'leerAnchosGuardados']
     .forEach((frag) => assert.doesNotMatch(cola, new RegExp(frag), `sobró ${frag} en static/platform/admin-queue.mjs`));
   // y los anchos ya elegidos siguen valiendo: misma clave de localStorage
-  assert.match(cola, /almacen: LS_COLS/);
-  assert.match(cola, /var LS_COLS = "st_cola_cols";/);
+  assert.match(colaTable, /almacen: LS_COLS/);
+  assert.match(colaTable, /export const LS_COLS = "st_cola_cols";/);
 });
 
 test('la manija la monta el motor, no cada módulo en su HTML', () => {
@@ -92,7 +93,9 @@ test('una columna con `max` no arrastra a la tabla entera al ancho natural', () 
 });
 
 test('el ancho elegido a mano gana, se guarda y el doble click lo devuelve al auto', () => {
-  assert.match(src, /if \(USER_W\[c\.key\] > 0\) return USER_W\[c\.key\];/);
+  // Never narrower than the column's own floor (its heading, a whole value):
+  // a width saved by hand does not cut text (admin-1180).
+  assert.match(src, /if \(!sinUsuario && USER_W\[c\.key\] > 0\) return Math\.max\(USER_W\[c\.key\], minDe\(i\)\);/);
   assert.match(src, /_auto: function \(i\)/);
   assert.match(src, /delete USER_W\[COLS\[i\]\.key\];/);
   assert.match(src, /document\.addEventListener\("dblclick"/);
@@ -115,21 +118,34 @@ test('the column button sits in one place on every list: right end of the toolba
   // Pacientes, Usuarios and the catalog lists: `.cnt-toolbar-right`, first.
   // Pacientes has no create action in the toolbar (it sits on the title row),
   // so the column button is the only thing at the right end.
-  assert.match(patients, /'<\/div><div class="cnt-toolbar-right">'[\s\S]{0,400}COLPICK\.gearHtml\(\)[\s\S]{0,40}'<\/div><\/div>'/);
+  assert.match(patients, /tools: COLPICK && ITEMS\.length \? COLPICK\.gearHtml\(\) : ""\s*\}\)/);
   assert.doesNotMatch(patients, /gearHtml\(\)[^\n]*\+ nuevo/);
   // «Descargar» (the table engine's export button) sits right after it; the
   // create action is on the title row (one screen header, 2026-11-08).
   // Both only on a list worth filtering (Filters.filtersWorth, 2026-11-08 D14).
-  assert.match(users, /<\/select><\/div><div class="cnt-toolbar-right">'\s*\+ \(herramientas && COLPICK \? COLPICK\.gearHtml\(\) : ""\)\s*\+ \(herramientas && Table && Table\.exportHtml \? Table\.exportHtml\(\{ scope: "#usr-results" \}\) : ""\)\s*\+ '<\/div><\/div>'/);
+  assert.match(users, /tools: \(herramientas && COLPICK \? COLPICK\.gearHtml\(\) : ""\)\s*\+ \(herramientas && Table && Table\.exportHtml \? Table\.exportHtml\(\{ scope: "#usr-results" \}\) : ""\)\s*\}\);/);
   assert.match(users, /var herramientas = Filters\.filtersWorth\(items\.length\);/);
   assert.doesNotMatch(users, /cnt-add/);
-  assert.match(content, /html \+= '<div class="cnt-toolbar-right">';[\s\S]{0,200}html \+= catalogPicker\(tipo\)\.gearHtml\(\);/);
+  // A catalog list with a search or filters keeps it at the toolbar's end; a
+  // short list with neither (Centros) puts the same two icons on the title's
+  // line instead of a toolbar row with nothing on its left (2026-11-22).
+  assert.match(content, /var toolsHtml = catalogPicker\(tipo\)\.gearHtml\(\)\s*\+ \(Table && Table\.exportHtml/);
+  assert.match(content, /Filters\.toolbarHtml\(\{[\s\S]{0,260}tools: bulkHtml \+ toolsHtml\s*\}\)/);
+  assert.match(content, /var toolsInTitle = !searchable && !filtersHtml && !bulkHtml;/);
+  assert.match(content, /titleTools\(toolsInTitle \? toolsHtml : "", createAction\);/);
   // the rule is written where the button is built
   assert.match(src, /gearHtml: function \(clase\) \{\s*\/\/ ONE place on every list/);
 });
 
 test('the column button is an Icons8 file, never a drawn glyph', () => {
   assert.doesNotMatch(src, /view_column/);
+  // «Pacientes de hoy» draws the same button twice (server first paint, controller): the old
+  // ligature text inside it was read aloud as «view_column» next to «Elegir columnas» (review K13).
+  for (const file of ['static/platform/admin-queue.mjs', 'templates/admin/partials/day_queue_initial.html']) {
+    const queue = fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+    assert.doesNotMatch(queue, /view_column/, file);
+    assert.match(queue, /data-cola-gear aria-label=[\s\S]{0,160}<span class="adm-icon" aria-hidden="true"><\/span><\/button>/, file);
+  }
   assert.doesNotMatch(content, /<svg/);
   assert.match(directCss, /\.cnt-gear-btn \.adm-icon\{[^}]*mask:url\(\/static\/icons\/table-columns-sf-regular\.svg\) center\/contain no-repeat/);
   assert.doesNotMatch(directCss, /\.cnt-gear-btn \.adm-icon\{[^}]*linear-gradient/);

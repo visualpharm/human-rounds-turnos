@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="es" data-theme="{{ tid }}"><head><meta charset="utf-8">
+<html lang="{{ lang() }}" data-theme="{{ tid }}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>No tenés permiso · {{ brand }}</title>
+<title>{{ title }} · {{ brand }}</title>
 <meta name="robots" content="noindex,nofollow">
 {{ fonts }}
 <link rel="stylesheet" href="{{ human_rounds_css }}">
@@ -14,8 +14,8 @@ body{background:#f6f7f5;margin:0;color:#20231f}
 .forb .btn{margin-top:18px}
 </style></head><body>
 <main class="forb">
-<h1>No tenés permiso para esta pantalla</h1>
-<p>Tu cuenta puede entrar al panel, pero no a<span class="forb-path">&nbsp;{{ shown }}</span>.</p>
-<p>Si necesitás este acceso, pedile a administración que lo habilite.</p>
-<a class="btn btn-ok btn-lg" href="/admin">Ir al panel</a>
+<h1>{{ title }}</h1>
+<p>{{ body }}<span class="forb-path">&nbsp;{{ shown }}</span>.</p>
+<p>{{ help }}</p>
+<a class="btn btn-ok btn-lg" href="/admin">{{ go }}</a>
 </main></body></html>

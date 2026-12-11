@@ -191,8 +191,8 @@ export function mountRunner(host, data) {
     if (outcome === 'ok') answerForm.append(choice('outcome', T('study.did_it', {}, '¿Pudiste?'), [
       ['ok', T('study.yes', {}, 'Sí')], ['doubt', T('study.doubt', {}, 'Con dudas')]]));
     answerForm.append(choice('ease', T('study.ease', {}, '¿Qué tan fácil fue?'), [
-      ['', T('study.choose_ease', {}, 'Elegí del 1 al 5')], ['1', T('study.ease1', {}, '1 · Muy difícil')],
-      ['2', '2'], ['3', '3'], ['4', '4'], ['5', T('study.ease5', {}, '5 · Muy fácil')]]),
+      ['', T('study.choose_ease', {}, 'Elegí del 1 al 5')], ['1', T('study.ease1', {}, '1: Muy difícil')],
+      ['2', '2'], ['3', '3'], ['4', '4'], ['5', T('study.ease5', {}, '5: Muy fácil')]]),
       comment('comment', T('study.comment', {}, 'Comentario (opcional, sin datos personales)')));
     const submit = element('button', T('study.next', {}, 'Siguiente tarea'), {type: 'submit', class: 'btn'});
     answerForm.append(submit); card.append(answerForm); answerForm.querySelector('select').focus();

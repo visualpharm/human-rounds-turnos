@@ -25,6 +25,8 @@ const FILES = {
   "/static/platform/admin-table.mjs": "static/platform/admin-table.mjs",
   "/static/platform/i18n.mjs": "static/platform/i18n.mjs",
   "/static/platform/admin-filter-controls.mjs": "static/platform/admin-filter-controls.mjs",
+  "/static/platform/admin-title.mjs": "static/platform/admin-title.mjs",
+  "/static/admin-shell.js": "static/root/admin-shell.js",
 };
 const STATIC = {
   "platform/dates.mjs": "/static/platform/dates.mjs",
@@ -34,6 +36,7 @@ const STATIC = {
   "platform/admin-table.mjs": "/static/platform/admin-table.mjs",
   "platform/i18n.mjs": "/static/platform/i18n.mjs",
   "platform/admin-filter-controls.mjs": "/static/platform/admin-filter-controls.mjs",
+  "platform/admin-title.mjs": "/static/platform/admin-title.mjs",
   "platform/admin-users.mjs": MODULE_PATH,
 };
 const ITEMS = [
@@ -56,7 +59,7 @@ function pageHtml({ screen = "usuarios", error = "No se pudo cargar. Reintentá.
         var status = document.getElementById("users-status");
         function fail() {
           var msg = (status && status.getAttribute("data-controller-load-error")) || ${JSON.stringify(error)};
-          if (sec) sec.innerHTML = '<p class="adm-empty" role="alert">' + msg + "</p>";
+          if (sec) sec.innerHTML = window.sanaEmptyState({ kind: "error", title: msg });
         }
         var url = window.SANA_STATIC && window.SANA_STATIC["platform/admin-users.mjs"];
         if (!url) { fail(); return; }
@@ -77,6 +80,7 @@ window.sanaImportStatic=function(name){return import(window.SANA_STATIC[name]);}
    data-controller-load-error="${error}"></p>
 <div id="med-user-panel"></div>
 ${extra}
+<script src="/static/admin-shell.js"></script>
 <script>${boot}</script>
 </body></html>`;
 }
@@ -464,58 +468,64 @@ test('clipboard completion is silent after leaving Users, and a fresh copy still
   });
 });
 
-for (const delivered of [true, false]) {
-  test(`legacy doctor invitation sends entered email and login, without clipboard or password (delivery=${delivered})`, async () => {
-    await withPage(async (page) => {
-      const requests = [];
-      let invited = false;
-      await page.route(`${ORIGIN}/**`, async (route) => {
-        const url = new URL(route.request().url());
-        if (url.pathname === '/api/admin/users/actions/invite') {
-          requests.push(route.request().postDataJSON());
-          invited = true;
-          return route.fulfill({ json: { ok: true, resultados: [{ ok: true, usuario: 'chosen.doctor',
-            email_enviado: delivered, email: 'doctor@example.test',
-            ...(delivered ? {} : { enlace: 'https://users-native.test/admin/reset?token=fixture' }) }] } });
-        }
-        if (url.pathname === '/api/admin/users' && invited) {
-          return route.fulfill({ json: { items: [...ITEMS, { usuario: 'chosen.doctor', rol: 'medico', medico_id: DOCTOR.id,
-            activo: true, cuenta_estado: 'invitado', email: 'doctor@example.test' }] } });
-        }
-        if (url.pathname === '/admin/doctors') {
-          return route.fulfill({ contentType: 'text/html', body: pageHtml({ screen: 'medicos' }) });
-        }
-        return fulfillFiles(route);
-      });
-      await page.goto(ORIGIN + '/admin/doctors');
-      await page.evaluate(async doctor => {
-        window.clipboardWrites = 0;
-        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
-          write: () => { window.clipboardWrites++; return Promise.resolve(); },
-          writeText: () => { window.clipboardWrites++; return Promise.resolve(); }
-        } });
-        const Users = await import(window.SANA_STATIC['platform/admin-users.mjs']);
-        await Users.mountDoctorUser(document.querySelector('#med-user-panel'), doctor.id, doctor).ready;
-      }, { ...DOCTOR, email: 'doctor@example.test' });
-      await page.locator('#doctor-user-new').fill('chosen.doctor');
-      // One email per doctor: the tab shows the record's, no second field.
-      assert.equal(await page.locator('#doctor-user-email').textContent(), 'doctor@example.test');
-      assert.equal(await page.locator('#doctor-user-create-form input[type="email"]').count(), 0);
-      await page.locator('#doctor-user-mode').selectOption('invite');
-      assert.equal(await page.locator('#doctor-user-create-form button').textContent(), 'Enviar invitación');
-      await page.locator('#doctor-user-create-form button').click();
-      await page.locator('#doctor-user-outcome .doctor-user-outcome').waitFor();
-      assert.deepEqual(requests, [{ medico_ids: [DOCTOR.id], usuario: 'chosen.doctor', email: 'doctor@example.test' }]);
-      // The invitation gave the doctor its account: it is shown inline, in its state.
-      assert.match(await page.locator('.doctor-user-summary').textContent(), /chosen\.doctor[\s\S]*Invitado/);
-      assert.match(await page.locator('#doctor-user-outcome').textContent(), delivered
-        ? /Invitación enviada a doctor@example\.test/ : /No se pudo enviar el email a doctor@example\.test/);
-      assert.equal(await page.locator('#doctor-user-outcome .doctor-user-link-input').count(), delivered ? 0 : 1);
-      assert.equal(await page.locator('#doctor-user-password').count(), 0);
-      assert.equal(await page.evaluate(() => window.clipboardWrites), 0);
+// The first «Invitar» of a doctor with no account is the same dialog as «Reenviar
+// invitación» (2026-11-26): the ready message and «Copiar mensaje», never the old
+// «Enlace de invitación» row. The account is created on the spot, nothing is sent.
+test('the first Invitar of a doctor without an account gives the ready message and Copiar mensaje', async () => {
+  await withPage(async (page) => {
+    const requests = [];
+    let invited = false;
+    const link = 'https://users-native.test/admin/reset?token=fixture';
+    await page.route(`${ORIGIN}/**`, async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === '/api/admin/users/actions/invite-link') {
+        requests.push(route.request().postDataJSON());
+        invited = true;
+        return route.fulfill({ json: { ok: true, resultados: [{ ok: true, usuario: 'chosen.doctor', email_enviado: false,
+          solo_enlace: true, enlace: link, nombre_pila: 'Diego', dias: 7 }] } });
+      }
+      if (url.pathname.startsWith('/api/admin/users/actions/')) {
+        requests.push({ unexpected: url.pathname });
+        return route.fulfill({ status: 500, json: { ok: false } });
+      }
+      if (url.pathname === '/api/admin/users' && invited) {
+        return route.fulfill({ json: { items: [...ITEMS, { usuario: 'chosen.doctor', rol: 'medico', medico_id: DOCTOR.id,
+          activo: true, cuenta_estado: 'invitado', email: 'doctor@example.test' }] } });
+      }
+      if (url.pathname === '/admin/doctors') {
+        return route.fulfill({ contentType: 'text/html', body: pageHtml({ screen: 'medicos' }) });
+      }
+      return fulfillFiles(route);
     });
+    await page.goto(ORIGIN + '/admin/doctors');
+    await page.evaluate(async doctor => {
+      window.clipboardTexts = [];
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: text => { window.clipboardTexts.push(text); return Promise.resolve(); }
+      } });
+      window.ClipboardItem = undefined;
+      const Users = await import(window.SANA_STATIC['platform/admin-users.mjs']);
+      await Users.mountDoctorUser(document.querySelector('#med-user-panel'), doctor.id, doctor).ready;
+    }, { ...DOCTOR, email: 'doctor@example.test' });
+    await page.locator('#doctor-user-new').fill('chosen.doctor');
+    assert.equal(await page.locator('#doctor-user-email').textContent(), 'doctor@example.test');
+    assert.equal(await page.locator('#doctor-user-create-form input[type="email"]').count(), 0);
+    await page.locator('#doctor-user-mode').selectOption('invite');
+    assert.equal(await page.locator('#doctor-user-create-form button').textContent(), 'Invitar');
+    await page.locator('#doctor-user-create-form button').click();
+    await page.locator('#doctor-user-outcome .doctor-user-message-input').waitFor();
+    assert.deepEqual(requests, [{ medico_ids: [DOCTOR.id], usuario: 'chosen.doctor', email: 'doctor@example.test' }]);
+    const message = await page.locator('#doctor-user-outcome .doctor-user-message-input').inputValue();
+    assert.ok(message.includes(link));
+    assert.equal(await page.locator('#doctor-user-outcome .doctor-user-link-input').count(), 0, 'no old «Enlace de invitación» row');
+    assert.equal(await page.locator('#doctor-user-password').count(), 0);
+    // The whole message shows: no inner scroll.
+    assert.equal(await page.locator('#doctor-user-outcome .doctor-user-message-input').evaluate(el => el.scrollHeight <= el.clientHeight + 1), true);
+    await page.locator('#doctor-user-outcome .doctor-user-link-copy').click();
+    await page.waitForFunction(() => window.clipboardTexts.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.clipboardTexts), [message]);
   });
-}
+});
 
 // Médico = usuario (responsable del producto, 2026-10-19): every doctor already has its account.
 // The Usuario tab shows it inline and invites it without asking for any field.
@@ -570,46 +580,44 @@ test('a never-invited doctor account is shown inline with Invitar and Usuario y 
   });
 });
 
-test('Invitar without an email hands back the one-use link and Copiar copies exactly that link', async () => {
+test('Invitar hands back a ready message with the one-use link and Copiar copies exactly that message', async () => {
   await withPage(async (page) => {
     const calls = [];
     const link = 'https://users-native.test/admin/reset?token=fixture';
     await mountAccount(page, { account: doctorAccount(), onAction: async (action, body) => {
       calls.push([action, body]);
-      return { result: { usuario: 'diego.rivera', email_enviado: false, enlace: link, cuenta_estado: 'invitado' },
+      return { result: { usuario: 'diego.rivera', email_enviado: false, solo_enlace: true, enlace: link, nombre_pila: 'Diego', dias: 7, cuenta_estado: 'invitado' },
         account: doctorAccount({ activo: true, cuenta_estado: 'invitado' }) };
     } });
     await page.locator('#doctor-user-invite-form button').click();
-    await page.locator('#doctor-user-outcome .doctor-user-link-input').waitFor();
-    assert.deepEqual(calls, [['invite', { medico_ids: [DOCTOR.id] }]]);
-    assert.equal(await page.locator('#doctor-user-outcome .doctor-user-link-input').inputValue(), link);
-    // The link alone is not enough without an email: the username goes with it.
-    assert.match(await page.locator('#doctor-user-outcome').textContent(), /Usuario\s*diego\.rivera/);
+    await page.locator('#doctor-user-outcome .doctor-user-message-input').waitFor();
+    assert.deepEqual(calls, [['invite-link', { medico_ids: [DOCTOR.id] }]]);
+    const message = await page.locator('#doctor-user-outcome .doctor-user-message-input').inputValue();
+    assert.match(message, /^Hola Diego, registrate en un minuto en /);
+    assert.ok(message.includes(link));
+    // No username and no password: the doctor types their own email on the link.
+    assert.doesNotMatch(await page.locator('#doctor-user-outcome').textContent(), /diego\.rivera/);
+    assert.equal(await page.locator('#doctor-user-outcome button').count(), 1, 'one copy button');
     assert.match(await page.locator('.doctor-user-summary').textContent(), /Invitado/);
-    assert.equal(await page.locator('#doctor-user-password-access').count(), 0, 'a password is only for a never-used account');
     await page.locator('#doctor-user-outcome .doctor-user-link-copy').click();
     await page.waitForFunction(() => window.clipboardTexts.length === 1);
-    assert.deepEqual(await page.evaluate(() => window.clipboardTexts), [link]);
-    assert.equal(await page.locator('#doctor-user-outcome .doctor-user-copy-status').textContent(), 'Enlace copiado.');
+    assert.deepEqual(await page.evaluate(() => window.clipboardTexts), [message]);
+    assert.equal(await page.locator('#doctor-user-outcome .doctor-user-copy-status').textContent(), 'Mensaje copiado.');
   });
 });
 
-test('Invitar with an email sends it and says to whom', async () => {
+test('Invitar with an email on file still only creates the link: nothing is sent', async () => {
   await withPage(async (page) => {
     const calls = [];
     await mountAccount(page, { account: doctorAccount({ email: 'diego@example.test' }), onAction: async (action, body) => {
       calls.push([action, body]);
-      return { result: { usuario: 'diego.rivera', email_enviado: true, email: 'diego@example.test' },
+      return { result: { usuario: 'diego.rivera', email_enviado: false, solo_enlace: true, enlace: 'https://users-native.test/x?token=t', nombre_pila: 'Diego', dias: 7 },
         account: doctorAccount({ activo: true, cuenta_estado: 'invitado', email: 'diego@example.test' }) };
     } });
-    // The address it goes to is the doctor's one email, read-only here.
-    assert.equal(await page.locator('#doctor-user-invite-email').textContent(), 'diego@example.test');
     await page.locator('#doctor-user-invite-form button').click();
-    await page.locator('#doctor-user-outcome .doctor-user-outcome').waitFor();
-    assert.deepEqual(calls, [['invite', { medico_ids: [DOCTOR.id] }]]);
-    assert.equal(await page.locator('#doctor-user-outcome').textContent(), 'Invitación enviada a diego@example.test.');
-    assert.equal(await page.locator('#doctor-user-outcome .doctor-user-link-input').count(), 0);
-    assert.equal(await page.locator('#doctor-user-invite-form button').textContent(), 'Reenviar invitación');
+    await page.locator('#doctor-user-outcome .doctor-user-message-input').waitFor();
+    assert.deepEqual(calls, [['invite-link', { medico_ids: [DOCTOR.id] }]]);
+    assert.doesNotMatch(await page.locator('#doctor-user-outcome').textContent(), /Invitación enviada/);
   });
 });
 
@@ -670,12 +678,13 @@ test('an account that already came in without an email does not ask for the invi
       assert.doesNotMatch(await page.locator('#med-user-panel').textContent(), /para que la invitación le llegue/, cuenta_estado);
     });
   }
-  // Still invited, or deactivated: the invitation is the next step, the hint stays.
+  // Still invited, or deactivated: the invitation is now a link the doctor
+  // registers with (2026-11-25), so no email is asked for here either.
   for (const account of [doctorAccount({ activo: true, cuenta_estado: 'invitado' }),
     doctorAccount({ activo: false, cuenta_estado: 'perfil_completo' })]) {
     await withPage(async (page) => {
       await mountAccount(page, { account, onAction: async () => ({ result: {} }) });
-      assert.match(await page.locator('#doctor-user-invite-email').textContent(), /para que la invitación le llegue/, account.cuenta_estado);
+      assert.equal(await page.locator('#doctor-user-invite-email').count(), 0, account.cuenta_estado);
     });
   }
 });
@@ -1002,7 +1011,7 @@ test("a Users list 401 the session check does not confirm shows the load error, 
       return fulfillFiles(route);
     });
     await page.goto(ORIGIN + "/admin/users", { waitUntil: "domcontentloaded" });
-    await page.locator("#sec-usuarios p.adm-empty:not([role])").waitFor();
+    await page.locator('#sec-usuarios [data-empty-state="error"]').waitFor();
     assert.match(await page.locator("#sec-usuarios").innerText(), /No se pudo cargar/);
   });
 });

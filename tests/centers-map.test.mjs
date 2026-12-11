@@ -7,22 +7,49 @@ import { fileURLToPath } from "node:url";
 // parts — which centers share a dot, and where the names go.
 const Map_ = await import("../static/platform/centers-map.mjs");
 
-const URL = "https://www.google.com/maps/dir/?api=1&destination=x";
-
-test("a center is drawn on the map only with a point and a route", () => {
-  assert.equal(Map_.hasPoint({ map_x: 0.1, map_y: 0.2, directions_url: URL }), true);
-  assert.equal(Map_.hasPoint({ map_x: 0.1, map_y: 0.2 }), false);
-  assert.equal(Map_.hasPoint({ map_y: 0.2, directions_url: URL }), false);
-  assert.equal(Map_.hasPoint({ map_x: "0.1", map_y: 0.2, directions_url: URL }), false);
+test("a center is drawn on the map with its point; the server gives one only where the place is known", () => {
+  assert.equal(Map_.hasPoint({ map_x: 0.1, map_y: 0.2 }), true);
+  assert.equal(Map_.hasPoint({ map_y: 0.2 }), false);
+  assert.equal(Map_.hasPoint({ map_x: "0.1", map_y: 0.2 }), false);
   assert.equal(Map_.hasPoint(null), false);
+});
+
+test("names and dots lead to our center pages, never to Google Maps (the product owner, 2026-11-19)", () => {
+  assert.equal(Map_.centerHref({ slug: "caps-norte" }), "/center/caps-norte");
+  assert.equal(Map_.centerHref({ slug: "zoonosis", href: "/zoonosis" }), "/zoonosis");
+  const g = { items: [
+    { slug: "hospital", name: "Hospital" },
+    { slug: "sangre", name: "Servicio de Sangre" },
+  ] };
+  const html = Map_.groupLines(g, (k, v, f) => f, (n) => n.replace("Servicio de ", ""));
+  assert.deepEqual([...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]), ["/center/hospital", "/center/sangre"]);
+  assert.ok(!/google|target=|aria-label|title=/.test(html), html);
+});
+
+test("a center at a place valid until a date says the date under its name, in plain ink", () => {
+  const g = { items: [{ slug: "caps-movil", name: "CAPS Móvil", address_until: "hasta el 30 de <noviembre>" }] };
+  const html = Map_.groupLines(g, (k, v, f) => f, (n) => n);
+  assert.match(html, /<a class="cmap-name cmap-name--main" href="\/center\/caps-movil">CAPS Móvil<\/a><span class="cmap-until">Hasta el 30 de &lt;noviembre&gt;<\/span>/);
+  // the brief form (the center alone) keeps its date
+  assert.match(Map_.groupLines(g, (k, v, f) => f, (n) => n, true), /cmap-until/);
+  assert.ok(!/cmap-until/.test(Map_.groupLines({ items: [{ slug: "x", name: "X" }] }, (k, v, f) => f, (n) => n)));
+  const src = readFileSync(fileURLToPath(new globalThis.URL("../static/platform/centers-map.mjs", import.meta.url)), "utf8");
+  const rule = /\.cmap-until\{[^}]*\}/.exec(src)[0];
+  assert.match(rule, /color:var\(--text\)/);
+  assert.match(rule, /font-size:var\(--fs-body\)/);
+});
+
+test("a name and its date measure as one box", () => {
+  assert.deepEqual(Map_.unionRect({ left: 10, top: 5, width: 40, height: 20 }, { left: 10, top: 25, width: 70, height: 18 }),
+    { left: 10, top: 5, width: 70, height: 38 });
 });
 
 test("centers at one street address share a group, the main one first; the rest stay off the map", () => {
   const groups = Map_.placeGroups([
-    { slug: "sangre", place: "av. 1 255", map_x: 0.5, map_y: 0.5, directions_url: URL },
-    { slug: "hospital", place: "av. 1 255", place_main: true, map_x: 0.51, map_y: 0.49, directions_url: URL },
-    { slug: "caps-norte", map_x: 0.2, map_y: 0.3, directions_url: URL },
-    { slug: "movil", directions_url: URL },
+    { slug: "sangre", place: "av. 1 255", map_x: 0.5, map_y: 0.5 },
+    { slug: "hospital", place: "av. 1 255", place_main: true, map_x: 0.51, map_y: 0.49 },
+    { slug: "caps-norte", map_x: 0.2, map_y: 0.3 },
+    { slug: "movil" },
   ]);
   assert.equal(groups.length, 2);
   assert.deepEqual(groups[0].items.map((c) => c.slug), ["hospital", "sangre"]);

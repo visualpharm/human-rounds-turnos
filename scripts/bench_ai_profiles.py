@@ -107,8 +107,8 @@ def load_verified_corpus(corpus_root: Path) -> List[Dict[str, Any]]:
     assets, cases = manifest.get("assets"), golden.get("cases")
     if manifest.get("manifest_version") != "1.0" or golden.get("schema_version") != "1.0":
         raise CorpusError("corpus schema version is unsupported")
-    if not isinstance(assets, list) or not isinstance(cases, list) or len(assets) != 15 or len(cases) != 15:
-        raise CorpusError("corpus must declare exactly fifteen assets and cases")
+    if not isinstance(assets, list) or not isinstance(cases, list) or len(assets) < 15 or len(cases) != len(assets):
+        raise CorpusError("corpus must declare at least fifteen assets and as many cases")
 
     asset_by_name: Dict[str, Dict[str, Any]] = {}
     for asset in assets:
@@ -272,6 +272,8 @@ class _FakeTransport:
         self.latencies_ms: List[float] = []
         self.payload_shapes: List[str] = []
         self.routes: List[tuple[str, str]] = []
+        self.pins: List[tuple[Any, Any]] = []  # (model, provider object) of every request
+        self.pin_table_ok = False
 
     def _reply(self, content: Any) -> Dict[str, Any]:
         return {"choices": [{"message": {"content": content}}], "usage": {"cost": 0}}
@@ -283,6 +285,7 @@ class _FakeTransport:
         started = time.perf_counter()
         try:
             self.routes.append((str(base_url or ""), str(api_key or "")))
+            self.pins.append((body.get("model"), body.get("provider")))
             messages = body.get("messages")
             if body.get("response_format") == {"type": "json_object"}:
                 content = messages[0]["content"] if isinstance(messages, list) and messages else None
@@ -334,17 +337,45 @@ class _FakeTransport:
 
     @staticmethod
     def _validate_translation_request(body: Mapping[str, Any]) -> None:
+        from app.ai import ai_client
         messages = body.get("messages")
-        if (set(body) != {"model", "temperature", "messages"}
+        # On the shared cloud profile ai_client adds its provider pin; nothing else may appear.
+        if (set(body) - {"provider"} != {"model", "temperature", "messages"}
+                or body.get("provider") != ai_client.provider_pin(model=body.get("model"))
                 or not isinstance(messages, list) or len(messages) != 2
                 or [item.get("role") for item in messages] != ["system", "user"]
                 or any(not isinstance(item.get("content"), str) or not item["content"]
                        for item in messages)):
             raise AssertionError("translation request shape is invalid")
 
+    def check_provider_routing(self) -> None:
+        """Every OpenRouter model the app routes by provider (ai_client.OPEN_MODEL_PROVIDERS, read live, never
+        copied here) must carry the pin the app builds for it: its providers in order, fallback only inside the
+        list, zero retention, no data collection; any other model keeps the single Vertex pin. Must run
+        while the profile is installed (the pin follows the profile and the settings)."""
+        from app.ai import ai_client
+        models = list(ai_client.OPEN_MODEL_PROVIDERS) + ["offline-conformance-model"]
+        ok = True
+        for model in models:
+            pin = ai_client.provider_pin(self.profile_name, model)
+            if self.profile_name != "cloud_shared":
+                ok = ok and pin is None
+                continue
+            routed = ai_client.OPEN_MODEL_PROVIDERS.get(model)
+            only = list(routed) if routed else [ai_client.PINNED_PROVIDER]
+            ok = ok and bool(pin) and pin["only"] == only and pin["zdr"] is True \
+                and pin["data_collection"] == "deny" \
+                and pin["allow_fallbacks"] == (len(only) > 1) \
+                and (pin.get("order") == only if len(only) > 1 else "order" not in pin)
+        self.pin_table_ok = ok
+
     def routing_ok(self) -> bool:
+        from app.ai import ai_client
         expected = (PROFILE_DESTINATIONS[self.profile_name], PLACEHOLDER_KEY)
-        return bool(self.routes) and all(route == expected for route in self.routes)
+        pins_ok = all(provider == ai_client.provider_pin(self.profile_name, model)
+                      for model, provider in self.pins)
+        return (bool(self.routes) and all(route == expected for route in self.routes)
+                and pins_ok and self.pin_table_ok)
 
 
 @contextlib.contextmanager
@@ -477,6 +508,11 @@ def _run_chat_workload(chat_agent: Any, chat_tools: Any) -> bool:
         stack.enter_context(mock.patch.object(chat_agent.ai_health, "report", return_value=False))
         stack.enter_context(mock.patch.dict(chat_tools.TOOL_FNS, {"search_services": search_services}))
         stack.enter_context(mock.patch.object(chat_tools, "enlaces_para", return_value=[]))
+        # The reply's specialty names are rewritten in the visitor's language
+        # from the catalog and the pack's translation layer: not a seam to
+        # exercise offline (zero catalog reads).
+        stack.enter_context(mock.patch.object(chat_tools, "localizar_nombres",
+                                              side_effect=lambda texto, lang=None: texto))
         result = chat_agent.chat_full(
             None, "Which doctor should I see for a heart check?",
             "offline-conformance", "web",
@@ -525,6 +561,7 @@ def _run_workloads(cases: Iterable[Mapping[str, Any]], responses: Mapping[str, A
         dni = ocr_dni.leer_frente("data:image/jpeg;base64,/9j/2Q==", "image/jpeg")
     dni_ok = bool(dni.get("ok") and dni.get("patient", {}).get("dni") == "30123456")
     expected_shapes = {"referral", "chat_tool_turn", "translation", "dni_ocr"}
+    transport.check_provider_routing()
     return {
         "referral_passed": referral_passed,
         "referral_total": referral_total,

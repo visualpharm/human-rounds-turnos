@@ -359,6 +359,28 @@ class TestReport(Base):
         self.assertEqual((by["visit"], by["search"], by["done"]), (3, 2, 1))
         self.assertIn("cardiologia", json.dumps(out["busquedas"]))
 
+    def test_a_visit_arrives_from_one_place_once(self):
+        # «De dónde llegan» counts visits by the referrer of their first page: three pages of one
+        # visit from Google are one arrival, the pages after it (the site itself) are no arrival.
+        now = int(time.time())
+
+        def pv(jid, ref, ago):
+            e = _event("page_view", route="/", ref=ref, lang="es", device="mobile", jid=jid, pl="p" + (jid or "none0000"))
+            e["ts"] = now - ago
+            return e
+
+        db_stream.insert_events([
+            pv("v1aaaaaaaa", "www.google.com", 300), pv("v1aaaaaaaa", "internal", 200), pv("v1aaaaaaaa", "internal", 100),
+            pv("v2aaaaaaaa", "direct", 250), pv("v2aaaaaaaa", "internal", 150),
+            pv("v3aaaaaaaa", "www.google.com", 120),
+            pv(None, "l.instagram.com", 90),
+        ])
+        out = analytics_report.payload(30)
+        self.assertEqual({r["clave"]: r["n"] for r in out["origenes"]},
+                         {"www.google.com": 2, "direct": 1, "l.instagram.com": 1})
+        # the other rankings still count pages
+        self.assertEqual(out["dispositivos"], [{"clave": "mobile", "n": 7}])
+
     def test_funnel_never_grows_along_the_booking_path(self):
         def pv(jid, route, rid=None):
             return _event("page_view", route=route, rid=rid, ref="direct", lang="es", device="mobile",
@@ -382,6 +404,21 @@ class TestReport(Base):
         self.assertEqual(counts, sorted(counts, reverse=True), by)
         self.assertEqual(counts, [4, 2, 2, 2, 2])
         self.assertLessEqual(by["search"], by["visit"])
+
+    def test_most_viewed_pages_carry_the_catalog_name_not_the_slug(self):
+        # «Médico: Benitez hernan» read the slug with its accents and capitals lost (review 16.11).
+        def pv(jid, route, rid):
+            return _event("page_view", route=route, rid=rid, ref="direct", lang="es", device="mobile",
+                          jid=jid, pl="p" + jid)
+
+        db_stream.insert_events([pv("named00001", "/doctor/:id", "benitez-hernan"),
+                                 pv("named00002", "/doctor/:id", "gone-doctor")])
+        from app.patient_web import catalog
+        known = {"benitez-hernan": {"id": "benitez-hernan", "nombre": "Hernán Benítez"}}
+        with mock.patch.object(catalog, "doctor_by_id", side_effect=known.get):
+            rows = {r["clave"]: r for r in analytics_report.payload(30)["paginas"]}
+        self.assertEqual(rows["/doctor/:id|benitez-hernan"]["nombre"], "Hernán Benítez")
+        self.assertNotIn("nombre", rows["/doctor/:id|gone-doctor"])
 
     def test_report_reads_the_window_in_pages_not_all_at_once(self):
         db_stream.insert_events([_event("page_view", route="/", rid=None, ref="direct", lang="es",

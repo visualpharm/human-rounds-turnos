@@ -272,6 +272,43 @@ test("linea: a four-digit last value prints whole, not cut to «3.2…»", () =>
   assert.doesNotMatch(html, /…</);
 });
 
+test("linea: a point still being counted is a dashed stretch and a hollow point, never a fall drawn solid", () => {
+  const pts = [1200, 1300, 1250, 40].map((y, i) => ({ x: i, etiqueta: "D" + (i + 1), y, parcial: i === 3 }));
+  const html = C.linea([{ nombre: "Visitas", puntos: pts }], { ancho: 680 });
+  const lines = [...html.matchAll(/<polyline points="([^"]*)" style="([^"]*)"/g)];
+  const solid = lines.filter((l) => !/dasharray/.test(l[2]));
+  const dashed = lines.filter((l) => /dasharray/.test(l[2]));
+  assert.equal(solid.length, 1, "the complete days are one solid line");
+  assert.equal(solid[0][1].split(" ").length, 3, "the solid line stops at the last complete day");
+  assert.equal(dashed.length, 1, "one dashed stretch to today");
+  assert.equal(dashed[0][1].split(" ").length, 2);
+  assert.equal((html.match(/<circle [^>]*stroke:/g) || []).length, 1, "today is the one hollow point");
+  // the printed last value is the last complete day, not today's running count
+  assert.match(html, />1\.250</);
+  assert.doesNotMatch(html, />40</);
+});
+
+test("linea: the last value takes the side the dashed stretch leaves free", () => {
+  const labelY = (ys) => {
+    const pts = ys.map((y, i) => ({ x: i, etiqueta: "D" + (i + 1), y, parcial: i === ys.length - 1 }));
+    const html = C.linea([{ nombre: "Visitas", puntos: pts }], { ancho: 680 });
+    const dot = [...html.matchAll(/<circle cx="[^"]*" cy="([^"]*)"/g)][ys.length - 2];
+    const label = html.match(/<text[^>]*y="([^"]*)"[^>]*>1\.250</);
+    return { dot: Number(dot[1]), label: Number(label[1]) };
+  };
+  const falls = labelY([1200, 1300, 1250, 40]);
+  assert.ok(falls.label < falls.dot, "the stretch falls: the value sits above its point");
+  const rises = labelY([1200, 1300, 1250, 1400]);
+  assert.ok(rises.label > rises.dot, "the stretch rises: the value sits below its point");
+});
+
+test("lollipop: opts.anchoMax keeps a short ranking at the width of its content", () => {
+  const rows = [{ nombre: "Teléfono", valor: 39862 }, { nombre: "Computadora", valor: 12639 }];
+  assert.match(C.lollipop(rows, { ancho: 1100, anchoMax: 560 }), /viewBox="0 0 560 /);
+  assert.match(C.lollipop(rows, { ancho: 1100 }), /viewBox="0 0 1100 /);
+  assert.match(C.lollipop(rows, { ancho: 360, anchoMax: 560 }), /viewBox="0 0 360 /);
+});
+
 test("piramide: the longest bar leaves room for its count inside the chart", () => {
   const html = C.piramide([{ rango: "0-17", cantidad: 664, f: 384, m: 280 }, { rango: "30-44", cantidad: 1663, f: 1010, m: 653 }], { ancho: 360 });
   const i = html.indexOf(">1.010<");
@@ -818,10 +855,54 @@ test("scatter: every name or number is nearer in height to its own point than to
       for (const q of pts) {
         if (Math.abs(q.x - own.x) < 0.01 && Math.abs(q.y - own.y) < 0.01) continue;
         const dx = Math.max(x0 - q.x, 0, q.x - x1);
-        if (dx > 40) continue;
+        if (dx > 72) continue;
         assert.ok(Math.abs(cy - q.y) > propia,
           "«" + texto + "» at " + ancho + " is level with another point (" + q.x + "," + q.y + "), not its own (" + own.x + "," + own.y + ")");
       }
     }
   }
+});
+
+// browser-tests-1123 (Gestión at 1440): «Salud mental» dropped under-left of its
+// point, 24 px lower, and read as the name of the point under it. A name that is
+// drawn beside its point keeps its middle line within 14 px of that point's height.
+test("scatter: a one-line name stays within 14 px of its own point's height (Gestión demo data)", () => {
+  const d = [[49, 1552, "Cardiología"], [74, 1809, "Ginecología y obstetricia"], [64, 1307, "Salud mental"], [31, 408], [115, 1053, "Traumatología y kinesiología"],
+    [66, 498], [55, 358], [556, 3053, "Clínica y medicina general"], [78, 402], [126, 612], [266, 693, "Diagnóstico y imagen"]];
+  const html = C.scatter(d.map(([x, y, etiqueta]) => ({ x, y, etiqueta })), { ancho: 1176, ejeX: "Horas", ejeY: "Solicitudes", linea: { tipo: "diagonal", pendiente: 15.1, etiqueta: "equilibrio" } });
+  const t = html.match(/<text x="([\d.]+)" y="([\d.]+)" text-anchor="(\w+)" data-punto="([\d.]+),([\d.]+)"[^>]*>Salud mental</);
+  assert.ok(t, "«Salud mental» is drawn by its name");
+  const medio = +t[2] - 5;
+  assert.ok(Math.abs(medio - +t[5]) <= 14, "its middle line is " + Math.abs(medio - +t[5]).toFixed(1) + " px from its point's height");
+  assert.ok(Math.abs(+t[1] - +t[4]) <= 14, "and it is right beside the point");
+});
+
+// =====================================================================
+// honest axes (item 3, 2026-11-16): the frame is the data or the period
+// =====================================================================
+
+test("scatter: the Y axis comes from the points, a reference diagonal never stretches it", () => {
+  const rows = [{ x: 10, y: 3, etiqueta: "A" }, { x: 100, y: 8, etiqueta: "B" }];
+  const html = C.scatter(rows, { linea: { tipo: "diagonal", pendiente: 1, etiqueta: "1x" }, ejeX: "Demanda", ejeY: "Oferta" });
+  const yTicks = [...html.matchAll(/<text [^>]*text-anchor="end"[^>]*>([\d.,]+)<\/text>/g)].map(m => Number(m[1].replace(/\./g, "").replace(",", ".")));
+  assert.ok(yTicks.length >= 2, "the Y axis keeps its ticks");
+  assert.ok(Math.max(...yTicks) <= 10, "the top Y tick is a nice number just over the data (8), not the diagonal's 100: " + yTicks);
+});
+
+test("serieCalendario: a sparse daily series fills the period with zero days", () => {
+  const s = C.serieCalendario([{ fecha: "2026-11-03", total: 4 }, { fecha: "2026-11-01", total: 2 }], { desde: "2026-10-30", hasta: "2026-11-05" });
+  assert.deepEqual(s.map(r => r.fecha), ["2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05"]);
+  assert.deepEqual(s.map(r => r.total), [0, 0, 2, 0, 4, 0, 0]);
+});
+
+test("serieCalendario: a weekly series fills only its inner gaps and keeps its weekday", () => {
+  const s = C.serieCalendario([{ semana: "2026-10-05", n: 3 }, { semana: "2026-10-26", n: 1 }], { clave: "semana", paso: 7 });
+  assert.deepEqual(s.map(r => r.semana), ["2026-10-05", "2026-10-12", "2026-10-19", "2026-10-26"]);
+  assert.deepEqual(s.map(r => r.n), [3, 0, 0, 1]);
+});
+
+test("serieCalendario: no rows stay no rows, a frame never narrows the data", () => {
+  assert.deepEqual(C.serieCalendario([], { desde: "2026-11-01", hasta: "2026-11-05" }), []);
+  const s = C.serieCalendario([{ fecha: "2026-10-01", total: 1 }, { fecha: "2026-10-03", total: 1 }], { desde: "2026-10-02", hasta: "2026-10-02" });
+  assert.deepEqual(s.map(r => r.fecha), ["2026-10-01", "2026-10-02", "2026-10-03"]);
 });

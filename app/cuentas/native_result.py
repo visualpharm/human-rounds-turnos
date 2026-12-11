@@ -51,6 +51,7 @@ class Result:
         from starlette.responses import Response
         body = self.body_bytes()
         headers = dict(self.extra_headers)
-        headers["Content-Length"] = str(len(body))
+        if self.status not in (204, 304):  # a bodiless status carries no Content-Length
+            headers["Content-Length"] = str(len(body))
         return Response(content=body, status_code=self.status,
                          media_type=self.content_type, headers=headers)

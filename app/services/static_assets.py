@@ -195,7 +195,10 @@ def _cache_control(path, query):
             return "public, max-age=31536000, immutable"
         if lower.endswith((".js", ".css")):
             return "public, max-age=300"
-        return "public, max-age=86400"
+        # An un-versioned image or font (the icons the stylesheets name): a day
+        # fresh, then a week in which the browser shows its copy and revalidates
+        # it in the background (a 304), instead of a blocking round trip.
+        return "public, max-age=86400, stale-while-revalidate=604800"
     return "no-cache"
 
 

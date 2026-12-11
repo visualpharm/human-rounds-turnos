@@ -61,21 +61,21 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 2, \"sobreturno\": false, \"sin_ficha\": false, \"turno_dt\": \"<ts>\", \"paciente\": \"Gómez, Marta\", \"servicio\": \"Medicina general\", \"hsi\": {\"conectado\": false, \"estado\": \"skip\", \"extension\": \"https://chromewebstore.google.com/detail/<token>\", \"instalar\": {\"tienda\": \"https://chromewebstore.google.com/detail/<token>\", \"zip\": null, \"guia\": \"/api/admin/hsi-extension/guide.pdf\"}}}"
+   "body": "{\"ok\": true, \"id\": 2, \"sobreturno\": false, \"sin_ficha\": false, \"turno_dt\": \"<ts>\", \"paciente\": \"Gómez, Marta\", \"servicio\": \"Medicina general\", \"hsi\": {\"conectado\": false, \"estado\": \"skip\", \"extension\": \"https://chromewebstore.google.com/detail/<token>\", \"instalar\": {\"tienda\": \"https://chromewebstore.google.com/detail/<token>\", \"zip\": null, \"guia\": \"/api/admin/hsi-extension/guide.pdf\"}}, \"revision\": 1, \"revision_dia\": \"<volatile>\"}"
   },
   "valid": {
    "status": 200,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 2, \"sobreturno\": false, \"sin_ficha\": false, \"turno_dt\": \"<ts>\", \"paciente\": \"Gómez, Marta\", \"servicio\": \"Medicina general\", \"hsi\": {\"conectado\": false, \"estado\": \"skip\", \"extension\": \"https://chromewebstore.google.com/detail/<token>\", \"instalar\": {\"tienda\": \"https://chromewebstore.google.com/detail/<token>\", \"zip\": null, \"guia\": \"/api/admin/hsi-extension/guide.pdf\"}}}"
+   "body": "{\"ok\": true, \"id\": 2, \"sobreturno\": false, \"sin_ficha\": false, \"turno_dt\": \"<ts>\", \"paciente\": \"Gómez, Marta\", \"servicio\": \"Medicina general\", \"hsi\": {\"conectado\": false, \"estado\": \"skip\", \"extension\": \"https://chromewebstore.google.com/detail/<token>\", \"instalar\": {\"tienda\": \"https://chromewebstore.google.com/detail/<token>\", \"zip\": null, \"guia\": \"/api/admin/hsi-extension/guide.pdf\"}}, \"revision\": 1, \"revision_dia\": \"<volatile>\"}"
   },
   "valid + unknown field": {
    "status": 200,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 2, \"sobreturno\": false, \"sin_ficha\": false, \"turno_dt\": \"<ts>\", \"paciente\": \"Gómez, Marta\", \"servicio\": \"Medicina general\", \"hsi\": {\"conectado\": false, \"estado\": \"skip\", \"extension\": \"https://chromewebstore.google.com/detail/<token>\", \"instalar\": {\"tienda\": \"https://chromewebstore.google.com/detail/<token>\", \"zip\": null, \"guia\": \"/api/admin/hsi-extension/guide.pdf\"}}}"
+   "body": "{\"ok\": true, \"id\": 2, \"sobreturno\": false, \"sin_ficha\": false, \"turno_dt\": \"<ts>\", \"paciente\": \"Gómez, Marta\", \"servicio\": \"Medicina general\", \"hsi\": {\"conectado\": false, \"estado\": \"skip\", \"extension\": \"https://chromewebstore.google.com/detail/<token>\", \"instalar\": {\"tienda\": \"https://chromewebstore.google.com/detail/<token>\", \"zip\": null, \"guia\": \"/api/admin/hsi-extension/guide.pdf\"}}, \"revision\": 1, \"revision_dia\": \"<volatile>\"}"
   },
   "dni=int": {
    "status": 400,
@@ -110,7 +110,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 2, \"sobreturno\": false, \"sin_ficha\": true, \"turno_dt\": \"<ts>\", \"paciente\": \"control\", \"servicio\": \"Medicina general\", \"hsi\": {\"conectado\": false, \"estado\": \"skip\", \"extension\": \"https://chromewebstore.google.com/detail/<token>\", \"instalar\": {\"tienda\": \"https://chromewebstore.google.com/detail/<token>\", \"zip\": null, \"guia\": \"/api/admin/hsi-extension/guide.pdf\"}}}"
+   "body": "{\"ok\": true, \"id\": 2, \"sobreturno\": false, \"sin_ficha\": true, \"turno_dt\": \"<ts>\", \"paciente\": \"control\", \"servicio\": \"Medicina general\", \"hsi\": {\"conectado\": false, \"estado\": \"skip\", \"extension\": \"https://chromewebstore.google.com/detail/<token>\", \"instalar\": {\"tienda\": \"https://chromewebstore.google.com/detail/<token>\", \"zip\": null, \"guia\": \"/api/admin/hsi-extension/guide.pdf\"}}, \"revision\": 1, \"revision_dia\": \"<volatile>\"}"
   },
   "servicio_id=int": {
    "status": 400,
@@ -250,7 +250,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 2, \"sobreturno\": false, \"sin_ficha\": false, \"turno_dt\": \"<ts>\", \"paciente\": \"Gómez, Marta\", \"servicio\": \"Medicina general\", \"hsi\": {\"conectado\": false, \"estado\": \"skip\", \"extension\": \"https://chromewebstore.google.com/detail/<token>\", \"instalar\": {\"tienda\": \"https://chromewebstore.google.com/detail/<token>\", \"zip\": null, \"guia\": \"/api/admin/hsi-extension/guide.pdf\"}}}"
+   "body": "{\"ok\": true, \"id\": 2, \"sobreturno\": false, \"sin_ficha\": false, \"turno_dt\": \"<ts>\", \"paciente\": \"Gómez, Marta\", \"servicio\": \"Medicina general\", \"hsi\": {\"conectado\": false, \"estado\": \"skip\", \"extension\": \"https://chromewebstore.google.com/detail/<token>\", \"instalar\": {\"tienda\": \"https://chromewebstore.google.com/detail/<token>\", \"zip\": null, \"guia\": \"/api/admin/hsi-extension/guide.pdf\"}}, \"revision\": 1, \"revision_dia\": \"<volatile>\"}"
   },
   "nota=int": {
    "status": 400,
@@ -285,7 +285,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 2, \"sobreturno\": false, \"sin_ficha\": false, \"turno_dt\": \"<ts>\", \"paciente\": \"Gómez, Marta\", \"servicio\": \"Medicina general\", \"hsi\": {\"conectado\": false, \"estado\": \"skip\", \"extension\": \"https://chromewebstore.google.com/detail/<token>\", \"instalar\": {\"tienda\": \"https://chromewebstore.google.com/detail/<token>\", \"zip\": null, \"guia\": \"/api/admin/hsi-extension/guide.pdf\"}}}"
+   "body": "{\"ok\": true, \"id\": 2, \"sobreturno\": false, \"sin_ficha\": false, \"turno_dt\": \"<ts>\", \"paciente\": \"Gómez, Marta\", \"servicio\": \"Medicina general\", \"hsi\": {\"conectado\": false, \"estado\": \"skip\", \"extension\": \"https://chromewebstore.google.com/detail/<token>\", \"instalar\": {\"tienda\": \"https://chromewebstore.google.com/detail/<token>\", \"zip\": null, \"guia\": \"/api/admin/hsi-extension/guide.pdf\"}}, \"revision\": 1, \"revision_dia\": \"<volatile>\"}"
   },
   "sobreturno=int": {
    "status": 400,
@@ -865,21 +865,21 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"aprobada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": \"<ts>\", \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": \"skip\", \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
+   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"aprobada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": \"<ts>\", \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": \"skip\", \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"cualquiera\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
   },
   "valid": {
    "status": 200,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"aprobada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": \"<ts>\", \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": \"skip\", \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
+   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"aprobada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": \"<ts>\", \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": \"skip\", \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"cualquiera\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
   },
   "valid + unknown field": {
    "status": 200,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"aprobada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": \"<ts>\", \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": \"skip\", \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
+   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"aprobada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": \"<ts>\", \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": \"skip\", \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"cualquiera\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
   },
   "turno_dt=int": {
    "status": 400,
@@ -949,7 +949,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"aprobada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": \"<ts>\", \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": \"skip\", \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
+   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"aprobada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": \"<ts>\", \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": \"skip\", \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"cualquiera\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
   },
   "medico=int": {
    "status": 400,
@@ -984,7 +984,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"aprobada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": \"<ts>\", \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": \"skip\", \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": null, \"medico_asignado_id\": null, \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"\"}}"
+   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"aprobada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": \"<ts>\", \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": \"skip\", \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": null, \"medico_asignado_id\": null, \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"cualquiera\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"\"}}"
   },
   "sobreturno=int": {
    "status": 400,
@@ -1098,21 +1098,21 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"pendiente\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": null, \"resuelta_en\": null, \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
+   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"pendiente\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": null, \"resuelta_en\": null, \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"cualquiera\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
   },
   "valid": {
    "status": 200,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"pendiente\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": null, \"resuelta_en\": null, \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
+   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"pendiente\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": null, \"resuelta_en\": null, \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"cualquiera\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
   },
   "valid + unknown field": {
    "status": 200,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"pendiente\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": null, \"resuelta_en\": null, \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
+   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"pendiente\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": null, \"resuelta_en\": null, \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"cualquiera\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
   },
   "medico_id=int": {
    "status": 400,
@@ -1182,7 +1182,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"pendiente\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": null, \"resuelta_en\": null, \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
+   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"pendiente\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": null, \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": \"Juan González\", \"medico_asignado_id\": \"gonzalez-juan\", \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": null, \"resuelta_en\": null, \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"cualquiera\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"Juan González\"}}"
   },
   "no session: malformed": {
    "status": 401,
@@ -1785,21 +1785,21 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"rechazada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": \"sin cupo este mes\", \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": null, \"medico_asignado_id\": null, \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"\"}}"
+   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"rechazada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": \"sin cupo este mes\", \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": null, \"medico_asignado_id\": null, \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"cualquiera\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"\"}}"
   },
   "valid": {
    "status": 200,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"rechazada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": \"sin cupo este mes\", \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": null, \"medico_asignado_id\": null, \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"\"}}"
+   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"rechazada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": \"sin cupo este mes\", \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": null, \"medico_asignado_id\": null, \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"cualquiera\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"\"}}"
   },
   "valid + unknown field": {
    "status": 200,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"rechazada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": \"sin cupo este mes\", \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": null, \"medico_asignado_id\": null, \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"\"}}"
+   "body": "{\"ok\": true, \"solicitud\": {\"id\": 1, \"dni\": \"30999311\", \"nombre\": \"Marta\", \"apellido\": \"Gómez\", \"nacimiento\": \"1980-05-10\", \"sexo\": \"F\", \"contacto\": \"+542254000311\", \"servicio_id\": \"<token>\", \"centro_slug\": \"riverside-clinic\", \"estado\": \"rechazada\", \"orden_mime\": null, \"ai_json\": {\"pases\": 0, \"campos\": {}, \"modelo\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"verdict\": \"revision_manual\", \"confianza\": 0.0, \"costo_usd\": 0.0, \"documento\": {\"tipo\": null, \"es_orden\": true, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}}, \"motivo_rechazo\": \"sin cupo este mes\", \"turno_dt\": null, \"hsi_patient_id\": null, \"hsi_appointment_id\": null, \"hsi_estado\": null, \"asistencia\": null, \"asistencia_actualizada_en\": null, \"asistencia_actualizada_por\": null, \"sobreturno\": false, \"created\": \"<volatile>\", \"preferencia_horario\": null, \"solicitante_dni\": \"30999311\", \"medico_asignado\": null, \"medico_asignado_id\": null, \"recordatorio_dt\": null, \"entrevista_recordatorio_dt\": null, \"resuelta_por\": \"staff.acciones\", \"resuelta_en\": \"<ts>\", \"confirmacion\": null, \"confirmacion_en\": null, \"confirmacion_canal\": null, \"cancelada_en\": null, \"slot_medico_id\": null, \"nota_paciente\": null, \"reminder_skipped\": false, \"cualquiera\": false, \"orden_url\": \"/api/admin/order/1\", \"tiene_orden\": false, \"sin_medico\": false, \"medico_nombre\": \"\"}}"
   },
   "motivo=int": {
    "status": 400,
@@ -1835,6 +1835,169 @@
    "cache-control": "no-store",
    "content-encoding": null,
    "body": "{\"error\": \"falta el motivo del rechazo\"}"
+  },
+  "no session: malformed": {
+   "status": 401,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"no_autenticado\"}"
+  },
+  "no session: valid": {
+   "status": 401,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"no_autenticado\"}"
+  }
+ },
+ "POST /api/admin/requests/1/reschedule": {
+  "empty": {
+   "status": 409,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"Ese turno ya no está activo.\"}"
+  },
+  "malformed": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)\"}"
+  },
+  "not utf-8": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte\"}"
+  },
+  "utf-8 bom": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)\"}"
+  },
+  "array": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: el cuerpo: se esperaba un objeto\"}"
+  },
+  "null": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: el cuerpo: se esperaba un objeto\"}"
+  },
+  "string": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: el cuerpo: se esperaba un objeto\"}"
+  },
+  "number": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: el cuerpo: se esperaba un objeto\"}"
+  },
+  "valid as text/plain": {
+   "status": 409,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"Ese turno ya no está activo.\"}"
+  },
+  "valid": {
+   "status": 409,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"Ese turno ya no está activo.\"}"
+  },
+  "valid + unknown field": {
+   "status": 409,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"Ese turno ya no está activo.\"}"
+  },
+  "dia=int": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: campo dia: se esperaba texto\"}"
+  },
+  "dia=bool": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: campo dia: se esperaba texto\"}"
+  },
+  "dia=list": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: campo dia: se esperaba texto\"}"
+  },
+  "dia=object": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: campo dia: se esperaba texto\"}"
+  },
+  "dia=null": {
+   "status": 409,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"Ese turno ya no está activo.\"}"
+  },
+  "hora=int": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: campo hora: se esperaba texto\"}"
+  },
+  "hora=bool": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: campo hora: se esperaba texto\"}"
+  },
+  "hora=list": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: campo hora: se esperaba texto\"}"
+  },
+  "hora=object": {
+   "status": 400,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"JSON inválido: campo hora: se esperaba texto\"}"
+  },
+  "hora=null": {
+   "status": 409,
+   "content-type": "application/json; charset=utf-8",
+   "cache-control": "no-store",
+   "content-encoding": null,
+   "body": "{\"error\": \"Ese turno ya no está activo.\"}"
   },
   "no session: malformed": {
    "status": 401,

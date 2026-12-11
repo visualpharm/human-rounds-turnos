@@ -237,6 +237,45 @@ class TestCatalogSetDoctorEmail(DbCase):
         self.assertEqual(db_catalog.catalog_get("medicos", "8")["doc"], {"nombre": "gone"})
 
 
+class TestPackOnlyFieldsAreNeverAddedToARow(DbCase):
+    """The fields no panel form edits (`db_catalog.PACK_ONLY_FIELDS`, 2026-11-21) stay the pack's:
+    every writer starts from a merged document that carries them, and none adds them to a row."""
+
+    def test_a_new_row_is_written_without_them(self):
+        db_catalog.catalog_upsert("medicos", "7", {"nombre": "A", "genero": "f"})
+        db_catalog.catalog_upsert("servicios", "s", {"nombre": "S", "grupo": "G", "variante": "V"})
+        self.assertEqual(db_catalog.catalog_get("medicos", "7")["doc"], {"nombre": "A"})
+        self.assertEqual(db_catalog.catalog_get("servicios", "s")["doc"], {"nombre": "S"})
+
+    def test_an_existing_row_without_them_does_not_gain_them(self):
+        db_catalog.catalog_upsert("servicios", "s", {"nombre": "S"})
+        saved = db_catalog.catalog_upsert("servicios", "s", {"nombre": "S2", "grupo": "G", "variante": "V"})
+        self.assertEqual(saved["doc"], {"nombre": "S2"})
+
+    def test_a_row_that_holds_one_keeps_it_and_takes_its_new_value(self):
+        db_catalog.catalog_upsert("centros", "c", {"name": "C"})  # another type: untouched below
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("""INSERT INTO catalog (type, id, doc) VALUES ('servicios', 's', '{"nombre": "S", "grupo": ""}')""")
+        saved = db_catalog.catalog_upsert("servicios", "s", {"nombre": "S", "grupo": "Panel", "variante": "V"})
+        self.assertEqual(saved["doc"], {"nombre": "S", "grupo": "Panel"})
+        db_catalog.catalog_upsert("centros", "c", {"name": "C", "grupo": "G", "genero": "f"})
+        self.assertEqual(db_catalog.catalog_get("centros", "c")["doc"], {"name": "C", "grupo": "G", "genero": "f"})
+
+    def test_the_boolean_setter_and_the_doctor_email_create_rows_without_them(self):
+        db_catalog.catalog_set_boolean_many(
+            "medicos", [("7", {"id": "7", "nombre": "A", "genero": "f"})], "entrevista_habilitada", True)
+        self.assertEqual(db_catalog.catalog_get("medicos", "7")["doc"],
+                         {"id": "7", "nombre": "A", "entrevista_habilitada": True})
+        db_catalog.catalog_set_doctor_email({"id": "8", "nombre": "B", "genero": "m"}, "b@x.com")
+        self.assertEqual(db_catalog.catalog_get("medicos", "8")["doc"],
+                         {"id": "8", "nombre": "B", "email": "b@x.com"})
+
+    def test_the_callers_document_is_not_changed(self):
+        doc = {"nombre": "A", "genero": "f"}
+        db_catalog.catalog_upsert("medicos", "7", doc)
+        self.assertEqual(doc, {"nombre": "A", "genero": "f"})
+
+
 class TestCatalogDeletes(DbCase):
     def test_mark_deleted_updates_an_existing_row_only(self):
         created = db_catalog.catalog_upsert("centros", "a", {"n": 1})

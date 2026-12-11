@@ -13,10 +13,11 @@ const CHATS = read("app/modules/chat/admin_chats.html");
 const USABILITY = read("static/platform/admin-usability.mjs");
 const KNOWLEDGE = read("static/platform/admin-knowledge.mjs");
 
-test("Estado: a flagged cluster goes on top whole, the healthy ones behind one disclosure", () => {
-  // One card per cluster: never split into a flagged and a healthy half.
-  assert.match(SYSTEM, /\(flagged \? top : rest\)\.push\(card\(filas\)\)/);
-  assert.match(SYSTEM, /asks\(c\.estado\) \|\| \(c\.items \|\| \[\]\)\.some\(function \(it\) \{ return asks\(it\.estado\); \}\)/);
+test("Estado: the flagged rows on top, every healthy row behind one disclosure", () => {
+  // The split itself is exercised at runtime in admin-system-lifecycle-runtime
+  // (16.11: a flagged cluster no longer drags its healthy rows on top).
+  // The folded half carries its own marker: one [data-cluster] per cluster.
+  assert.match(SYSTEM, /if \(okRows\.length\) rest\.push\(card\(okRows, "data-cluster-rest"\)\)/);
   assert.match(SYSTEM, /<details class="sis-rest"' \+ \(top\.length \? "" : " open"\)/);
   // The dot marks only what asks for a hand.
   assert.match(SYSTEM, /estado === "warn" \|\| estado === "error" \? '<span class="sis-dot/);

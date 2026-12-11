@@ -87,24 +87,26 @@ test("J20 — a parent books a pediatric service for her child; the notice, the 
       await page.locator("#dep-nombre").fill(CHILD.nombre);
       await page.locator("#dep-apellido").fill(CHILD.apellido);
       await page.locator("#dep-nac").fill(nacimiento);
-      await form.locator(".dep-seg").getByText(CHILD.sexo, { exact: true }).click();
-      await page.locator("#dep-vinculo").selectOption("hijo");
+      await form.locator("#dep-sexo-seg").getByText(CHILD.sexo, { exact: true }).click();
+      await form.locator("#dep-vinculo").getByText("Hijo/a", { exact: true }).click();
     };
 
     // …a form without the sworn statement is refused with the server's own sentence;
     await fill();
     await save.click();
-    await expect(message, "no sworn statement: refused, said plainly").toHaveText("Confirmá que los datos son correctos");
+    // Each refusal is said at the field it is about (round 6 J85); the general line stays empty.
+    await expect(page.locator("#dep-ddjj-err"), "no sworn statement: refused, said plainly").toHaveText("Marcá la casilla de que los datos son correctos.");
+    await expect(message).toHaveText("");
     // …her own DNI is not the child's;
     await page.locator("#dep-ddjj").check();
     await page.locator("#dep-dni").fill(PARENT.dni);
     await save.click();
-    await expect(message).toHaveText("Ese DNI ya es el titular de la cuenta");
+    await expect(page.locator("#dep-dni-err")).toHaveText("Ese DNI ya es el titular de la cuenta");
     // …and a date that is not a date never reaches the server.
     await page.locator("#dep-dni").fill(CHILD.dni);
     await page.locator("#dep-nac").fill("31/02/2019");
     await save.click();
-    await expect(message).toHaveText("Revisá la fecha de nacimiento (DD/MM/AAAA).");
+    await expect(page.locator("#dep-nac-err")).toHaveText("Revisá la fecha de nacimiento (DD/MM/AAAA).");
     expect((await runFixture(app, "dependents", { dni: PARENT.dni })).dependents, "nothing was saved by the refusals").toEqual([]);
 
     await page.locator("#dep-nac").fill(CHILD.nacimiento);
@@ -193,7 +195,8 @@ test("J20 — a parent books a pediatric service for her child; the notice, the 
     await expect(page.locator("#svc-form-host")).toContainText("Tomás Madre", { useInnerText: true });
     await page.locator("#wz-send").click();
     await expect(page.locator("#svc-form-host"), "the limit is told in its own words")
-      .toContainText("Ya tenés 1 turno de Odontopediatría pedido sin atender, que es el máximo.", { useInnerText: true });
+      .toContainText("Ya tenés tu turno de Odontopediatría:", { useInnerText: true });
+    await expect(page.locator("#svc-form-host")).toContainText("Se puede tener uno por vez.", { useInnerText: true });
     expect((await runFixture(app, "requests", { dni: CHILD.dni })).requests.length, "still one request").toBe(1);
   });
 
@@ -252,8 +255,8 @@ test("J20 — a child outside the service's age range is told so, and no route b
     await page.locator("#dep-nombre").fill("Mateo");
     await page.locator("#dep-apellido").fill("Mayor");
     await page.locator("#dep-nac").fill("01/03/2012");
-    await form.locator(".dep-seg").getByText("Masculino", { exact: true }).click();
-    await page.locator("#dep-vinculo").selectOption("hijo");
+    await form.locator("#dep-sexo-seg").getByText("Masculino", { exact: true }).click();
+    await form.locator("#dep-vinculo").getByText("Hijo/a", { exact: true }).click();
     await page.locator("#dep-ddjj").check();
     await form.locator(".dep-save").click();
     const gate = page.locator("#svc-form-host .gate");

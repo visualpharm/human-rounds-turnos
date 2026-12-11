@@ -13,7 +13,7 @@
 //       where the screen carries AI content, next to it — never as a banner over an
 //       empty day, never over the list: since 2026-11-09 it sits in the appointment
 //       card, right above the text the AI wrote;
-//   R4  «Captura de síntomas» is a real switch of the panel (the one of «Límites»), at body
+//   R4  «Entrevista previa» is a real switch of the panel (the one of «Límites»), at body
 //       size, not a small line with a browser-default button; flipping it survives a reload;
 //   R5  «Horarios de atención» is not a stray link under the buttons: the doctor's
 //       schedules are «Mis agendas» in the section navigation.
@@ -54,6 +54,9 @@ test.use({
 const ART = "America/Argentina/Buenos_Aires";
 const DELHOY = { dni: "30555001", nombre: "Ana", apellido: "Delhoy", doctor_id: LEVIN.id, doctor_name: "Camila Levin",
   servicio_id: SERVICE_ID, centro: "sampleton-hospital" };
+// A second visit whose interview is not finished: its name opens the appointment card, where
+// Delhoy's (finished) opens the visit itself (2026-11-29), so the card's tests read this one.
+const PEREDA = { ...DELHOY, dni: "30555002", nombre: "Lia", apellido: "Pereda", interview_done: false, at: "10:00" };
 const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 const seededApps = new WeakMap(); // app -> the ART day its «today» visit was seeded for
 const artDay = () => new Intl.DateTimeFormat("en-CA", { timeZone: ART }).format(new Date());
@@ -85,6 +88,7 @@ async function seedToday(app, role) {
   if (!seededApps.has(app)) {
     await cardiologyEveryDay(role);
     await runFixture(app, "seed-visit", { spec: { ...DELHOY, when: "today", account: true } });
+    await runFixture(app, "seed-visit", { spec: { ...PEREDA, when: "today" } });
     // Her history for the attendance forecast («Historial»): came once, missed twice —
     // «Falta a veces», two amber bars of three (F1).
     for (const [when, asistencia] of [["-150", "presente"], ["-100", "ausente"], ["-50", "ausente"]]) {
@@ -93,6 +97,7 @@ async function seedToday(app, role) {
   } else {
     // Midnight ART passed since the seed: her visit (with its interview) on the new day.
     await runFixture(app, "seed-visit", { spec: { ...DELHOY, when: "today" } });
+    await runFixture(app, "seed-visit", { spec: { ...PEREDA, when: "today" } });
   }
   seededApps.set(app, today);
 }
@@ -124,7 +129,7 @@ async function openQueue(role, who, viewport, { interview = false, columns = nul
   }
   if (interview) await interviewServed(r.context);
   await r.page.goto("/admin/cola", { waitUntil: "load" });
-  await expect(r.page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12_000 });
+  await expect(r.page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout: 12_000 });
   await expect(r.page.locator("#sec-cola")).not.toHaveAttribute("aria-busy", "true");
   // The day's reconciling load repaints the screen once: measure after it, not across it.
   await expect(r.page.locator("#cola-live")).toHaveText(/\S/, { timeout: 12_000 });
@@ -221,7 +226,7 @@ for (const [label, viewport] of [["desktop 1440", DESKTOP], ["phone 390", PHONE]
     expect(fit.need, `the placeholder fits the box (${JSON.stringify(fit)})`).toBeLessThanOrEqual(fit.inner);
     // One left edge for everything under the title (the product owner 16.10, m410310).
     // Where each thing visibly starts: a box's edge, a paragraph's first letter.
-    const parts = [".queue-search", ".queue-date-label", ".queue-entrevista-switch"];
+    const parts = [".queue-search", ".queue-date-label"]; // the interview switch waits behind the settings icon (2026-11-28)
     for (const sel of parts) await expect(page.locator("#sec-cola " + sel)).toBeVisible();
     // The header is repainted while the day settles: compare the edges of the settled nodes.
     const edgesNow = () => page.evaluate((sels) => Object.fromEntries(sels.map((sel) => {
@@ -274,13 +279,71 @@ for (const width of [1024, 1280]) {
   });
 }
 
+// The tablet (641–1024): the summary column is not shown, and the «now» line spans every
+// column of the list. A summary taken out with display:none left one column more than
+// the colgroup names; that nameless column took half of the patient's width, the names
+// wrapped and «Asistencia» was cut (2026-11-28). The shown columns fill the table, the
+// patient's name is one line, no head is clipped.
+for (const width of [768, 1024]) {
+  test(`tablet ${width}: the day's columns fill the table, no head is cut and the name is one line`, async ({ app, role }, testInfo) => {
+    await seedToday(app, role);
+    const { page, errors } = await openQueue(role, LEVIN, { width, height: 900 }, { interview: true });
+    await expect(page.locator("#cola-results")).toContainText("Delhoy");
+    await shots(page, testInfo, `tablet-${width}`);
+    const probe = () => page.locator(".queue-table").evaluate((t) => {
+      const w = (el) => el.getBoundingClientRect().width;
+      const heads = [...t.querySelectorAll("thead th")];
+      const name = t.querySelector("tbody td[data-col='paciente'] a, tbody td[data-col='paciente'] button");
+      const range = document.createRange();
+      range.selectNodeContents(name);
+      return {
+        gap: Math.round(w(t) - heads.reduce((sum, th) => sum + w(th), 0)),
+        tableVsPane: Math.round(w(t.parentElement) - w(t)),
+        summary: Math.round(w(t.querySelector("thead th[data-col='resumen']"))),
+        cut: heads.filter((th) => th.dataset.col !== "resumen" && th.scrollWidth > th.clientWidth).map((th) => th.dataset.col),
+        nameLines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size,
+        patient: Math.round(w(t.querySelector("thead th[data-col='paciente']"))),
+      };
+    });
+    let got = {};
+    await expect.poll(async () => { got = await probe(); return [got.gap, got.tableVsPane, got.summary, got.cut.join(), got.nameLines]; },
+      { message: "every pixel of the table belongs to a named column" }).toEqual([0, 0, 0, "", 1]);
+    expect(got.patient, `the patient's column takes what the fixed ones leave: ${JSON.stringify(got)}`).toBeGreaterThanOrEqual(150);
+    expect(errors).toEqual([]);
+  });
+}
+
+// A day of another year carries its year («Dom 10 ene 2027»): on a phone the month's
+// button used to slide over the funnel (ui-expert review, 2026-11-16). The date breaks
+// instead, and every day control stays clear of the funnel and inside the row.
+for (const width of [390, 360]) {
+  test(`R1 (phone ${width}): a date with its year never pushes the month's button over the funnel`, async ({ app, role }, testInfo) => {
+    await seedToday(app, role);
+    const { page, errors } = await openQueue(role, LEVIN, { width, height: 844 }, { interview: true });
+    await expect(page.locator("#cola-results")).toContainText("Delhoy");
+    await expect(page.locator("#sec-cola [data-filter-toggle]")).toBeVisible();
+    await expect.poll(async () => (await dayControlBoxes(page)).length).toBeGreaterThanOrEqual(5);
+    await page.locator(".queue-date-label").evaluate((el) => { el.textContent = "Dom 10 ene 2027"; });
+    await shots(page, testInfo, `fecha-con-anio-${width}`);
+    const boxes = await page.evaluate(() => {
+      const box = (sel) => { const b = document.querySelector("#sec-cola " + sel).getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
+      return { month: box(".queue-month-btn"), funnel: box("[data-filter-toggle]"), date: box(".queue-date-label"), row: box(".queue-controls") };
+    });
+    const sameLine = boxes.month.bottom > boxes.funnel.top && boxes.funnel.bottom > boxes.month.top;
+    if (sameLine) expect(boxes.month.right, `the month's button ends before the funnel: ${JSON.stringify(boxes)}`).toBeLessThanOrEqual(boxes.funnel.left);
+    expect(boxes.funnel.right, "the funnel stays inside the row").toBeLessThanOrEqual(boxes.row.right + 0.5);
+    expect(boxes.date.right, "the date ends before the day's buttons").toBeLessThanOrEqual(boxes.month.left);
+    expect(errors).toEqual([]);
+  });
+}
+
 test("R3: the AI notice sits next to the AI content and never over an empty day", async ({ app, role }, testInfo) => {
   await seedToday(app, role);
   const ruiz = await openQueue(role, RUIZ, DESKTOP);
-  await expect(ruiz.page.locator("#sec-cola :is(.adm-empty, .queue-show-empty)")).toBeVisible();
+  await expect(ruiz.page.locator("#sec-cola :is(.adm-empty, .queue-show-empty)").first()).toBeVisible();
   await shots(ruiz.page, testInfo, "dia-vacio-1440");
   const phone = await openQueue(role, RUIZ, PHONE);
-  await expect(phone.page.locator("#sec-cola :is(.adm-empty, .queue-show-empty)")).toBeVisible();
+  await expect(phone.page.locator("#sec-cola :is(.adm-empty, .queue-show-empty)").first()).toBeVisible();
   await shots(phone.page, testInfo, "dia-vacio-390");
   await expect(ruiz.page.getByText(AI_NOTICE), "an empty day shows no AI notice").toHaveCount(0);
   await expect(phone.page.getByText(AI_NOTICE)).toHaveCount(0);
@@ -290,7 +353,8 @@ test("R3: the AI notice sits next to the AI content and never over an empty day"
   const levin = await openQueue(role, LEVIN, DESKTOP, { interview: true });
   await expect(levin.page.locator("#cola-results")).toContainText("Delhoy");
   await expect(levin.page.locator("#sec-cola").getByText(AI_NOTICE), "no notice over the list").toHaveCount(0);
-  await levin.page.locator("#cola-results tr", { hasText: "Delhoy" }).locator(".queue-pat-link").click();
+  await expect(levin.page.locator("#cola-results")).toContainText("Pereda");
+  await levin.page.locator("#cola-results tr", { hasText: "Pereda" }).locator(".queue-pat-link").click();
   const card = levin.page.locator(".queue-card");
   await expect(card).toBeVisible();
   const notice = card.getByText(AI_NOTICE);
@@ -304,12 +368,18 @@ test("R3: the AI notice sits next to the AI content and never over an empty day"
   await shots(levin.page, testInfo, "ficha-ia-1440");
 });
 
-test("R4: «Captura de síntomas» is the panel's switch at body size and its state survives a reload", async ({ app, role }) => {
+test("R4: «Entrevista previa» is the panel's switch at body size and its state survives a reload", async ({ app, role }) => {
   await seedToday(app, role);
   const { page } = await openQueue(role, RUIZ, DESKTOP);
+  // 2026-11-28: the practice settings wait behind the settings icon of the day's row.
   const row = page.locator(".queue-entrevista-cfg");
+  await expect(row).toBeHidden();
+  const settings = page.locator("[data-cola-settings]");
+  await expect(settings).toHaveAttribute("aria-expanded", "false");
+  await settings.click();
+  await expect(settings).toHaveAttribute("aria-expanded", "true");
   await expect(row).toBeVisible();
-  await expect(row.locator(".queue-entrevista-switch")).toContainText("Captura de síntomas");
+  await expect(row.locator(".queue-entrevista-switch")).toContainText("Entrevista previa");
   await expect(row.locator("button:not(.queue-icon-btn)"), "no browser-default button").toHaveCount(0);
   // «¿Qué es?» is an icon on the switch's line, with a whole tap area.
   const what = row.locator(".queue-icon-btn[data-cola-explainer]");
@@ -330,8 +400,15 @@ test("R4: «Captura de síntomas» is the panel's switch at body size and its st
 
   await row.locator(".hor-switch").click();
   await expect(sw).toBeChecked();
+  // The day repaints after the save: the open menu stays open.
+  await expect(row).toBeVisible();
+  await expect(row.locator("a"), "the door poster joins the menu once the capture is on").toHaveCount(1);
+  // A click outside the menu closes it.
+  await page.locator("#adm-h1").click();
+  await expect(row).toBeHidden();
   await page.reload({ waitUntil: "load" });
   await expect(page.locator(".queue-entrevista-cfg .hor-switch input")).toBeChecked({ timeout: 12_000 });
+  await page.locator("[data-cola-settings]").click();
   // back to how the doctor had it, saved before the next test reads it
   const saved = page.waitForResponse((res) => res.url().includes("my-settings") && res.request().method() === "POST");
   await page.locator(".queue-entrevista-cfg .hor-switch").click();
@@ -366,7 +443,7 @@ test("R7: the desk's first paint lists no doctor without appointments, and no co
   expect(section, "the patient of the day is in the first paint").toContain("Delhoy");
   expect(section, "no doctor without appointments in the first paint").not.toContain("Sergio Ruiz");
   await r.page.goto("/admin/cola", { waitUntil: "load" });
-  await expect(r.page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12_000 });
+  await expect(r.page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout: 12_000 });
   const more = r.page.locator("#sec-cola .queue-show-empty");
   if (await more.count()) await expect(more, "no number on the button").toHaveText("Ver agendas sin turnos");
   await expect(r.page.locator("#sec-cola"), "no «N agendas» counter").not.toContainText(/\d+ agendas?/);
@@ -378,8 +455,8 @@ test("R7: the desk's first paint lists no doctor without appointments, and no co
 test("R8: attendance is one compact control in the card; a recorded status is not a button", async ({ app, role }, testInfo) => {
   await seedToday(app, role);
   const { page } = await openQueue(role, LEVIN, DESKTOP);
-  await expect(page.locator("#cola-results")).toContainText("Delhoy");
-  const row = page.locator("#cola-results tr", { hasText: "Delhoy" });
+  await expect(page.locator("#cola-results")).toContainText("Pereda");
+  const row = page.locator("#cola-results tr", { hasText: "Pereda" });
   await expect(row, "no attendance in the row").not.toContainText(/Atendió|No vino/, { useInnerText: true });
   const card = await unmarkedCard(page);
   const seg = card.locator(".queue-attendance-btns");
@@ -403,18 +480,31 @@ test("R8: attendance is one compact control in the card; a recorded status is no
   }), { message: "a status in plain dark text, not a button nor a link" })
     .toEqual({ border: "0px", tag: "SPAN", color: ink });
   await expect(marked.locator(".attendance-dot--good")).toHaveCount(1);
-  await expect(row, "the row takes the done weight").toHaveClass(/(^|\s)queue-tr-done(\s|$)/);
   await shots(page, testInfo, "asistencia-marcada-1440");
   await card.locator(".solmod-x").click();
   await expect(card).toHaveCount(0);
+  await expect(row, "a seen patient leaves the «Por atender» list").toHaveCount(0);
+  await statusFilter(page, "todos");
+  await expect(row, "under «Todos» the row takes the done weight").toHaveClass(/(^|\s)queue-tr-done(\s|$)/);
+  await statusFilter(page, "");
 });
 
-// R8 records «Atendió» for Delhoy on the server (the pencil only reopens the buttons on
+// R8 records «Atendió» for Pereda on the server (the pencil only reopens the buttons on
 // this screen), so the tests below that need the unmarked card reopen it the same way.
+// The doctor's day lists who is still to be seen («Por atender»): a patient marked by an
+// earlier test leaves it, so a test that needs that row asks for «Todos» first (it is saved
+// with the doctor's preferences, so R11 puts the default back).
+async function statusFilter(page, value) {
+  const funnel = page.locator("#sec-cola [data-filter-toggle]");
+  if ((await funnel.getAttribute("aria-expanded")) !== "true") await funnel.click();
+  await page.locator("#sec-cola select[data-cola-estadofiltro]").selectOption(value);
+}
+
 async function unmarkedCard(page) {
   // The day's reconciling load repaints the rows: open the card after it, not before.
   await expect(page.locator("#cola-live")).toHaveText(/\S/, { timeout: 12_000 });
-  await page.locator("#cola-results tr", { hasText: "Delhoy" }).locator(".queue-pat-link").click();
+  if (!(await page.locator("#cola-results tr", { hasText: "Pereda" }).count())) await statusFilter(page, "todos");
+  await page.locator("#cola-results tr", { hasText: "Pereda" }).locator(".queue-pat-link").click();
   const card = page.locator(".queue-card");
   await expect(card).toBeVisible();
   const fix = card.locator(".queue-attendance-marked [data-corregir]");
@@ -438,7 +528,9 @@ for (const width of [390, 768, 1024, 1280, 1440]) {
         .filter(({ b }) => b.width > 0 && (b.right > pane.right + 1 || b.right > innerWidth + 1 || b.left < pane.left - 1))
         .map(({ cls, b }) => ({ cls, left: Math.round(b.left), right: Math.round(b.right) }));
       // Every control, triage chip and forecast fits its own column.
-      const spills = [...tr.children].flatMap((td) => {
+      // On the phone card the arrival's cell dissolves (display:contents, 2026-11-29): its content
+      // is laid out by the card itself, so there is no column box to measure.
+      const spills = [...tr.children].filter((td) => getComputedStyle(td).display !== "contents").flatMap((td) => {
         const box = td.getBoundingClientRect();
         return [...td.querySelectorAll("button:not(.queue-pat-link), .queue-triage, .queue-forecast")]
           .filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && (b.left < box.left - 1 || b.right > box.right + 1); })
@@ -476,7 +568,8 @@ for (const width of [1280, 1440]) {
     await seedToday(app, role);
     const { page } = await openQueue(role, account, { width, height: 900 }, { interview: true, columns });
     await expect(page.locator("#cola-results")).toContainText("Delhoy");
-    await expect(page.locator("#cola-results th[data-col=historial], #cola-results th[data-col=asistencia]"), "no history nor attendance column").toHaveCount(0);
+    // The attendance bars have their own column since 2026-11-28; the old history column stays gone.
+    await expect(page.locator("#cola-results th[data-col=historial]"), "no history column").toHaveCount(0);
     await saveShot(testInfo, page.locator("#cola-results thead"), testInfo.outputPath(`cola-encabezado-${who}-${width}.png`));
     await shots(page, testInfo, `encabezados-${who}-${width}`);
     const cut = () => page.evaluate(() => [...document.querySelectorAll("#cola-results th.cnt-th")].filter((th) => th.offsetParent).map((th) => {
@@ -521,27 +614,28 @@ test("R11: free hours are hidden until the checkbox, and the choice is remembere
   const { page } = await openQueue(role, LEVIN, DESKTOP);
   await expect(page.locator("#cola-results")).toContainText("Delhoy");
   const free = page.locator("#cola-results .queue-tr-free");
-  const box = page.getByRole("checkbox", { name: "Mostrar horarios libres" });
-  // The checkbox waits behind the funnel, closed again after a reload.
+  // On the doctor's own day «Horarios libres» is an option of the status filter (the
+  // checkbox is the desk's), behind the funnel, closed again after a reload.
+  const status = () => page.locator("#sec-cola select[data-cola-estadofiltro]");
   const openFilters = async () => {
     const funnel = page.locator("#sec-cola [data-filter-toggle]");
     if ((await funnel.getAttribute("aria-expanded")) !== "true") await funnel.click();
   };
   await openFilters();
-  await expect(box).not.toBeChecked();
+  await status().selectOption(""); // R9 may have left «Todos» in the saved preferences
   await expect(free, "no free hour rows by default").toHaveCount(0);
   let saved = page.waitForResponse((res) => res.url().includes("/api/admin/preferences") && res.request().method() !== "GET");
-  await box.check();
+  await status().selectOption("libres");
   await expect(free.first()).toBeVisible();
   await saved;
   await page.reload({ waitUntil: "load" });
   await expect(page.locator("#cola-live")).toHaveText(/\S/, { timeout: 12_000 });
   await openFilters();
-  await expect(page.getByRole("checkbox", { name: "Mostrar horarios libres" })).toBeChecked();
+  await expect(status()).toHaveValue("libres");
   await expect(free.first()).toBeVisible();
   // back to the default for the other screens
   saved = page.waitForResponse((res) => res.url().includes("/api/admin/preferences") && res.request().method() !== "GET");
-  await page.getByRole("checkbox", { name: "Mostrar horarios libres" }).uncheck();
+  await status().selectOption("");
   await expect(free).toHaveCount(0);
   await saved;
 });
@@ -558,28 +652,22 @@ async function shotOpen(page, testInfo, width) {
 }
 
 for (const [label, viewport] of [["desktop 1440", DESKTOP], ["phone 390", PHONE]]) {
-  test(`R12 (${label}): the history is three bars next to the name and they explain themselves`, async ({ app, role }, testInfo) => {
+  test(`R12 (${label}): the history is three bars and they explain themselves`, async ({ app, role }, testInfo) => {
     await seedToday(app, role);
     const { page, errors } = await openQueue(role, LEVIN, viewport);
     await expect(page.locator("#cola-results")).toContainText("Delhoy");
     const row = page.locator("#cola-results tr", { hasText: "Delhoy" });
-    const bars = row.locator(".queue-pat-line .queue-forecast");
+    // Their own column since 2026-11-28 (a line of the card on a phone), not the name's line.
+    const bars = row.locator(".queue-forecast");
     // 3 past visits, plus today's once R8/R9 have marked it (the file's tests share one database).
-    await expect(bars).toHaveAttribute("aria-label", /^Falta a veces · según [34] turnos$/);
+    await expect(bars).toHaveAttribute("aria-label", /^Falta a veces, según [34] turnos$/);
     await expect(bars.locator(".med-occupancy-segment")).toHaveCount(3);
     await expect(bars.locator(".med-occupancy-segment.is-filled")).toHaveCount(2);
-    // On the name's line, right after the name link.
-    const line = await row.locator(".queue-pat-line").evaluate((el) => {
-      const name = el.querySelector(".queue-pat-link").getBoundingClientRect();
-      const b = el.querySelector(".queue-forecast").getBoundingClientRect();
-      return { after: b.left >= name.right - 1, sameLine: Math.abs((b.top + b.bottom) / 2 - (name.top + name.bottom) / 2) <= 12 };
-    });
-    expect(line, "the bars follow the name on its line").toEqual({ after: true, sameLine: true });
     const pop = page.locator("#forecast-info-pop");
     const trigger = row.locator(".forecast-bars-btn");
     await trigger.click();
     await expect(pop).toBeVisible();
-    await expect(pop.locator(".forecast-pop-patient")).toHaveText(/^Falta a veces · según [34] turnos$/);
+    await expect(pop.locator(".forecast-pop-patient")).toHaveText(/^Falta a veces, según [34] turnos$/);
     for (const text of ["Viene siempre", "Falta a veces", "Falta seguido", "Sin historial todavía"]) await expect(pop).toContainText(text);
     const box = await stableBox(pop, "forecast popover");
     expect(box.x, "inside the screen").toBeGreaterThanOrEqual(0);

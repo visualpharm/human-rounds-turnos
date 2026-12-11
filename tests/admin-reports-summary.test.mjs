@@ -18,6 +18,17 @@ test('summary opens with actionable cards and no superficial hero', () => {
   assert.match(js, /run_rate_mensual_usd/);
 });
 
+// Critical review 2026-11-08, E7: a summary card and the report it opens say
+// the same number. The AI-cost card showed the projected monthly pace while
+// the report opens on the spend of the period.
+test('the AI-cost card shows the spend the report opens with', () => {
+  const card = js.slice(js.indexOf('function sumTileIa('), js.indexOf('function loginDonut('));
+  assert.match(card, /sumCard\(sub, fmtUsd\(r\.total_usd\), hallazgo\)/);
+  assert.doesNotMatch(card, /run_rate_mensual_usd/);
+  const lead = js.slice(js.indexOf('function kpisIaHtml('), js.indexOf('function chartOperaciones('));
+  assert.match(lead, /^function kpisIaHtml\(r, dias\) \{\s+return '<div class="rep-kpis">'\s+\+ kpiTile\(T\("admin\.reports\.reports\.gasto_en_dias"[^\n]*fmtUsd\(r\.total_usd\)\)/);
+});
+
 // Round 2026-07-22: cargaBandas (el invento "<50%/>=50%") murió — el responsable del producto lo
 // vetó explícitamente ("no inventes una división de 50%"). El reemplazo es
 // la misma curva de densidad compartida (Charts.densidad) que usa
@@ -154,7 +165,7 @@ test('Centros: triage stops being two columns — no rep-triage-cols, single flo
   assert.match(js, /Para aliviar al equipo/);
   assert.match(js, /Se decide no perseguir/);
   assert.match(js, /TRIAGE_GROUP_ICON/);
-  assert.match(js, /<h3 class="rep-triage-grupo">' \+ triageIconHtml\(/);
+  assert.match(js, /Title\.groupHtml\(\{ level: 3, cls: "rep-triage-grupo", html: triageIconHtml\(/);
 });
 
 // 2026-10-21: one Icons8 sf-regular icon per topic, never a pictograph; every
@@ -170,8 +181,8 @@ test('Centros: triage icons are Icons8 files of the project pack, no emoji', () 
 });
 
 test('Centros: jerarquía semántica H2 centro, H3 grupos y H4 temas', () => {
-  assert.match(js, /<h2 class="rep-centro-title">/);
-  assert.match(js, /<h3 class="rep-triage-grupo">/);
+  assert.match(js, /Title\.groupHtml\(\{\s*html: esc\(nombre\) \+ '<span class="rep-centro-rating">'/);
+  assert.match(js, /Title\.groupHtml\(\{ level: 3, cls: "rep-triage-grupo"/);
   assert.match(js, /<h4 class="rep-triage-topic-h">/);
 });
 
@@ -239,11 +250,12 @@ test('Resumen gains a Búsquedas card reusing the shared clustering function, no
   assert.match(sumTileBody, /clusterizarBusquedas\(/);
 });
 
-test('la pantalla de Reportes importa platform/search.mjs y espera las seis dependencias antes de pintar', () => {
+test('la pantalla de Reportes importa platform/search.mjs y espera las siete dependencias antes de pintar', () => {
   assert.match(js, /importStatic\(["']platform\/search\.mjs["']\)/);
   assert.match(js, /searchReady/);
-  // All six dependencies (the table engine for «Descargar» too) settle before the first route/fetch.
-  assert.match(js, /var dependencies = Promise\.all\(\[i18nReady, datesReady, chartsReady, searchReady, sessionReady, tableReady\]\);/);
+  // All seven dependencies (the table engine for «Descargar» and the shared
+  // group heading and table head too) settle before the first route/fetch.
+  assert.match(js, /var dependencies = Promise\.all\(\[i18nReady, datesReady, chartsReady, searchReady, sessionReady, tableReady, titleReady, filtersReady\]\);/);
   assert.match(js, /dispose\.ready = dependencies\.then\(function \(\) \{\s*\n\s*if \(!alive\(\)\) return null;\s*\n\s*ready = true;\s*\n\s*return route\(\);/);
   // The template's load deadline ends on .loaded (dependencies in), not on .ready (first data answer).
   assert.match(js, /dispose\.loaded = dependencies\.then\(function \(\) \{ return true; \}, function \(\) \{ return false; \}\);/);

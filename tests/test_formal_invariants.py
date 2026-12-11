@@ -98,7 +98,9 @@ def _required_columns(table):
 
 _FILLER = {"date": datetime(2000, 1, 1).date(), "jsonb": {}, "integer": 1,
            "bigint": 1, "boolean": False, "bytea": b""}
-_OVERRIDES = {("attendance_events", "attendance_to"): "presente"}
+_OVERRIDES = {("attendance_events", "attendance_to"): "presente",
+              ("patient_data_changes", "target"): "cuenta",
+              ("patient_data_changes", "field"): "nombre"}
 
 
 def _seed_row(table, values):
@@ -237,15 +239,26 @@ class TestChangeDniClosure(DbCase):
         self.assertFalse(db_accounts.change_dni(self.OLD, self.NEW))
 
     def test_uploaded_photo_follows_the_change(self):
+        # The photo is named by the account id (core/file_store): it stays the account's. A file from
+        # before, named by the old DNI, goes into the store under the account and leaves the old name.
+        import io
         import tempfile
+        from PIL import Image
         from app.cuentas import account_photo
+        _seed_row("users", {"dni": self.OLD})
+        self.assertTrue(db_accounts.change_dni(self.OLD, self.NEW))
+        [uid] = account_photo.user_ids(self.NEW)
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), (10, 20, 30)).save(buf, format="JPEG")
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(account_photo, "PHOTOS_DIR", tmp):
+                mock.patch.object(account_photo, "PHOTOS_DIR", tmp), \
+                mock.patch("app.core.db_backup.purged_file_record"):
             with open(os.path.join(tmp, f"{self.OLD}.jpg"), "wb") as fh:
-                fh.write(b"x")
+                fh.write(buf.getvalue())
             self.assertTrue(account_photo.move(self.OLD, self.NEW))
-            self.assertTrue(os.path.exists(os.path.join(tmp, f"{self.NEW}.jpg")))
+            self.assertEqual(len(account_photo.keys_of(uid)), 1)
             self.assertFalse(os.path.exists(os.path.join(tmp, f"{self.OLD}.jpg")))
+            self.assertEqual(account_photo.legacy_paths(self.NEW), [])
 
 
 # ---- 2. OneApprovedPerSlot for doctor-less services ----------------------

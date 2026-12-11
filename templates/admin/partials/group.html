@@ -1,0 +1,25 @@
+{#
+  templates/admin/partials/group.html — the Jinja mirror of THE group heading.
+
+  The heading of a group inside a screen (h2/h3 with what acts on that group
+  at the right edge of its line) is written once, by groupHtml() of
+  static/platform/admin-title.mjs. A screen whose page is rendered on the
+  server takes the SAME markup from this macro; it never writes the heading
+  itself.
+
+  This file is not a second design: `group` mirrors `groupHtml` byte for byte
+  (attr_text is the toolbar mirror's, the same rule as the module's
+  attrText). tests/admin-title-one-source.test.mjs renders both sides with
+  the same specs and compares them, so a change of the heading is made in
+  the module and repeated here, or that test is red.
+
+  `text` is escaped; `html` and `action` are markup (a `set` block of the
+  calling template, or Markup).
+#}
+{%- from "admin/partials/toolbar.html" import attr_text -%}
+{%- macro group(text='', html=none, level=2, action='', id='', attrs=none, cls='') -%}
+{%- set tag = 'h3' if level|string == '3' else 'h2' -%}
+<div class="adm-group{% if cls %} {{ cls }}{% endif %}"><{{ tag }} class="adm-group-h"{% if id %} id="{{ id }}"{% endif %}{{ attr_text(attrs) }}>
+{%- if html is not none %}{{ html }}{% else %}{{ '' if text is none else text }}{% endif %}</{{ tag }}>
+{%- if action %}<span class="adm-group-act">{{ action }}</span>{% endif %}</div>
+{%- endmacro -%}

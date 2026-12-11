@@ -64,10 +64,16 @@ test("a booking-window-only save of a scheduled service asks nothing and keeps t
   const saved = after.items.find((item) => item.id === scheduled.id);
   expect(saved.dias_anticipacion).toBe(15);
   expect(saved.apertura_turnos).toBe("08:00");
-  // The editor writes the default quotas back; days, hours and step are untouched.
-  const { cupos, ...savedWindow } = saved.agenda;
-  expect(savedWindow, "the service schedule is untouched").toEqual(scheduled.agenda);
-  expect(cupos || { web: 1, reservado: 0, sobreturnos: 0 }).toEqual({ web: 1, reservado: 0, sobreturnos: 0 });
+  // The editor writes the default quotas back, on the schedule or, for a schedule of `franjas`
+  // (the example town's since the public cut), on each one; days, hours and step are untouched.
+  // Both sides are compared without quotas, so a fixture that already carries them is not misread.
+  const DEFAULT_QUOTAS = { web: 1, reservado: 0, sobreturnos: 0 };
+  const noQuotas = ({ cupos, ...rest }) => rest;
+  const { franjas: savedBands = [], ...savedRoot } = saved.agenda;
+  const { franjas: storedBands = [], ...storedRoot } = scheduled.agenda;
+  expect(noQuotas(savedRoot), "the service schedule is untouched").toEqual(noQuotas(storedRoot));
+  expect(savedBands.map(noQuotas), "the service's bands are untouched").toEqual(storedBands.map(noQuotas));
+  for (const { cupos } of [saved.agenda, ...savedBands]) expect(cupos || DEFAULT_QUOTAS).toEqual(DEFAULT_QUOTAS);
   const doctorsAfter = await (await page.request.get("/api/admin/content/doctors")).json();
   const pick = (payload) => Object.fromEntries(payload.items.map((d) => [d.id, JSON.stringify(d.centros || d.agenda || null)]));
   expect(pick(doctorsAfter), "no doctor schedule was reset").toEqual(pick(doctorsBefore));

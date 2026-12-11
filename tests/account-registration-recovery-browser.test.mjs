@@ -64,6 +64,9 @@ async function enroll(page, lang = "es", phone = false) {
   if (lang === "es") await page.locator("#sc-dni").fill("05123456");
   await page.locator("#sc-nombre").fill("Demo");
   await page.locator("#sc-apellido").fill("Test");
+  // Sign-up is three short steps; «Seguir» opens the next one.
+  await page.locator('.sc-step[data-step="1"] .sc-step-next').click();
+  await page.locator('.sc-step[data-step="2"] .sc-step-next').click();
   await page.locator("#sc-email").fill("demo8+tag@example.invalid");
   if (phone) await page.locator("#sc-contacto").fill("+5492254000000");
   await page.locator("#sc-pass").fill("Synthetic +&'<> secret 8");
@@ -114,7 +117,9 @@ for (const lang of ["es", "en", "pt", "fr", "it", "de", "ru", "uk", "ja", "zh"])
     await page.waitForFunction(() => !document.querySelector("#sc-submit").disabled);
     assert.deepEqual(posts.at(-1), { path: "/api/account/recover", body: { email: "demo8+tag@example.invalid" } });
     await page.locator("#sc-swap").click();
-    assert.equal(await page.locator(lang === "es" ? "#sc-dni" : "#sc-email").inputValue(), "demo8+tag@example.invalid");
+    // Sign-in is one «DNI or email» field in every language (2026-11-29).
+    assert.equal(await page.locator("#sc-email").count(), 0);
+    assert.equal(await page.locator("#sc-dni").inputValue(), "demo8+tag@example.invalid");
     await page.locator("#sc-forgot").click();
     assert.equal(await input.inputValue(), "demo8+tag@example.invalid");
   });
@@ -141,7 +146,8 @@ test("repeated enrollment submit sends once and the refusal keeps the submitted 
     const requested = page.waitForRequest("**/api/account/register");
     await enroll(page);
     await requested;
-    await page.locator("#sc-dni").fill("06123456");
+    // The DNI sits in the finished (folded) first step; the second submit still comes from the last one.
+    await page.locator("#sc-dni").evaluate(el => { el.value = "06123456"; el.dispatchEvent(new Event("input", { bubbles: true })); });
     await page.locator("#sc-form").evaluate(form => form.requestSubmit());
     release();
     await page.locator("#sc-msg #sc-conflict-forgot").waitFor();
@@ -231,12 +237,21 @@ test("duplicate enrollment keeps what was typed and offers sign-in and recovery 
 
 // TASK-51: «2254» sat in the phone field as a VALUE, so typing the full
 // number after it gave 22542254000000. The area code is the placeholder's
-// example only; the field starts empty.
+// example only; the field starts empty. Round 54 review: the example comes from
+// the installation (/api/account/config telefono_pista), never a fixed 2254.
 test("the sign-up phone field starts empty; the area code is only the example", async t => {
+  const { page } = await fixture(t, { mode: "registro", config: { telefono_pista: "2254 550000" } });
+  const tel = page.locator("#sc-contacto");
+  assert.equal(await tel.inputValue(), "");
+  await page.waitForFunction(() => document.querySelector("#sc-contacto").getAttribute("placeholder") !== "");
+  assert.match(await tel.getAttribute("placeholder"), /^2254 /);
+});
+
+test("without an installation hint the sign-up phone example carries no area code", async t => {
   const { page } = await fixture(t, { mode: "registro" });
   const tel = page.locator("#sc-contacto");
   assert.equal(await tel.inputValue(), "");
-  assert.match(await tel.getAttribute("placeholder"), /^2254 /);
+  assert.equal(await tel.getAttribute("placeholder"), "");
 });
 
 test("recovery says what to do without an email: the admission desk adds one", async t => {
@@ -247,4 +262,30 @@ test("recovery says what to do without an email: the admission desk adds one", a
   assert.match(await help.textContent(), /email/i);
   assert.equal(await help.locator('a[href="/center/sampleton-hospital"]').textContent(), "Hospital Sampleton");
   assert.equal(await help.locator('a[href="tel:+541140000001"]').count(), 1);
+});
+
+test("sign-up steps: Seguir stops on a short DNI, Enter in an early step never posts, Cambiar reopens", async t => {
+  const { page, posts } = await fixture(t, { mode: "registro" });
+  const step = n => page.locator(`.sc-step[data-step="${n}"]`);
+  await page.locator("#sc-dni").fill("123");
+  await page.locator("#sc-nombre").fill("Demo");
+  await page.locator("#sc-apellido").fill("Test");
+  await step(1).locator(".sc-step-next").click();
+  assert.match(await step(1).getAttribute("class"), /is-open/);
+  assert.match(await step(1).locator(".sc-step-msg").textContent(), /7 a 9/);
+  // Enter in the first step is a «Seguir», never the registration POST.
+  await page.locator("#sc-dni").fill("05123456");
+  await page.locator("#sc-apellido").press("Enter");
+  await page.waitForFunction(() => document.querySelector('.sc-step[data-step="2"]').classList.contains("is-open"));
+  assert.match(await step(1).getAttribute("class"), /is-done/);
+  assert.match(await step(1).locator(".sc-step-sum").textContent(), /Demo Test, DNI 05/);
+  assert.equal(await step(1).locator(".sc-step-msg").textContent(), "");
+  await page.locator("#sc-dom-calle").press("Enter");
+  await page.waitForFunction(() => document.querySelector('.sc-step[data-step="3"]').classList.contains("is-open"));
+  assert.equal(posts.filter(p => p.path.endsWith("/register")).length, 0);
+  // «Cambiar» on a folded step opens it again and folds the rest.
+  await step(1).locator(".sc-step-edit").click();
+  assert.match(await step(1).getAttribute("class"), /is-open/);
+  assert.doesNotMatch(await step(3).getAttribute("class"), /is-open/);
+  assert.equal(posts.filter(p => p.path.endsWith("/register")).length, 0);
 });

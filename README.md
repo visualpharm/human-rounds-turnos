@@ -312,6 +312,8 @@ contract, backup/rollback steps, and release conventions →
 
 ## Roadmap
 
+The full high-level roadmap (product, grants, sales and partnerships, technical) is [ROADMAP.md](ROADMAP.md), which is the current one. Earlier directions, kept for reference:
+
 - **Teleconsultation** and a **clinical-history summary**, each as its own
   module against the same core. Design docs live in `docs/roadmap/`; neither is
   started.

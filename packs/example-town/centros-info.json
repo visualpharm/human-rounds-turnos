@@ -19,5 +19,9 @@
   "sampleton-hospital": {
     "photo": "/webdata/centro-photos/sampleton-hospital.webp?v=2",
     "credit": "Imagen generada (localidad ficticia)"
+  },
+  "sampleton-zoonosis": {
+    "photo": "/webdata/centro-photos/sampleton-zoonosis.webp?v=2",
+    "credit": "Imagen generada (localidad ficticia)"
   }
 }

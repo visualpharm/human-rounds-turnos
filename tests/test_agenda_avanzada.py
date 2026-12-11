@@ -131,8 +131,9 @@ class TestAgendaAvanzadaCatalogo(unittest.TestCase):
         self.assertIn("comparten horas", err)
         # Names the rows by their days and hours, never "franjas 1 y 2"
         # (on-site tester, 2026-10-21: the index did not say what to fix).
-        self.assertIn("09:00 a 10:00", err)
-        self.assertIn("09:40 a 10:20", err)
+        # Hours as the hospital writes them (critical review 2026-11-08, B15).
+        self.assertIn("Lunes de 9 a 10 h", err)
+        self.assertIn("Lunes de 9:40 a 10:20 h", err)
         self.assertNotIn("franjas 1 y 2", err)
         # One enabled block is enough: a legacy/off block must not shadow it.
         enabled = dict(base, cupos={**base["cupos"], "overbooking_percent": 20})

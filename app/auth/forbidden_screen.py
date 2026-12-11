@@ -10,6 +10,7 @@ stale bookmark deserves Spanish and a way back, not `{"error":
 
 from markupsafe import Markup
 
+from app.core import i18n
 from app.core import jinja_env
 from app.core import theme
 from app.core import static_fingerprint
@@ -22,7 +23,12 @@ def page_html(path):
     tid = theme.current()
     brand = theme.brand_name(tid)
     # Same primary button as the admin login (admin-gate.css .btn-ok.btn-lg): templates/forbidden-screen.html.
+    lang = i18n.active()
     return jinja_env.render(
         "forbidden-screen.html", tid=tid, brand=brand, shown=shown, fonts=Markup(theme.fonts(tid)),
+        title=i18n.t_or("admin.shell.forbidden.title", "No tenés permiso para esta pantalla", lang),
+        body=i18n.t_or("admin.shell.forbidden.body", "Tu cuenta puede entrar al panel, pero no a", lang),
+        help=i18n.t_or("admin.shell.forbidden.help", "Si necesitás este acceso, pedile a administración que lo habilite.", lang),
+        go=i18n.t_or("admin.shell.forbidden.go", "Ir al panel", lang),
         human_rounds_css=static_fingerprint.url("human-rounds.css"),
         admin_gate_css=static_fingerprint.url("admin-gate.css")).encode()

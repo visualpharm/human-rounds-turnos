@@ -484,7 +484,13 @@ test("a rejected controller import shows visible recovery with a working Reload 
   const menu = page.locator(".adm5-menu > summary");
   await menu.click();
   await expect(page.locator("#adm-nav")).toBeVisible();
-  await menu.click();
+  // The drawer becomes modal on the details' toggle event, a task after the click: Escape
+  // pressed before it is ignored, so wait for the modal state first.
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  // The open menu is a drawer over the bar: Escape closes it (2026-11-29).
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#adm-nav")).toBeHidden();
   expect(new URL(page.url()).pathname, "recovery keeps the direct URL").toBe("/admin/plan");
   await shot(testInfo, page, "recovery-controller-es-390");
   await page.unroute(ROADMAP_MODULE);

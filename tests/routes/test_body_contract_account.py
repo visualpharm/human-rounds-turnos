@@ -70,8 +70,10 @@ class TestAccountBodyContract(RouteTestCase):
         self.db.truncate_all()
         accounts._REGISTERED.clear()
         accounts._LOGIN_ATTEMPTS.clear()
-        for name in os.listdir(self._photos_tmp):
-            os.remove(os.path.join(self._photos_tmp, name))
+        accounts._OTP_SEND_IP.clear()
+        for name in os.listdir(self._photos_tmp):  # an account's photos are a directory per account id
+            path = os.path.join(self._photos_tmp, name)
+            shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
 
     def _anonymous(self):
         self._clean()

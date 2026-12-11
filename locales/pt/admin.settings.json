@@ -1,4 +1,6 @@
 {
+  "admin.settings.doctors_may_book": "Os médicos podem marcar consultas",
+  "admin.settings.doctors_edit_schedule": "Os médicos editam a própria agenda",
   "admin.settings.horizon_days": "Dias de antecedência",
   "admin.settings.opening_time": "Horário de abertura de agendamentos",
   "admin.settings.horizon_range": "Os dias de antecedência devem ser entre 1 e 365.",
@@ -17,5 +19,7 @@
   "admin.settings.holidays.bad_date": "Cada feriado precisa de uma data válida.",
   "admin.settings.holidays.no_name": "Cada feriado precisa de um nome.",
   "admin.settings.holidays.long_name": "O nome de um feriado pode ter até {max} caracteres.",
-  "admin.settings.holidays.too_many": "Podem ser carregados até {max} feriados."
+  "admin.settings.holidays.too_many": "Podem ser carregados até {max} feriados.",
+  "admin.settings.doctors_book_invalid": "Configuração de marcação de consultas por médicos inválida.",
+  "admin.settings.doctors_schedule_invalid": "Configuração de agendas de médicos inválida."
 }

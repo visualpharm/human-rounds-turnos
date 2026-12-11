@@ -140,11 +140,16 @@ test('«Resolver»: primero aprobar, debajo motivo + rechazar', () => {
 test('cada rama viene completa y la alternativa se apaga SIN pintar bloques', () => {
   assert.match(src, /function defaultMotivo\(/);
   assert.match(src, /function motivoLabel\(/);
-  assert.match(src, /const motivo0 = defaultMotivo\(s\)/);
+  // On screen the reason follows the AI and the agenda (admin review
+  // 2026-11-22, tests/admin-solicitudes-clip.test.mjs); bulk keeps defaultMotivo.
+  assert.match(src, /const motivo0 = motivoInicial\(s\)/);
   assert.match(src, /value="\$\{esc\(m\)\}"[^>]*>\$\{esc\(motivoLabel\(m\)\)\}/);
   assert.match(cola, /card card--sug-/);
-  // la única señal es la opacidad de la rama NO sugerida + el botón sólido
-  assert.match(cola, /\.card--sug-aprobar \.sol-res-sep,\.card--sug-rechazar \.sol-res-aprobar\{opacity:\.58;\}/);
+  // the non-suggested branch is quieted by the --hint-ink token, never by
+  // opacity (ui-expert 16.11: .58 left «Rechazar» at 3.08:1); the solid
+  // button marks the suggestion
+  assert.match(cola, /\.card--sug-rechazar \.sol-res-aprobar :is\(select,\.cmb-in,\.btn-ok\)\{color:var\(--hint-ink\);\}/);
+  assert.ok(!/\.card--sug-(aprobar|rechazar)[^{]*\{opacity:/.test(cola), 'no branch is dimmed by opacity');
   // Product owner, 2026-07-22: "don't invent the background blocks beneath accept and reject"
   assert.ok(!/\.sol-res-(aprobar|sep)\{background:/.test(cola),
     'ninguna rama de Resolver lleva fondo propio');
@@ -177,17 +182,19 @@ test('sin orden propone aprobar y la selección por lote empieza vacía', () => 
   assert.ok(!pageCheckbox.includes(' checked'));
 });
 
-test('Rechazar no sugerido es gris; el rojo queda para el sugerido', () => {
-  // Gris oscuro del panel (--hint-ink), no la escala translucida (responsable del producto 04.11).
+test('Rechazar se dibuja como Aprobar: contorno, y la misma pastilla cuando la IA lo sugiere', () => {
+  // Red is for errors only (critical review 2026-11-08, F14): no red ink,
+  // outline or fill on any «Rechazar».
   // The rule has to outrank the panel's `.adm5-main .btn.btn-no` (red ink and
   // outline), and covers the group's and the selection bar's «Rechazar» too.
   const gris = cola.match(/\.adm5-main \.sol-res \.btn\.btn-no,[^{]*\{[^}]*\}/)?.[0] || '';
-  assert.match(gris, /color:var\(--hint-ink\)/);
+  assert.match(gris, /color:var\(--text\)/);
   assert.match(gris, /border:1px solid var\(--border-strong\)/);
   assert.match(gris, /\.adm5-main \.btn\.sol-grp-btn\.btn-no/);
   assert.match(gris, /\.adm5-main \.sol-selbar \.btn\.btn-no/);
   assert.doesNotMatch(cola, /\.sol-res \.btn-no\{/, 'the bare rule alone loses to the panel');
-  assert.match(cola, /\.adm5-main \.sol-res \.btn\.btn-no\.btn-suggest\{[^}]*var\(--danger\)/);
+  assert.match(cola, /\.adm5-main \.sol-res \.btn\.btn-no\.btn-suggest\{background:var\(--btn-bg,var\(--accent\)\)/);
+  assert.doesNotMatch(cola, /\.btn-no[^{]*\{[^}]*var\(--danger/, 'no red on a Rechazar in Solicitudes');
   // Phone: only the grouped queue drops its header band; the flat and
   // resolved lists are sorted from it.
   assert.match(cola, /\.sol-q-clip \.sol-cols\{display:none;\}/);
@@ -334,10 +341,14 @@ test('la cola no tiene páginas: se cargan más (load-more) y se dice cuántas s
   // de catálogo y el fallback castellano, no el texto crudo.
   assert.match(cola, /admin\.queue\.solicitudes\.mostrando"[\s\S]*?"Mostrando " \+ o\.pie\.mostrando \+ " de " \+ o\.pie\.total\)\)/);
   assert.match(cola, /admin\.queue\.solicitudes\.cargar_mas"[\s\S]*?data-sol-mas>' \+ masTxt/);
-  assert.match(src, /COLA_LIMITE \+= COLA_LOTE/);
+  // Pendientes se ven TODAS, sin «Cargar más» (notas de accesibilidad del
+  // hospital, 2026-11-18: con lector de pantalla un botón al final de la
+  // lista esconde las que faltan). Sólo las resueltas cargan de a tandas.
+  assert.doesNotMatch(src, /COLA_LIMITE \+= COLA_LOTE/);
+  assert.doesNotMatch(src, /data-sol-grp-mas/);
+  assert.match(src, /const visibles = pend;/);
   // 2026-08-06: Aprobadas/Rechazadas/Todas dejaron el paginador (pagerHtml)
-  // por el MISMO load-more que Pendientes — con su propio cupo
-  // (COLA_LIMITE_RES) para no compartirlo con la cola de pendientes.
+  // por un load-more con su propio cupo (COLA_LIMITE_RES).
   assert.match(src, /COLA_LIMITE_RES \+= COLA_LOTE/);
   assert.ok(!/pagerHtml\([^)]*'pend'\)/.test(src));
   assert.ok(!/pagerHtml\([^)]*'list'\)/.test(src), 'el paginador de resueltas ya no se llama');
@@ -373,8 +384,13 @@ test('estado y sugerencia son selects del filtro; murieron las pastillas con con
   assert.ok(!src.includes('class="adm-filter on"') && !screen.includes('class="adm-filter on"'));
   // sólo Pendientes lleva conteo — nada de "Pendientes de revisión (N)" aparte
   assert.ok(!src.includes('Pendientes de revisión'));
-  // Never a counter (the product owner, 2026-10-14): neither in the option nor beside the title.
-  assert.doesNotMatch(src, /estado_pendientes_n/);
+  // No counter beside the title (the product owner, 2026-10-14). The one
+  // count left is inside the «Pendientes» option, the first thing a screen
+  // reader says on this filter, and a polite live line when it changes
+  // (hospital accessibility notes, 2026-11-18).
+  assert.match(src, /admin\.queue\.solicitudes\.estado_pendientes_n/);
+  assert.match(src, /admin\.queue\.solicitudes\.pendientes_anuncio/);
+  assert.match(screen, /id="sol-pend-live" class="sr-only" role="status" aria-live="polite"/);
   assert.doesNotMatch(src, /adm-h1-count/);
 });
 
@@ -486,7 +502,8 @@ test('mismo nombre en dos centros se distingue por el centro', () => {
   // como dos filas idénticas. El centro se agrega SÓLO a los repetidos.
   const fn = src.match(/function svcCombolItems\([\s\S]*?\n\}/)[0];
   assert.match(fn, /veces\[_norm\(x\.nombre\|\|''\)\] > 1 && x\.centro/);
-  assert.match(fn, /k: \(x\.palabras\|\|\[\]\)\.join\(' '\)/);
+  // the typed filter also finds a service by its centre and its doctors
+  assert.match(fn, /k: \[\.\.\.\(x\.palabras\|\|\[\]\), x\.centro \? cenNombre\(x\.centro\) : '',\s+\.\.\.medicosDe\(x\.id\)\.map\(m=>m\.nombre\)\]/);
 });
 
 test('el combo busca con stemming, no con substring crudo', () => {
@@ -525,4 +542,27 @@ test('los arreglos de un click dicen la salida del paciente, no su error', () =>
   assert.match(src, /const rej = card && card\.querySelector\('\[data-act="rechazar"\]'\);/);
   // un médico no resuelve solicitudes
   assert.match(src, /if\(!fixes\.length \|\| CURRENT_ROLE==='medico'\) return '';/);
+});
+
+test('«Lo que dice la orden»: una columna de etiquetas, una de valores, una de marcas', () => {
+  const t = src.match(/function camposTable\([\s\S]*?\n\}\n/)[0];
+  // toda fila lleva su etiqueta (nada de filas sin etiqueta al borde izquierdo)
+  assert.ok(!/campo-row-nolbl/.test(t), 'no quedan filas sin etiqueta');
+  assert.match(t, /<span class="k">\$\{esc\(p\.lbl\)\}<\/span>/);
+  // la marca coincide/vigente es una celda propia, fuera del valor
+  assert.match(t, /<span class="campo-ck">\$\{p\.ck\}<\/span>/);
+  assert.ok(!/cuerpo:`\$\{val\}\$\{extra\}\$\{ck\}`/.test(t), 'la marca no cuelga del valor');
+  // la grilla del panel: etiqueta | valor | marca, y los valores sin relleno propio
+  assert.match(cola, /\.sol-det \.campos\{display:grid;grid-template-columns:92px minmax\(0,1fr\) fit-content\(36%\);/);
+  assert.match(cola, /\.sol-det \.campo-edit,\.sol-det \.campo-row-nolbl \.campo-edit\{padding-left:0;margin-left:0;\}/);
+  // el valor editable no se subraya al pasar el mouse (parece link o tooltip)
+  assert.doesNotMatch(directCss, /\.campo-edit:hover\{[^}]*border-bottom/);
+  assert.doesNotMatch(directCss, /border-bottom:1px dashed/);
+});
+
+test('en el teléfono la hoja de la solicitud termina donde empiezan «Tu opinión» y «Ayuda»', () => {
+  assert.match(cola, /\.sol-det\{bottom:var\(--adm-float-room,0px\);\}/);
+  assert.match(cola, /\.sol-det::after\{display:none;\}/);
+  assert.match(cola, /max-height:calc\(100dvh - 64px - var\(--adm-float-room,0px\)\)/);
+  assert.match(cola, /\.sol-det-fondo\{display:block;position:fixed;inset:0 0 var\(--adm-float-room,0px\);/);
 });

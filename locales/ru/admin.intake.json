@@ -36,5 +36,5 @@
   "admin.intake.explainer.privacy": "перед отправкой текста ИИ имя, DNI, телефон и адрес заменяются метками. Фотографии, прикрепленные пациентом, отправляются как есть.",
   "admin.intake.explainer.privacy_link": "Политика конфиденциальности",
   "admin.intake.explainer.privacy_strong": "Данные:",
-  "admin.intake.explainer.summary": "Что такое сбор симптомов"
+  "admin.intake.explainer.summary": "Что такое предварительный опрос"
 }

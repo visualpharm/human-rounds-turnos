@@ -41,6 +41,18 @@ export function mountMyAppointments(options) {
   var Table = null;
   var tableReady = importStatic("platform/admin-table.mjs").then(function (m) { Table = m; return m; });
   var sessionReady = importStatic("platform/admin-session.mjs");
+  // The screen header's one owner (title, crumb, actions).
+  var Title = null;
+  var titleReady = importStatic("platform/admin-title.mjs").then(function (m) { Title = m; return m; });
+  // The table head's one source (admin-filter-controls.mjs headHtml).
+  var Filters = null;
+  var filtersReady = importStatic("platform/admin-filter-controls.mjs").then(function (m) { Filters = m; return m; });
+  // The attendance bars and their one explanation (attendance-forecast.mjs),
+  // shared with «Pacientes de hoy» and «Mis pacientes». Without the module
+  // the cell is empty — the agenda still loads.
+  var Forecast = null, forecastOff = null;
+  var forecastReady = importStatic("platform/attendance-forecast.mjs").then(function (m) { Forecast = m; })
+    .catch(function () { return null; });
 
   var $ = function (s, r) { return (r || root).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || root).querySelectorAll(s)); };
@@ -203,48 +215,23 @@ export function mountMyAppointments(options) {
     return Format.contactoQuienHtml(t, "");
   }
 
-  // Qué tan seguido viene esta persona (patient_ranking.py) — la MISMA celda
-  // que Pacientes de hoy, donde se llama "Historial". Acá la columna se llama
-  // "Asistencia" porque en esta tabla no hay ninguna otra que se llame así (no
-  // se marca presente/ausente desde Mis turnos). La etiqueta sale del `banda`
-  // del server vía catálogo (la `etiqueta` del server es castellano fijo y se
-  // colaba en los otros idiomas, responsable del producto 2026-09-16).
-  function bandaLabel(r) {
-    var mapa = {
-      "viene-siempre": "always_comes",
-      "falta-a-veces": "sometimes_misses",
-      "falta-seguido": "often_misses",
-      "sin-historial": "no_history"
-    };
-    var clave = mapa[r && r.banda];
-    return clave ? T("admin.queue.patients.band." + clave, null, r.etiqueta) : ((r && r.etiqueta) || "");
-  }
-
+  // Qué tan seguido viene esta persona (patient_ranking.py): the three bars
+  // of «Pacientes de hoy» and «Mis pacientes» (attendance-forecast.mjs, one
+  // component), a button that opens the one explanation. The level in words
+  // (the shared label, from the server's `banda` through the catalog) rides
+  // along for the two-line row and the download; the wide table shows the
+  // bars alone.
   function asistenciaCell(t) {
     var r = t.ranking;
-    if (!r || r.sin_historial) return '<span class="mt-prep-none">—</span>';
-    return '<span class="pat-rank" title="' + esc(r.puntaje + "% · " + (r.motivos || []).join("\n")) + '">'
-      + '<span class="attendance-dot attendance-dot--' + esc(r.nivel || "none") + '" aria-hidden="true"></span>'
-      + "<span>" + esc(bandaLabel(r)) + "</span></span>";
+    if (!r || r.sin_historial || !Forecast || !Forecast.level(r)) return '<span class="mt-prep-none">—</span>';
+    return '<span class="mt-asis">' + Forecast.cellHtml(r, T)
+      + '<span class="mt-asis-word">' + esc(Forecast.bandLabel(r, T)) + "</span></span>";
   }
 
-  // Mismas claves que admin-queue.js/admin-doctor-patients.js (namespace
-  // admin.queue.triage.*) — un mismo estado no puede decir dos cosas según la
-  // pantalla.
-  function triageLabels() {
-    return {
-      ROJO: T("admin.queue.triage.rojo", null, "Rojo"),
-      NARANJA: T("admin.queue.triage.naranja", null, "Naranja"),
-      AMARILLO: T("admin.queue.triage.amarillo", null, "Amarillo"),
-      VERDE: T("admin.queue.triage.verde", null, "Verde")
-    };
-  }
-
+  // The panel's one triage chip (format.mjs triajeHtml): a same level never
+  // says two things on two screens.
   function triageCell(t) {
-    var key = String((t.entrevista || {}).triage || "").toUpperCase();
-    var label = triageLabels()[key];
-    if (!label) return '<span class="mt-prep-none">—</span>';
-    return '<span class="queue-triage queue-triage--' + key.toLowerCase() + '">' + esc(label) + "</span>";
+    return Format.triajeHtml((t.entrevista || {}).triage) || '<span class="mt-prep-none">—</span>';
   }
 
   // El renglón de la entrevista previa. Se recorta a una línea y el texto
@@ -263,15 +250,10 @@ export function mountMyAppointments(options) {
     if (t.sobreturno) {
       partes.push('<span class="mt-sobre">' + esc(T("admin.queue.my_appointments.overbooked_tag", null, "Sobreturno")) + "</span>");
     }
-    var st = null;
-    if (t.asistencia === "presente") st = ["good", T("admin.queue.attendance.presente", null, "Atendió")];
-    else if (t.asistencia === "ausente") st = ["bad", T("admin.queue.attendance.ausente", null, "No vino")];
-    else if (t.confirmacion === "si") st = ["good", T("admin.queue.table.confirmo", null, "Confirmó")];
-    else if (t.confirmacion === "no") st = ["bad", T("admin.queue.confirm.aviso_no", null, "Avisó que no viene")];
-    if (st) {
-      partes.push('<span class="mt-estado"><span class="attendance-dot attendance-dot--' + st[0] + '" aria-hidden="true"></span>'
-        + esc(st[1]) + "</span>");
-    }
+    // The panel's one state badge (format.mjs estadoHtml), attendance and
+    // the reminder answer only.
+    var st = Format.estadoHtml(t, { confirmacion: true, estado: false, cls: "mt-estado" });
+    if (st) partes.push(st);
     return partes.join(" ");
   }
 
@@ -289,13 +271,13 @@ export function mountMyAppointments(options) {
       { key: "paciente", label: T("admin.queue.my_appointments.col_patient", null, "Paciente"), min: 220, max: 340, always: true },
       { key: "dni", label: T("admin.queue.my_appointments.col_dni", null, "DNI"), min: 92, "default": true },
       { key: "edad", label: T("admin.queue.my_appointments.col_age", null, "Edad"), min: 54, "default": true, numeric: true },
-      { key: "asistencia", label: T("admin.queue.my_appointments.col_attendance", null, "Asistencia"), min: 118, max: 190, "default": true }
+      { key: "asistencia", label: T("admin.queue.my_appointments.col_attendance", null, "Asistencia"), min: 44, max: 44, barras: true, "default": true }
     ];
     // Sólo si la entrevista previa está habilitada para este médico: una
     // columna cuyas celdas vienen TODAS vacías no se esconde sola.
     if (entrevistaActiva) {
       lista.push({ key: "triage", label: T("admin.queue.my_appointments.col_triage", null, "Triage"), min: 84, "default": true });
-      lista.push({ key: "resumen", label: T("admin.queue.my_appointments.col_intake_summary", null, "Captura de síntomas"), min: 160, max: 420, flex: 2, clip: true, "default": true });
+      lista.push({ key: "resumen", label: T("admin.queue.my_appointments.col_intake_summary", null, "Entrevista previa"), min: 160, max: 420, flex: 2, clip: true, "default": true });
     }
     // min 170: a full «+54 9 2254 10-0099» must stay readable when the
     // interview summary takes the spare width (2026-10-23 screenshot: at 130
@@ -373,10 +355,16 @@ export function mountMyAppointments(options) {
       + '" data-export-group-head="' + esc(T("admin.shell.export.day_column", null, "Día")) + '"><colgroup>'
       + activas.map(function (c) { return '<col data-col="' + esc(c.key) + '">'; }).join("")
       + "</colgroup><thead><tr>"
-      + activas.map(function (c) {
-        if (c.relleno) return '<th class="cnt-th" data-col="relleno" aria-hidden="true"></th>';
-        return '<th class="cnt-th' + (c.numeric ? " cnt-numeric" : "") + '" data-col="' + esc(c.key) + '">' + esc(c.label) + "</th>";
-      }).join("")
+      + Filters.headHtml(activas.map(function (c) {
+        if (c.relleno) return { key: "relleno", attrs: { "aria-hidden": "true" } };
+        // The bars column is 44 px: its head is the bars' glyph, named by
+        // attribute (the widths engine measures a header's text).
+        if (c.barras && Forecast) {
+          return { key: c.key, label: c.label, html: Forecast.headerHtml(),
+            attrs: { "aria-label": c.label, title: c.label, "data-export": c.label } };
+        }
+        return { key: c.key, label: c.label, numeric: c.numeric };
+      }), null, { sortable: false })
       + "</tr></thead><tbody>" + rows + "</tbody></table></div>";
   }
 
@@ -459,12 +447,14 @@ export function mountMyAppointments(options) {
       // sacarle un turno (sin horarios cargados), el único paso que lo
       // cambia. Sin engranaje ni contadores: no hay nada que configurar.
       if (data.tiene_horarios === false) {
-        html += '<div class="mt-empty"><h2>' + esc(T("admin.queue.my_appointments.no_schedule_title", null, "Todavía no tenés horarios de atención")) + "</h2>"
-          + "<p>" + esc(T("admin.queue.my_appointments.no_schedule_body", null, "Cargá tus horarios y los turnos que te den van a aparecer acá.")) + "</p>"
-          + '<a class="btn btn-accent" href="/admin/my-schedules">' + esc(T("admin.queue.my_appointments.no_schedule_action", null, "Cargar mis horarios")) + "</a></div>";
+        html += Filters.emptyStateHtml({
+          title: T("admin.queue.my_appointments.no_schedule_title", null, "Todavía no tenés horarios de atención"),
+          text: T("admin.queue.my_appointments.no_schedule_body", null, "Cargá tus horarios y los turnos que te den van a aparecer acá."),
+          action: { label: T("admin.queue.my_appointments.no_schedule_action", null, "Cargar mis horarios"), accent: true, href: "/admin/my-schedules" } });
       } else {
-        html += '<div class="mt-empty"><h2>' + esc(applyVars(T("admin.queue.my_appointments.empty_state", { dias: DIAS }, "No tenés turnos en los próximos {dias} días"), { dias: DIAS })) + "</h2>"
-          + "<p>" + esc(T("admin.queue.my_appointments.empty_body", null, "Cuando te den un turno, aparece acá por día y hora.")) + "</p></div>";
+        html += Filters.emptyStateHtml({
+          title: applyVars(T("admin.queue.my_appointments.empty_state", { dias: DIAS }, "No tenés turnos en los próximos {dias} días"), { dias: DIAS }),
+          text: T("admin.queue.my_appointments.empty_body", null, "Cuando te den un turno, aparece acá por día y hora.") });
       }
     } else {
       // The gear and «Descargar» ride on the title's line after the
@@ -475,14 +465,19 @@ export function mountMyAppointments(options) {
       agrupar(turnos).forEach(function (g) {
         // «Imprimir»: the day on HSI's A4 sheet («Turnos programados»); the
         // server prints this doctor's own day (/admin/cola/print).
-        html += '<div class="mt-day"><div class="mt-day-head"><h2 class="mt-day-h">' + esc(grupoLabel(g.diaIso)) + "</h2>"
-          + '<a class="btn btn-quiet btn-sm mt-print" data-mt-imprimir="' + esc(g.diaIso) + '" href="/admin/cola/print?dia='
-          + esc(encodeURIComponent(g.diaIso)) + '&amp;auto=1" target="_blank" rel="noopener">'
-          + esc(T("admin.queue.print.print", null, "Imprimir")) + "</a></div>"
+        html += '<div class="mt-day">' + Title.groupHtml({
+          text: grupoLabel(g.diaIso),
+          cls: "mt-day-head",
+          action: '<a class="btn btn-quiet btn-sm mt-print" data-mt-imprimir="' + esc(g.diaIso) + '" href="/admin/cola/print?dia='
+            + esc(encodeURIComponent(g.diaIso)) + '&amp;auto=1" target="_blank" rel="noopener">'
+            + esc(T("admin.queue.print.print", null, "Imprimir")) + "</a>",
+        })
           + diaTable(g.turnos, activas, g.diaIso) + "</div>";
       });
     }
     if (!turnos.length) titleTools("");
+    // An explanation left open belongs to a row that is about to go.
+    if (Forecast) { if (forecastOff) forecastOff(); forecastOff = Forecast.bind(documentRef, T); }
     sec.innerHTML = html;
     var a = anchos();
     if (a) a.programarFit();
@@ -493,23 +488,18 @@ export function mountMyAppointments(options) {
   }
 
   // #mt-tools: the screen's own controls at the right end of the title row
-  // (.adm-title-action, admin-direct.css). Empty markup takes it away.
+  // (admin-title.mjs), right after the calendar button. Empty markup takes
+  // it away.
   function titleTools(markup) {
     var doc = documentRef;
-    if (!doc || typeof doc.getElementById !== "function") return;
-    var old = doc.getElementById("mt-tools");
-    if (old && old.parentNode) old.parentNode.removeChild(old);
-    if (!markup || disposed) return;
+    if (!Title || !doc || typeof doc.getElementById !== "function") return;
     var cal = calButton();
-    var row = (cal && cal.parentNode) || (doc.querySelector && doc.querySelector(".adm-h1row"));
-    if (!row || typeof row.insertBefore !== "function" || typeof doc.createElement !== "function") return;
-    var box = doc.createElement("span");
-    box.id = "mt-tools";
-    box.className = "adm-title-action mt-tools";
-    box.innerHTML = markup;
-    var before = (cal && cal.parentNode === row) ? cal.nextSibling
-      : (row.querySelector && row.querySelector(".alert-bell-wrap"));
-    row.insertBefore(box, before || null);
+    var row = (cal && cal.parentNode) || null;
+    Title.drop("mt-tools", { doc: doc, row: row });
+    if (!markup || disposed) return;
+    var opts = { id: "mt-tools", owner: "my-appointments", markup: markup, doc: doc, row: row };
+    if (row) opts.before = cal.nextSibling || null;
+    Title.action(opts);
   }
 
   var jumped = false;
@@ -667,18 +657,19 @@ export function mountMyAppointments(options) {
       var sec = host();
       if (!sec) return;
       if (String(e.message) === "403") {
-        sec.innerHTML = '<p class="adm-empty">' + T("admin.queue.common.no_permission", null, "No tenés permiso para ver esta sección.") + "</p>";
+        sec.innerHTML = window.sanaEmptyState({ title: T("admin.queue.common.no_permission", null, "No tenés permiso para ver esta sección.") });
         return;
       }
-      sec.innerHTML = '<div class="mt-loading" role="status"><p>' + esc(T("admin.queue.my_appointments.reconnecting", null, "Estamos trayendo tus turnos. Lo intentamos de nuevo solos en unos segundos."))
-        + '</p><button type="button" class="btn" data-retry>' + esc(T("admin.queue.my_appointments.retry_now", null, "Intentar ahora")) + "</button></div>";
+      sec.innerHTML = window.sanaEmptyState({ kind: "loading",
+        title: T("admin.queue.my_appointments.reconnecting", null, "Estamos trayendo tus turnos. Lo intentamos de nuevo solos en unos segundos."),
+        action: { label: T("admin.queue.my_appointments.retry_now", null, "Intentar ahora"), attrs: { "data-retry": true } } });
       var retry = sec.querySelector("[data-retry]");
       if (retry) retry.addEventListener("click", route, { once: true });
       var wait = RETRY_STEPS[Math.min(retryN++, RETRY_STEPS.length - 1)] * 1000;
       retryTimer = setTimeout(function () { retryTimer = null; if (owns(token)) route(); }, wait);
     });
   }
-  function routeDependencies() { return Promise.all([i18nReady, datesReady, formatReady, tableReady, sessionReady]); }
+  function routeDependencies() { return Promise.all([i18nReady, datesReady, formatReady, tableReady, sessionReady, titleReady, forecastReady, filtersReady]); }
   function readyRoute() { return routeDependencies().then(function () { return disposed ? undefined : route(); }); }
   var dispose = function () {
     if (disposed) return;
@@ -690,6 +681,7 @@ export function mountMyAppointments(options) {
     if (calHostRef && calHostRef.removeEventListener) calHostRef.removeEventListener("click", onCalClick);
     if (ANCHOS) ANCHOS.dispose();
     if (COLPICK) COLPICK.dispose();
+    if (forecastOff) { forecastOff(); forecastOff = null; }
     if (MOUNTS.get(root) === dispose) MOUNTS.delete(root);
   };
   // The page's load deadline ends when the dependencies are in; the first

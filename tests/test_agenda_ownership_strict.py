@@ -87,10 +87,15 @@ class ResetIsScopedToTheServiceCenter(unittest.TestCase):
         kept = reset["centros"][0]["franjas"]
         self.assertEqual([f.get("servicio") for f in kept], ["psicopedagogia"])
 
-    def test_closures_go_only_when_no_window_of_that_center_remains(self):
+    def test_days_off_stay_extra_hours_go_when_no_window_of_that_center_remains(self):
+        # 2026-11-26: the doctor's own days off sit on top of the service's hours, so taking
+        # the hours over keeps them; only the extra openings go with the last window.
         with_closure = doctor("lucia", "Psicomotricidad")
-        with_closure["centros"][0]["excepciones"] = [{"tipo": "cerrado", "fecha": "2026-11-02"}]
-        self.assertEqual(schedule_policy.reset_doctor(with_closure, service())["centros"][0]["excepciones"], [])
+        with_closure["centros"][0]["excepciones"] = [
+            {"tipo": "cerrado", "fecha": "2026-11-02"},
+            {"tipo": "extra", "fecha": "2026-11-03", "desde": "14:00", "hasta": "15:00"}]
+        self.assertEqual(schedule_policy.reset_doctor(with_closure, service())["centros"][0]["excepciones"],
+                         [{"tipo": "cerrado", "fecha": "2026-11-02"}])
         keeps_a_window = doctor("lucia", "Psicomotricidad", franjas=[
             {"dias": [3], "desde": "08:00", "hasta": "09:00", "cada_min": 20, "servicio": "psicopedagogia"}])
         keeps_a_window["centros"][0]["excepciones"] = [{"tipo": "cerrado", "fecha": "2026-11-02"}]

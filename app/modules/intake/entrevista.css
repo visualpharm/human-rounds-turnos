@@ -30,7 +30,7 @@ body.iv-chat-body{margin:0;height:100vh;height:100dvh;overflow:hidden;font-famil
 }
 #iv-host .iv-id-screen .iv-wrap{width:100%;max-width:520px;margin:0 auto;}
 #iv-host .h1{margin:0 0 6px;}
-#iv-host .lede{margin:0 0 22px;color:var(--text-2);font-size:17px;line-height:1.5;}
+#iv-host .lede{margin:0 0 22px;color:var(--text-2);font-size:var(--fs-body);line-height:1.5;}
 
 /* ---- barra superior: título + cerrar ----------------------------------- */
 #iv-host .iv-topbar{
@@ -39,7 +39,7 @@ body.iv-chat-body{margin:0;height:100vh;height:100dvh;overflow:hidden;font-famil
   border-bottom:1px solid var(--border);background:var(--bg);
 }
 #iv-host .iv-topbar-text{min-width:0;}
-#iv-host .iv-topbar-title{margin:0;font-size:19px;font-weight:700;line-height:1.25;}
+#iv-host .iv-topbar-title{margin:0;font-size:var(--fs-block);font-weight:700;line-height:1.25;}
 #iv-host .iv-close{
   flex-shrink:0;width:40px;height:40px;border-radius:10px;
   display:flex;align-items:center;justify-content:center;
@@ -54,7 +54,7 @@ body.iv-chat-body{margin:0;height:100vh;height:100dvh;overflow:hidden;font-famil
   padding:18px 16px;display:flex;flex-direction:column;gap:10px;
 }
 #iv-host .iv-msg{
-  max-width:82%;padding:11px 15px;font-size:17px;line-height:1.45;
+  max-width:82%;padding:11px 15px;font-size:var(--fs-body);line-height:1.45;
   white-space:pre-wrap;overflow-wrap:break-word;
 }
 #iv-host .iv-msg--asst{
@@ -100,7 +100,7 @@ body.iv-chat-body{margin:0;height:100vh;height:100dvh;overflow:hidden;font-famil
 #iv-host .iv-chips{display:flex;flex-wrap:wrap;gap:9px;align-self:flex-start;max-width:100%;}
 #iv-host .iv-chip{
   min-height:46px;padding:0 16px;border-radius:12px;border:1.5px solid var(--border-strong);
-  background:var(--panel);color:var(--accent-hover);font:600 16px var(--font);
+  background:var(--panel);color:var(--accent-hover);font:600 var(--fs-body) var(--font);
   cursor:pointer;white-space:nowrap;
 }
 #iv-host .iv-chip:hover{border-color:var(--hover-bd-strong);background:var(--hover-bg-soft);}
@@ -127,7 +127,7 @@ body.iv-chat-body{margin:0;height:100vh;height:100dvh;overflow:hidden;font-famil
   display:block;width:100%;min-width:0;min-height:28px;max-height:140px;
   box-sizing:border-box;padding:1px 2px;border:0;outline:0;
   border-radius:0;background:transparent;color:var(--text);
-  font:400 17px/1.4 var(--font);resize:none;overflow-y:auto;
+  font:400 var(--fs-body)/1.4 var(--font);resize:none;overflow-y:auto;
 }
 #iv-host .iv-input:focus{
   outline:none;
@@ -136,7 +136,7 @@ body.iv-chat-body{margin:0;height:100vh;height:100dvh;overflow:hidden;font-famil
 #iv-host .iv-compose-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;}
 #iv-host .iv-compose-status{
   order:-1;flex:1 0 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;
-  font-size:13px;line-height:1.35;color:var(--text-3);
+  font-size:var(--fs-body);line-height:1.35;color:var(--text-3);
 }
 #iv-host .iv-compose-status:empty{display:none;}
 #iv-host .iv-attach,#iv-host .iv-mic{
@@ -156,60 +156,58 @@ body.iv-chat-body{margin:0;height:100vh;height:100dvh;overflow:hidden;font-famil
 #iv-host .iv-send:hover{background-image:var(--hover-fill);}
 #iv-host .iv-send img{width:22px;height:22px;filter:brightness(0) invert(1);}
 
-/* ---- cierre: la conversación no queda como única salida ---------------- */
-#iv-host .iv-done{
-  flex:0 0 auto;margin:0 16px max(16px,env(safe-area-inset-bottom));
-  padding:20px 22px;border-radius:14px;background:var(--accent-soft);
+/* ---- urgent closing: the one red thing on this screen -------------------- */
+#iv-host .iv-urgent{
+  align-self:stretch;padding:16px;border-radius:14px;
+  border:1px solid var(--danger-bd,#e7b4a8);background:var(--danger-soft,#fbe9e4);
+  color:var(--text);
 }
-#iv-host .iv-done p{margin:0 0 12px;font-size:17px;line-height:1.5;color:var(--text);}
+#iv-host .iv-urgent p{margin:0 0 8px;font-size:var(--fs-body);line-height:1.45;overflow-wrap:break-word;}
+#iv-host .iv-urgent p:last-child{margin-bottom:0;}
+#iv-host .iv-urgent .iv-urgent-title{font-size:var(--fs-block);font-weight:700;line-height:1.3;color:var(--danger-ink,#9a2a16);}
+
+/* ---- cierre: la línea de "listo" va sobre el campo, que sigue a la vista -- */
+#iv-host .iv-done{
+  flex:0 0 auto;margin:0 16px;
+  padding:4px 0 0;
+}
+#iv-host .iv-done[hidden]{display:none;}
+#iv-host .iv-done p{margin:0 0 12px;font-size:var(--fs-body);line-height:1.5;color:var(--text);}
 #iv-host .iv-done p:last-child{margin-bottom:0;}
 #iv-host .iv-done a{color:var(--accent);font-weight:600;text-decoration:none;}
 #iv-host .iv-done a:hover{color:var(--accent-hover);}
-/* "Agregar información" (2026-08-01, "Actualizar entrevista"): reusa
-   .iv-primary-btn (mismo chrome que el paso de identidad) — acá es un
-   <button>, no un <a>, así que hace falta resetear el chrome nativo de
-   button (appearance, font-family) que .iv-primary-btn no cubre. Es la
-   única acción disponible en esta pantalla (patient-flow-design regla 2:
-   un solo CTA lleno) — "Ver mi solicitud" sigue siendo un link llano. */
-#iv-host .iv-done .iv-primary-btn{
-  -webkit-appearance:none;appearance:none;cursor:pointer;font-family:inherit;
-  margin:2px 0 12px;
-}
-#iv-host .iv-done .iv-primary-btn:last-child{margin-bottom:0;}
 
 /* ---- paso de identidad del QR: login primero, DNI de respaldo --------- */
 #iv-host .iv-primary-btn{
   display:block;width:100%;box-sizing:border-box;margin:2px 0 0;
-  min-height:58px;line-height:58px;padding:0;border:0;border-radius:var(--btn-radius,14px);
-  background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);font:700 18px inherit;
-  text-align:center;text-decoration:none;
+  min-height:58px;line-height:58px;padding:0;font-size:var(--fs-block);
+  text-align:center;
 }
-#iv-host .iv-primary-btn:hover{background-image:var(--hover-fill);}
 #iv-host .iv-alt{margin-top:28px;padding-top:22px;border-top:1px solid var(--border);}
-#iv-host .iv-alt-label{margin:0 0 12px;color:var(--text-2);font-size:15px;font-weight:600;}
+#iv-host .iv-alt-label{margin:0 0 12px;color:var(--text-2);font-size:var(--fs-body);font-weight:600;}
 #iv-host .iv-dni-form{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;}
-#iv-host .iv-id-label{display:block;margin:0 0 6px;font:600 15px/1.3 inherit;color:var(--text-2);}
+#iv-host .iv-id-label{display:block;margin:0 0 6px;font:600 var(--fs-body)/1.3 inherit;color:var(--text-2);}
 #iv-host .iv-dni-field{display:flex;flex-direction:column;}
 #iv-host .iv-dni-input{
   width:12ch;min-height:52px;padding:12px 14px;
   border:1px solid var(--border-strong);border-radius:13px;
   background:var(--bg);color:var(--text);
-  font:600 21px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;
+  font:600 var(--fs-block)/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;
 }
 #iv-host .iv-dni-input:focus{
   outline:none;
 }
 #iv-host .iv-dni-btn{
   min-height:52px;padding:0 22px;border:1px solid var(--accent);border-radius:13px;
-  background:transparent;color:var(--accent);font:700 16px inherit;cursor:pointer;
+  background:transparent;color:var(--accent);font:700 var(--fs-body) inherit;cursor:pointer;
 }
 #iv-host .iv-dni-btn:hover{background:var(--hover-bg);}
 #iv-host .iv-dni-btn:disabled{opacity:.55;cursor:default;}
-#iv-host .iv-id-error{margin:12px 0 0;color:var(--danger,#c2452d);font-size:15px;}
+#iv-host .iv-id-error{margin:12px 0 0;color:var(--danger,#c2452d);font-size:var(--fs-body);}
 
 @media(max-width:480px){
   #iv-host .iv-msg{max-width:88%;}
-  #iv-host .iv-topbar-title{font-size:18px;}
+  #iv-host .iv-topbar-title{font-size:var(--fs-block);}
   #iv-host .iv-dni-form{flex-direction:column;align-items:stretch;}
   #iv-host .iv-dni-input{width:100%;}
 }

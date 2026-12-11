@@ -392,9 +392,15 @@ language — the determination names included ("Glucemia" is Blood glucose in
 English, \u0413\u043b\u044e\u043a\u043e\u0437\u0430 in Russian) — and keep the numbers, units and reference
 ranges exactly as returned.
 
-When the person asks about the status of their requests, call my_requests and
-SAY the status of each one: what it is for, where, and its `estado_texto`.
+To answer anything about the patient's own appointments or requests, call
+my_requests and do not restate them: the application prints the list under
+your answer — the upcoming ones first, each with its service, centre,
+professional, day, time and status. Write at most one short line around it.
 Pointing at the Mis turnos section instead of answering is not an answer.
+
+When the person asks which days or hours a service attends, pass horario=true
+to search_services or available_appointments and do not write the hours
+yourself: the application prints the page's weekly hours under your answer.
 
 Before telling anyone they have no children or dependents linked to their
 account, call whoami and check. Never state that from memory.
@@ -1088,6 +1094,19 @@ def definition(clave):
     return _BY_KEY.get(clave)
 
 
+def _shown(clave, field, spanish, lang):
+    return i18n.t_or("ai.prompt.%s.%s" % (clave, field), spanish, lang)
+
+
+def title(clave, lang=None):
+    """The instruction's title in the panel's language, as «Instrucciones de
+    la IA» shows it; None for a key that names no instruction."""
+    definido = definition(clave)
+    if not definido:
+        return None
+    return _shown(clave, "title", definido["titulo"], lang or i18n.active())
+
+
 # =============================================================================
 # Resolution: what text gets sent to the model
 # =============================================================================
@@ -1438,7 +1457,7 @@ def _row_to_status(clave, fila):
     lang = i18n.active()
 
     def shown(field, spanish):
-        return i18n.t_or("ai.prompt.%s.%s" % (clave, field), spanish, lang)
+        return _shown(clave, field, spanish, lang)
 
     return {
         "clave": clave,
@@ -1593,6 +1612,44 @@ def save_prompt(clave, identity, *, texto_es=None, texto_en=None):
                       usuario=(identity or {}).get("usuario"))
     invalidate_cache()
     return {"ok": True, "item": detail(clave), "cambios": cambios}
+
+
+# ---- the two actions that call the model, as staff jobs (core/admin_jobs.py) -----------------------
+
+def translation_request(clave, identity):
+    """GET /api/admin/prompts/<clave>/traduccion: (status, body) — the translated prompt, or, where the
+    heavy worker runs, «trabajando» and the job's id."""
+    from app.core import admin_jobs
+    return admin_jobs.run("prompt.translate", clave, {"clave": clave}, identity,
+                          lambda: _translation(clave))
+
+
+def save_request(clave, identity, *, texto_es=None, texto_en=None):
+    """POST /api/admin/prompts/<clave>/guardar: (status, body) — what `save_prompt` answers (its 4xx/5xx
+    included), or «trabajando» and the job's id."""
+    from app.core import admin_jobs
+    args = {"clave": clave, "usuario": (identity or {}).get("usuario"), "texto_es": texto_es, "texto_en": texto_en}
+    return admin_jobs.run("prompt.save", clave, args, identity, lambda: _save(**args))
+
+
+def _translation(clave):
+    return 200, detail(clave, True)
+
+
+def _save(clave, usuario=None, texto_es=None, texto_en=None):
+    try:
+        return 200, save_prompt(clave, {"usuario": usuario}, texto_es=texto_es, texto_en=texto_en)
+    except PromptSaveError as exc:
+        return exc.status, exc.body
+
+
+def _register_jobs():
+    from app.core import admin_jobs
+    admin_jobs.body("prompt.translate")(_translation)
+    admin_jobs.body("prompt.save")(_save)
+
+
+_register_jobs()
 
 
 def delete_prompt(clave, identity=None):

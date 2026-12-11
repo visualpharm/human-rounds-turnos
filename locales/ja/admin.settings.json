@@ -1,4 +1,6 @@
 {
+  "admin.settings.doctors_may_book": "医師による予約登録を許可する",
+  "admin.settings.doctors_edit_schedule": "医師が自分のスケジュールを編集します",
   "admin.settings.horizon_days": "予約可能期間（日数）",
   "admin.settings.opening_time": "予約受付開始時間",
   "admin.settings.horizon_range": "予約可能期間は1日から365日の間で設定してください。",
@@ -17,5 +19,7 @@
   "admin.settings.holidays.bad_date": "各祝日には有効な日付が必要です。",
   "admin.settings.holidays.no_name": "各祝日には名称が必要です。",
   "admin.settings.holidays.long_name": "祝日の名称は最大{max}文字までです。",
-  "admin.settings.holidays.too_many": "登録できる祝日は最大{max}件までです。"
+  "admin.settings.holidays.too_many": "登録できる祝日は最大{max}件までです。",
+  "admin.settings.doctors_book_invalid": "医師の予約設定が無効です。",
+  "admin.settings.doctors_schedule_invalid": "医師の診療予定の設定が無効です。"
 }

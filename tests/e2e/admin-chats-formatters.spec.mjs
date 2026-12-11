@@ -84,7 +84,7 @@ test("Chats renders canonical formatters at phone and desktop widths", async ({ 
 
 // Demo, 07.11: at 390 the rows sat on the screen edge, the table kept its desktop width and
 // the first question was cut on the right; the bare message count had no label.
-test("Chats on a phone: each row on the panel gutter, the question whole, the count labelled", async ({ page, app }) => {
+test("Chats on a phone: each row on the panel gutter, the question whole, the count on the date's line", async ({ page, app }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openChats(page, app);
   const row = page.locator("#sec-chats tbody tr").first();
@@ -104,8 +104,18 @@ test("Chats on a phone: each row on the panel gutter, the question whole, the co
   expect(m.questionCut, "the question is not cut").toBe(false);
   await expect(row.locator(".ch-first"), "the whole question is shown").toHaveText(LONG);
   expect(m.questionTaller, "the long question wraps onto more lines").toBeGreaterThan(1.5);
-  await expect(row.locator(".ch-num"), "the count says what it counts").toHaveText("2");
-  expect(await row.locator(".ch-num").evaluate((td) => getComputedStyle(td, "::before").content)).toBe('"Mensajes: "');
+  // The count rides at the right end of the date's line, a bare number with
+  // its word as the hint (critical review 2026-11-08, C11; product owner 02.11).
+  await expect(row.locator(".ch-num"), "the count is the bare number").toHaveText("2");
+  await expect(row.locator(".ch-num"), "the hint says what it counts").toHaveAttribute("title", "Mensajes");
+  const line = await row.evaluate((tr) => {
+    const w = tr.querySelector(".ch-when").getBoundingClientRect();
+    const n = tr.querySelector(".ch-num").getBoundingClientRect();
+    return { sameLine: Math.abs(w.top - n.top) < 2, numRightOfWhen: n.left > w.right };
+  });
+  expect(line.sameLine, "the count sits on the date's line").toBe(true);
+  expect(line.numRightOfWhen, "the count is to the right of the date").toBe(true);
+  expect(await row.locator(".ch-num").evaluate((td) => getComputedStyle(td, "::before").content)).toBe("none");
 });
 
 // Product owner, 02.11: what repeats on every row goes outside the brackets. With every conversation

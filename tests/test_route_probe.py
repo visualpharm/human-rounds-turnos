@@ -59,6 +59,8 @@ class RouteInventoryTest(unittest.TestCase):
             ("GET", "/api/demo"),
             ("GET", "/account/demo-access"),
             ("GET", "/admin/demo-doctor-access"),
+            ("GET", "/admin/demo-zoonosis-access"),
+            ("GET", "/admin/demo-vet-access"),
             ("GET", "/admin/demo-access"),
             ("GET", "/api/whatsapp/webhook"),
             ("POST", "/api/whatsapp/webhook"),
@@ -184,6 +186,8 @@ class RouteInventoryTest(unittest.TestCase):
             ("GET", "/api/demo"),
             ("GET", "/account/demo-access"),
             ("GET", "/admin/demo-doctor-access"),
+            ("GET", "/admin/demo-zoonosis-access"),
+            ("GET", "/admin/demo-vet-access"),
             ("GET", "/admin/demo-access"),
         })
 

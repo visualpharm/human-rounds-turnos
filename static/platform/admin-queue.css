@@ -25,10 +25,14 @@
 .adm5-main #sec-cola .queue-controls :is(.queue-actions :is(.cnt-gear-btn,.queue-icon-btn),.adm-filter-toggle):is(:hover,:focus-visible,[aria-expanded="true"],[aria-pressed="true"]){border-color:var(--border-strong);background:var(--bg-2);}
 .adm5-main #sec-cola .queue-controls .adm-filter-toggle.on{color:var(--select);}
 /* The day's controls: the day before / «Hoy» / the day after as ONE segmented
-   control, the month beside it, both outlined like the panel's buttons. */
-.adm5-main #sec-cola .queue-controls .queue-month-btn{border-color:var(--border-strong);background:var(--panel);}
-.adm5-main #sec-cola .queue-controls .queue-month-btn:is(:hover,:focus-visible){background:var(--bg-2);}
-.adm5-main #sec-cola .queue-controls .queue-month-btn[aria-pressed="true"]{background:var(--bg-2);}
+   outlined control; the month and the doctor's settings beside it are bare
+   icons, shaped on hover, focus and open (the product owner, 2026-11-28). */
+.adm5-main #sec-cola .queue-controls :is(.queue-month-btn,.queue-settings>.cnt-gear-btn){border-color:transparent;background:transparent;}
+.adm5-main #sec-cola .queue-controls :is(.queue-month-btn,.queue-settings>.cnt-gear-btn):is(:hover,:focus-visible,[aria-pressed="true"],[aria-expanded="true"]){border-color:var(--border-strong);background:var(--bg-2);}
+/* The search of the day is a filled white field with round corners (the
+   product owner, 2026-11-28), its left edge on the content's edge. */
+.adm5-main #sec-cola .queue-controls input[type=search]{margin-left:0;border-color:transparent;border-radius:10px;background-color:var(--panel);}
+.adm5-main #sec-cola .queue-controls input[type=search]:is(:hover,:focus,:not(:placeholder-shown)){border-color:var(--border-strong);}
 .queue-day-seg{display:inline-flex;align-items:stretch;height:44px;box-sizing:border-box;border:1px solid var(--border-strong);border-radius:var(--adm-btn-radius,8px);overflow:hidden;background:var(--panel);flex:none;}
 .adm5-main #sec-cola .queue-controls .queue-day-seg>button{height:auto;min-height:0;margin:0;border:0;border-left:1px solid var(--border-strong);border-radius:0;background:transparent;}
 .adm5-main #sec-cola .queue-controls .queue-day-seg>button:first-child{border-left:0;}
@@ -63,13 +67,29 @@
 /* «Captura de síntomas» of a doctor's own day: the panel's switch
    (.hor-switch) with its name at body size, «¿Qué es?» as an icon on the
    same line, and the door poster only while it is on (the product owner, 2026-11-08). */
-.queue-entrevista-cfg{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;margin:0 0 16px;font-size:16px;color:var(--text);}
-.queue-entrevista-switch{display:inline-flex;align-items:center;gap:12px;min-height:44px;cursor:pointer;}
-.queue-entrevista-cfg a{display:inline-flex;align-items:center;min-height:44px;}
+/* Since 2026-11-28 it rides the control row, between the day and the icons
+   (the product owner: everything in one line at 1440); on a phone it is the
+   row's third line. */
+/* Since 2026-11-28 (second round) they wait behind the settings icon of the
+   day's row: the name with its switch on the right, the door sign under it. */
+.queue-controls>.queue-settings{order:1;flex:none;}
+/* Between the phone and a wide desktop the row cannot hold the search, the day
+   and five icons: the icons go down TOGETHER, the settings last (e2e R1). */
+@media(min-width:641px) and (max-width:1120px){
+.queue-controls:has(>.queue-settings)::after{content:"";order:1;flex:0 0 100%;height:0;margin-top:-8px;}
+.queue-controls>.queue-settings{order:3;}
+}
+.queue-settings-pop{box-sizing:border-box;width:304px;max-width:calc(100vw - 32px);padding:4px 16px;border-radius:12px;gap:0;}
+.queue-entrevista-cfg{display:flex;align-items:center;flex-wrap:wrap;gap:0 4px;margin:0;font-size:16px;color:var(--text);}
+.queue-entrevista-switch{display:flex;flex:1 1 0;min-width:0;align-items:center;justify-content:space-between;gap:12px;min-height:48px;cursor:pointer;}
+.queue-entrevista-cfg a{display:flex;flex:1 1 100%;align-items:center;min-height:48px;}
+.queue-settings-pop .queue-entrevista-switch{white-space:nowrap;}
 .queue-entrevista-cfg .queue-icon-btn{display:inline-flex;width:44px;height:44px;border-color:var(--border-strong);background:var(--panel);color:var(--text);}
 .queue-entrevista-cfg .queue-icon-btn:is(:hover,:focus-visible,[aria-expanded="true"]){background:var(--bg-2);}
 .queue-intake-explainer{margin:0 0 24px;}
-.queue-ai-notice{margin:0 0 12px;font-size:16px;color:var(--text);text-wrap:pretty;}
+/* The AI disclosure rides with the AI's text: a spark before each summary,
+   named by the whole notice (aria-label, title). */
+.queue-ai-mark{display:inline-block;width:16px;height:16px;margin-right:6px;vertical-align:-2px;background-color:var(--hint-ink);-webkit-mask:url(/static/icons/chat-sparkles-sf-regular.svg) center/contain no-repeat;mask:url(/static/icons/chat-sparkles-sf-regular.svg) center/contain no-repeat;}
 .queue-today-link{border:0;background:none;padding:0;font:inherit;font-size:16px;min-height:44px;color:var(--text);cursor:pointer;}
 .queue-today-link:hover{color:var(--accent-hover);}
 .queue-doctor-filter{margin:0;}
@@ -81,11 +101,14 @@
 .queue-doctor-all{display:inline-flex;align-items:center;min-height:44px;margin-left:auto;border:0;background:none;padding:0;font:inherit;font-size:16px;color:var(--accent);cursor:pointer;}
 .queue-doctor-all:hover{color:var(--accent-hover);}
 .queue-controls,#cola-results{max-width:1180px;}
+/* A day whose table carries the interview's columns (triage, summary,
+   arrival, the visit) takes the page's width: the summary is what grows. */
+#sec-cola:has(.queue-settings,th[data-col='resumen']) :is(.queue-controls,#cola-results){max-width:none;}
 /* The doctor in a row is a link to that doctor's day: a button that reads as
    the panel's links, its whole name at every width. */
 .queue-doctor-link{display:inline;border:0;background:none;padding:0;margin:0;font:inherit;text-align:left;color:var(--accent);text-decoration:none;cursor:pointer;}
 .queue-doctor-link:hover{color:var(--accent-hover);}
-.queue-free-who{color:var(--hint-ink,var(--text-2));margin-left:12px;}
+.queue-free-who{color:var(--hint-ink,var(--text-2));margin-right:12px;}
 /* The panel's segmented control, at row height for attendance. */
 .queue-seg{display:inline-flex;align-items:stretch;height:44px;box-sizing:border-box;border:1px solid var(--border-strong);border-radius:8px;overflow:hidden;background:var(--panel);flex:none;}
 .queue-seg>button{display:inline-flex;align-items:center;justify-content:center;height:100%;min-height:0;margin:0;padding:0 16px;border:0;border-left:1px solid var(--border-strong);border-radius:0;background:transparent;color:var(--text);font:inherit;font-size:16px;line-height:1;white-space:nowrap;cursor:pointer;}
@@ -96,7 +119,7 @@
 /* One patient a row (the product owner, 2026-11-09): «Name, N años» is one link to the
    appointment's card, the history bars and the referral («Orden» with the
    paperclip) follow it on the same line and wrap after it whole; the doctor
-   with the service under it. Everything else is in the card. */
+   and its service on one line (18.11). Everything else is in the card. */
 .queue-pat-line{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 12px;max-width:100%;}
 /* The page's web font is still arriving: keep the row on its line until the columns are refitted.
    Only where the table is a real row (wide screens): on a phone the cell must keep wrapping the name. */
@@ -104,8 +127,14 @@
 .tbl-fuentes .queue-table td,.tbl-fuentes .queue-table td *{white-space:nowrap !important;}
 .tbl-fuentes .queue-pat-line,.tbl-fuentes .queue-table tr>td.queue-td-triage:not(.queue-td-empty){flex-wrap:nowrap;}
 }
-.queue-pat-link{display:inline;min-width:0;margin:0;padding:0;border:0;background:none;font:inherit;font-weight:500;text-align:left;white-space:normal;overflow-wrap:anywhere;color:var(--accent);text-decoration:none;cursor:pointer;}
-.queue-pat-link:hover{color:var(--accent-hover);}
+.queue-pat-link{display:inline;min-width:0;margin:0;padding:0;border:0;background:none;font:inherit;font-weight:600;text-align:left;white-space:normal;overflow-wrap:anywhere;color:var(--text);text-decoration:none;cursor:pointer;}
+/* On a wide row the name keeps its own width: shrunk below its text it spilled under the
+   HSI state button that follows it. */
+@media(min-width:641px){.queue-pat-line>.queue-pat-link{flex:none;}}
+@media(min-width:1025px){.tbl-fuentes .queue-pat-line:has(.queue-hsi-hook[data-estado]:not([data-estado="reposo"]):not(:empty)){flex-wrap:wrap;}}
+.queue-pat-link:hover{color:var(--accent);}
+.queue-pat-age{font-weight:400;}
+@media(min-width:641px){.queue-pat-link{white-space:nowrap;overflow-wrap:normal;}}
 .queue-pat-line .forecast-bars-btn{min-height:24px;flex:none;}
 .queue-pat-line .med-occupancy{min-width:0;}
 .queue-orden{display:inline-flex;align-items:center;gap:4px;flex:none;min-height:24px;margin:0;padding:0;border:0;background:none;font:inherit;font-size:14px;color:var(--text);white-space:nowrap;cursor:pointer;}
@@ -113,6 +142,7 @@
 .queue-orden:focus-visible{outline:2px solid var(--focus-border);outline-offset:2px;border-radius:4px;}
 .queue-orden-ico{display:block;flex:none;width:18px;height:18px;background:currentColor;-webkit-mask:url(/static/icons/chat-attach-sf-regular.svg) center/contain no-repeat;mask:url(/static/icons/chat-attach-sf-regular.svg) center/contain no-repeat;}
 .queue-sub{display:block;margin-top:2px;font-size:14px;line-height:1.3;color:var(--hint-ink,var(--text-2));white-space:normal;}
+/* The service beside the doctor, one line with the name (the product owner, 2026-11-18). */
 .queue-table td.queue-td-pat,.queue-table td.queue-td-doc{white-space:normal;}
 /* The patient's line keeps 16 px from the doctor's column even when «Orden»
    ends it (review 2026-11-09: 10 px read as touching). */
@@ -123,16 +153,20 @@
 /* Width, columns and the shared parts: the one .solmod block in admin-direct.css. */
 .queue-card .solmod-head{font-size:18px;}
 .queue-card .solmod-svc{font-size:16px;font-weight:400;margin:4px 0 16px;}
+/* Someone else cancelled or moved the open appointment: said where the
+   attendance buttons were, in the body's dark ink. */
+.queue-card-gone{margin:0 0 16px;font-size:16px;font-weight:600;color:var(--text);}
 .queue-card-asis{margin:0 0 16px;}
 .queue-card-asis .queue-seg--row{height:44px;}
 .queue-card-asis .queue-seg--row>button{padding:0 16px;font-size:16px;}
 .queue-card-asis .queue-attendance-marked{font-size:16px;}
 .queue-card-datos{display:grid;gap:4px;margin:0 0 16px;}
 .queue-card-datos .solmod-row{font-size:16px;align-items:center;}
+.queue-card-datos .solmod-row--top{align-items:baseline;}
 .queue-card-datos .solmod-k{width:112px;font-size:14px;}
 .queue-card-forecast{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 10px;}
 .queue-card-forecast .med-occupancy{min-width:0;}
-.queue-card-sec{margin:0 0 16px;padding-top:16px;border-top:1px solid var(--border-soft);}
+.queue-card-sec{margin:0 0 16px;}
 .queue-card-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px;}
 .queue-card-resumen{margin:0 0 8px;font-size:16px;line-height:1.45;color:var(--text);text-wrap:pretty;white-space:pre-line;}
 .queue-card-accion{margin:8px 0 0;}
@@ -154,27 +188,172 @@
 .queue-fix{border:0;background:none;padding:2px;margin:0;line-height:0;border-radius:6px;color:var(--hint-ink);cursor:pointer;display:inline-flex;align-items:center;}
 .queue-fix:hover{color:var(--hover-ink);background:var(--hover-bg);}
 .queue-fix svg{display:block;}
-.queue-table td{vertical-align:middle;}
-.queue-table th,.queue-table td{padding:9px 5px;text-align:left;}
+/* The type of «My appointments» (the product owner, 2026-11-29: «a very
+   beautiful table, do it after it»), then his screencast the same evening:
+   every cell starts at the row's top, the whole row in ONE size (16px — the
+   time grew with it, the arrival, the summary, the triage word, the service
+   under the name and «Orden» too), the time in the text's colour whether or
+   not it passed. The triage is the same coloured chip as everywhere else
+   (the product owner, 2026-11-29 night: «why does triage look one way in one
+   place and another here, without colour»). Heads keep the engine's rule. */
+.queue-table td{vertical-align:top;}
+.queue-table th,.queue-table td{padding:9px 10px;text-align:left;}
+.queue-table td{font-size:16px;line-height:1.4;}
+.queue-table td[data-col='hora']{font-weight:400;color:var(--text);}
+.queue-table td .queue-hour-overdue{color:var(--text);font-weight:inherit;}
+.queue-table td :is(.queue-triage,.queue-triage-curso,.queue-triage-atendido,.queue-triage-actualizada,.queue-orden,.queue-sub,.queue-arrival){font-size:inherit;line-height:inherit;}
+.queue-table td :is(.queue-triage-curso,.queue-triage-atendido,.queue-triage-actualizada,.queue-arrival){font-weight:400;}
 .queue-table td{border-bottom:1px solid var(--border-soft);}
 .queue-table tbody tr:hover>td{background:var(--hover-bg);}
 .queue-wrap{overflow:visible;}
 .queue-table thead th.cnt-th{position:sticky;top:0;z-index:3;background:var(--bg);border-bottom:1px solid var(--border-strong);}
-.queue-table th.cnt-th{font-size:13px;font-weight:500;letter-spacing:.02em;color:var(--hint-ink,var(--text-2));}
+.queue-table th.cnt-th{font-size:13px;font-weight:600;letter-spacing:.01em;color:var(--hint-ink,var(--text-2));}
 .queue-table th:first-child,.queue-table td:first-child{padding-left:0;}
 .queue-table th:last-child,.queue-table td:last-child{padding-right:0;}
 .queue-table{box-sizing:border-box;}
 .queue-table{width:100%!important;}
 .queue-table col[data-col='relleno']{width:auto!important;}
 .queue-table th[data-col='relleno'] .tbl-res{display:none;}
+/* Before the width engine has fitted the server's table (no inline style yet:
+   a cold load paints the rows before admin-table.mjs arrives), the desktop
+   table already has the fitted shape: every column its content on one line
+   and at least the engine's minimum (admin-queue-table.mjs WIDTHS), the empty
+   last column the rest. Without this the browser spread the spare width over
+   Paciente and Médico and the list jumped when the engine fitted (2026-11-16). */
+@media(min-width:1025px){
+.queue-table:not([style]) col:not([data-col='relleno']){width:1px;}
+.queue-table:not([style]) col[data-col='hora']{width:62px;}
+.queue-table:not([style]) col[data-col='paciente']{width:150px;}
+.queue-table:not([style]) col[data-col='medico']{width:140px;}
+.queue-table:not([style]) col[data-col='servicio']{width:150px;}
+.queue-table:not([style]) col[data-col='confirmo']{width:78px;}
+.queue-table:not([style]) col[data-col='solicitado']{width:104px;}
+.queue-table:not([style]) col[data-col='cobertura']{width:110px;}
+.queue-table:not([style]) col[data-col='triaje']{width:92px;}
+.queue-table:not([style]) col[data-col='resumen']{width:auto;}
+.queue-table:not([style]) col[data-col='sel']{width:38px;}
+.queue-table:not([style]) col[data-col='asistencia']{width:44px;}
+.queue-table:not([style]) col[data-col='llegada']{width:150px;}
+.queue-table:not([style]):has(col[data-col='resumen']){table-layout:fixed;}
+.queue-table:not([style]):has(col[data-col='resumen']) col[data-col='relleno']{width:0!important;}
+.queue-table:not([style]) :is(th,td):not([data-col='relleno']){white-space:nowrap;}
+}
+/* The interview's parts, each in its column (the product owner, 2026-11-28):
+   the triage chip, the AI's summary in one clipped line, the history bars,
+   the arrival as a dot and plain dark words, the visit's button at the end. */
+@media(min-width:641px){
+.queue-table td.queue-td-triage{display:table-cell;white-space:nowrap;}
+.queue-table td.queue-td-triage>*+*{margin-left:8px;}
+/* The arrival and the visit's button share one cell (2026-11-29): the words, then the button under them. */
+.queue-table td.queue-td-arrival{white-space:nowrap;}
+.queue-table td.queue-td-arrival .queue-consult-box{display:flex;align-items:center;gap:6px;}
+.queue-table td.queue-td-arrival .queue-arrival+.queue-consult-box{margin-top:4px;}
+.queue-table td.queue-td-arrival .queue-consult{margin-top:0;}
+.queue-table td.queue-td-arrival .queue-arrival{display:inline-block;}
+/* Wide screen: the words and the button on ONE line, the button right after
+   the words (the product owner, 2026-11-29: «Waiting 25 min and Start visit
+   side by side»). */
+@media(min-width:1025px){
+.queue-table td.queue-td-arrival .queue-arrival{display:inline-block;margin-right:10px;vertical-align:baseline;white-space:nowrap;}
+.queue-table td.queue-td-arrival .queue-arrival+.queue-consult-box{margin-top:0;}
+.queue-table td.queue-td-arrival .queue-consult-box{display:inline-flex;vertical-align:baseline;}
+.queue-table td.queue-td-arrival .queue-consult-box .queue-consult{margin-top:-6px;margin-bottom:-6px;}
+}
+/* A pointer that hovers (the product owner, 2026-11-29): the narrow arrival
+   column shows «Waiting 33 min» at rest, and the row's hover or keyboard focus
+   puts «Start visit» in the words' place; touch screens keep the button in
+   sight (decision log). The button may run past the cell into the empty last column. */
+@media(min-width:1025px) and (hover:hover){
+.queue-table td.queue-td-arrival:has(.queue-arrival){position:relative;overflow:visible;}
+.queue-table td.queue-td-arrival .queue-arrival+.queue-consult-box{position:absolute;left:38px;top:50%;transform:translateY(-50%);z-index:2;opacity:0;pointer-events:none;}
+.queue-table tr:is(:hover,:focus-within) td.queue-td-arrival .queue-arrival+.queue-consult-box{opacity:1;pointer-events:auto;}
+.queue-table tr:is(:hover,:focus-within) td.queue-td-arrival .queue-arrival:has(+.queue-consult-box){visibility:hidden;}
+.queue-table td.queue-td-arrival .queue-arrival+.queue-consult-box .queue-consult{margin:0;}
+}
+.queue-table th[data-col='asistencia'],.queue-table td[data-col='asistencia']{padding-left:4px;padding-right:4px;}
+}
+.queue-table td.queue-td-resumen{font-size:16px;line-height:1.4;color:var(--text);white-space:normal!important;text-wrap:pretty;}
+/* Wide screen: every row is ONE line (the product owner, 2026-11-29): the
+   summary is clipped with an ellipsis (the whole text is its title and the
+   card's), its key phrase stays in sight because resumenLinea() cuts the
+   opening when the phrase sits mid-text. */
+@media(min-width:1025px){
+.queue-table td.queue-td-resumen{white-space:nowrap!important;overflow:hidden;text-overflow:ellipsis;}
+/* The line fills its cell, so the hover says the whole text wherever the
+   pointer rests in it — a line cut at its start is short and left most of
+   the cell without it. */
+.queue-table td.queue-td-resumen .queue-summary{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+}
+.queue-table td.queue-td-forecast .forecast-bars-btn{min-height:24px;vertical-align:middle;}
+/* The arrival says its state by the colour of its words, no dot (the product
+   owner, 2026-11-29): a wait in green, a long one and «did not arrive» in red,
+   a little late in amber. Thresholds: admin-queue.mjs, decision log. */
+.queue-arrival{display:block;font-size:14px;font-weight:400;color:var(--done);white-space:nowrap;}
+.queue-arrival--absent{color:var(--danger);}
+.queue-arrival--late,.queue-arrival--soon{color:var(--warn);}
+.queue-arrival--later{color:var(--hint-ink);font-weight:400;}
+/* The history bars ride in the arrival's cell, small, in a slot of their own
+   so the words start at one edge in every row (2026-11-29). */
+.queue-arrival-bars{display:inline-block;width:22px;margin-right:6px;vertical-align:baseline;}
+.queue-arrival-bars:empty{visibility:hidden;}
+.queue-arrival-bars .forecast-bars-btn{min-height:0;vertical-align:baseline;}
+.queue-arrival-bars .queue-forecast{height:11px;gap:2px;}
+.queue-arrival-bars .queue-forecast .med-occupancy-segment{width:4px;height:5px;}
+.queue-arrival-bars .queue-forecast .med-occupancy-segment:nth-child(2){height:8px;}
+.queue-arrival-bars .queue-forecast .med-occupancy-segment:nth-child(3){height:11px;}
+/* The row opens the patient's visit (the product owner, 2026-11-29): no «View
+   visit» button, no card in between (admin-queue.mjs). */
+.queue-table tr[data-cola-consulta]{cursor:pointer;}
+/* A head stands where its column's words stand: the arrival's words start
+   after the bars' slot (22px + 6px). */
+@media(min-width:1025px){.queue-table th[data-col='llegada']{padding-left:38px;}}
+@media(max-width:1024px){
+/* A seen row has no button to stand beside: the summary sits right under its own lines. */
+#sec-cola .queue-table tr:has(.queue-consult-box>.queue-triage-atendido:only-child){min-height:0;}
+#sec-cola .queue-table tr:has(.queue-consult-box>.queue-triage-atendido:only-child)::before{content:none;}
+}
+/* «Start visit» is the green of a patient who is here. */
+.adm5-main .btn.btn-ok.queue-consult,.btn.btn-ok.queue-consult{background:var(--done);border-color:var(--done);color:#fff;border-radius:var(--btn-radius,10px);}
+.adm5-main .btn.btn-ok.queue-consult:hover,.btn.btn-ok.queue-consult:hover{background:color-mix(in srgb,var(--done) 88%,#000);border-color:color-mix(in srgb,var(--done) 88%,#000);color:#fff;}
+/* The summary: its opening statement bold over a marker in the triage's
+   colour; the AI disclosure is the title of the text, with no spark before it. */
+.queue-mark{padding:1px 3px;border-radius:3px;font-weight:650;color:var(--text);background:color-mix(in srgb,var(--text) 8%,transparent);-webkit-box-decoration-break:clone;box-decoration-break:clone;}
+.queue-mark--rojo{background:color-mix(in srgb,var(--danger) 22%,transparent);}
+.queue-mark--naranja{background:color-mix(in srgb,var(--triage-naranja,#c96a12) 26%,transparent);}
+.queue-mark--amarillo{background:color-mix(in srgb,#f2c200 42%,transparent);}
+.queue-mark--verde{background:color-mix(in srgb,var(--done) 20%,transparent);}
+/* The row's checkbox and the group action it feeds. */
+.queue-table th.queue-th-sel,.queue-table td.queue-td-sel{width:38px;padding-right:4px;text-overflow:clip;}
+.queue-table :is(.queue-th-sel,.queue-td-sel) input{display:block;width:18px;height:18px;margin:0!important;cursor:pointer;accent-color:var(--accent);}
+/* The checkbox starts on the screen's left edge: the shared checkbox-cell inset (8px, centred) is not
+   its business here. */
+.queue-table :is(th.queue-th-sel,td.queue-td-sel){padding-left:0!important;text-align:left;}
+.queue-seg.queue-bulk[hidden]{display:none;}
+.queue-seg.queue-bulk>button{padding:0 12px;font-size:15px;}
+.queue-bulk-ask{display:inline-flex;align-items:center;gap:0;height:100%;}
+.queue-bulk-ask>b{padding:0 12px;font-size:15px;font-weight:600;white-space:nowrap;}
+.queue-bulk-ask>button{display:inline-flex;align-items:center;height:100%;margin:0;padding:0 12px;border:0;border-left:1px solid var(--border-strong);border-radius:0;background:transparent;color:var(--text);font:inherit;font-size:15px;white-space:nowrap;cursor:pointer;}
+.queue-bulk-ask>button.queue-bulk-yes{background:var(--danger);color:#fff;}
+/* The HSI extension's hook: nothing while idle, the state of a load while it runs.
+   Its own bar above the list goes: the head's checkbox and the group action do that job. */
+.queue-hsi-hook{display:none;margin:0 0 0 8px;padding:0;border:0;background:none;font:inherit;font-size:13px;color:var(--hint-ink);white-space:nowrap;}
+.queue-hsi-hook[data-estado]:not([data-estado="reposo"]):not(:empty){display:inline;}
+#sec-cola .hr-hsi-grupo{display:none!important;}
+/* The attendance head is the bars' own glyph. */
+.queue-table th[data-col='asistencia']{text-overflow:clip;}
+.queue-table th[data-col='asistencia'] .queue-arrow{display:none;}
 .queue-table th,.queue-table td{box-sizing:border-box;}
 .queue-hour{display:flex;align-items:center;gap:5px;white-space:nowrap;}
+/* The engine measures a cell's text from the cell's left edge to the end of
+   its contents: a block flex spans the whole cell and reported the column's
+   previous width as its text (126 px once, then for good — 2026-11-16). */
+.tbl-midiendo .queue-hour{display:inline-flex;}
 .queue-hour-overdue{color:var(--warn);font-weight:500;}
 .queue-overbooking{flex:0 0 auto;font-size:13px;font-weight:700;letter-spacing:.04em;color:var(--warn);background:var(--warn-soft);border:0;border-radius:3px;padding:0 3px;line-height:14px;}
 .queue-table td.queue-now-td{border-bottom:0;padding:6px 4px;}
 .queue-now{display:flex;align-items:center;gap:10px;}
 .queue-now-t{font-size:14px;font-weight:700;color:var(--warn);}
-.queue-now-l{flex:1;height:1px;background:var(--warn-soft);}
+.queue-now-l{flex:1;height:1px;background:var(--warn);opacity:.45;}
 .queue-tr-done>td{color:var(--hint-ink);}
 .queue-table td.queue-td-clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .queue-table td[data-col="medico"].queue-td-clip{overflow:visible;text-overflow:clip;white-space:normal;}
@@ -184,19 +363,29 @@
 .queue-measuring .queue-now-tr,.queue-measuring .queue-tr-free{display:none;}
 .queue-table th.cnt-th{position:relative;overflow:hidden;text-overflow:ellipsis;}
 .queue-arrow{display:inline-block;width:11px;text-align:right;}
-.queue-table.queue-hide-confirmo [data-col='confirmo'],.queue-table.queue-hide-solicitado [data-col='solicitado'],.queue-table.queue-hide-cobertura [data-col='cobertura'],.queue-table.queue-hide-entrevista [data-col='entrevista']{display:none;}
+.queue-table.queue-hide-servicio [data-col='servicio'],.queue-table.queue-hide-confirmo [data-col='confirmo'],.queue-table.queue-hide-solicitado [data-col='solicitado'],.queue-table.queue-hide-cobertura [data-col='cobertura'],.queue-table.queue-hide-triaje [data-col='triaje'],.queue-table.queue-hide-resumen [data-col='resumen'],.queue-table.queue-hide-asistencia [data-col='asistencia'],.queue-table.queue-hide-llegada [data-col='llegada'],.queue-table.queue-hide-consulta [data-col='consulta']{display:none;}
 .queue-confirm-yes{color:var(--done);}
 .queue-confirm-no{color:var(--attendance-no);}
 .queue-confirm-none{color:var(--hint-ink);}
-.queue-tr-free>td{background:var(--bg-2);}
+/* The tint belongs to the row, not to its cells: on a phone the row is a
+   flex card whose hour cell and wide cell sit on two lines with a gap, and a
+   per-cell tint painted two different boxes (2026-11-26). */
+.queue-tr-free{background:var(--bg-2);}
+.queue-tr-free>td{background:transparent;}
 .queue-tr-free .queue-hour{color:var(--hint-ink);}
 .queue-td-free{white-space:nowrap;}
 .queue-tr-give{cursor:pointer;}
 .queue-tr-give:hover .queue-give{border-color:var(--hover-bd);color:var(--hover-ink);}
-.queue-free-k{color:var(--hint-ink);font-size:13px;margin-right:12px;}
-.queue-free-txt{color:var(--hint-ink);font-size:13px;}
+.queue-free-txt{color:var(--text);font-size:15px;}
 .queue-show-empty{display:inline-block;margin:6px 0 20px;background:none;border:0;padding:0;font:inherit;font-size:14px;color:var(--accent);cursor:pointer;}
 .queue-show-empty:hover{color:var(--accent-hover);}
+.queue-show-seen{margin:10px 0 20px;font-size:16px;min-height:44px;}
+/* An empty day's own actions («Ver horarios libres», «Ver todos los
+   médicos»): right under the sentence, one per line, at the size of
+   «Ver todos los médicos» in the doctor's head and a full touch target
+   (review 16.11). The sides stay with the phone gutter rules. */
+#cola-results>.adm-empty:has(+.queue-show-empty,+.queue-doctor-all){padding-bottom:4px;margin-bottom:0;}
+.adm-empty~.queue-show-empty,.adm-empty~.queue-doctor-all{display:flex;width:fit-content;min-height:44px;align-items:center;margin:0 0 8px;font-size:16px;}
 .queue-columns{margin-left:0;}
 @media(min-width:641px) and (max-width:1024px){
 /* The tablet: fixed shares, the patient's line takes what the time, the
@@ -205,8 +394,20 @@
 .queue-table col[data-col='hora']{width:84px!important;}
 .queue-table col[data-col='paciente']{width:auto!important;}
 .queue-table col[data-col='medico']{width:32%!important;}
-.queue-table col:is([data-col='confirmo'],[data-col='solicitado'],[data-col='cobertura']){width:13%!important;}
-.queue-table col[data-col='entrevista']{width:18%!important;}
+.queue-table col:is([data-col='servicio'],[data-col='confirmo'],[data-col='solicitado'],[data-col='cobertura']){width:13%!important;}
+.queue-table col[data-col='triaje']{width:92px!important;}
+.queue-table col[data-col='sel']{width:34px!important;}
+.queue-table col[data-col='asistencia']{width:44px!important;}
+.queue-table col[data-col='llegada']{width:150px!important;}
+.queue-table .queue-arrival{white-space:normal;}
+/* The summary is the card's on a tablet: the row keeps who, how urgent and the visit.
+   Its column stays in the grid at zero width: the «now» line and a free hour span
+   every column of the list, so a column taken out with display:none left one more
+   column than the colgroup names, and that nameless column took half of the
+   patient's width (2026-11-28). */
+.queue-table col[data-col='resumen']{width:0!important;}
+.queue-table :is(th,td)[data-col='resumen']{padding:0!important;overflow:hidden;white-space:nowrap!important;font-size:0;line-height:0;visibility:hidden;}
+.queue-table :is(th,td)[data-col='resumen']>*{display:none;}
 .queue-table col[data-col='relleno']{width:0!important;}
 .queue-table [data-col='relleno']{padding:0!important;}
 .queue-td-triage .btn{white-space:normal;max-width:100%;text-align:left;}
@@ -231,12 +432,29 @@
    everything. */
 .adm5-main #sec-cola .queue-controls .adm-search{flex:1 1 0;width:auto;}
 .queue-controls>.queue-actions{order:1;}
-.queue-controls>.queue-date-picker{order:2;flex:1 1 auto;width:auto;margin-right:0;}
+.queue-controls>.queue-date-picker{order:2;flex:1 1 calc(100% - 56px);min-width:0;width:auto;margin-right:0;}
+/* A doctor's day adds the settings icon to the day's line: the three icons
+   and the arrows give 40 px each so the line still fits 390. */
+.queue-controls:has(>.queue-settings)>.queue-date-picker{flex-basis:calc(100% - 126px);}
+.queue-controls:has(>.queue-settings){column-gap:4px;}
+.adm5-main #sec-cola .queue-controls:has(>.queue-settings) :is(.queue-month-btn,.adm-filter-toggle,.queue-settings>.cnt-gear-btn){width:38px;min-width:38px;flex-basis:38px;}
+.adm5-main #sec-cola .queue-controls:has(>.queue-settings) .queue-day-seg>button:not(.queue-day-hoy){width:34px;min-width:34px;flex:0 0 34px;padding:0;}
+.adm5-main #sec-cola .queue-controls:has(>.queue-settings) .queue-day-hoy{padding:0 8px;}
+.adm5-main #sec-cola .queue-controls:has(>.queue-settings) .queue-datenav{gap:6px;}
+.queue-controls>.queue-settings{order:4;}
+/* The day takes its own line but leaves the funnel's 44 px and the 12 px gap:
+   a day label widening when the module draws it no longer wraps the funnel
+   onto a third line (CLS 0.15 at 360). */
 .queue-controls:has(.queue-month-calendar)>.queue-date-picker{display:contents;}
 .queue-controls:has(.queue-month-calendar) .queue-datenav{order:2;flex:1 1 auto;}
 .queue-controls:has(.queue-month-calendar) :is(.queue-month-calendar,.queue-today-link){order:5;}
 .queue-controls:has(.queue-month-calendar) .queue-month-calendar{flex:0 0 100%;margin-top:0;}
 .queue-controls>[data-filter-toggle]{order:3;}
+/* A day of another year («Dom 10 ene 2027») is wider than the line leaves it:
+   the date breaks onto two lines instead of pushing the month's button over
+   the funnel (ui-expert review, 2026-11-16). */
+.queue-datenav{min-width:0;}
+.queue-date-label{flex:0 1 auto;min-width:0;white-space:normal;text-wrap:balance;line-height:1.2;}
 .queue-filters .adm-sel{box-sizing:border-box;flex:1 1 100%;width:100%;min-width:0;max-width:100%;}
 .queue-table td.queue-td-empty{display:none;}
 .queue-table thead{display:none;}
@@ -244,24 +462,67 @@
 .queue-table,.queue-table tbody,.queue-table tr,.queue-table td{display:block;width:100%!important;}
 .queue-table td.queue-now-td{display:block;padding:8px 0;}
 .queue-table td[data-col='relleno']{display:none;}
-.queue-table tr{border-bottom:1px solid var(--border);padding:10px 0;}
+/* One patient's lines sit tight and the air goes between patients, with no
+   rule between them (the product owner, 2026-11-28). */
+.queue-table tr{border-bottom:0;padding:11px 0;}
 .queue-table tr:last-child{border-bottom:0;}
 .queue-table td{border-bottom:0;padding:2px 0;white-space:normal;}
 .queue-table td.queue-td-clip{overflow:visible;text-overflow:clip;white-space:normal;word-break:break-word;}
 .queue-table td[data-label]::before{content:none;}
-.queue-table td:is([data-col='confirmo'],[data-col='solicitado'],[data-col='cobertura'])::before{content:attr(data-label) " ";display:block;font-size:14px;color:var(--hint-ink,var(--text-2));margin-bottom:1px;}
+.queue-table td:is([data-col='servicio'],[data-col='confirmo'],[data-col='solicitado'],[data-col='cobertura'])::before{content:attr(data-label) " ";display:block;font-size:14px;color:var(--hint-ink,var(--text-2));margin-bottom:1px;}
 /* One patient in two short lines (the product owner, 2026-11-09): the time with «Name,
-   N años», the bars and «Orden»; under it the doctor with the service, at
+   N años», the bars and «Orden»; under it the doctor and its service on one line, at
    the name's left edge. A chosen extra column follows with its label. */
 .queue-table tr:not(:has(>td.queue-now-td)){display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px;}
 .queue-table tr>td{flex:1 1 100%;min-width:0;}
 .queue-table tr>td[data-col='hora']{flex:0 0 auto;min-width:44px;width:auto!important;}
 .queue-table tr>td[data-col='paciente']{flex:1 1 calc(100% - 96px);width:auto!important;}
 .queue-table tr:has(>td[data-col='hora']) td:not([data-col='hora'],[data-col='paciente']){padding-left:var(--queue-hour-w,56px);}
-/* The interview on one line: the triage chip, «Actualizada» and the visit
-   button 10 px apart (09.11 — the chip touched the button's frame). */
-.queue-table tr>td.queue-td-triage:not(.queue-td-empty){display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 10px;}
-.queue-controls{padding-top:10px;}
+/* The interview's card lines (2026-11-28): the bars end the name's line; under
+   it the triage chip, the arrival and the visit's button on one line, at the
+   card's left edge so the three fit 390; the summary last, in one line. */
+.queue-table tr>td[data-col='asistencia']{order:1;flex:0 0 auto;width:auto!important;padding-left:0!important;}
+.queue-table tr:has(>td[data-col='asistencia']:not(.queue-td-empty))>td[data-col='paciente']{flex-basis:calc(100% - 144px);}
+.queue-table tr>td:is([data-col='medico'],[data-col='servicio'],[data-col='confirmo'],[data-col='solicitado'],[data-col='cobertura']){order:2;}
+.queue-table tr>td:is([data-col='triaje'],[data-col='llegada'],[data-col='consulta']){order:3;flex:0 0 auto;width:auto!important;padding-left:0!important;align-self:center;}
+.queue-table tr>td.queue-td-triage:not(.queue-td-empty){display:flex;flex-direction:row;align-items:center;gap:4px 10px;}
+.queue-table tr>td[data-col='consulta']{margin-left:auto;}
+.queue-table tr>td[data-col='resumen']{order:4;padding-left:0!important;font-size:16px;}
+/* The doctor's card (2026-11-28, second round): the time, the name and the
+   triage colour right after it; under them the arrival or the history bars;
+   the visit's button on the right, as tall as both lines; the whole summary
+   under everything, across the card. */
+#sec-cola .queue-table tr:has(>td[data-col='llegada'])>td[data-col='paciente']{flex:0 1 auto;}
+#sec-cola .queue-table tr:has(>td[data-col='llegada'])>td[data-col='triaje']{order:0;}
+#sec-cola .queue-table tr:has(>td[data-col='llegada'])>td:is([data-col='llegada'],[data-col='asistencia']){order:2;}
+#sec-cola .queue-table tr:has(>td[data-col='llegada'])>td:is([data-col='medico'],[data-col='servicio'],[data-col='confirmo'],[data-col='solicitado'],[data-col='cobertura']){order:3;}
+/* The arrival's cell holds the words and the button (2026-11-29): on the card
+   the cell dissolves, the words take the second line and the button the right. */
+#sec-cola .queue-table tr>td.queue-td-arrival:not(.queue-td-empty){display:contents;}
+#sec-cola .queue-table tr>td.queue-td-arrival>.queue-arrival{order:2;flex:0 0 auto;align-self:center;white-space:normal;}
+#sec-cola .queue-table tr>td.queue-td-arrival>.queue-arrival-bars{order:2;flex:0 0 auto;align-self:center;margin-right:0;}
+#sec-cola .queue-table tr>td.queue-td-arrival>.queue-arrival-bars:empty{display:none;}
+#sec-cola .queue-table tr:has(.queue-consult-box){position:relative;min-height:70px;box-sizing:border-box;padding-right:calc(var(--adm-gutter,16px) + var(--queue-consult-w,104px) + 12px);align-content:flex-start;}
+#sec-cola .queue-table tr .queue-consult-box{position:absolute;top:11px;right:var(--adm-gutter,16px);display:flex;flex-direction:column;align-items:stretch;gap:2px;width:var(--queue-consult-w,104px);margin:0;padding:0;text-align:center;}
+.queue-table tr .queue-consult-box .queue-consult{width:100%;min-height:48px;margin:0;white-space:normal;}
+#sec-cola .queue-table tr:has(.queue-consult-box)>td[data-col='resumen']{flex:0 0 calc(100% + var(--queue-consult-w,104px) + 12px);margin-right:calc(-1 * (var(--queue-consult-w,104px) + 12px));}
+/* No second line (nobody arrived, no history): the summary still starts
+   under the button. */
+#sec-cola .queue-table tr:has(.queue-consult-box):not(:has(.queue-arrival,td[data-col='asistencia']:not(.queue-td-empty)))::before{content:"";order:1;flex:0 0 100%;height:24px;}
+/* The checkbox stands left of the card, which keeps its own lines. */
+#sec-cola .queue-table tr:has(>td.queue-td-sel:not(:empty)){position:relative;padding-left:calc(var(--adm-gutter,16px) + 32px);}
+#sec-cola .queue-table tr>td.queue-td-sel{position:absolute;left:var(--adm-gutter,16px);top:12px;width:24px!important;min-width:0!important;padding:0!important;text-align:left;}
+.queue-table tr>td.queue-td-sel:empty{display:none;}
+.queue-table tr>td.queue-td-sel input{width:22px;height:22px;margin:0!important;}
+/* The group action: a bar at the foot of the phone while something is ticked. */
+.queue-seg.queue-bulk{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:70;height:auto;min-height:52px;box-shadow:0 10px 26px rgba(0,0,0,.2);}
+.queue-seg.queue-bulk>button{flex:1 1 0;min-width:0;min-height:52px;padding:4px 6px;font-size:14px;line-height:1.15;white-space:normal;}
+.queue-bulk-ask{flex:1;min-height:52px;}
+.queue-bulk-ask>b{flex:1;white-space:normal;}
+.queue-bulk-ask>button{min-height:52px;}
+#sec-cola.queue-has-sel{padding-bottom:72px;}
+.queue-controls>.queue-filters{order:5;}
+.queue-controls{padding-top:8px;}
 }
 /* Under 360 px (09.11, 320 px phones): the same two lines as at 390. The
    first keeps the whole placeholder beside two icons: the empty print place
@@ -284,10 +545,11 @@
 .cnt-muted{color:var(--hint-ink);}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
 .solmod-nota{margin:14px 0 0;font-size:13px;color:var(--hint-ink);}
-.solmod-cancel{margin-top:16px;padding-top:16px;border-top:1px solid var(--border);}
-.solmod-cancel-q{margin:0 0 12px;font-size:16px;color:var(--text);text-wrap:pretty;}
-.solmod-cancel-actions{display:flex;flex-wrap:wrap;gap:8px;}
 #queue-load-status:not(:empty){display:flex;align-items:center;gap:12px;margin-bottom:8px;min-width:0;}
+/* «La carga tarda más de lo normal.» floats over the page like every screen's late copy
+   (admin-direct.css .screen-load-slow): the server's rows are already there, and the line
+   leaving must not move them (2026-11-16). The failure copy stays in the flow. */
+#queue-load-status:has(> .screen-load-late-text){position:fixed;left:16px;right:16px;bottom:16px;z-index:70;box-sizing:border-box;width:fit-content;max-width:calc(100vw - 32px);margin:0 auto;padding:8px 8px 8px 16px;background:var(--panel,#fff);border:1px solid var(--border,#dcd8d0);border-radius:10px;box-shadow:0 10px 26px rgba(0,0,0,.16);}
 #queue-load-status p{margin:0;min-width:0;font-size:16px;text-wrap:pretty;}
 #queue-load-status [data-retry]{min-height:44px;min-width:44px;flex-shrink:0;}
 
@@ -308,3 +570,27 @@
 .queue-month-calendar .medcal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.queue-month-calendar .medcal-dow{font-size:14px;color:#3D443E;text-align:center}
 .queue-month-calendar .medcal-dia{display:flex;flex-direction:column;align-items:center;justify-content:center;font:inherit;font-size:16px;height:48px;line-height:1.25;background:none;border:0;border-radius:8px;color:#3D443E;cursor:pointer;padding:0}.queue-month-calendar .medcal-count{font-size:14px;line-height:1.2;color:var(--text)}
 .queue-month-calendar .queue-calendar-occupied{background:var(--state-done-bg);color:var(--text);font-weight:500}.queue-month-calendar .queue-calendar-attends{box-shadow:inset 0 0 0 2px var(--state-done-bg);color:var(--text);font-weight:500}.queue-month-calendar .medcal-dia.is-selected{background:var(--accent);color:#fff;box-shadow:none}.queue-month-calendar .is-selected .medcal-count{color:#fff}.queue-month-calendar .medcal-hoy{outline:2px solid var(--accent);outline-offset:-2px}.queue-month-calendar .medcal-dia:focus-visible{outline:2px solid var(--focus-border);outline-offset:2px}@media(max-width:640px){.queue-date-picker{width:100%}.queue-month-calendar{width:100%}.queue-month-calendar .medcal-mes-h{font-size:15px}}
+/* The demo's stamp (the product owner, 2026-11-28): tilted, at the end of the
+   title and UNDER its letters — the title and the triage link read whole. A
+   zero-height anchor right after the title; the title keeps its own width. */
+.adm-h1row>.adm-h1:has(~ .queue-demo-stamp){position:relative;z-index:1;flex:0 0 auto;}
+.queue-demo-stamp{position:relative;z-index:0;flex:1 1 0;min-width:0;height:0;align-self:center;pointer-events:none;}
+.queue-demo-stamp>span{position:absolute;left:18px;top:-13px;transform:rotate(-5deg);transform-origin:center;padding:3px 8px;border:2px solid var(--danger);border-radius:6px;outline:1px solid var(--danger);outline-offset:2px;color:var(--danger);font:800 13px/1.2 var(--font);letter-spacing:.12em;text-transform:uppercase;white-space:nowrap;opacity:.6;}
+@media(max-width:359px){.adm-h1row>.queue-demo-stamp>span{top:22px;letter-spacing:.03em;}}
+@media(max-width:640px){.adm-h1row:has(>.queue-demo-stamp){overflow-x:clip;}.queue-controls:has(>.queue-settings) .queue-month-btn{margin-left:auto;}.queue-demo-stamp>span{left:auto;right:2px;top:19px;padding:1px 6px;transform:rotate(-4deg);}}
+/* «Start visit» is never a column of buttons (the product owner, 2026-11-30):
+   with a pointer it shows on the row's hover or focus, for every row, and the
+   rest state is the arrival's words or the bars; on a phone or a touch screen
+   there is no button in the rows, the whole row opens the visit. */
+@media(min-width:1025px) and (hover:hover){
+.queue-table td.queue-td-arrival .queue-consult-box:has(.queue-consult){opacity:0;pointer-events:none;}
+.queue-table tr:is(:hover,:focus-within) td.queue-td-arrival .queue-consult-box:has(.queue-consult){opacity:1;pointer-events:auto;}
+}
+@media(max-width:1024px),(hover:none){
+#sec-cola .queue-table tr .queue-consult-box:has(.queue-consult){display:none;}
+}
+@media(max-width:640px){
+#sec-cola .queue-table tr:has(.queue-consult-box .queue-consult):has(.queue-consult-box .queue-consult){min-height:0;padding-right:var(--adm-gutter,16px);}
+#sec-cola .queue-table tr:has(.queue-consult-box .queue-consult):has(.queue-consult-box .queue-consult)::before{content:none;}
+#sec-cola .queue-table tr:has(.queue-consult-box .queue-consult):has(.queue-consult-box .queue-consult)>td[data-col='resumen']{flex:0 0 100%;margin-right:0;}
+}

@@ -145,13 +145,29 @@ class SearchExamplesPerLanguageTests(unittest.TestCase):
                                   f"{lang}: duplicate chip in {chosen}")
 
     def test_cold_cache_is_skipped_not_silently_written_as_spanish(self):
-        # No warm-up this time: the 'en' translations table is empty (a
-        # fresh per-test-module DB — see _dbtest.py), so the corpus bound to
-        # 'en' is byte-identical to the pack's own Spanish. That must be
-        # SKIPPED, never written under the 'en' key as if it had verified.
-        _env.set_env(self, LANGUAGES="es,en")
+        # No warm-up this time: 'pt' has no pack layer (the example town only
+        # ships l10n.en.json) and its translations table is empty (a fresh
+        # per-test-module DB — see _dbtest.py), so the corpus bound to 'pt' is
+        # byte-identical to the pack's own Spanish. That must be SKIPPED,
+        # never written under the 'pt' key as if it had verified.
+        _env.set_env(self, LANGUAGES="es,pt")
         results, _pack_lang = se.pick_all_languages(verbose=False)
-        self.assertNotIn("en", results)
+        self.assertNotIn("pt", results)
+
+    def test_pack_layer_language_is_really_english_not_spanish(self):
+        # 'en' comes from the pack's own layer (packs/example-town/l10n.en.json)
+        # with an empty translations table: it is verified, and its chips are
+        # the English words, not the Spanish ones written under 'en'.
+        _env.set_env(self, LANGUAGES="es,en")
+        results, pack_lang = se.pick_all_languages(verbose=False)
+        self.assertIn("en", results)
+        self.assertNotEqual(results["en"], results[pack_lang])
+        # chips that differ from the Spanish ones must be English words
+        # (no Spanish accents), i.e. the pack layer, not the Spanish text.
+        only_en = set(results["en"]) - set(results[pack_lang])
+        self.assertTrue(only_en, "en chips are the Spanish chips")
+        for chip in only_en:
+            self.assertTrue(chip.isascii(), f"en chip looks Spanish: {chip}")
 
 
 if __name__ == "__main__":

@@ -240,6 +240,63 @@ def patient_lab_upload_insert(dni, uploaded_by_dni, *, filename=None, mime=None,
         return new_id
 
 
+def patient_lab_upload_set_key(upload_id, key):
+    """Names the uploaded file of a row by its key in core/file_store (the bytes are never kept here)."""
+    t = sm.patient_lab_uploads
+    with db._connect() as conn, conn.cursor() as cur:
+        sqlcore.run(cur, sa.update(t).values(archivo_key=key).where(t.c.id == int(upload_id)))
+        conn.commit()
+
+
+def patient_lab_upload_for_read(upload_id):
+    """What the job `lab.read` needs of a live upload (no bytes): its DNI, file name, mime and store key;
+    None when it is gone or deleted."""
+    t = sm.patient_lab_uploads
+    with db._connect() as conn, conn.cursor() as cur:
+        row = sqlcore.run(cur, sa.select(t.c.id, t.c.dni, t.c.filename, t.c.mime, t.c.archivo_key).where(
+            t.c.id == int(upload_id), t.c.deleted.is_(None))).fetchone()
+        return dict(row) if row else None
+
+
+def patient_lab_upload_set_reading(upload_id, texto, fecha, sin_lectura):
+    """Writes the reading of a live upload (the job `lab.read`): its transcription, its date when the
+    paper says one, and whether it is still unread."""
+    t = sm.patient_lab_uploads
+    values = {"texto": texto or None, "sin_lectura": bool(sin_lectura)}
+    if fecha:
+        values["fecha"] = _fecha_or_none(fecha)
+    with db._connect() as conn, conn.cursor() as cur:
+        sqlcore.run(cur, sa.update(t).values(**values).where(t.c.id == int(upload_id), t.c.deleted.is_(None)))
+        conn.commit()
+
+
+def lab_uploads_unread(days, limit):
+    """Ids of the live uploads still unread (`sin_lectura`) from the last `days` days, newest first: what
+    the periodic re-read asks the job `lab.read` for."""
+    t = sm.patient_lab_uploads
+    with db._connect() as conn, conn.cursor() as cur:
+        return [r["id"] for r in sqlcore.run(cur, sa.select(t.c.id).where(
+            t.c.sin_lectura.is_(True), t.c.deleted.is_(None), t.c.archivo_key.is_not(None),
+            t.c.created > sa.func.now() - sa.func.make_interval(0, 0, 0, int(days))
+        ).order_by(t.c.id.desc()).limit(int(limit))).fetchall()]
+
+
+def patient_lab_upload_ids(dni):
+    """Ids of the live uploads of a clinical DNI (the lab view's «still reading» answer)."""
+    t = sm.patient_lab_uploads
+    with db._connect() as conn, conn.cursor() as cur:
+        return [r["id"] for r in sqlcore.run(cur, sa.select(t.c.id).where(
+            t.c.dni == str(dni), t.c.deleted.is_(None))).fetchall()]
+
+
+def patient_lab_upload_file_key(upload_id):
+    """The store key of a row's file, or None (none, or a row from before the store)."""
+    t = sm.patient_lab_uploads
+    with db._connect() as conn, conn.cursor() as cur:
+        row = sqlcore.run(cur, sa.select(t.c.archivo_key).where(t.c.id == int(upload_id))).fetchone()
+        return row["archivo_key"] if row else None
+
+
 def _lab_upload_summary(t):
     """The columns of a lab upload that are read back: everything except the file's bytes."""
     return (t.c.id, t.c.dni, t.c.uploaded_by_dni, t.c.filename, t.c.mime, t.c.texto,
@@ -298,7 +355,7 @@ def patient_lab_upload_delete(upload_id, uploaded_by_dni):
     t = sm.patient_lab_uploads
     with db._connect() as conn, conn.cursor() as cur:
         borrado = sqlcore.run(cur, sa.update(t).values(
-            deleted=sa.func.now(), archivo=None, texto=None, filename=None,
+            deleted=sa.func.now(), archivo=None, archivo_key=None, texto=None, filename=None,
         ).where(t.c.id == upload_id, t.c.uploaded_by_dni == uploaded_by_dni,
                 t.c.deleted.is_(None))).rowcount > 0
         conn.commit()
@@ -327,6 +384,29 @@ def purge_lab_upload_files(days, limit=500):
             .order_by(due.c.id).limit(limit)))).rowcount
         conn.commit()
         return n
+
+
+def lab_upload_keys_due(days, limit=500):
+    """[(id, archivo_key)] of the rows whose file in the store is older than `days` days (the same window
+    as `purge_lab_upload_files`); `days<=0` = none. The caller removes the file, then
+    `clear_lab_upload_key`."""
+    try:
+        days, limit = int(days), int(limit)
+    except (TypeError, ValueError):
+        return []
+    if days <= 0 or limit <= 0:
+        return []
+    t = sm.patient_lab_uploads
+    with db._connect() as conn, conn.cursor() as cur:
+        return [(r["id"], r["archivo_key"]) for r in sqlcore.run(cur, sa.select(t.c.id, t.c.archivo_key).where(
+            t.c.archivo_key.is_not(None), t.c.created < db_values._days_ago(days)).order_by(t.c.id).limit(limit))]
+
+
+def clear_lab_upload_key(upload_id):
+    t = sm.patient_lab_uploads
+    with db._connect() as conn, conn.cursor() as cur:
+        sqlcore.run(cur, sa.update(t).values(archivo_key=None).where(t.c.id == int(upload_id)))
+        conn.commit()
 
 
 # ---- registro de accesos a datos clínicos (core/access_log.py) --------------
@@ -530,6 +610,19 @@ def health_profile_get(dni):
     return dict(fila) if fila else {}
 
 
+def health_profiles_by_dnis(dnis):
+    """{dni: datos} of the health profiles of several people in ONE query (the same batched shape as
+    `users_by_dnis`): «Mis pacientes» says one line about each patient of the list. A person with no
+    profile is simply absent."""
+    limpios = sorted({str(d).strip() for d in (dnis or []) if str(d or "").strip()})
+    if not limpios:
+        return {}
+    t = sm.patient_health_profile
+    with db._connect() as conn, conn.cursor() as cur:
+        return {str(r["dni"]): r["datos"] or {} for r in sqlcore.run(
+            cur, sa.select(t.c.dni, t.c.datos).where(t.c.dni.in_(limpios))).fetchall()}
+
+
 def health_profile_save(dni, datos, source_interview_id=None):
     """Pisa el perfil de esta persona con `datos` (ya fusionado por quien
     llama — acá no se decide qué queda y qué se va). Un DNI vacío es un
@@ -551,7 +644,7 @@ def health_profile_save(dni, datos, source_interview_id=None):
 
 
 def interview_update_analysis(iid, triage, summary, brief, differential,
-                              suggested_exams, red_flags, ai_model):
+                              suggested_exams, red_flags, ai_model, summary_keys=None):
     """Persiste el análisis (fase 3) — incluyendo una RE-corrida después de
     reabrir una entrevista 'done' (fase "Actualizar entrevista"). Si el
     triage nuevo es ROJO, la alerta se resetea sola (`alert_seen_at`/`_by`
@@ -560,10 +653,13 @@ def interview_update_analysis(iid, triage, summary, brief, differential,
     triage distinto o ya ackeada) quedaría escalando en silencio. Es un
     no-op inofensivo la primera vez que se analiza (esas columnas ya están
     en NULL), así que no hace falta distinguir "primera vez" de "reanálisis"
-    acá adentro."""
+    acá adentro. `summary_keys`: up to two phrases copied verbatim from the
+    summary that the day list marks (the key symptom or suspicion); None =
+    nothing marked, and a re-analysis without them clears the old ones."""
     t = sm.interviews
     changes = {
         "triage": triage, "summary": summary, "brief": db_values._jsonb(brief),
+        "summary_keys": db_values._jsonb(list(summary_keys)) if summary_keys else None,
         "differential": db_values._jsonb(differential), "suggested_exams": db_values._jsonb(suggested_exams),
         "red_flags": db_values._jsonb(red_flags), "ai_model": ai_model, "analyzed_at": sa.func.now(),
         "updated": sa.func.now(),

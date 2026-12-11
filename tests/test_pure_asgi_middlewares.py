@@ -36,6 +36,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from app.core import config  # noqa: E402
+from app.core import data_packs  # noqa: E402
 config.ENV_PATH = ""  # do not depend on the checkout's real .env
 
 from starlette.middleware.base import BaseHTTPMiddleware  # noqa: E402
@@ -139,8 +140,8 @@ class TestMiddlewareShape(unittest.TestCase):
         # historical alias of an admin endpoint cannot sidestep it.
         self.assertEqual(
             [m.cls.__name__ for m in composition.app.user_middleware],
-            ["SecurityHeadersMiddleware", "HostRedirectMiddleware",
-             "SiteAuthMiddleware", "AdminLastScreenMiddleware",
+            ["SecurityHeadersMiddleware", "ServerTimingMiddleware", "HostRedirectMiddleware",
+             "DemoTabRoleMiddleware", "SiteAuthMiddleware", "AdminLastScreenMiddleware",
              "I18nMiddleware", "LegacyUrlRewriteMiddleware",
              "AdminCsrfMiddleware", "HeadAsGetMiddleware"])
 
@@ -267,6 +268,80 @@ class TestI18n(unittest.TestCase):
             _run(i18n_middleware.I18nMiddleware(boom),
                  _scope("/", headers={"accept-language": "en"}))
         self.assertEqual(i18n.active(), before)
+
+    def _lang_query(self, path="/admin/demo-access", method="GET", query=b"lang=en",
+                    headers=None, app_headers=()):
+        seen = []
+
+        async def app(scope, receive, send):
+            seen.append(i18n.active())
+            await send({"type": "http.response.start", "status": 302,
+                        "headers": list(app_headers)})
+            await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+        with mock.patch.object(i18n, "switcher_mode", return_value="nav"):
+            sent = _run(i18n_middleware.I18nMiddleware(app),
+                        _scope(path, method=method, query=query,
+                               headers=headers or {"accept-language": "es-AR,es;q=0.9"}))
+        return seen, _start(sent)
+
+    def test_lang_in_the_query_wins_on_any_page_and_sets_the_cookie(self):
+        # A Spanish browser arriving with ?lang=en on a route that has no
+        # redirect of its own (the demo entries) used to land in Spanish.
+        seen, start = self._lang_query()
+        self.assertEqual(seen, ["en"])
+        cookies = [v for k, v in start["headers"] if k == b"set-cookie"]
+        self.assertEqual(len(cookies), 1)
+        self.assertTrue(cookies[0].startswith(b"lang=en;"))
+
+    def test_lang_in_the_query_does_not_duplicate_a_cookie_a_router_already_set(self):
+        own = (b"set-cookie", b"lang=en; Max-Age=1; Path=/")
+        _seen, start = self._lang_query(app_headers=[own])
+        self.assertEqual([v for k, v in start["headers"] if k == b"set-cookie"], [own[1]])
+
+    def test_lang_in_the_query_is_ignored_for_api_static_writes_and_unknown_codes(self):
+        for kwargs in ({"path": "/api/x"}, {"path": "/static/a.js"}, {"method": "POST"},
+                       {"query": b"lang=xx"}):
+            with self.subTest(**kwargs):
+                seen, start = self._lang_query(**kwargs)
+                self.assertEqual(seen, ["es"])
+                self.assertFalse([v for k, v in start["headers"] if k == b"set-cookie"])
+
+    def test_only_a_read_resolves_the_pack_chain_once(self):
+        # data_packs.resolution_scope: a GET/HEAD shares one memo for the whole
+        # request; a write resolves afresh, a pack may change under it.
+        seen = {}
+
+        def recorder(method):
+            async def app(scope, receive, send):
+                memo = data_packs._RESOLUTION_MEMO.get()
+                seen[method] = memo
+                if memo is not None:
+                    memo["probe"] = method
+                await _html_app()(scope, receive, send)
+            return app
+
+        for method in ("GET", "HEAD", "POST"):
+            with self.subTest(method=method):
+                _run(i18n_middleware.I18nMiddleware(recorder(method)), _scope("/", method=method))
+        self.assertEqual(seen["GET"], {"probe": "GET"})
+        self.assertEqual(seen["HEAD"], {"probe": "HEAD"})
+        self.assertIsNone(seen["POST"])
+
+    def test_the_pack_memo_is_dropped_when_the_app_raises(self):
+        seen = []
+
+        async def boom(scope, receive, send):
+            seen.append(data_packs._RESOLUTION_MEMO.get())
+            raise RuntimeError("route failed")
+
+        async def drive():
+            with self.assertRaises(RuntimeError):
+                await i18n_middleware.I18nMiddleware(boom)(_scope("/"), None, None)
+            return data_packs._RESOLUTION_MEMO.get()
+
+        self.assertIsNone(asyncio.run(drive()))
+        self.assertEqual(seen, [{}])
 
 
 class TestAdminLastScreen(unittest.TestCase):

@@ -20,8 +20,12 @@
   .ch-num{text-align:right;white-space:nowrap;}
   .ch-when{white-space:nowrap;}
   .cnt-table td,.cnt-table th{vertical-align:top;}
-  /* On a phone a conversation is a card of three lines: when and the channel,
-     the first question whole, the message count with its label. The list runs
+  /* On a phone a conversation is a card: when with the message count at the
+     right end of the same line, then the channel, then the first question
+     whole. The count is a bare number with its word as a hint (the product
+     owner, 02.11: «the number… just basic, and on hover a hint»; critical
+     review 2026-11-08, C11): «Mensajes: 2» on a line of its own in every
+     card repeated the column's name down the list. The list runs
      full bleed (separators span the screen) and every row insets itself onto
      the panel gutter; before, the rows sat on the screen edge, the table kept
      its desktop width and the question was cut on the right (demo, 07.11). */
@@ -33,8 +37,9 @@
       padding:12px var(--adm-gutter);border-bottom:1px solid var(--border);box-sizing:border-box;}
     #sec-chats .cnt-table td{display:block;padding:0;border:0;min-width:0;}
     #sec-chats .ch-first{grid-column:1/-1;max-width:none;white-space:normal;overflow:visible;text-overflow:clip;}
-    #sec-chats .ch-num{grid-column:1/-1;text-align:left;}
-    #sec-chats .ch-num::before{content:attr(data-label) ": ";}
+    #sec-chats .ch-when{grid-column:1;grid-row:1;}
+    #sec-chats .ch-num{grid-column:2;grid-row:1;text-align:right;}
+    #sec-chats .ch-channel{grid-column:1/-1;}
   }
 </style>
 {% endblock %}
@@ -73,8 +78,8 @@
   function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function channelName(c) { return c === "whatsapp" ? host.dataset.channelWhatsapp : host.dataset.channelWeb; }
   function paint(Dates, Format) {
-    if (host.dataset.failedFlag) { host.innerHTML = '<p class="adm-empty">' + esc(host.dataset.failed) + "</p>"; return; }
-    if (!rows.length) { host.innerHTML = '<p class="adm-empty">' + esc(host.dataset.empty) + "</p>"; return; }
+    if (host.dataset.failedFlag) { host.innerHTML = window.sanaEmptyState({ kind: "error", title: host.dataset.failed }); return; }
+    if (!rows.length) { host.innerHTML = window.sanaEmptyState({ title: host.dataset.empty }); return; }
     // One form for the whole column, the panel lists' short one ("Hoy, 10:15",
     // "Vie 6 nov, 17:21"): the server sends the installation's wall clock, so
     // day and hour are read off the text, never re-converted by the browser.
@@ -99,11 +104,11 @@
       var parts = [];
       if (mixed) parts.push(channelName(r.channel));
       if (w) parts.push(w);
-      return '<td class="ch-channel">' + esc(parts.join(" · ")) + "</td>";
+      return '<td class="ch-channel">' + esc(parts.join(", ")) + "</td>";
     }
     var html = '<div class="cnt-table-wrap"><table class="cnt-table ch-table"><thead><tr><th scope="col" class="cnt-th ch-when">' + esc(host.dataset.colWhen) + "</th>" + (showChannel ? '<th scope="col" class="cnt-th">' + esc(host.dataset.colChannel) + "</th>" : "") + '<th scope="col" class="cnt-th">' + esc(host.dataset.colFirst) + '</th><th scope="col" class="cnt-th ch-num">' + esc(host.dataset.colTurns) + '</th></tr></thead><tbody>';
     rows.forEach(function (r) {
-      html += '<tr><td class="ch-when">' + esc(when(r.last_at)) + "</td>" + (showChannel ? channelCell(r) : "") + '<td class="ch-first">' + esc(r.first_message || "—") + '</td><td class="ch-num" data-label="' + esc(host.dataset.colTurns) + '">' + esc(r.user_messages) + '</td></tr>';
+      html += '<tr><td class="ch-when">' + esc(when(r.last_at)) + "</td>" + (showChannel ? channelCell(r) : "") + '<td class="ch-first">' + esc(r.first_message || "—") + '</td><td class="ch-num" title="' + esc(host.dataset.colTurns) + '">' + esc(r.user_messages) + '</td></tr>';
     });
     host.innerHTML = html + "</tbody></table></div>";
   }

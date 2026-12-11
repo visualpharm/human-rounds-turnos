@@ -1,4 +1,6 @@
 {
   "_comment": "Info pages (patient_web/info_pages.py): the source line under a block. El castellano es el texto EXACTO que ya estaba.",
-  "info_page.source": "Source: {link} (checked on {date})"
+  "info_page.source": "Source: {link} (checked on {date})",
+  "info_page.where_in_city": "Where to do it in {city}",
+  "info_page.where": "Where to do it"
 }

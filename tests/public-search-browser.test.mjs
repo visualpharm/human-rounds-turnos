@@ -114,11 +114,12 @@ test('actual /doctors catalog: initials, relevance, facets, literal queries and 
   } finally { await page.close(); }
 });
 
-test('non-catalog listings retain their original substring search contract', async () => {
+test('non-catalog listings keep their order and also match words in any order', async () => {
   const catalog = {...payload,options:{...payload.options,rank:undefined,defaultSort:false}};
   const {page,errors} = await fixture('/doctors','MacIntel',catalog);
   try {
-    await query(page,'IB',['Ibarra']);
+    await query(page,'IB',['Ilya Belov','Ibarra']); // original order kept, initials now match too
+    await query(page,'belov ilya',['Ilya Belov']);
     await query(page,'belov',['Ilya Belov']);
     await query(page,'',rows.map(r=>r.nombre));
     assert.deepEqual(errors,[]);

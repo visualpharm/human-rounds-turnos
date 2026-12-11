@@ -19,6 +19,7 @@
   "home.meta.description": "Trova servizi, medici, esami, vaccinazioni e gruppi del {{sitio.network}}. Consulta gli orari e prenota appuntamenti online.",
   "home.meta.title": "Appuntamenti e servizi pubblici a {{sitio.city}} | {{sitio.brand}}",
   "home.results.empty": "Non abbiamo trovato nulla per “{q}”. Prova con un'altra parola.",
+  "home.results.empty_guide": "Non abbiamo trovato nulla per “{q}”. Se non sai di quale specialità hai bisogno, inizia dalla medicina generale: ti orienteranno e ti indirizzeranno.",
   "home.results.unavailable": "Non è stato possibile cercare gli appuntamenti al momento. Ricarica per riprovare.",
   "home.results.description": "Descrizione",
   "home.results.info": "Informazioni",

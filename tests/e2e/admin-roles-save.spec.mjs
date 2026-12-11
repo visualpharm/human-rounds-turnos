@@ -138,13 +138,17 @@ test("roles can be created, edited, reloaded and assigned without losing an exis
     await page.evaluate(() => document.fonts.ready);
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     if (width === 390) {
-      // One left edge (--adm-gutter, admin-left-edge.spec.mjs): on the phone the table sits
-      // inside the screen gutter like the title, not full-bleed, and spans to the right gutter.
+      // One left edge (--adm-gutter, admin-left-edge.spec.mjs): on the phone the list's rules run
+      // edge to edge (3e3d3b77d) while the first and last cells keep the screen gutter, so the
+      // text starts where the title does.
       const gutter = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--adm-gutter")));
       expect(gutter).toBeGreaterThan(0);
       const bounds = await stableBox(page.locator(".cnt-table-wrap"), "roles table wrap");
-      expect(Math.round(bounds.x)).toBe(gutter);
-      expect(Math.round(bounds.width)).toBe(width - 2 * gutter);
+      expect(Math.round(bounds.x)).toBe(0);
+      expect(Math.round(bounds.width)).toBe(width);
+      const cellPad = await page.locator(".cnt-table-wrap .cnt-table tbody tr").first().locator("td").first()
+        .evaluate((td) => parseFloat(getComputedStyle(td).paddingLeft));
+      expect(cellPad).toBe(gutter);
     }
     await saveShot(testInfo, page, join(evidence, `list-${width}.png`), { fullPage: true });
   }

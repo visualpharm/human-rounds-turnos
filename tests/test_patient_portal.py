@@ -4,7 +4,8 @@ Real app composition behind `SocketPeerApp`, synthetic gateway peer, real
 Postgres for the accounts. Proves: the first portal request finds or creates
 the account by the DNI of the validated CUIT and binds the portal account id;
 later requests go by that id alone; the refusals (an organization's CUIT, a
-disabled account, an account already bound to another portal account); the
+disabled account); a CUIT corrected on the portal moving each account to the
+portal account that holds its CUIT now (audited, tokens revoked); the
 bindings list as a pilot limiter; the portal email; the closed native
 entries; the screens told to show the portal instead of the forms; and the
 boot check. Without the flag nothing is ever provisioned.
@@ -78,6 +79,9 @@ class _Base(unittest.TestCase):
         with db._connect() as conn, conn.cursor() as cur:
             cur.execute("DELETE FROM sessions")
             cur.execute("DELETE FROM users")
+            # portal_binding_events only grows: each test reads the rows after this mark.
+            cur.execute("SELECT coalesce(max(id), 0) AS n FROM portal_binding_events")
+            self._trail_from = cur.fetchone()["n"]
         from app import main as app_module
         from app.cuentas import portal_identity
         from fastapi.testclient import TestClient
@@ -87,6 +91,10 @@ class _Base(unittest.TestCase):
 
     def me(self, headers):
         return self.client.get("/api/account/me", headers=headers)
+
+    def trail(self, dni):
+        from app.core import portal_binding
+        return [e["event"] for e in portal_binding.events(dni=dni) if e["id"] > self._trail_from]
 
     def users(self):
         with db._connect() as conn, conn.cursor() as cur:
@@ -160,19 +168,44 @@ class TestProvisioning(_Base):
             cur.execute("UPDATE users SET active=false WHERE dni='30111222'")
         self.assertEqual(self.me(_portal()).status_code, 401)
 
-    def test_account_bound_to_another_portal_account_is_not_rebound(self):
-        self.assertEqual(self.me(_portal()).status_code, 200)
-        intruder = _portal(subject="portal-otra")  # same CUIT, another portal account
-        self.assertEqual(self.me(intruder).status_code, 401)
-        self.assertEqual(self.users()[0]["portal_user_id"], "portal-ana")
+    def test_a_cuit_corrected_on_the_portal_moves_each_account_to_its_owner(self):
+        # Salud, 2026-11-18: Beto validated his portal account with Ana's Mi Argentina, then the
+        # portal corrected it to his own. Before, both stayed locked out until the database was
+        # edited by hand; now each portal account opens the account of the CUIT it holds now.
+        beto_as_ana = _portal(subject="portal-beto", email="beto@correo.example")
+        self.assertEqual(self.me(beto_as_ana).json()["usuario"]["dni"], "30111222")
+        beto = _portal(cuit="27-28999888-1", subject="portal-beto", email="beto@correo.example")
+        self.assertEqual(self.me(beto).json()["usuario"]["dni"], "28999888")
+        bound = {row["dni"]: row["portal_user_id"] for row in self.users()}
+        self.assertEqual(bound, {"30111222": None, "28999888": "portal-beto"})
+        # Ana signs in: her account, with her own verified email in place of Beto's.
+        ana = self.me(_portal())
+        self.assertEqual(ana.json()["usuario"]["dni"], "30111222")
+        self.assertEqual(ana.json()["usuario"]["email"], "ana@correo.example")
+        self.assertEqual(self.trail("30111222"), ["bound", "unbound", "bound"])
+        self.assertEqual(self.trail("28999888"), ["bound"])
+
+    def test_the_owner_who_arrives_first_takes_the_account_from_the_stale_binding(self):
+        self.assertEqual(self.me(_portal(subject="portal-beto", email="beto@correo.example")).status_code, 200)
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE users SET mcp_token=%s, feed_token=%s, contact=%s WHERE dni='30111222'",
+                        ("m" * 64, "f" * 64, "2254000111"))   # what Beto set up under Ana's account
+        ana = self.me(_portal())   # Ana's portal account holds the CUIT now; Beto's no longer does
+        self.assertEqual(ana.json()["usuario"]["dni"], "30111222")
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT portal_user_id, email, contact, mcp_token, feed_token FROM users "
+                        "WHERE dni='30111222'")
+            self.assertEqual(dict(cur.fetchone()), {"portal_user_id": "portal-ana", "email": "ana@correo.example",
+                                                   "contact": None, "mcp_token": None, "feed_token": None})
+        self.assertEqual(self.trail("30111222"), ["bound", "rebound"])
         self.assertEqual(len(self.users()), 1)
 
-    def test_a_bound_account_whose_dni_no_longer_matches_the_cuit_is_refused(self):
-        self.assertEqual(self.me(_portal()).status_code, 200)
-        self.assertEqual(self.me(_portal(cuit="27-28999888-1")).status_code, 401)
+    def test_a_disabled_account_stays_refused_to_a_new_portal_account(self):
+        self.assertEqual(self.me(_portal(subject="portal-beto")).status_code, 200)
         with db._connect() as conn, conn.cursor() as cur:
-            cur.execute("UPDATE users SET dni='28999888' WHERE dni='30111222'")
+            cur.execute("UPDATE users SET active=false WHERE dni='30111222'")
         self.assertEqual(self.me(_portal()).status_code, 401)
+        self.assertEqual(self.users()[0]["portal_user_id"], "portal-beto")
 
     def test_concurrent_first_requests_all_open_the_same_account(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -243,13 +276,18 @@ class TestScreensAndNativeEntries(_Base):
         self.assertIn("No pudimos abrir tu cuenta", page)
 
     def test_password_login_registration_and_recovery_are_closed(self):
+        from unittest import mock
+        from app.cuentas import accounts
+        sent = self.enterContext(mock.patch.object(accounts, "_send_otp_whatsapp", return_value=True))
         db_accounts.create_user("30111222", "Ana", "Pérez", None, None, None, "x" * 12)
         headers = {"Origin": _ORIGIN}
         for path, body in (("/api/account/login", {"identifier": "30111222", "password": "x" * 12}),
                            ("/api/account/register", {"dni": "28999888", "password": "y" * 12}),
                            ("/api/account/recover", {"identifier": "30111222"}),
                            ("/api/account/reset", {"token": "t", "password": "y" * 12}),
-                           ("/api/account/reset_otp", {"contacto": "x", "code": "1", "password": "y" * 12})):
+                           ("/api/account/reset_otp", {"contacto": "x", "code": "1", "password": "y" * 12}),
+                           # A code costs a paid WhatsApp message and only feeds sign-up and recovery (2026-11-16).
+                           ("/api/account/otp/send", {"contacto": "2254551199", "proposito": "registro"})):
             with self.subTest(path=path):
                 response = self.client.post(path, headers=headers, json=body)
                 self.assertEqual(response.status_code, 403)
@@ -257,6 +295,7 @@ class TestScreensAndNativeEntries(_Base):
                                  "https://portal.example.invalid/login")
                 self.assertNotIn("set-cookie", response.headers)
         self.assertEqual(len(self.users()), 1)
+        sent.assert_not_called()
         reset_page = self.client.get("/account/reset?token=x")
         self.assertEqual(reset_page.status_code, 302)
         self.assertEqual(reset_page.headers["location"], "/account")
@@ -459,6 +498,47 @@ class TestBehindTheTestPortal(_Base):
         # Our own password entry stays closed here too.
         self.assertEqual(client.post("/api/account/login", headers={"origin": _ORIGIN},
                                      json={"dni": "99000001", "password": "x"}).status_code, 403)
+        code = client.post("/api/account/otp/send", headers={"origin": _ORIGIN},
+                           json={"contacto": "2254551198", "proposito": "registro"})
+        self.assertEqual(code.status_code, 403)
+        self.assertEqual(code.json()["codigo"], "acceso_por_portal")
+
+
+class TestPortalSignOut(_Base):
+    """«Cerrar sesión» of a portal patient leaves through the portal's own
+    sign-out (the portal answered 23.11): `return=<origin>/` is added unless
+    the configured address already carries one; one helper for staff and
+    patients."""
+
+    _OUT = "https://portal.example.invalid/sso/logout"
+
+    def logout(self, url):
+        from app.cuentas import portal_identity
+        with _env.patched_env({"TURNOS_PORTAL_LOGOUT_URL": url}):
+            return portal_identity.logout_url()
+
+    def test_the_sign_out_address_comes_back_to_this_site(self):
+        self.assertEqual(self.logout(self._OUT),
+                         self._OUT + "?return=https%3A%2F%2Fsalud.example.invalid%2F")
+
+    def test_a_configured_return_stays_and_other_query_is_kept(self):
+        url = self._OUT + "?return=https%3A%2F%2Fother.example.invalid%2F"
+        self.assertEqual(self.logout(url), url)
+        self.assertEqual(self.logout(self._OUT + "?app=salud"),
+                         self._OUT + "?app=salud&return=https%3A%2F%2Fsalud.example.invalid%2F")
+
+    def test_an_address_that_is_not_https_or_is_empty_is_none(self):
+        self.assertEqual(self.logout("http://portal.example.invalid/sso/logout"), "")
+        self.assertEqual(self.logout(""), "")
+
+    def test_the_account_page_carries_the_address_only_when_configured(self):
+        with _env.patched_env({"TURNOS_PORTAL_LOGOUT_URL": self._OUT}):
+            page = self.client.get("/account", headers=_portal()).text
+        self.assertIn("portal_logout", page)
+        self.assertIn("return=https%3A%2F%2Fsalud.example.invalid%2F", page)
+        with _env.patched_env({"TURNOS_PORTAL_LOGOUT_URL": ""}):
+            page = self.client.get("/account", headers=_portal()).text
+        self.assertNotIn("portal_logout", page)
 
 
 if __name__ == "__main__":

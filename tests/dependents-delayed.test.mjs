@@ -139,6 +139,7 @@ function installDom() {
     confirm: () => true,
     SANA_STATIC: {
       "platform/i18n.mjs": pathToFileURL(join(ROOT, "static/platform/i18n.mjs")).href,
+      "platform/choice-tiles.mjs": pathToFileURL(join(ROOT, "static/platform/choice-tiles.mjs")).href,
       "platform/account-form.mjs": pathToFileURL(join(ROOT, "tests/fixtures/gated-account-form.mjs")).href,
     },
   };

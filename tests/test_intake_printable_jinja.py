@@ -399,7 +399,7 @@ class IntakePrintableJinjaTest(unittest.TestCase):
         url = "https://example.test/e/" + marker
         with mock.patch.object(intake_admin, "_qr_svg", return_value=None):
             expected = intake_admin._poster_html(doc, url)
-        actual = intake_admin_router._render_poster(doc, url, None, marker)
+        actual = intake_admin_router._render_poster(doc, url, None)
         self.assertEqual(actual, expected)
 
     # 17
@@ -439,9 +439,9 @@ class IntakePrintableJinjaTest(unittest.TestCase):
         not_found = {"intake.print.not_found.title": 2,
                      "intake.print.not_found.body": 1}
         poster = {
-            "intake.print.imprimir": 1, "intake.print.matricula_label": 1,
+            "intake.print.imprimir": 1,
             "intake.poster.title_label": 1, "intake.poster.headline": 1,
-            "intake.poster.copete": 1, "intake.poster.segno_fallback": 1,
+            "intake.poster.segno_fallback": 1,
         }
 
         empty_receta = dict(RECETA, lineas=[], notas="")
@@ -464,8 +464,7 @@ class IntakePrintableJinjaTest(unittest.TestCase):
                 legacy_poster = intake_admin._poster_html(poster_doc, poster_url)
             cases.append((legacy_poster,
                           intake_admin_router._render_poster(
-                              poster_doc, poster_url, None,
-                              catalog.license_number(poster_doc)), poster))
+                              poster_doc, poster_url, None), poster))
         finally:
             i18n.unbind(bind_token)
 
@@ -532,6 +531,35 @@ class IntakePrintableJinjaTest(unittest.TestCase):
         # ``titulo`` is emitted once per prescription copy, so the payload
         # collision adds four hits to the print button's one legitimate hit.
         self.assertEqual(collision_hits["intake.print.imprimir"], 5)
+
+    # 2026-11-29: the PDF poster was always Spanish; it is the headline in the
+    # interface language plus the QR, and nothing of the doctor's card.
+    def test_pdf_poster_speaks_the_interface_language_and_holds_only_the_headline(self):
+        doc = dict(DOCTOR_1, nombre="Dra. Nombre Unico", especialidad="Cardiologia")
+        url = "https://example.test/e/fixed"
+        asked = []
+        real = i18n.t_or
+
+        def spy(key, default, lang=None, **kw):
+            asked.append((key, lang))
+            return real(key, default, lang, **kw)
+
+        pdfs = {}
+        for lang in ("es", "en"):
+            _lang, token = i18n.bind_lang(lang)
+            try:
+                with mock.patch.object(i18n, "t_or", side_effect=spy):
+                    pdfs[lang] = intake_admin.door_poster_pdf(doc, url)
+            finally:
+                i18n.unbind(token)
+        self.assertEqual(asked, [("intake.poster.headline", "es"), ("intake.poster.headline", "en")])
+        self.assertTrue(pdfs["es"].startswith(b"%PDF"))
+        self.assertNotEqual(pdfs["es"], pdfs["en"])
+        sheet = intake_admin_router._render_poster(doc, url, "<svg></svg>").split("<body>")[1]
+        self.assertNotIn("Nombre Unico", sheet)
+        self.assertNotIn("Cardiologia", sheet)
+        self.assertNotIn(url, sheet, "the QR is the way in; no address under it")
+        self.assertEqual(sheet.count("<p "), 1, "one headline, nothing else on the sheet")
 
 
 if __name__ == "__main__":

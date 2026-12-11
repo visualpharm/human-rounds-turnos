@@ -46,6 +46,7 @@ _STORE_FUNCTIONS = [
     "reports_statistics_rows",
     "reports_booking_requests_by_week",
     "reports_searches_by_week",
+    "reports_year_rows",
     "list_approved_future",
 ]
 

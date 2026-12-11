@@ -3,7 +3,11 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { mountMyAppointments } from "../static/platform/admin-my-appointments.mjs";
 import { placeHost, withScreenBoot, withSiblings } from "./screen-boot-fixture.mjs";
+import { installEmptyState } from "./helpers/shell-empty-state.mjs";
 const template = await readFile(new URL("../templates/admin/mis-turnos.html", import.meta.url), "utf8");
+// The state badge and the triage chip are the real ones (format.mjs), which needs the data pack's phone rules.
+const FORMAT_URL = new URL("../static/platform/format.mjs", import.meta.url).href;
+globalThis.SANA_COUNTRY_PHONE = JSON.parse(await readFile(new URL("../packs/ar/country.json", import.meta.url), "utf8")).phone;
 const bootstrap = [...template.matchAll(/<script type="module">\n([\s\S]*?)<\/script>/g)].at(-1)?.[1];
 assert.ok(bootstrap, "the actual appointments template has a native bootstrap");
 
@@ -54,13 +58,15 @@ function fixture(fetches, t, session = "data:text/javascript,export const confir
   }
   t.after(cleanup);
   globalThis.document = { getElementById: id => nodes.get(id) || null, querySelector: s => s === "#sec-mis-turnos" ? host : null, querySelectorAll: () => [], createElement: () => new Node(), addEventListener(n, f) { listeners.set(n, f); }, removeEventListener(n) { listeners.delete(n); }, body: { classList: { remove() {} } } };
-  globalThis.window = { SANA_STATIC: {
+  globalThis.window = installEmptyState({ SANA_STATIC: {
     "platform/dates.mjs": "data:text/javascript,export const dia=x=>x;export const larga=x=>x",
-    "platform/format.mjs": "data:text/javascript,export const edadTexto=()=>'';export const contactoHtml=()=>'';export const nombre=x=>x;export const dni=x=>x",
+    "platform/format.mjs": "data:text/javascript,export const edadTexto=()=>'';export const contactoHtml=()=>'';export const nombre=x=>x;export const dni=x=>x;export {estadoHtml,triajeHtml} from " + encodeURIComponent(JSON.stringify(FORMAT_URL)),
     "platform/admin-table.mjs": "data:text/javascript,export const crear=()=>({programarFit(){},dispose(){globalThis.__tableDispose++}});export const columnas=()=>({activas(){return[{key:'paciente',label:'Paciente',always:true}]},gearHtml(){return''},dispose(){globalThis.__pickerDispose++}})",
     "platform/admin-session.mjs": session,
     "platform/i18n.mjs": "data:text/javascript,export const t=(k,v,f)=>f",
-  }, requestAnimationFrame: f => { f(); return 1; }, cancelAnimationFrame() {} };
+    "platform/admin-title.mjs": new URL("../static/platform/admin-title.mjs", import.meta.url).href,
+    "platform/admin-filter-controls.mjs": new URL("../static/platform/admin-filter-controls.mjs", import.meta.url).href,
+  }, requestAnimationFrame: f => { f(); return 1; }, cancelAnimationFrame() {} });
   globalThis.__tableDispose = 0; globalThis.__pickerDispose = 0;
   Object.defineProperty(globalThis, "navigator", { configurable: true, writable: true,
     value: { clipboard: { writeText: () => Promise.resolve() } } });

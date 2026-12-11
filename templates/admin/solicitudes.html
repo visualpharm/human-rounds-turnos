@@ -10,8 +10,8 @@
   already knows how to drive — base.html's own shared title band
   (`.adm-topbar > .adm-h1row`, carrying this screen's create-appointment
   hook through the `title_band` block) and `<div class="adm-content-wrap">`
-  around the section, plus the `#sec-solicitudes` block (the
-  tools/search/filter band, `#list`) and the
+  around the section, plus the `#sec-solicitudes` block (the search and
+  filters row, from the shared Toolbar's Jinja mirror, and `#list`) and the
   two GLOBAL dialogs the controller also reaches for outside the section
   (attendance + bulk-reject). The toast is the shared admin-shell.js one
   direct pages get. The wrappers are NOT decorative: base.html ships the
@@ -70,7 +70,12 @@
 
 {% block title %}{{ t('admin.queue.titulo_solicitudes', 'Solicitudes') }}{% endblock %}
 
-{% block screen_title %}{{ t('admin.queue.titulo_solicitudes', 'Solicitudes') }}{% endblock %}
+{# On a phone the title says the menu's word: «Solicitudes de turno» beside
+   «Ver turnos de hoy» and «Crear turno» needed 234px of 184 and broke onto
+   two lines at 390 (critical review 2026-11-08, A1). The whole phrase stays
+   the text of the h1 (print header, tests); the short word is drawn by
+   .adm-h1-t in admin-direct.css. #}
+{% block screen_title %}<span class="adm-h1-t" data-short="{{ t('admin.shell.nav.solicitudes', 'Solicitudes') }}"><span class="adm-h1-long">{{ t('admin.queue.titulo_solicitudes', 'Solicitudes') }}</span></span>{% endblock %}
 
 {% block title_band %}
 {# Create an appointment at the desk or by phone: this screen's primary
@@ -92,28 +97,35 @@
 {% endblock %}
 
 {% block content %}
-{# data-disclosure="loading": the band and the list's AI notice wait for the data —
+{% from "admin/partials/toolbar.html" import toolbar %}
+{# data-disclosure="loading": the row and the list's AI notice wait for the data —
    admin-app.js's colaDisclosure() shows them only when there are requests
    (progressive disclosure, product owner 2026-10-26). #}
 <div class="adm-content-wrap">
   <p class="adm-sub" id="adm-sub" style="display:none;"></p>
   <div id="sec-solicitudes" data-disclosure="loading">
-    <div class="adm-band">
-      <div class="adm-tools" id="tools">
-        <div class="adm-search-row">
-          <input id="q" class="adm-search" type="search" autocomplete="off"
-                 placeholder="{% if rol == 'medico' %}{{ t('admin.queue.filters.buscar_placeholder_medico', 'Paciente o DNI') }}{% else %}{{ t('admin.queue.filters.buscar_placeholder', 'Paciente o médico') }}{% endif %}">
-          <button class="adm-filter-toggle" id="adm-filter-toggle" type="button" aria-label="{{ t('admin.queue.toolbar.filtros_aria', 'Filtros') }}" aria-controls="adm-filter-fields" aria-expanded="false">
-            <span class="adm-filter-label">{{ t('admin.queue.toolbar.filtros_aria', 'Filtros') }}</span>
-            <span class="adm-filter-count" id="adm-filter-count" hidden>0</span>
-          </button>
-        </div>
-        <div class="adm-filter-fields" id="adm-filter-fields">
+    {# The row is THE Toolbar (static/platform/admin-filter-controls.mjs)
+       through its Jinja mirror, never markup of this screen: the controller
+       reads #q and the selects as it loads, so the row is in the page from
+       the server. The phone funnel and its count are the shared ones
+       (admin-control-fit.mjs plants them in every `.cnt-toolbar-filters`);
+       «Elegir columnas» goes to the row's right end (admin-app.js colaHeader).
+       data-data-tool: hidden while the list is empty or loading. #}
+    {% set sol_search = t('admin.queue.filters.buscar_placeholder_medico', 'Paciente o DNI') if rol == 'medico' else t('admin.queue.filters.buscar_placeholder', 'Paciente o médico') %}
+    {% set sol_filters %}
           <select id="f-estado" class="adm-sel" aria-label="{{ t('admin.queue.toolbar.estado_aria', 'Estado') }}">
             <option value="pendiente">{{ t('admin.queue.toolbar.estado_pendientes', 'Pendientes') }}</option>
             <option value="aprobada">{{ t('admin.queue.toolbar.estado_aprobadas', 'Aprobadas') }}</option>
             <option value="rechazada">{{ t('admin.queue.toolbar.estado_rechazadas', 'Rechazadas') }}</option>
             <option value="todas">{{ t('admin.queue.toolbar.estado_todas', 'Todas') }}</option>
+          </select>
+          {# Which end of the pending queue comes first, in words a screen
+             reader says (accessibility notes from the hospital, 2026-11-18);
+             the same order as the «Recibida» column header, remembered per
+             operator. admin-app.js shows it where pending rows are listed. #}
+          <select id="f-orden" class="adm-sel" aria-label="{{ t('admin.queue.toolbar.ordenar', 'Ordenar') }}" hidden>
+            <option value="recientes">{{ t('admin.queue.toolbar.orden_recientes', 'Más recientes primero') }}</option>
+            <option value="antiguas">{{ t('admin.queue.toolbar.orden_antiguas', 'Más antiguas primero') }}</option>
           </select>
           <select id="f-medico" class="adm-sel" data-key="medico" aria-label="{{ t('admin.queue.filters.filtrar_medico', 'Filtrar por médico') }}"><option value="">{{ t('admin.queue.toolbar.medico', 'Médico') }}</option></select>
           <select id="f-especialidad" class="adm-sel" data-key="especialidad" aria-label="{{ t('admin.queue.filters.filtrar_especialidad', 'Filtrar por especialidad') }}"><option value="">{{ t('admin.queue.toolbar.especialidad', 'Especialidad') }}</option></select>
@@ -126,9 +138,8 @@
             <option value="rechazar">{{ t('admin.queue.toolbar.sugerido_rechazar', 'Sugerido: rechazar') }}</option>
           </select>
           <a id="f-clear" class="adm-clear" style="display:none;">{{ t('admin.queue.toolbar.limpiar', 'Limpiar') }}</a>
-        </div>
-      </div>
-    </div>
+    {% endset %}
+    {{ toolbar(name='sol-toolbar', search={'id': 'q', 'placeholder': sol_search}, filters=sol_filters, attrs={'data-data-tool': true}) }}
     {# El toggle vive ahora en la banda del título (ver title_band); este
        panel es el que se abre debajo, a todo el ancho de la sección, cuando
        se lo pide — /api/admin/day-queue. #}
@@ -136,9 +147,18 @@
     {# Lo recién aprobado en esta pantalla, con su «Cargar en HSI» (la
        extensión de la mesa; 2026-10-27, d1122568). Vacío, no se ve. #}
     <div id="hsi-recientes" class="hsi-recientes" hidden></div>
+    {# How many requests wait, said by a screen reader on load and on every
+       change of that number (admin-app.js anunciarPendientes; accessibility
+       notes from the hospital, 2026-11-18). Present and empty before the
+       data arrives, so the first count is announced. #}
+    <p id="sol-pend-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     {# No AI notice over the list: it sits only at the AI text itself, under
        the reading of an open request (admin-solicitudes.mjs avisoIAHtml;
        Decreto 742/2026, 2026-11-09). #}
+    {# «Pendientes»: what asks for an action — requests to confirm and turnos to move out of a closed
+       agenda (admin-pendientes.mjs, group reschedule). Empty, it does not show. #}
+    <div class="pend-strip" id="sol-pendientes" hidden></div>
+    <ul class="pend-list" id="sol-pendientes-list" hidden></ul>
     <div id="list"></div>
   </div>
 </div>
@@ -170,7 +190,7 @@
   </div>
   <div class="bulk-dialog-actions">
     <button class="btn" type="button" data-close-bulk-reject>{{ t('admin.queue.bulk_reject.cancelar', 'Cancelar') }}</button>
-    <button class="btn btn-no" type="button" id="bulk-reject-confirm">{{ t('admin.queue.bulk_reject.confirmar', 'Rechazar') }}</button>
+    <button class="btn btn-ok" type="button" id="bulk-reject-confirm">{{ t('admin.queue.bulk_reject.confirmar', 'Rechazar') }}</button>
   </div>
 </dialog>
 {% endblock %}
@@ -184,9 +204,11 @@
   // same "rol template context" reasoning as cola (admin_cola_screen.py).
   // The SANA_ADMIN_SCREEN sentinel is declared by base.html.
   window.CURRENT_ROLE = "{{ rol }}";
+  window.DOCTORS_MAY_BOOK = {{ 'true' if doctors_may_book() else 'false' }};
 </script>
 <script type="module" src="{{ static('platform/photo-zoom.mjs') }}"></script>
 <script type="module" src="{{ static('platform/admin-control-fit.mjs') }}"></script>
+<script type="module" src="{{ static('platform/admin-pendientes.mjs') }}"></script>
 {# admin-session.mjs is published in the base manifest. admin-app.js imports
    it and awaits that promise before classifying a 401/403, returning to
    /admin/login?next=/admin/solicitudes on a confirmed expiry. #}

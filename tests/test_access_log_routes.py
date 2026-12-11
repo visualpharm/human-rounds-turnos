@@ -28,7 +28,6 @@ _env.process_set(TURNOS_FAKE_AI="1", TURNOS_SKIP_HSI="1", TURNOS_ADMIN_USER="adm
 _env.process_defaults(TURNOS_ADMIN_PASS="test-pass-123")
 _env.process_set(TURNOS_ADMIN_TOTP_SECRET="")
 _env.process_set(TURNOS_TURNSTILE_SECRET="")
-_env.process_set(ENABLED_MODULES="turnos,intake")
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -72,6 +71,9 @@ _DNI, _AJENO = "30111222", "30333444"
 
 def setUpModule():
     global HAVE_DB, DB_SKIP_REASON
+    # Only for this file's tests, put back when they are done: set at import it stayed in the process and
+    # switched modules off for every file run after it in the one-process run.
+    _env.set_env_for_module(ENABLED_MODULES="turnos,intake")
     _db.set_up()
     HAVE_DB, DB_SKIP_REASON = _db.have_db, _db.skip_reason
 
@@ -177,6 +179,37 @@ class TestOrden(RoutesCase):
         self.assertEqual(_acciones(_AJENO), [("dra", "orden", False), ("dra", "orden", False)])
 
 
+class TestTurnoPorId(RoutesCase):
+    """GET /api/admin/requests/<id>: the doctor calendar's card reads ANY turno of the calendar, not only
+    those of the queue list (which holds the pending and recently decided ones)."""
+
+    def test_el_medico_lee_su_turno_aprobado_y_el_ajeno_queda_negado_y_registrado(self):
+        mia = self._turno(_DNI, "med-1")
+        ajena = self._turno(_AJENO, "med-2")
+        dra = _cookie("dra", "medico")
+        # An approved turno is not in a doctor's queue list (pending only) yet opens by id.
+        lista = _CLIENT.get("/api/admin/requests", headers=dra).json()["solicitudes"]
+        self.assertNotIn(mia, [s["id"] for s in lista])
+        r = _CLIENT.get(f"/api/admin/requests/{mia}", headers=dra)
+        self.assertEqual(r.status_code, 200)
+        s = r.json()["solicitud"]
+        self.assertEqual((s["id"], s["estado"], s["dni"]), (mia, "aprobada", _DNI))
+        self.assertNotIn("confirm_token", s)
+        self.assertEqual(_CLIENT.get(f"/api/admin/requests/{ajena}", headers=dra).status_code, 404)
+        self.assertEqual(_CLIENT.get("/api/admin/requests/999999", headers=dra).status_code, 404)
+        self.assertEqual(_CLIENT.get("/api/admin/requests/abc", headers=dra).status_code, 404)
+        self.assertEqual(_acciones(_DNI), [("dra", "solicitudes", True)])
+        self.assertEqual(_acciones(_AJENO), [("dra", "solicitudes", False)])
+
+    def test_la_mesa_lee_cualquiera_y_sin_sesion_no_lee(self):
+        ajena = self._turno(_AJENO, "med-2")
+        r = _CLIENT.get(f"/api/admin/requests/{ajena}", headers=_cookie("mesa", "admisionista"))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["solicitud"]["id"], ajena)
+        self.assertEqual(_acciones(_AJENO), [("mesa", "solicitudes", True)])
+        self.assertIn(_CLIENT.get(f"/api/admin/requests/{ajena}").status_code, (401, 403))
+
+
 class TestListas(RoutesCase):
     def test_cola_de_solicitudes_registra_cada_paciente_una_vez(self):
         for dni in (_DNI, _AJENO):
@@ -254,7 +287,7 @@ class TestImpresionDeLaAgenda(RoutesCase):
         html = r.text
         for columna in ("Hora", "ID Paciente", "Documento", "Nombres", "Apellidos", "Cobertura médica",
                         "Nro. de credencial", "Teléfono", "Estado del turno"):
-            self.assertIn(f"<th>{columna}</th>", html)
+            self.assertIn(f'<th scope="col" class="cnt-th">{columna}</th>', html)
         self.assertIn("María José Fernández", html)
         bloques = [html.index(t) for t in ("Turnos programados (17:00 a 19:20)",
                                            "Turnos programados (19:20 a 20:00)",

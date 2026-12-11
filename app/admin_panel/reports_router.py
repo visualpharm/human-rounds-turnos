@@ -27,10 +27,11 @@ Response contract parity:
 
 import json
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
+from app.auth import admin_auth
 from app.core import access_log, api_body, deps, i18n
 from app.admin_panel import api_models, reports
 from app.admin_panel import reports_funnel
@@ -212,6 +213,29 @@ async def reports_statistics_csv(request: Request):
     return await run_in_threadpool(
         _csv_route, request, reports._STATISTICS_CSV_FILENAME, reports._STATISTICS_CSV_HEADER,
         lambda: reports._statistics_csv_rows(year, month),
+    )
+
+
+_YEAR_DOC = "The calendar year, `YYYY`; anything else is the current year"
+
+
+@router.get("/api/admin/reports/desk-count",
+            openapi_extra=api_body.docs(get=(None, models.DeskCountReportOut)))
+async def reports_desk_count(request: Request, anio: str | None = Query(None, description=_YEAR_DOC)):
+    identity = await deps.check_admin(request, solo_admin=True, permitir_reportes=True)
+    year = reports._year_param(anio)
+    centros = admin_auth.centros_permitidos(identity)
+    return await run_in_threadpool(_json_route, request, lambda: reports._desk_count_payload(year, centros))
+
+
+@router.get("/api/admin/reports/desk-count.csv")
+async def reports_desk_count_csv(request: Request, anio: str | None = Query(None, description=_YEAR_DOC)):
+    identity = await deps.check_admin(request, solo_admin=True, permitir_reportes=True)
+    year = reports._year_param(anio)
+    centros = admin_auth.centros_permitidos(identity)
+    return await run_in_threadpool(
+        _csv_route, request, f"turnos-{year}.csv", reports._DESK_COUNT_CSV_HEADER,
+        lambda: reports._desk_count_csv_rows(year, centros),
     )
 
 

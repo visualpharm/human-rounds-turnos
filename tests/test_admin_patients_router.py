@@ -25,7 +25,6 @@ _env.process_defaults(TURNOS_SKIP_HSI="1")
 _env.process_defaults(TURNOS_ADMIN_USER="admin")
 _env.process_defaults(TURNOS_ADMIN_PASS="test-pass-123")
 _env.process_defaults(TURNOS_ADMIN_TOTP_SECRET="")
-_env.process_set(ENABLED_MODULES="turnos")
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -41,17 +40,14 @@ config.ENV_PATH = ""
 config._reset_cache_para_tests()
 
 
+def setUpModule():
+    # Only for this file's tests, put back when they are done: set at import it stayed in the process and
+    # switched modules off for every file run after it in the one-process run.
+    _env.set_env_for_module(ENABLED_MODULES="turnos")
+    config._reset_cache_para_tests()
+
+
 def tearDownModule():
-    # Same leak, same fix as test_admin_appointments_router.py's
-    # tearDownModule (see its comment for the full "why unconditional pop,
-    # not capture-and-restore" reasoning — collection-phase import order
-    # between sibling test files makes a captured "original" unreliable).
-    # This module hard-set ENABLED_MODULES=turnos at import time with no
-    # restoration, which otherwise persists as real process-global state
-    # into every test module that runs afterward in the same `unittest
-    # discover` process — the root cause of test_w2b_intake_native_routers.py
-    # seeing "intake" as disabled only during the full backend suite.
-    _env.process_set(ENABLED_MODULES=None)
     config._reset_cache_para_tests()
 
 _FIXTURE_TOKEN = "fixture-admin"
@@ -71,7 +67,11 @@ def _verify_token_fixture(token):
 
 class TestNativeAdminPatientsRouter(unittest.TestCase):
     def setUp(self):
-        self._verify_patch = patch.object(admin_auth, "_verify_token", side_effect=_verify_token_fixture)
+        # An installation without a Zoonosis center: the patients here are not scoped by world.
+        zoo_patch = patch.object(admin_auth, "zoonosis_center_ids", return_value=frozenset())
+        zoo_patch.start()
+        self.addCleanup(zoo_patch.stop)
+        self._verify_patch =patch.object(admin_auth, "_verify_token", side_effect=_verify_token_fixture)
         self._verify_patch.start()
         self.addCleanup(self._verify_patch.stop)
         self._security_patch = patch.object(

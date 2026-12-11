@@ -339,6 +339,33 @@ def backup_journal_paths_like(prefix, conn=None):
 
 
 _PURGE_STATE_KEY = "remote_purge"
+_KEY_CHECK_STATE_KEY = "recovery_key_check"
+
+
+def recovery_key_check_save(conn=None):
+    """Records that the saved second copy of the recovery key matched the live one (`backup key-check`)."""
+    if conn is None:
+        with db._connect() as own_conn:
+            recovery_key_check_save(conn=own_conn)
+            own_conn.commit()
+            return
+    t = sm.backup_purge_state
+    ins = _pg.insert(t).values(key=_KEY_CHECK_STATE_KEY, last_pass_at=sa.func.now(),
+                               last_success_at=sa.func.now(), closed=0, denied=0, failed=0)
+    with conn.cursor() as cur:
+        sqlcore.run(cur, ins.on_conflict_do_update(
+            index_elements=[t.c.key], set_={"last_pass_at": sa.func.now(), "last_success_at": sa.func.now()}))
+
+
+def recovery_key_checked_at(conn=None):
+    """When the second copy of the recovery key last matched, or None (never checked)."""
+    if conn is None:
+        with db._connect() as own_conn:
+            return recovery_key_checked_at(conn=own_conn)
+    t = sm.backup_purge_state
+    with conn.cursor() as cur:
+        row = sqlcore.run(cur, sa.select(t.c.last_success_at).where(t.c.key == _KEY_CHECK_STATE_KEY)).fetchone()
+    return row["last_success_at"] if row else None
 
 
 def backup_purge_state_save(closed, denied, failed, conn=None):

@@ -120,7 +120,7 @@ test("el módulo nativo retenido no pinta una agenda incompleta y un rechazo rec
   await page.unroute(moduleRoute);
   await page.route(moduleRoute, (route) => route.fulfill({ status: 503, body: "module unavailable" }));
   await page.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
-  const recovery = page.locator("#sec-servicios .adm-empty");
+  const recovery = page.locator("#sec-servicios [data-empty-state]");
   await expect(recovery).toBeVisible({ timeout: 10000 });
   expect(await recovery.innerText(),
     "a rejected module must show the controller recovery instead of a blank editor").toMatch(/No se pudo cargar|Could not load/i);

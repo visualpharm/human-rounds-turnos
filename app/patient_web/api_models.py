@@ -107,7 +107,21 @@ class NextAvailability(ResponseModel):
     hora: str | None = None
     nota: str | None = None
     horario: str | None = None
+    # days (ISO) the sign's hours do not hold: a doctor on leave, a closed service
+    cerrado: list[str] | None = None
     habilita: dict | None = None
+    # the appointment is handed out at an admission desk (`v` names it);
+    # `horario_ref` is when the service then sees people
+    admision: bool | None = None
+    horario_ref: str | None = None
+    # the desk's center inside `v` and its page (the address): the listing
+    # turns that name into a link, 2026-11-16
+    admision_centro: str | None = None
+    admision_href: str | None = None
+    # a walk-in with no hours anywhere: the line saying whom to ask them and
+    # where it leads, the centre's WhatsApp or phone (usability round 56, J1)
+    pregunta: str | None = None
+    pregunta_href: str | None = None
     # the next step when nothing can be booked: {"texto", "href"} (remedies)
     remedio: dict | None = None
 
@@ -134,7 +148,10 @@ class ServiceItem(ResponseModel):
     top: int | None = None
     top_label: str | None = None
     turnos_activos_max: int | None = None
+    turnos_por_dia: int | None = None
     apertura_mismo_dia: bool | None = None
+    # true, or the id of the center whose admission desk gives the appointment
+    turno_en_admision: bool | str | None = None
     proximo: NextAvailability
     horas: float
 
@@ -147,7 +164,7 @@ class DoctorItem(ResponseModel):
     """A professional as the listings show it (`site_listing._doctor_listing_row`):
     links to their page, to booking and to their specialty and center; `orden`
     null when it cannot be told whether a referral is needed; the portrait as
-    an `avatar` style, or initials (`avatar_ini`) on a colour (`avatar_c`)."""
+    an `avatar` style, or initials (`avatar_ini`)."""
     id: str
     nombre: str
     proximo: NextAvailability
@@ -159,6 +176,8 @@ class DoctorItem(ResponseModel):
     esp_href: str
     centro: str
     centro_href: str
+    centro_sub: str | None = None
+    centro_sub_href: str | None = None
     demo: bool
     palabras: list[str]
     publico: str
@@ -168,7 +187,11 @@ class DoctorItem(ResponseModel):
     slot_href: str | None = None
     avatar: str | None = None
     avatar_ini: str | None = None
-    avatar_c: int | None = None
+    # a doctor who books appointments AND sees patients by arrival: per walk-in
+    # service, {"servicio": its name, "fila": the fields of this row as that
+    # service draws it}. A search by that service shows the row that way
+    # (search.mjs `filasSinTurno`); one row per doctor either way.
+    sin_turno: list[dict] | None = None
 
 
 class DoctorsOut(ResponseModel):
@@ -176,10 +199,12 @@ class DoctorsOut(ResponseModel):
 
 
 class CenterItem(ResponseModel):
-    """A center of the pack with what the site adds: its photo, the route and
-    the address in Google Maps, its locality, the street address it shares
-    with others (`place`, the site's main center first: `place_main`) and its
-    point on the pack's map (`map_x`/`map_y`, fractions)."""
+    """A center of the pack with what the site adds: its photo, its locality,
+    the street address it shares with others (`place`, the site's main center
+    first: `place_main`), its point on the pack's map (`map_x`/`map_y`,
+    fractions) and, for a place valid until a date, the place and the date
+    apart (`address_place`, `address_until`). No Google Maps link: the route
+    lives on the center's own page."""
     slug: str
     name: str
     address: str | None = None
@@ -191,8 +216,8 @@ class CenterItem(ResponseModel):
     bookable: bool | None = None
     foto: str | None = None
     href: str | None = None
-    directions_url: str
-    maps_url: str
+    address_place: str | None = None
+    address_until: str | None = None
     locality: str
     place: str | None = None
     place_main: bool | None = None
@@ -231,6 +256,11 @@ class DirectoryCluster(ResponseModel):
     catch_all: bool
     walkin: bool = False
     desc: str | None = None
+    # a featured specialty's typical wait: the median of its doctors' days to
+    # their first free appointment, and the card's line for it; None when no
+    # doctor of it offers one
+    espera_dias: int | None = None
+    espera: str | None = None
 
 
 class DirectoryOut(ResponseModel):
@@ -279,6 +309,9 @@ class SlotBlock(ResponseModel):
     especialidad: str | None = None
     esp_href: str | None = None
     proximo: Slot | None = None
+    # the first day past the patient window and when it opens: `para` (ISO
+    # day) and `texto`, the sentence under the block's calendar
+    siguiente: dict | None = None
 
 
 class ServiceSlotsOut(ResponseModel):
@@ -287,8 +320,15 @@ class ServiceSlotsOut(ResponseModel):
     local schedules, or the external source's own fields (`centro`,
     `especialidad`, `generado`, `edad_horas`); `preferido` the doctor asked
     for, listed first; `sin_turnos` when the grid is empty (when turnos open
-    again, if that can be told)."""
+    again, if that can be told); `refrescar_en` the seconds until the earliest
+    listed hour passes (at most an hour): the wizard re-reads the grid then;
+    `profesionales` the people who see patients there (`id`, `nombre`) when
+    the grid names nobody and two or more do: the patient may pick one; each
+    with `horas`, the times of their first days, and `dias`, every day of the
+    booking window they have a free time."""
     medicos: list[SlotBlock] | None = None
+    refrescar_en: int | None = None
+    profesionales: list[dict] | None = None
     fuente: str | None = None
     preferido: str | None = None
     sin_turnos: dict | None = None

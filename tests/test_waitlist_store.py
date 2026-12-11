@@ -52,10 +52,12 @@ class StoreCase(unittest.TestCase):
         with db._connect() as conn, conn.cursor() as cur:
             # the database refuses a waiting-list entry whose request does not exist
             # (foreign key fk_waitlist_request): clear children first, then give
-            # requests 1..8 their bare parent rows
+            # requests 1..8 their bare parent rows, approved (only an approved
+            # request is offered a slot)
             _dbtest.delete_booking_requests(cur)
             for request_id in range(1, 9):
-                cur.execute("INSERT INTO booking_requests (id) VALUES (%s)", (request_id,))
+                cur.execute("INSERT INTO booking_requests (id, status) VALUES (%s, 'aprobada')",
+                            (request_id,))
 
     def opt_in(self, request_id, when=LATER, service="kine", center="hospital", dni=None):
         return store.opt_in(request_id, dni or "dni%d" % request_id, "p%d@x.com" % request_id,
@@ -129,6 +131,19 @@ class TestWaitlist(StoreCase):
         queue = store.queue_for_slot("kine", "hospital", SLOT, exclude_ids={a})
         self.assertEqual([b], [r["id"] for r in queue])
         self.assertEqual([], store.queue_for_slot("kine", "hospital", SLOT, exclude_ids={a, b}))
+
+    def test_queue_for_slot_waits_for_the_approval_and_follows_its_time(self):
+        # round 21 J5: a patient opts in while the request is under review
+        a, b, c = self.opt_in(1), self.opt_in(2), self.opt_in(3)
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE booking_requests SET status = 'pendiente' WHERE id = 1")
+            # the desk approved 2 earlier than the slot: no improvement any more
+            cur.execute("UPDATE booking_requests SET appointment_at = %s WHERE id = 2", (EARLIER,))
+            cur.execute("UPDATE booking_requests SET appointment_at = %s WHERE id = 3", (LATER,))
+        queue = store.queue_for_slot("kine", "hospital", SLOT, exclude_ids=set())
+        self.assertEqual([c], [r["id"] for r in queue])
+        self.assertNotIn(a, [r["id"] for r in queue])
+        self.assertNotIn(b, [r["id"] for r in queue])
 
     def test_queue_for_slot_compares_instants_not_wall_clocks(self):
         art = timezone(timedelta(hours=-3))

@@ -52,7 +52,7 @@ class TestVerificationFixes(unittest.TestCase):
              patch.object(confirmations, '_when', return_value=''), \
              patch.object(booking_requests.store, 'get_booking_request', return_value=row), \
              patch.object(booking_requests.store, 'cancel', side_effect=cancel) as writer, \
-             patch.object(booking_patient, '_public_detail', side_effect=lambda item: item), \
+             patch.object(booking_patient, '_public_detail', side_effect=lambda item, viewer_dni=None: item), \
              patch.object(waitlist, 'opt_out') as opt_out, \
              patch.object(waitlist, 'release_slot') as release:
             message = confirmations.record(row, 'no', canal='whatsapp')

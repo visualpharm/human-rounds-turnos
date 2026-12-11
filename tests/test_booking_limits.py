@@ -98,5 +98,24 @@ class TestCatalogValidation(unittest.TestCase):
         self.assertIsNone(doc)
 
 
+class TestLimitMessageServiceName(unittest.TestCase):
+    """El aviso de límite nombra el servicio como lo vio el paciente
+    (prueba de uso 2026-11-26, ronda 3): un subtipo por su propio nombre."""
+
+    def test_subtipo_que_repite_el_grupo_va_por_su_nombre_corto(self):
+        s = {"id": "mg-mujer", "nombre": "Medicina general - Salud de la mujer",
+             "grupo": "Medicina general", "variante": "Salud de la mujer"}
+        self.assertEqual(booking_limits._display_name(s), "Salud de la mujer")
+
+    def test_nombre_que_no_repite_el_grupo_queda_entero(self):
+        s = {"id": "odo-urg", "nombre": "Urgencias odontológicas",
+             "grupo": "Odontología", "variante": "Urgencias"}
+        self.assertEqual(booking_limits._display_name(s), "Urgencias odontológicas")
+
+    def test_servicio_sin_grupo_y_ausente(self):
+        self.assertEqual(booking_limits._display_name({"id": "c", "nombre": "Cardiología"}), "Cardiología")
+        self.assertIsNone(booking_limits._display_name(None))
+
+
 if __name__ == "__main__":
     unittest.main()

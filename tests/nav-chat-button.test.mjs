@@ -30,6 +30,27 @@ test('the menu offers upload and a chat button without a second widget', () => {
   assert.doesNotMatch(html, /id="stz-chat-panel"/);
 });
 
+test("order reading switched off: no «Subí tu orden», the chat stays", () => {
+  // TURNOS_AI_REFERRAL_READING=0 with the AI up: /api/ai-status says lectura_ordenes=false.
+  const SiteNav = loadNav();
+  const html = SiteNav.html("/", "", { ...STATE_ON, ordenOff: true });
+  assert.doesNotMatch(html, /Subí tu orden/);
+  assert.doesNotMatch(html, /href="\/upload-order"/);
+  assert.match(html, /data-nav-accion="abrir-chat"/);
+});
+
+test("a WhatsApp button sits next to Chat only where the installation has a line", () => {
+  const SiteNav = loadNav();
+  const wa = "https://wa.me/15554502857?text=Hola";
+  const html = SiteNav.html("/", "", { ...STATE_ON, waLink: wa });
+  assert.match(html, /<a class="stznav-btn stznav-btn--wa" data-nav-key="wa" href="https:\/\/wa\.me\/15554502857\?text=Hola" target="_blank" rel="noopener" aria-label="[^"]*"><span class="stznav-ico"[^>]*chat-whatsapp-sf-regular[^>]*><\/span><span class="stznav-wa-label">WhatsApp<\/span><\/a>/);
+  assert.ok(html.indexOf("stznav-btn--chat") < html.indexOf("stznav-btn--wa"), "after Chat");
+  assert.doesNotMatch(SiteNav.html("/", "", STATE_ON), /stznav-btn--wa/);
+  // Only a wa.me link from our own server is ever drawn.
+  assert.doesNotMatch(SiteNav.html("/", "", { ...STATE_ON, waLink: "https://evil.example/x" }), /stznav-btn--wa/);
+  assert.doesNotMatch(SiteNav.html("/", "", { ...STATE_IA_DOWN, waLink: wa }), /stznav-btn--wa/);
+});
+
 test("workshops are not a top-menu item (they are a tab in Centros)", () => {
   const SiteNav = loadNav();
   const html = SiteNav.html("/d/grupos", "", STATE_ON);
@@ -100,6 +121,19 @@ test("nav.js conserva la tabla de marca y el default de theme.brand_name()", () 
     const js = jsTabla.match(new RegExp(tema + ':\\s*"([^"]+)"'));
     assert.ok(py && js, "theme.py y nav.js nombran el tema " + tema);
     assert.equal(js[1], py[1], "nav.js y theme.brand_name() dan el mismo nombre a " + tema);
+  }
+});
+
+test("the mounted bar opens with the same brand the server paints before nav.mjs mounts", () => {
+  // tests/golden/nav_brand.json is the one copy both sides are compared with
+  // (theme.nav_brand_html in tests/test_nav_brand_ssr.py): a brand edit in one
+  // place only would make the bar re-render differently at mount.
+  const golden = JSON.parse(readFileSync(new URL("./golden/nav_brand.json", import.meta.url), "utf8"));
+  for (const tema of ["humanrounds", "pinamar"]) {
+    const server = golden[tema];
+    assert.ok(server && server.endsWith("</a></div>"), "golden brand for " + tema);
+    const opening = server.slice(0, -"</div>".length);
+    assert.ok(loadNavConTema(tema).html("/", "", STATE_ON).startsWith(opening), "nav.mjs opens with the server brand on " + tema);
   }
 });
 

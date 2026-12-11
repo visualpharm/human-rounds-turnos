@@ -835,8 +835,8 @@ await runCase('E5', 'E', 'Cola sin filtro por centro (R4)', true, async () => {
 
 await runCase('E6', 'E', 'Solicitudes sin filtro por médico (R4)', true, async () => {
   await pgAdm.goto(`${BASE}/admin/solicitudes`);
-  await pgAdm.locator('#adm-filter-fields').waitFor({ timeout: 15000 });
-  const selects = await pgAdm.locator('#adm-filter-fields select').evaluateAll(
+  await pgAdm.locator('#sec-solicitudes .cnt-toolbar-filters').waitFor({ timeout: 15000 });
+  const selects = await pgAdm.locator('#sec-solicitudes .cnt-toolbar-filters select').evaluateAll(
     (els) => els.map((e) => ({ id: e.id, label: e.getAttribute('aria-label') || '' })));
   const medico = selects.filter((s) => /m[eé]dico/i.test(s.id) || /m[eé]dico/i.test(s.label));
   const needed = ['f-estado', 'f-esp', 'f-centro'].every((id) => selects.some((s) => s.id === id));

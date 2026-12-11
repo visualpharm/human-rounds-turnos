@@ -8,8 +8,11 @@ through that module (`site_catalog._services()`), looked up at CALL time, so a t
 points back up (`tests/test_patient_site_domain_modules.py`).
 """
 
+import os
+
 from app.core import i18n
 from app.core import jinja_env
+from app.core import paths
 from app.patient_web import seo
 from app.core import site_identity
 from app.core import static_fingerprint
@@ -22,15 +25,15 @@ from app.patient_web import site_base
 # NOTE: the CSS block below (_PAGE_CSS) is embedded product output served
 # byte-for-byte to the browser — its internal Spanish comments are page
 # content, not module documentation, and are intentionally left as-is.
+# It ships inside every page in every language: a new comment there names
+# no button label or other visible copy (test_servicio_info looks for the
+# Spanish labels in the English page).
 _PAGE_CSS = """
   /* El navegador recibe el wizard ya armado, no un hueco que service.js llena
-     después.  El alto de la barra se reserva también antes de que nav.js
-     monte sus enlaces: así el primer contenido no salta cuando llegan los
-     scripts diferidos. La reserva es el alto REAL montado: marca de 52px
-     + 28 de padding + 1 de borde = 81px; en el teléfono (≤420px) la marca
-     baja a 36px y manda el burger de 44px = 73px. */
-  #stznav:empty{display:block;min-height:91px;background:var(--panel);border-bottom:1px solid var(--border);}
-  @media(max-width:420px){#stznav:empty{min-height:73px;}}
+     después. La barra llega con su marca desde el servidor
+     (theme.nav_brand_html) y su alto antes de que nav.js monte vive en
+     human-rounds.css (#stznav:not(.stznav)), una sola regla para todas las
+     páginas. */
   /* Primer paso del wizard, server-rendered. service.js usa estas mismas
      clases al rehidratarlo; esta parte del CSS tiene que estar en el <head>
      porque wz-upload.js corre después del primer pintado. */
@@ -38,43 +41,40 @@ _PAGE_CSS = """
   .wz-st{position:relative;display:flex;align-items:center;}
   .wz-st:not(:first-child){margin-left:34px;}
   .wz-st:not(:first-child):before{content:"";position:absolute;right:100%;top:50%;transform:translateY(-50%);width:34px;height:2px;background:var(--border);}
-  .wz-st-n{box-sizing:border-box;flex:none;width:31px;height:31px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--panel);border:2px solid var(--border);color:var(--text-3);font:700 14.5px var(--font);}
+  .wz-st-n{box-sizing:border-box;flex:none;width:31px;height:31px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--panel);border:2px solid var(--border);color:var(--text-3);font:700 var(--fs-body) var(--font);}
   .wz-st.on .wz-st-n{background:var(--accent);border-color:var(--accent);color:#fff;}
   .wz-uploadzone{border:1px solid var(--border-strong);background:var(--panel);border-radius:20px;padding:30px 22px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;cursor:pointer;}
   .wz-uploadzone:hover,.wz-uploadzone:focus-visible{outline:none;border-color:var(--hover-bd-strong);}
   .wz-cam{width:64px;height:64px;border-radius:50%;background:var(--accent-soft);display:flex;align-items:center;justify-content:center;color:var(--accent-hover);}
-  .wz-up-h{display:inline-flex;align-items:center;justify-content:center;min-height:52px;max-width:100%;box-sizing:border-box;padding:0 24px;border-radius:var(--btn-radius,14px);background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);font-size:18px;font-weight:600;}
-  .wz-up-sub{font-size:16px;color:var(--text-2);}
-  .wz-up-paste{display:none;font-size:14.5px;color:var(--text-3);margin-top:2px;}
+  .wz-up-h{display:inline-flex;align-items:center;justify-content:center;min-height:52px;max-width:100%;box-sizing:border-box;padding:0 24px;font-size:var(--fs-block);}
+  .wz-up-sub{font-size:var(--fs-body);color:var(--text-2);}
+  .wz-up-paste{display:none;font-size:var(--fs-body);color:var(--text-3);margin-top:2px;}
   .wz-up-desk{display:none;}
   @media(hover:hover) and (pointer:fine){.wz-up-paste{display:block;}.wz-up-desk{display:inline;}.wz-up-touch,.wz-up-sub{display:none;}}
   .wz-altcard{display:inline-block;margin-top:18px;cursor:pointer;}
   .wz-altcard-txt{display:inline;}
-  .wz-altcard-t{font-size:16px;color:inherit;}
+  .wz-altcard-t{font-size:var(--fs-body);color:inherit;}
   .wz-altcard-s{display:none;}
   .wz-altcard svg{display:none;}
-  /* Lugar reservado para la tabla que dibuja listing.js. Con el <script> en
-     `defer` el primer pintado ocurre ANTES de que exista una sola fila, así
-     que sin esto el pie de página nacía visible y se iba miles de píxeles
-     para abajo (CLS). La altura NO se adivina: el servidor sabe cuántas filas
-     manda y la escribe en --lst-reserva (una fila apilada de mobile mide
-     ~109px; en tabla, ~63px), por eso hay dos valores y el corte es el mismo
-     1040px donde listing.js pasa de tabla a filas apiladas.
-     `:empty` hace que la reserva se borre sola apenas se dibuja la tabla:
-     si el listado rinde más corto no queda ningún hueco.
-     Esta regla vive ACÁ, inline en el <head>, y no en el CSS que inyecta
-     listing.js: ese CSS recién existe cuando el script corre, o sea después
-     del pintado que queremos estabilizar. */
-  .lst-slot:empty,.lst-slot--ssr{min-height:var(--lst-reserva,0);}
-  @media(min-width:1041px){.lst-slot:empty,.lst-slot--ssr{min-height:var(--lst-reserva-d,0);}}
+  /* The computer's code for the phone (order_pairing.py): same rules in service.mjs. */
+  .wz-pair{display:none;}
+  @media(hover:hover) and (pointer:fine){.wz-pair{display:grid;grid-template-columns:148px minmax(0,1fr);gap:20px;align-items:center;margin-top:24px;}}
+  @media(hover:hover) and (pointer:fine) and (max-width:559px){.wz-pair{grid-template-columns:minmax(0,1fr);}}
+  .wz-pair-qr{width:148px;height:148px;box-sizing:border-box;padding:4px;background:#fff;border:1px solid var(--border);border-radius:11px;}
+  .wz-pair-qr svg{display:block;width:100%;height:100%;}
+  .wz-pair-txt p{margin:0 0 8px;font-size:var(--fs-body);line-height:1.5;color:var(--text);text-wrap:pretty;}
+  .wz-pair-txt p:last-child{margin-bottom:0;}
+  .wz-pair-url{min-height:1.5em;}
+  .wz-pair-link{overflow-wrap:anywhere;}
   /* The catalog listing stays in the content column on desktop (review
      2026-11-15, D19/P26): no full-viewport breakout, one left edge with the
      title. */
-  /* La lista de links que el servidor pinta adentro del slot/mosaico (sin JS
-     es lo único que hay; listing.mjs/tiles.mjs la reemplazan al montar). */
+  /* La lista de links que el servidor pinta adentro del mosaico (sin JS es
+     lo único que hay; tiles.mjs la reemplaza al montar). Las tablas de
+     listing.mjs ya llegan dibujadas por el servidor: no reservan altura. */
   .lst-ssr{list-style:none;margin:14px 0 0;padding:0;}
   .lst-ssr li{padding:4px 0;}
-  /* Mismo trato para el mosaico de tiles: sólo cuenta el <script> de datos
+  /* Reserva para el mosaico de tiles: sólo cuenta el <script> de datos
      adentro, así que `:empty` no sirve — se usa :not(:has(.tile)), que deja
      de aplicar apenas tiles.mjs dibuja la primera.
      El servidor da sólo cuentas (--tiles-n, --tiles-filas-2/-3); la altura de
@@ -86,10 +86,23 @@ _PAGE_CSS = """
      el mosaico no baje 14px al dibujarse. */
   [data-tiles]{margin-top:14px;}
   [data-tiles]>.lst-ssr{margin-top:0;}
+  /* With scripts on, the mosaic is what the visitor gets: the link list stays
+     in the DOM for crawlers but is not painted, so a plain list no longer
+     flashes before the photos (no-flash, 2026-11-19). A tiles.mjs that fails
+     to load gives it back (`tiles-off`, set by the module's onerror). */
+  @media(scripting:enabled){[data-tiles]>.lst-ssr{visibility:hidden;}}
+  .tiles-off [data-tiles]>.lst-ssr{visibility:visible;}
   [data-tiles]:not(:has(.tile)){min-height:calc(var(--tiles-n,0) * ((100vw - 32px) * 0.5625 + 160px));}
   @media(min-width:601px){[data-tiles]:not(:has(.tile)){min-height:calc(var(--tiles-n,0) * ((100vw - 48px) * 0.75 + 164px));}}
   @media(min-width:664px){[data-tiles]:not(:has(.tile)){min-height:calc(var(--tiles-filas-2,0) * ((min(100vw, 1120px) - 64px) / 2 * 0.75 + 166px));}}
   @media(min-width:980px){[data-tiles]:not(:has(.tile)){min-height:calc(var(--tiles-filas-3,0) * ((min(100vw, 1120px) - 80px) / 3 * 0.75 + 166px));}}
+  /* The centers map on /centers and on a center page (centers-map.mjs draws
+     it after the first paint): the frame's own height is held from the start. */
+  [data-centers-map]{min-height:534px;}
+  @media(max-width:600px){[data-centers-map]{min-height:574px;}}
+  [data-centers-map="one"]{min-height:314px;}
+  [data-centers-map="one"] .cmap{height:300px;}
+  [data-centers-map] .cmap-rest{display:none;}
   .wrap{width:100%;max-width:1120px;box-sizing:border-box;margin:0 auto;padding:26px 24px 80px;}
   /* flujo enfocado (asistente de pasos): mismo ancho de página que el resto
      del sitio (1000px) — SIN logotipo ni barra, el título del proceso es el
@@ -118,65 +131,96 @@ _PAGE_CSS = """
      renders a grid, real fallback form, or recovery message; the latter two
      retain this measured geometry while their useful content is in flow. */
   #svc-form-host.svc-form-host--schedule-boot,#svc-form-host.svc-form-host--schedule-fallback,#svc-form-host.svc-form-host--schedule-recovery{max-width:none;min-height:min(600px,66vh);min-height:min(600px,66svh);}
-  /* From a tablet up the first screen shows two days (#20): the ready grid is
-     340-460px tall there, so the reservation sits between it and the empty fallback (~800px) instead of 600px. */
-  @media(min-width:600px){#svc-form-host.svc-form-host--schedule-boot,#svc-form-host.svc-form-host--schedule-fallback,#svc-form-host.svc-form-host--schedule-recovery{min-height:min(500px,66vh);min-height:min(500px,66svh);}}
+  /* Without a skeleton (no free hour at first paint) the reservation sits
+     between a two-day grid and the empty fallback (~800px). Between a tablet
+     and a small laptop the chat button sits under the form (the anchor above)
+     and a tall first screen shows it and the footer: 540px there, 500px above. */
+  @media(min-width:600px) and (max-width:1100px){#svc-form-host.svc-form-host--schedule-boot,#svc-form-host.svc-form-host--schedule-fallback,#svc-form-host.svc-form-host--schedule-recovery{max-width:none;min-height:min(540px,66vh);min-height:min(540px,66svh);}}
+  @media(min-width:1101px){#svc-form-host.svc-form-host--schedule-boot,#svc-form-host.svc-form-host--schedule-fallback,#svc-form-host.svc-form-host--schedule-recovery{min-height:min(500px,66vh);min-height:min(500px,66svh);}}
+  /* With free hours the server paints the grid itself as a skeleton
+     (site_page_service._schedule_skeleton): the same days, the same number of
+     hours, the same boxes as service.mjs's .wz-card--slots grid, so it is the
+     reservation and the grid replaces it without moving anything below. Every
+     size here mirrors a rule of service.mjs — change one, change the other. */
+  /* Only while the skeleton itself is inside (where :has is known): a path
+     that replaces it without finishing the boot gets the reservation back. */
+  @supports selector(:has(a)){#svc-form-host.svc-form-host--schedule-boot[data-skel]:has(> .svc-first-schedule[data-skel]){min-height:0;}}
+  @supports not selector(:has(a)){#svc-form-host.svc-form-host--schedule-boot[data-skel]{min-height:0;}}
+  .svc-first-schedule[data-skel]{display:block;}
+  .wzk-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
+  .wzk-card{box-sizing:border-box;width:100%;min-width:0;max-width:none;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:22px 28px 24px;margin-top:10px;animation:wzkpulse 1.6s ease-in-out infinite;}
+  .wzk-blk{padding:2px 0 14px;margin-bottom:16px;}
+  .wzk-blk:last-child{margin-bottom:4px;}
+  .wzk-head{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:10px;row-gap:2px;margin:0 0 8px;}
+  .wzk-n{display:block;width:fit-content;font-weight:700;font-size:var(--fs-block);line-height:1.3;margin:0;}
+  .wzk-lugar{font-size:var(--fs-body);margin:0;line-height:1.35;white-space:nowrap;max-width:100%;}
+  .wzk-day{margin-top:10px;}
+  .wzk-day-head{display:flex;align-items:baseline;column-gap:12px;margin:0 0 6px;}
+  .wzk-day-h{font-size:var(--fs-body);font-weight:600;line-height:1.35;margin:0;}
+  .wzk-seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:6px;}
+  .wzk-chip{display:block;min-width:0;font-size:var(--fs-body);padding:13px 4px;border:1.5px solid var(--border);border-radius:11px;background:var(--bg);}
+  .wzk-otras-row{margin-top:16px;}
+  .wzk-otras{display:inline-block;font-size:var(--fs-body);line-height:1.35;}
+  .wzk-txt{color:transparent;background:var(--border);border-radius:6px;-webkit-box-decoration-break:clone;box-decoration-break:clone;}
+  @media(min-width:600px){.wzk-seg{grid-template-columns:repeat(auto-fill,minmax(max(100px,calc((100% + 8px) / var(--wz-cols,99) - 8.5px)),1fr));}}
+  @media(max-width:600px){.wzk-card{border-radius:12px;padding:16px 12px 18px;}.wzk-n{font-size:var(--fs-block);}}
+  @keyframes wzkpulse{50%{opacity:.6}}
+  @media(prefers-reduced-motion:reduce){.wzk-card{animation:none;}}
   /* The host owns the measured height. The placeholder section must not add its
      own copy of it: the section's 34px top margin (.sec) would stack on top and
      the host would shrink by that much the moment the module replaces the
      section (a layout shift of the whole page below). */
   .svc-first-schedule{display:flex;align-items:flex-start;}
-  #svc-form-host.svc-form-host--schedule-boot .wz-card{box-sizing:border-box;width:100%;min-width:0;max-width:560px;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:18px 18px 20px;margin-top:10px;}
-  #svc-form-host.svc-form-host--schedule-boot .wz-spin{display:flex;align-items:center;gap:11px;color:var(--text-2);font-size:16px;padding:22px 4px;}
-  #svc-form-host.svc-form-host--schedule-boot .wz-spin i{width:18px;height:18px;border:2.5px solid var(--border-strong);border-top-color:var(--accent);border-radius:50%;display:inline-block;animation:wzspin .8s linear infinite;}
-  @keyframes wzspin{to{transform:rotate(360deg)}}
   /* El progreso sigue inmediatamente al H1: primero la acción actual, después
      1·2·3. No flota en la esquina ni compite con el título. */
   .svc-head{display:block;margin-top:6px;}
   .svc-head .h1--focus{margin:0;}
   #svc-steps{margin-top:var(--space-1);}
   #svc-steps:empty,.svc-sub:empty{display:none;}
-  .svc-sub{font-size:19px;line-height:1.5;color:var(--text);margin:var(--space-2) 0 var(--space-3);}
-  .h1.h1--focus{margin-top:4px;font-size:38px;}
+  .svc-sub{font-size:var(--fs-block);line-height:1.5;color:var(--text);margin:var(--space-2) 0 var(--space-3);}
+  .h1.h1--focus{margin-top:4px;font-size:var(--fs-display);}
   /* breadcrumb sobre el título del asistente (servicio · centro), texto plano —
      sin pills (responsable del producto 2026-07-12). El centro linkea a su página. */
-  .svc-crumb{margin:24px 0 0;font-size:14.5px;color:var(--text-2);line-height:1.4;}
+  .svc-crumb{margin:24px 0 0;font-size:var(--fs-body);color:var(--text-2);line-height:1.4;}
   .svc-crumb a{color:var(--link,var(--accent));}
   .svc-crumb a:hover{color:var(--link-hover,var(--accent-hover));}
   .svc-crumb-sep{color:var(--text-4);margin:0 5px;}
-  /* último tramo = la página actual: texto, no link (no se linkea a sí misma) */
-  .svc-crumb-cur{color:var(--text-3);}
   .svc-crumb+.h1{margin-top:var(--space-1);}
   /* El teléfono del centro queda antes del divisor del footer común. */
-  .wizard-help{margin:var(--space-3) 0 0;font-size:14.5px;line-height:1.5;color:var(--text-2);max-width:min(620px,calc(100% - 180px));}
+  .wizard-help{margin:var(--space-3) 0 0;font-size:var(--fs-body);line-height:1.5;color:var(--text-2);max-width:min(620px,calc(100% - 180px));}
   @media(max-width:480px){.wizard-help{max-width:calc(100% - 64px);}}
   .wizard-help a{color:var(--link,var(--accent));}
+  .wizard-help .help-num{color:var(--text);}
   .wizard-help a:hover{color:var(--link-hover,var(--accent-hover));}
-  .svc-sub{margin:var(--space-2) 0 var(--space-3);font-size:20px;font-weight:600;color:var(--text-2);letter-spacing:-.01em;}
-  .svc-when{margin:12px 0 0;font-size:16px;color:var(--text-2);display:flex;align-items:center;gap:8px;}
-  .svc-when svg{color:var(--text-3);flex-shrink:0;}
-  .svc-when b{color:var(--text);font-weight:600;}
+  /* The wizard's subtitle is what the patient must read on the step (the turno
+     being moved, who it is for): the main text colour, and one step gap down to
+     the step's card - its own margin, not that plus the section's. */
+  .svc-sub{margin:var(--space-2) 0 var(--space-3);font-size:var(--fs-block);font-weight:600;color:var(--text);letter-spacing:-.01em;}
+  .svc-sub:not(:empty)+#svc-form-host>.sec:first-child{margin-top:0;}
+  /* A screen that did not load says so in the main text colour, not the grey
+     of the subtitle: it is the one thing on the page to read. */
+  .svc-alert{margin:var(--space-2) 0 var(--space-3);font-size:var(--fs-block);font-weight:600;line-height:1.5;color:var(--text);letter-spacing:-.01em;}
   .prep{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin:20px 0 0;max-width:560px;}
   /* La misma tarjeta cuando lleva la preparación entera y no sólo la entrada al
      asistente: necesita el ancho para que las secciones entren en columnas. */
   .prep--pagina{max-width:none;padding:20px;}
   .prep--pagina .ai-line{margin-top:18px;}
-  .prep-h{font-size:17px;font-weight:700;color:var(--text);margin:0 0 10px;letter-spacing:-.01em;}
-  .prep-key{font-size:16px;line-height:1.45;color:#7a5410;font-weight:600;background:#f7f0df;border:1px solid #ecdfbd;border-radius:10px;padding:10px 13px;margin:0 0 10px;}
-  .prep-nota{margin:0 0 12px;font-size:15px;line-height:1.5;color:var(--text-2);max-width:640px;}
+  .prep-h{font-size:var(--fs-body);font-weight:700;color:var(--text);margin:0 0 10px;letter-spacing:-.01em;}
+  .prep-key{font-size:var(--fs-body);line-height:1.45;color:#7a5410;font-weight:600;background:#f7f0df;border:1px solid #ecdfbd;border-radius:10px;padding:10px 13px;margin:0 0 10px;}
+  .prep-nota{margin:0 0 12px;font-size:var(--fs-body);line-height:1.5;color:var(--text);max-width:640px;}
   /* La preparación se lee como la diría una persona: primero cuánta hay en
      realidad, después las listas. El resumen es la línea que evita que alguien
      lea cuatro secciones para enterarse de que no tenía que hacer nada. */
-  .prep-resumen{margin:0 0 16px;font-size:18px;line-height:1.5;color:var(--text);max-width:640px;text-wrap:pretty;}
+  .prep-resumen{margin:0 0 16px;font-size:var(--fs-block);line-height:1.5;color:var(--text);max-width:640px;text-wrap:pretty;}
   /* Multicolumna, no grilla: las secciones tienen largos muy distintos y una
      grilla las alinearía por fila dejando huecos. `break-inside:avoid` mantiene
      cada sección entera en su columna. */
   .prep-cols{columns:300px;column-gap:36px;}
   .prep-sec{break-inside:avoid;margin:0 0 20px;}
   .prep-sec:last-child{margin-bottom:0;}
-  .prep-sec-h{margin:0 0 8px;font-size:18px;font-weight:700;letter-spacing:-.01em;color:var(--text);}
+  .prep-sec-h{margin:0 0 8px;font-size:var(--fs-block);font-weight:700;letter-spacing:-.01em;color:var(--text);}
   .prep-list{margin:0;padding:0;list-style:none;}
-  .prep-list li{font-size:16px;line-height:1.5;color:var(--text);margin:0 0 7px;padding-left:17px;position:relative;}
+  .prep-list li{font-size:var(--fs-body);line-height:1.5;color:var(--text);margin:0 0 7px;padding-left:17px;position:relative;}
   .prep-list li:last-child{margin-bottom:0;}
   .prep-list li:before{content:"";position:absolute;left:3px;top:9px;width:6px;height:6px;border-radius:50%;background:var(--accent);}
   /* "No hace falta" son cosas que NO hay que hacer: viñeta en raya y texto más
@@ -184,7 +228,7 @@ _PAGE_CSS = """
   .prep-sec--no li{color:var(--text-2);}
   .prep-sec--no li:before{top:12px;left:1px;width:10px;height:2px;border-radius:1px;background:var(--text-3);}
   .prep-sec--aviso li:before{background:var(--warn,#b07d18);}
-  .prep-single{margin:0;font-size:16px;line-height:1.5;color:var(--text);}
+  .prep-single{margin:0;font-size:var(--fs-body);line-height:1.5;color:var(--text);}
   .prep-single--no{color:var(--text-2);}
   /* Entrada al asistente que LEE la orden (no es una guía: subís la orden y te
      dice la preparación de TUS estudios — el responsable del producto, 2026-07-12). Botón + una frase,
@@ -193,12 +237,13 @@ _PAGE_CSS = """
      borde neutro, ícono de orden— porque es la misma acción; la frase de al
      lado es texto plano, sin link (accent-is-link: un solo link acá). */
   .ai-line{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:16px 0 0;}
+  .ai-nota{margin:0;flex:1 1 260px;font-size:var(--fs-body);line-height:1.45;color:var(--text);text-wrap:pretty;}
   /* The section under the button already brings its own top margin: the
      table title's 26px on top of it left ~60px of nothing between «Subí tu
      orden» and «Estudios» (ui review 2026-11-15). */
   .ai-line+.sec>.lst-slot:first-child>.lst-h:first-child{margin-top:0;}
   .ai-btn{display:inline-flex;align-items:center;gap:8px;flex-shrink:0;padding:10px 16px;
-    font-size:15px;font-weight:500;color:var(--text);text-decoration:none;background:var(--panel);
+    font-size:var(--fs-body);font-weight:500;color:var(--text);text-decoration:none;background:var(--panel);
     border:1.5px solid var(--border-strong);border-radius:10px;
     transition:background .12s,border-color .12s,transform .1s;}
   .ai-btn:hover{background:var(--hover-bg-soft);border-color:var(--hover-bd-strong);}
@@ -208,33 +253,29 @@ _PAGE_CSS = """
      (ui-rules: los datos no van en pastillas). 16px = piso de legibilidad del
      skill patient-flow-design — es justo la letra chica que el paciente tiene
      que leer para elegir bien. */
-  .elegir-espera{margin:14px 0 0;font-size:16px;line-height:1.5;color:var(--text-2);max-width:620px;}
+  .elegir-espera{margin:14px 0 0;font-size:var(--fs-body);line-height:1.5;color:var(--text-2);max-width:620px;}
   a.stz-link{color:var(--link,var(--accent));}
   a.stz-link:hover{color:var(--link-hover,var(--accent-hover));}
-  .h1{margin:26px 0 8px;font-size:34px;line-height:1.16;font-weight:680;letter-spacing:-.02em;text-wrap:balance;}
+  .h1{margin:26px 0 8px;font-size:var(--fs-display);line-height:1.16;font-weight:680;letter-spacing:-.02em;text-wrap:balance;}
   .wrap>.h1:first-child{margin-top:6px;}
+  h2.centers-workshops{font-size:var(--fs-block);}
   /* A page that opens with a section holding its h1 (/news, the 404 page):
      the page padding, the section's margin and the h1's own 26px stacked to
      84px of empty band under the header, 32px on every other page
      (2026-11-15). The heading starts where `.wrap>.h1:first-child` does. */
   .wrap>.sec:first-child:has(>h1:first-child){margin-top:0;}
   .wrap>.sec:first-child>h1:first-child{margin-top:6px;}
-  .lede{margin:0 0 6px;font-size:16px;line-height:1.55;color:var(--text-2);max-width:660px;text-wrap:pretty;}
+  .lede{margin:0 0 6px;font-size:var(--fs-body);line-height:1.55;color:var(--text);max-width:660px;text-wrap:pretty;}
   .subtabs{display:flex;gap:22px;margin:4px 0 0;}
-  .subtabs a{display:inline-flex;align-items:center;min-height:44px;font-size:16px;color:var(--text-2);text-decoration:none;border-bottom:2px solid transparent;}
+  .subtabs a{display:inline-flex;align-items:center;min-height:44px;font-size:var(--fs-body);color:var(--text-2);text-decoration:none;border-bottom:2px solid transparent;}
   .subtabs+.h1{margin-top:14px;}
   .subtabs a:hover{color:var(--hover-ink,var(--text));}
   .subtabs a[aria-current="page"]{color:var(--text);border-bottom-color:var(--text);}
-  .meta{margin:10px 0 0;font-size:14px;color:var(--text-2);line-height:1.6;}
-  .meta--service{display:flex;flex-direction:column;align-items:flex-start;gap:7px;margin-top:16px;font-size:18px;line-height:1.45;}
-  .meta--service a{font-size:inherit;}
-  .cartel--walkin .ct-h{font-size:18px;}
-  .cartel--walkin p{font-size:17px;line-height:1.55;}
-  .svc-lede{margin:4px 0 0;max-width:720px;font-size:19px;line-height:1.5;color:var(--text-2);text-wrap:pretty;}
-  .svc-section{max-width:720px;margin-top:28px;}
-  .svc-section-h{margin:0 0 10px;font-size:19px;line-height:1.3;font-weight:680;letter-spacing:-.01em;color:var(--text);}
+  .meta{margin:10px 0 0;font-size:var(--fs-body);color:var(--text-2);line-height:1.6;}
+  .svc-lede{margin:4px 0 0;max-width:720px;font-size:var(--fs-block);line-height:1.5;color:var(--text-2);text-wrap:pretty;}
+  .svc-section-h{margin:0 0 10px;font-size:var(--fs-block);line-height:1.3;font-weight:680;letter-spacing:-.01em;color:var(--text);}
   .svc-req{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:7px;}
-  .svc-req li{font-size:17px;line-height:1.5;color:var(--text);}
+  .svc-req li{font-size:var(--fs-body);line-height:1.5;color:var(--text);}
   /* Dónde se atiende y Requisitos arriba, la preparación entera abajo (responsable del producto,
      2026-07-29). Las tres en columnas iguales daban una tarjeta de preparación
      angosta y larguísima al lado de dos casi vacías; ahora las dos cortas
@@ -245,27 +286,31 @@ _PAGE_CSS = """
   .svc-major{min-width:0;margin:0;padding:20px;background:var(--panel);border:1px solid var(--border);border-radius:14px;}
   .svc-major .svc-section-h{margin-bottom:14px;}
   .svc-major .svc-req{gap:10px;}
-  .svc-major .prep-name{margin:-5px 0 13px;font-size:14px;line-height:1.4;color:var(--text-2);}
+  .svc-major .prep-name{margin:-5px 0 13px;font-size:var(--fs-body);line-height:1.4;color:var(--text-2);}
   .svc-major .prep-key{margin-bottom:12px;}
   .svc-major .svc-contact{gap:10px;}
-  .svc-major .sem-t{margin:24px 0 10px;font-size:16px;}
-  .svc-major .sem-grid{display:flex;flex-direction:column;border:0;border-radius:0;background:transparent;overflow:visible;}
-  .svc-major .sem-b{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:5px 0;border:0;}
-  .svc-major .sem-hs{margin:0;text-align:right;}
-  .svc-major .svc-hours-note{margin-top:12px;font-size:14px;}
-  .svc-contact{display:flex;flex-direction:column;align-items:flex-start;gap:8px;font-size:17px;line-height:1.45;}
-  .svc-contact a{display:inline-flex;align-items:center;gap:8px;}
-  .svc-contact a svg{width:17px;height:17px;flex-shrink:0;opacity:.78;}
+  .svc-major .sem-t{margin:24px 0 10px;font-size:var(--fs-body);}
+  .svc-major .sem-grid{padding:0;border:0;border-radius:0;background:transparent;}
+  .svc-major .svc-hours-note{margin-top:12px;font-size:var(--fs-body);}
+  .svc-contact{display:flex;flex-direction:column;align-items:flex-start;gap:8px;font-size:var(--fs-body);line-height:1.45;}
+  .svc-contact a,.svc-contact .ci-ico{display:inline-flex;align-items:center;gap:8px;}
+  .svc-contact a svg,.svc-contact a img,.svc-contact .ci-ico svg{width:17px;height:17px;flex-shrink:0;opacity:.78;}
   .svc-contact-place{font-weight:650;}
   .svc-hours{max-width:720px;display:flow-root;}
-  .svc-hours-note{margin:10px 0 0;max-width:720px;font-size:16px;line-height:1.5;color:var(--text-2);}
+  .svc-hours-note{margin:10px 0 0;max-width:720px;font-size:var(--fs-body);line-height:1.5;color:var(--text-2);}
+  /* When to come next to a walk-in is the fact the person came for: ink,
+     not the side note's grey (usability round 43, J6). */
+  .svc-hours-next{color:var(--text);}
   @media(max-width:860px){.svc-major-grid{grid-template-columns:1fr;max-width:720px;}.svc-major{padding:18px;}}
   .meta b{color:var(--text);font-weight:600;}
   /* Address, phone and email are key facts, not the descriptive floor: full ink
      (the 50% --text-2 tint read 3.9:1 on --bg). Links inherit it (--link:currentColor). */
-  .c-contact{margin:10px 0 0;font-size:15px;line-height:1.5;color:var(--text);}
+  .c-contact{margin:10px 0 0;font-size:var(--fs-body);line-height:1.5;color:var(--text);}
+  .c-contact .c-sep{display:inline-block;width:.35em;}
+  .c-contact .c-bit:not(:last-child)::after{content:",";}
+  @media (max-width:600px){.c-contact .c-bit{display:block;}.c-contact .c-sep{display:none;}.c-contact .c-bit:not(:last-child)::after{content:none;}}
   details.more{margin:18px 0 0;border:1px solid var(--border);border-radius:12px;background:var(--panel);overflow:hidden;}
-  details.more>summary{cursor:pointer;list-style:none;min-height:44px;box-sizing:border-box;padding:10px 16px;font-size:16px;font-weight:600;color:var(--text);
+  details.more>summary{cursor:pointer;list-style:none;min-height:44px;box-sizing:border-box;padding:10px 16px;font-size:var(--fs-body);font-weight:600;color:var(--text);
     display:flex;align-items:center;gap:9px;}
   details.more>summary::-webkit-details-marker{display:none;}
   /* Icons8 chevron (expand-arrow), never a typed «+»/«–» (review D39). */
@@ -274,7 +319,7 @@ _PAGE_CSS = """
     transform:rotate(-90deg);transition:transform .15s;}
   details.more[open]>summary::before{transform:none;}
   details.more[open]>summary{border-bottom:1px solid var(--border);}
-  .more-body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:9px;font-size:14px;color:var(--text-2);line-height:1.55;}
+  .more-body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:9px;font-size:var(--fs-body);color:var(--text-2);line-height:1.55;}
   /* Gris + negrita al lado del valor en negro sin negrita ("Consultorio" en
      .ci-k pegado a "Servicio de imágenes" sin clase) es exactamente la
      inversión de jerarquía que el responsable del producto prohibió (PS16): la negrita gana sobre
@@ -282,61 +327,16 @@ _PAGE_CSS = """
      fuerte que el dato. Peso regular — la misma regla que ya usa la
      variante .mp-lugar .ci-k más abajo, no un segundo tratamiento del mismo
      rótulo. */
-  .ci-k{display:inline-block;min-width:78px;color:var(--text-3);font-size:13px;font-weight:400;}
-  .st-badge{display:inline-flex;align-items:center;gap:5px;font:600 13px/1 var(--font-mono);letter-spacing:.02em;
-    color:var(--text-2);background:var(--chip-bg);border:1px solid var(--border);border-radius:20px;padding:5px 9px;white-space:nowrap;}
-  .st-badge.orden{color:var(--warn);background:#f7f0df;border-color:#ecdfbd;}
-  .st-badge.solicitud{color:var(--accent);background:var(--accent-soft);border-color:color-mix(in oklch,var(--accent) 24%,transparent);}
-  .st-badge.walkin{color:var(--done);background:var(--state-done-bg);border-color:var(--state-done-bd);}
-  .st-badge.edad{color:var(--text-2);}
+  .ci-k{display:inline-block;min-width:78px;color:var(--text-3);font-size:var(--fs-body);font-weight:400;}
   .cartel{background:var(--accent-soft);border:1px solid color-mix(in oklch,var(--accent) 24%,transparent);border-radius:13px;
     padding:16px 18px;margin:22px 0;display:flex;gap:12px;align-items:flex-start;}
   .cartel svg{flex-shrink:0;margin-top:2px;color:var(--accent);}
-  .cartel .ct-h{font-size:15px;font-weight:680;color:var(--accent-hover);margin:0 0 4px;letter-spacing:-.01em;}
-  .cartel p{margin:0;font-size:15px;line-height:1.55;color:var(--text);}
-  .cartel .ct-next{margin-top:7px;font-weight:680;color:var(--text);}
-  .cartel .ct-next--open{color:#0f8a4d;}
-  /* tema humanrounds: nada de verde propio, el mismo tono que --done/--state-done. */
-  :root[data-theme="humanrounds"] .cartel .ct-next--open{color:var(--done);}
-  .note{background:var(--panel);border:1px solid var(--border);border-radius:11px;padding:13px 15px;margin:14px 0;font-size:13.5px;line-height:1.55;color:var(--text-2);}
+  .cartel .ct-h{font-size:var(--fs-body);font-weight:680;color:var(--text);margin:0 0 4px;letter-spacing:-.01em;}
+  .cartel p{margin:0;font-size:var(--fs-body);line-height:1.55;color:var(--text);}
+  .note{background:var(--panel);border:1px solid var(--border);border-radius:11px;padding:13px 15px;margin:14px 0;font-size:var(--fs-body);line-height:1.55;color:var(--text-2);}
   .note b{color:var(--text);}
   .sec{margin:var(--space-4) 0 0;}
   .card{background:var(--panel);border:1px solid var(--border);border-radius:13px;overflow:hidden;}
-  /* fila de servicio: estado fuerte a la IZQUIERDA (mismo layout que la home) */
-  .srow{display:grid;grid-template-columns:118px 1fr;align-items:center;gap:14px;padding:12px 16px;
-    text-decoration:none;color:var(--text);border-top:1px solid var(--border);transition:background .1s;}
-  .srow:first-child{border-top:0;}
-  .srow:hover{background:var(--hover-bg);}
-  .s-status{display:flex;flex-direction:column;gap:2px;min-width:0;}
-  .ss-top{display:flex;align-items:center;gap:6px;font:650 13px/1.2 var(--font);letter-spacing:-.01em;}
-  .ss-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;background:currentColor;}
-  .ss-sub{font-size:13px;line-height:1.25;color:var(--text-4);}
-  .s-status--green .ss-top{color:var(--done);}
-  .s-status--amber .ss-top{color:var(--warn);}
-  .s-status--accent .ss-top{color:var(--accent);}
-  .s-status--gray .ss-top{color:var(--text-4);}
-  .s-status--gray .ss-dot{background:var(--border-strong);}
-  .srow .s-main{min-width:0;}
-  .srow .s-name{font-weight:600;font-size:14.5px;letter-spacing:-.01em;}
-  .srow:hover .s-name{color:var(--link,var(--accent));}
-  .s-age{display:inline-block;margin-left:7px;font:600 13px/1 var(--font-mono);color:var(--text-2);
-    background:var(--chip-bg);border:1px solid var(--border);border-radius:20px;padding:3px 7px;vertical-align:middle;white-space:nowrap;}
-  .srow .s-sub{font-size:13px;color:var(--text-3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  /* médicos: avatar de iniciales + fila */
-  .avx{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:50%;
-    font:600 13.5px var(--font);letter-spacing:.01em;flex-shrink:0;}
-  .avx--0{background:var(--av0-bg,#eaf4ec);color:var(--av0-fg,#0e8b50);} .avx--1{background:var(--av1-bg,#e9f0fb);color:var(--av1-fg,#2b5cad);}
-  .avx--2{background:var(--av2-bg,#e0f2f0);color:var(--av2-fg,#0e9488);} .avx--3{background:var(--av3-bg,#f7efdd);color:var(--av3-fg,#b67a1e);}
-  .avx--4{background:var(--av4-bg,#eaf4ec);color:var(--av4-fg,#0b6e33);} .avx--5{background:var(--av5-bg,#e9f0fb);color:var(--av5-fg,#3a6bbf);}
-  .avx-ph{background-color:var(--av-ph,#eef0ee);background-repeat:no-repeat;}
-  .drow{display:flex;align-items:center;gap:13px;padding:11px 16px;text-decoration:none;color:var(--text);
-    border-top:1px solid var(--border);transition:background .1s;}
-  .drow:first-child{border-top:0;}
-  .drow:hover{background:var(--hover-bg);}
-  .drow .d-name{font-weight:600;font-size:14.5px;letter-spacing:-.01em;}
-  .drow:hover .d-name{color:var(--link,var(--accent));}
-  .drow .d-sub{font-size:13px;color:var(--text-3);margin-top:1px;}
-  .dis{margin:12px 2px 0;font-size:13px;color:var(--text-4);line-height:1.5;}
   /* header de la página de centro: en desktop, dos columnas (texto | foto
      contenida); en mobile, una sola columna en orden de documento (Brila-style,
      no más tira full-width). Sin foto → sin grid, layout plano de siempre. */
@@ -356,10 +356,13 @@ _PAGE_CSS = """
   @media(min-width:701px){.hero-photo img{aspect-ratio:4/3;}}
   /* datos verificados: lista de hechos en texto plano, legible (≥16px) */
   .facts{margin:14px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px;max-width:660px;}
-  .facts li{position:relative;padding-left:18px;font-size:16px;line-height:1.5;color:var(--text);}
+  .facts li{position:relative;padding-left:18px;font-size:var(--fs-body);line-height:1.5;color:var(--text);}
   .facts li:before{content:"";position:absolute;left:3px;top:9px;width:6px;height:6px;border-radius:50%;background:var(--accent);}
   /* pliegues apilados (Fotos / vecinos): juntos leen como un acordeón */
-  details.more+details.more{margin-top:8px;}
+  /* stacked folds read as ONE accordion: one frame, hairlines between them
+     (the product owner's meeting 2026-11-24: two accordions in a row) */
+  details.more+details.more{margin-top:0;border-top-width:0;border-top-left-radius:0;border-top-right-radius:0;}
+  details.more:has(+details.more){border-bottom-left-radius:0;border-bottom-right-radius:0;}
   .gal-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;}
   .gal-thumb{display:block;border-radius:10px;overflow:hidden;aspect-ratio:4/3;background:var(--bg-2);cursor:zoom-in;}
   .gal-thumb img{width:100%;height:100%;object-fit:cover;display:block;}
@@ -368,85 +371,71 @@ _PAGE_CSS = """
      tipográfica plana separada por hairlines — SIN card ni barra de acento
      (ui-rules) */
   .quotes{list-style:none;margin:0;padding:0;}
-  .quotes li{padding:10px 0;border-top:1px solid var(--border-soft);font-size:15px;line-height:1.55;color:var(--text);}
+  .quotes li{padding:10px 0;border-top:1px solid var(--border-soft);font-size:var(--fs-body);line-height:1.55;color:var(--text);}
   .quotes li:first-child{padding-top:0;border-top:0;}
   .consejos{margin:0;padding-left:18px;}
-  .consejos li{font-size:15px;line-height:1.6;color:var(--text);margin-bottom:6px;}
+  .consejos li{font-size:var(--fs-body);line-height:1.6;color:var(--text);margin-bottom:6px;}
   .consejos li:last-child{margin-bottom:0;}
   /* formulario de solicitud */
-  .f-form{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:20px 20px 22px;margin-top:8px;max-width:520px;}
-  .f-field{display:flex;flex-direction:column;gap:6px;margin-bottom:15px;}
-  .f-field label{font-size:13px;font-weight:600;color:var(--text-2);}
-  .f-field input,.f-field select{font-size:14.5px;padding:11px 13px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);font-family:inherit;}
-  .f-field input:focus,.f-field select:focus{outline:none;background:var(--panel);border-color:var(--focus-border);box-shadow:0 0 0 3px var(--focus-ring);}
-  .f-hint{font-size:13px;color:var(--text-3);}
-  .f-file{border:1.5px dashed var(--border-strong);border-radius:11px;padding:14px;background:var(--bg);}
-  .f-file input{font-size:13px;}
-  .stz-cta{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;cursor:pointer;
-    background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);font:600 15px var(--font);letter-spacing:-.01em;
-    padding:13px 22px;border-radius:var(--btn-radius,11px);text-decoration:none;transition:filter .12s,transform .1s,background .12s;}
-  .stz-cta:hover{background-image:var(--hover-fill);color:var(--btn-fg,#fff);}
-  .stz-cta:active{transform:translateY(1px);}
-  .f-msg{margin-top:12px;font-size:13.5px;line-height:1.5;display:none;}
-  .f-ok{background:var(--state-done-bg);border:1px solid var(--state-done-bd);border-radius:12px;padding:16px 18px;color:#2f6a34;}
-  .f-ok h3{margin:0 0 5px;font-size:16px;color:#2f6a34;}
-  /* tema sana: el texto de éxito no puede quedar verde sobre un fondo bronce. */
-  :root[data-theme="humanrounds"] .f-ok,:root[data-theme="humanrounds"] .f-ok h3{color:var(--done);}
-  .gate{background:#f7f0df;border:1px solid #ecdfbd;border-radius:12px;padding:15px 17px;margin-top:8px;font-size:14.5px;line-height:1.55;color:#7a5a12;}
+  .stz-cta{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:var(--fs-body);padding:13px 22px;}
+  .f-msg{margin-top:12px;font-size:var(--fs-body);line-height:1.5;display:none;}
+  .gate{background:#f7f0df;border:1px solid #ecdfbd;border-radius:12px;padding:15px 17px;margin-top:8px;font-size:var(--fs-body);line-height:1.55;color:#7a5a12;}
   .gate b{color:#5f4708;}
   .campaign-page{max-width:760px;}
   .zoo-photo{max-width:480px;margin-top:16px;}
+  .zoo-gal{max-width:480px;margin-top:8px;}
+  @media(min-width:701px){.zoo-gal{grid-template-columns:repeat(2,1fr);}}
   /* Informational pages (telemedicine, blood, zoonosis): ONE body size for
      lede, paragraphs and lists; a notice is the theme's text on its panel,
      never brown on yellow (demo review 2026-11-15, D10/D28). */
-  .campaign-page .lede{font-size:17px;line-height:1.55;color:var(--text);max-width:720px;}
-  .campaign-page .facts li,.campaign-page .campaign-steps li{font-size:17px;}
-  .info-alert{max-width:720px;margin:18px 0 0;padding:14px 16px;border:1px solid var(--border-strong);border-radius:12px;background:var(--panel);color:var(--text);font-size:17px;line-height:1.55;}
+  .campaign-page .lede{font-size:var(--fs-body);line-height:1.55;color:var(--text);max-width:720px;}
+  .campaign-page .facts li,.campaign-page .campaign-steps li{font-size:var(--fs-body);}
+  .info-alert{max-width:720px;margin:18px 0 0;padding:14px 16px;border:1px solid var(--border-strong);border-radius:12px;background:var(--panel);color:var(--text);font-size:var(--fs-body);line-height:1.55;}
   .info-alert b{color:var(--text);}
   .campaign-section{margin-top:30px;max-width:720px;}
-  .campaign-section h2{margin:0 0 10px;font-size:22px;line-height:1.25;letter-spacing:-.015em;}
-  .campaign-section p{margin:0 0 10px;font-size:17px;line-height:1.55;color:var(--text);text-wrap:pretty;}
+  .campaign-section h2{margin:0 0 10px;font-size:var(--fs-block);line-height:1.25;letter-spacing:-.015em;}
+  .campaign-section p{margin:0 0 10px;font-size:var(--fs-body);line-height:1.55;color:var(--text);text-wrap:pretty;}
   .campaign-steps{counter-reset:steps;margin:12px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:12px;}
-  .campaign-steps li{counter-increment:steps;position:relative;padding-left:42px;font-size:16px;line-height:1.5;color:var(--text);}
+  .campaign-steps li{counter-increment:steps;position:relative;padding-left:42px;font-size:var(--fs-body);line-height:1.5;color:var(--text);}
   .campaign-steps li:before{content:counter(steps);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--accent-soft);color:var(--accent-hover);font-weight:700;}
   .campaign-action{margin-top:22px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
-  .campaign-action-note{margin:0;font-size:15px;line-height:1.45;color:var(--text-2);}
+  .campaign-action-note{margin:0;font-size:var(--fs-body);line-height:1.45;color:var(--text-2);}
   .wa-action{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:46px;padding:11px 17px;border-radius:11px;background:#137c45;color:#fff;text-decoration:none;font-weight:680;}
   .wa-action:hover{background-image:var(--hover-fill);color:var(--btn-fg,#fff);}.wa-action img{width:21px;height:21px;filter:brightness(0) invert(1);}
   .wa-action--inline{min-height:0;padding:0;border-radius:0;background:none;color:var(--accent);font-weight:inherit;vertical-align:middle;}
   .wa-action--inline img{width:18px;height:18px;filter:none;}
   .service-announcement{max-width:720px;margin:18px 0 4px;padding:15px 17px;border:1px solid #d9b35a;border-radius:12px;background:#fff7df;color:#503b08;}
-  .service-announcement h2{margin:0 0 4px;font-size:17px;line-height:1.3;color:#3e2e08;}
-  .service-announcement p{margin:0;font-size:15.5px;line-height:1.5;color:#503b08;}
+  .service-announcement h2{margin:0 0 4px;font-size:var(--fs-body);line-height:1.3;color:#3e2e08;}
+  .service-announcement p{margin:0;font-size:var(--fs-body);line-height:1.5;color:#503b08;}
   .service-announcement a{color:var(--link,var(--accent-hover));}
   /* Phone: buttons keep their content width (not a full-width bar), at
      least 44px tall (demo review 2026-11-15, D28). */
   .campaign-action .stz-cta{min-height:46px;box-sizing:border-box;}
   @media(max-width:560px){.campaign-action{align-items:flex-start}.campaign-action-note{width:100%;}}
-  footer.site{border-top:1px solid var(--border-strong);margin-top:52px;padding-top:24px;display:flex;flex-direction:column;gap:12px;}
-  footer.site .fmision{margin:0;font-size:13.5px;color:var(--text-3);line-height:1.55;}
+  footer.site{margin-top:52px;padding-top:24px;display:flex;flex-direction:column;gap:12px;}
+  footer.site .fmision{margin:0;font-size:var(--fs-body);color:var(--text-3);line-height:1.55;}
   footer.site .flinks{display:flex;flex-wrap:wrap;gap:8px 24px;}
-  footer.site a{color:var(--link,var(--accent));font-size:14px;}
+  footer.site a{color:var(--link,var(--accent));font-size:var(--fs-body);}
   footer.site a:hover{color:var(--link-hover,var(--accent-hover));}
 
   /* /news — historia de actualizaciones, columna de lectura */
   .nv-page{max-width:680px;}
-  .nv-page h1{font-size:30px;margin:26px 0 6px;}
+  .nv-page h1{font-size:var(--fs-display);margin:26px 0 6px;}
   /* Texto de las novedades: oscuro y de 17px (lectores mayores); las viñetas
      cuelgan fuera de la columna, así fecha, párrafo y lista comparten un borde. */
-  .nv h2{font-size:18px;margin:28px 0 8px;}
+  .nv h2{font-size:var(--fs-block);margin:28px 0 8px;}
   .nv ul{margin:0;padding-left:0;display:flex;flex-direction:column;gap:10px;}
   /* En el teléfono el margen de la página es angosto: la viñeta colgada quedaba
      pegada al borde de la pantalla, así que ahí la lista entra en la columna. */
   @media (max-width:600px){.nv ul{padding-left:1.15em;}}
-  .nv li,.nv p{font-size:17px;line-height:1.55;color:var(--text);text-wrap:pretty;}
+  .nv li,.nv p{font-size:var(--fs-body);line-height:1.55;color:var(--text);text-wrap:pretty;}
   .nv p{margin:0;}
   .nv li b,.nv p b{font-weight:600;}
   /* Meses anteriores plegados: la página corta se lee y se captura entera. */
   .nv-mes{border-top:1px solid var(--border);margin-top:22px;}
   .nv-mes:last-child{border-bottom:1px solid var(--border);}
   .nv-mes+.nv-mes{margin-top:0;}
-  .nv-mes>summary{display:flex;align-items:center;gap:10px;min-height:52px;cursor:pointer;list-style:none;font-size:18px;font-weight:600;color:var(--text);}
+  .nv-mes>summary{display:flex;align-items:center;gap:10px;min-height:52px;cursor:pointer;list-style:none;font-size:var(--fs-block);font-weight:600;color:var(--text);}
   .nv-mes>summary::-webkit-details-marker{display:none;}
   .nv-mes>summary::before{content:"+";width:14px;text-align:center;font-weight:600;}
   .nv-mes[open]>summary::before{content:"\\2013";}
@@ -456,25 +445,22 @@ _PAGE_CSS = """
   .mp-hero{display:flex;align-items:center;gap:20px;margin:20px 0 6px;}
   .mp-av{flex-shrink:0;width:112px;height:112px;border-radius:50%;background:var(--bg-2) center/cover no-repeat;
     border:1px solid var(--border);box-shadow:0 0 0 3px var(--panel),0 8px 22px -14px rgba(40,30,20,.28);
-    display:inline-flex;align-items:center;justify-content:center;font:650 40px/1 var(--font);letter-spacing:-.02em;
+    display:inline-flex;align-items:center;justify-content:center;font:650 var(--fs-display)/1 var(--font);letter-spacing:-.02em;
     padding:0;appearance:none;-webkit-appearance:none;font-family:inherit;}
   .mp-av--ph{background-color:var(--av-ph,#eef0ee);background-repeat:no-repeat;cursor:zoom-in;}
   .mp-av-img{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;}
-  .mp-av--0{background:var(--av0-bg,#eaf4ec);color:var(--av0-fg,#0e8b50);} .mp-av--1{background:var(--av1-bg,#e9f0fb);color:var(--av1-fg,#2b5cad);}
-  .mp-av--2{background:var(--av2-bg,#e0f2f0);color:var(--av2-fg,#0e9488);} .mp-av--3{background:var(--av3-bg,#f7efdd);color:var(--av3-fg,#b67a1e);}
-  .mp-av--4{background:var(--av4-bg,#eaf4ec);color:var(--av4-fg,#0b6e33);} .mp-av--5{background:var(--av5-bg,#e9f0fb);color:var(--av5-fg,#3a6bbf);}
   .mp-hgroup{min-width:0;}
-  .mp-h1{margin:0;font-size:33px;line-height:1.14;font-weight:700;letter-spacing:-.02em;text-wrap:balance;}
+  .mp-h1{margin:0;font-size:var(--fs-display);line-height:1.14;font-weight:700;letter-spacing:-.02em;text-wrap:balance;}
   .mp-demo-tag{display:inline-block;vertical-align:middle;margin-left:6px;padding:3px 9px;border-radius:6px;
-    background:var(--recessed,#eef0ee);color:var(--text-3);font-size:13px;font-weight:600;letter-spacing:.04em;
+    background:var(--recessed,#eef0ee);color:var(--text-3);font-size:var(--fs-body);font-weight:600;letter-spacing:.04em;
     text-transform:uppercase;}
-  .mp-demo-note{margin:10px 2px 0;font-size:13.5px;color:var(--text-3);line-height:1.5;}
-  .mp-sub{margin:8px 0 0;font-size:16px;color:var(--text-2);line-height:1.5;}
+  .mp-demo-note{margin:10px 2px 0;font-size:var(--fs-body);color:var(--text-3);line-height:1.5;}
+  .mp-sub{margin:8px 0 0;font-size:var(--fs-body);color:var(--text-2);line-height:1.5;}
   .mp-sub a{color:var(--link,var(--accent));}
   .mp-sub a:hover{color:var(--link-hover,var(--accent-hover));}
   /* Enlace de texto a la página del servicio del médico: referencia, no acción
      (la única acción primaria de la pantalla es la banda de turno). */
-  .mp-service{margin:30px 0 0;font-size:16px;line-height:1.5;color:var(--text-2);}
+  .mp-service{margin:30px 0 0;font-size:var(--fs-body);line-height:1.5;color:var(--text-2);}
   .mp-service a{display:inline-flex;align-items:center;min-height:44px;}
   /* banda de turno + acción — a todo el ancho, bajo el encabezado */
   .mp-band{display:flex;align-items:center;gap:16px;flex-wrap:wrap;background:var(--accent-soft);
@@ -488,21 +474,21 @@ _PAGE_CSS = """
   .mp-band-txt{min-width:0;flex:1 1 0;}
   /* Sentence case, full size (hr-patient review #22, 15.11): the caps label
      read as a shout above the one action. */
-  .mp-band-k{font-size:16px;font-weight:600;color:var(--accent-hover);}
+  .mp-band-k{font-size:var(--fs-body);font-weight:600;color:var(--accent-hover);}
   .mp-band--off .mp-band-k{color:var(--text-3);}
-  .mp-band-v{margin-top:4px;font-size:19px;font-weight:680;letter-spacing:-.01em;color:var(--text);}
-  .mp-band-sub{margin-top:5px;font-size:13.5px;color:var(--text-3);line-height:1.45;}
+  .mp-band-v{margin-top:4px;font-size:var(--fs-block);font-weight:680;letter-spacing:-.01em;color:var(--text);}
+  .mp-band-sub{margin-top:5px;font-size:var(--fs-body);color:var(--text-3);line-height:1.45;}
   /* walk-in abierto ahora: mismo verde que la pastilla "ya" de los listados */
   .mp-band--open{background:#e9f7ef;border-color:#a6dcbd;}
   .mp-band--open .mp-band-ico{color:#0f8a4d;border-color:#a6dcbd;}
-  .mp-band--open .mp-band-k{color:#0f8a4d;}
+  .mp-band--open .mp-band-k{color:var(--text);}
   /* Hay turno = BUENA noticia, no una alerta. El pote rojo/accent hacía leer
      "Turno disponible" como un error (the product owner, 2026-07-12: "it's red, like it's an
      error"). Verde de disponibilidad, el mismo de --open y de la pastilla "ya"
      de los listados. El rojo/accent queda para lo que ES accionable: el botón. */
   .mp-band--turno{background:#e9f7ef;border-color:#a6dcbd;}
   .mp-band--turno .mp-band-ico{color:#0f8a4d;border-color:#a6dcbd;}
-  .mp-band--turno .mp-band-k{color:#0f8a4d;}
+  .mp-band--turno .mp-band-k{color:var(--text);}
   /* tema humanrounds: la banda NO se pinta (responsable del producto, 2026-09-14: "look at the
      colors… look how Linear deals with it"). Ni el verde de disponibilidad ni
      el wash del acento: papel con un filete, rótulo en gris, y la pastilla
@@ -515,34 +501,33 @@ _PAGE_CSS = """
   :root[data-theme="humanrounds"] .mp-band .mp-band-ico,
   :root[data-theme="humanrounds"] .mp-band--open .mp-band-ico,
   :root[data-theme="humanrounds"] .mp-band--turno .mp-band-ico{color:var(--text-3);border-color:var(--border-strong);}
+  /* Gray on paper the tile read as an empty box beside the band's title
+     (demo review 2026-11-16, item 22): this theme drops it on the
+     next-free-slot band, the label and the button carry it. The other
+     bands keep their tile, and so does the other theme. */
+  :root[data-theme="humanrounds"] .mp-band.mp-band--turno .mp-band-ico{display:none;}
   :root[data-theme="humanrounds"] .mp-band .mp-band-k,
   :root[data-theme="humanrounds"] .mp-band--open .mp-band-k,
   :root[data-theme="humanrounds"] .mp-band--turno .mp-band-k{color:var(--text);}
-  .mp-band-actions{margin-left:auto;display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+  .mp-band-actions{margin-left:auto;display:flex;align-items:center;gap:12px;flex-wrap:nowrap;}
   /* La FORMA sigue al tema (pastilla en humanrounds), el COLOR no: las
      variantes de abajo pintan por cercanía del turno y eso es una regla de
      producto, no de marca. */
   .mp-cta{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:56px;
-    background:var(--accent);color:#fff;text-decoration:none;font:700 17px var(--font);letter-spacing:-.01em;
-    padding:0 26px;border-radius:var(--btn-radius,12px);transition:filter .12s,transform .1s;}
-  .mp-cta:hover{background-image:var(--hover-fill);color:var(--btn-fg,#fff);}
-  .mp-cta:active{transform:translateY(1px);}
-  /* Segunda opción, deliberadamente más callada que la primera: el turno más
-     próximo es el botón lleno; "elegir otros horarios" es el camino más largo
-     (the product owner: "it must be clear the second is a later/worse option"). */
-  .mp-cta-2{display:inline-flex;align-items:center;justify-content:center;min-height:56px;
-    background:var(--btn2-bg,var(--panel));color:var(--btn2-fg,var(--text-2));text-decoration:none;font:600 15.5px var(--font);
-    padding:0 20px;border:1px solid var(--btn2-bd,var(--border-strong));border-radius:var(--btn-radius,12px);transition:background .12s,color .12s;}
-  .mp-cta-2:hover{background:var(--btn2-bg-hover,var(--hover-bg));color:var(--hover-ink);}
-  /* Segunda acción de la banda (otros horarios / contar el caso): un enlace
-     común (el estilo de enlace lo pone el tema), no un segundo botón al lado
-     del primero — igual que el enlace de las filas de los listados. */
-  .mp-more{font-size:16px;font-weight:400;white-space:nowrap;}
+    background:var(--accent);font-size:var(--fs-body);padding:0 26px;text-align:center;text-wrap:balance;}
+  /* Segunda acción de la banda. «Contar el caso» sigue siendo un enlace común
+     (el estilo de enlace lo pone el tema); «otros horarios» lleva --btn, abajo. */
+  .mp-more{font-size:var(--fs-body);white-space:nowrap;}
+  /* "Other times" is ONE look for one action (ui review 2026-11-16): the
+     patient secondary button of human-rounds.css, as on the list rows
+     (.lst-more), on the doctor's band, the service's band and the offer
+     page. Its height follows the primary beside it. */
+  .mp-more.mp-more--btn{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;
+    min-height:56px;padding:0 20px;}
   /* variantes del CTA consistentes con los botones de los listados (responsable del producto,
      2026-07-14): tinta = sin fecha conocida; w0..w10 = el mismo color por
      lejanía que la celda del listado. */
   .mp-cta--ink{background:var(--btn-bg,var(--text));}
-  .mp-cta--ya{background:var(--btn-bg,var(--accent));}
   /* Todos los turnos son verdes (responsable del producto, 2026-10-19): la lejanía sólo vira el
      verde del tema hacia un azul, en 11 pasos de 3 días (ver _cta_bucket). */
   .mp-cta--w0{background:var(--accent);}
@@ -556,85 +541,188 @@ _PAGE_CSS = """
   .mp-cta--w8{background:color-mix(in srgb,#2c5f9e 80%,var(--accent));}
   .mp-cta--w9{background:color-mix(in srgb,#2c5f9e 90%,var(--accent));}
   .mp-cta--w10{background:#2c5f9e;}
-  .mp-band-note{font-size:16px;color:var(--text-2);}
+  .mp-band-note{font-size:var(--fs-body);color:var(--text-2);}
   /* etiqueta "Con orden" junto al rótulo — es un DATO, no una acción: pastilla
      chica en el texto, no un bloque del tamaño de un botón al lado del CTA. */
   .mp-band-badge{display:inline-flex;align-items:center;margin-left:8px;padding:1px 8px;border-radius:7px;
-    background:#f4ecd8;color:#7a5a12;border:1px solid #e6d6a8;font:700 13px var(--font);
+    background:#f4ecd8;color:#7a5a12;border:1px solid #e6d6a8;font:700 var(--fs-body) var(--font);
     letter-spacing:.02em;text-transform:none;white-space:nowrap;vertical-align:middle;}
-  /* "Cuándo atiende" (design A, 2026-10-06): one card per center, the week
-     as merged blocks — consecutive days with the same hours share one block
-     as wide as the days it covers; working blocks carry the done tint. */
+  /* "Cuándo atiende" (2026-11-16): one card per center, under it only the
+     days the doctor works, one line per set of hours, today in bold. With
+     several services each one heads its lines: above them on a phone,
+     beside them where both fit (flex-wrap decides, no breakpoint). */
   .mp-agenda{margin-top:30px;}
-  .mp-agenda-h{margin:0 0 12px;font-size:17px;font-weight:650;letter-spacing:-.01em;color:var(--text);}
+  .mp-agenda-h{margin:0 0 12px;font-size:var(--fs-body);font-weight:650;letter-spacing:-.01em;color:var(--text);}
   .mp-ag-groups{display:grid;gap:14px;}
-  .mp-ag-group{background:var(--panel);border:1px solid var(--border);border-radius:13px;overflow:hidden;}
-  .mp-ag-center{margin:0;padding:14px 18px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;
-    font-size:16.5px;font-weight:650;line-height:1.35;}
+  .mp-ag-group{background:var(--panel);border:1px solid var(--border);border-radius:13px;padding:14px 18px 16px;}
+  .mp-ag-center{margin:0;font-size:var(--fs-body);font-weight:650;line-height:1.35;}
   .mp-ag-center a,.mp-ag-office a{color:var(--link,var(--accent));}
   .mp-ag-center a:hover,.mp-ag-office a:hover{color:var(--link-hover,var(--accent-hover));}
-  .mp-ag-office{font-size:14px;font-weight:500;color:var(--text);}
-  .mp-ag-office-k{color:var(--text-2);font-weight:400;}
-  .mp-ag-sub{padding:10px 18px 8px;border-top:1px solid var(--border);}
-  .mp-ag-week{display:grid;border-top:1px solid var(--border);}
-  .mp-ag-b{padding:13px 16px 15px;border-left:1px solid var(--border);min-width:0;}
-  .mp-ag-b:first-child{border-left:0;}
-  .mp-ag-b--on{background:var(--state-done-bg);}
-  .mp-ag-d{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;font-size:14px;font-weight:500;color:var(--text-2);}
-  .mp-ag-b--on .mp-ag-d{color:var(--done);}
-  .mp-ag-h{margin-top:7px;font-size:16px;color:var(--text-3);font-variant-numeric:tabular-nums;}
-  .mp-ag-b--on .mp-ag-h{color:var(--text);font-weight:500;}
-  .mp-ag-hoy{padding:1px 6px;border-radius:4px;background:var(--text);color:var(--panel);
-    font-size:13px;font-weight:700;white-space:nowrap;}
-  @media(max-width:640px){
-    .mp-ag-week{display:flex;flex-direction:column;}
-    .mp-ag-b{display:flex;align-items:center;justify-content:space-between;gap:12px;
-      border-left:0;border-top:1px solid var(--border);padding:11px 16px;}
-    .mp-ag-b:first-child{border-top:0;}
-    .mp-ag-h{margin:0;text-align:right;}
-  }
+  .mp-ag-svc{margin-top:8px;}
+  .mp-ag-svc--named{margin-top:12px;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 24px;}
+  .mp-ag-office{flex:0 1 18rem;font-size:var(--fs-body);font-weight:500;line-height:1.45;color:var(--text);}
+  .mp-ag-week{flex:1 1 17rem;display:grid;gap:2px;}
+  .mp-ag-l{font-size:var(--fs-body);line-height:1.45;color:var(--text);}
+  .mp-ag-h{font-variant-numeric:tabular-nums;white-space:nowrap;}
+  .mp-ag-hoy{font-weight:700;}
+  /* A phone's full-width button keeps 16px inside its rounded ends, and a
+     long date wraps onto a second centred line instead of running into them
+     (ui review 2026-11-16). */
   @media(max-width:600px){
-    .mp-band-actions .mp-cta{padding-inline:0;}
+    .mp-band-actions .mp-cta{padding:10px 16px;}
+  }
+  .mp-when-s{display:none;}
+  @media(max-width:600px){.mp-when-l{display:none;}.mp-when-s{display:inline;}}
+  /* The bare date only where the label would wrap beside the more-times
+     button (_BAND_FIT_JS, 2026-11-18). */
+  .mp-when-b{display:none;}
+  .mp-cta--bare>span:not(.mp-when-b){display:none;}
+  .mp-cta--bare>.mp-when-b{display:inline;}
+  /* and where even that wraps (320px, Ukrainian at 390), both buttons give up
+     some of their padding before the date breaks; on a phone the date also
+     takes 16px and the card its right padding, its left edge stays */
+  .mp-band--tight .mp-cta{padding-left:8px;padding-right:8px;}
+  .mp-band--tight .mp-more.mp-more--btn{padding-left:10px;padding-right:10px;}
+  @media(max-width:600px){
+    .mp-band--tight .mp-cta{font-size:var(--fs-body);}
+    .mp-band.mp-band--snug{padding-right:10px;}
   }
   /* dónde atiende: centro + dirección + teléfono + horario, juntos y a la vista */
-  .mp-lugar{margin-top:30px;display:flex;flex-direction:column;gap:4px;font-size:16px;color:var(--text-2);line-height:1.35;}
-  .mp-lugar-h{margin:0 0 4px;font-size:17px;font-weight:650;letter-spacing:-.01em;color:var(--text);}
+  /* address, phone, room: key data in full ink; only the labels (.ci-k) stay gray (hr-patient r2 #3) */
+  .mp-lugar{margin-top:30px;display:flex;flex-direction:column;gap:4px;font-size:var(--fs-body);color:var(--text);line-height:1.35;}
+  .mp-lugar-c{display:flex;flex-direction:column;gap:4px;}
+  .mp-lugar-c + .mp-lugar-c{margin-top:14px;}
+  .mp-lugar-h{margin:0 0 4px;font-size:var(--fs-body);font-weight:650;letter-spacing:-.01em;color:var(--text);}
   .mp-lugar-h a{color:var(--link,var(--accent));}
   .mp-lugar-h a:hover{color:var(--link-hover,var(--accent-hover));}
-  .mp-lugar .ci{font-size:16px;font-weight:400;color:var(--text-2);}
-  .mp-lugar .ci-k{min-width:auto;margin-right:12px;font:400 16px var(--font);color:var(--text-2);}
-  a.ci-ico{display:inline-flex;align-items:center;gap:6px;}
-  a.ci-ico svg{flex-shrink:0;opacity:.75;}
+  .mp-lugar .ci{font-size:var(--fs-body);font-weight:400;color:var(--text);}
+  .mp-lugar .ci-k{min-width:auto;margin-right:12px;font:400 var(--fs-body) var(--font);color:var(--text);}
+  .ci-ico{display:inline-flex;align-items:center;gap:6px;}
+  .ci-ico svg,.ci-ico img{flex-shrink:0;width:14px;height:14px;opacity:.75;}
   /* sd-ref: párrafo de UN solo link, reusado por las pantallas de bloqueo/
      redirect de la entrevista previa (appointment_offer.py, interview_patient.py,
      entrevista.js) — "Mis solicitudes" / "Ver mi solicitud". */
-  .sd-ref{margin-top:38px;font-size:15px;color:var(--text-2);line-height:1.6;}
+  .sd-ref{margin-top:38px;font-size:var(--fs-body);color:var(--text-2);line-height:1.6;}
   .sd-ref a{color:var(--link,var(--accent));}
   .sd-ref a:hover{color:var(--link-hover,var(--accent-hover));}
   @media(max-width:600px){
     .wrap{padding:18px 16px 60px;}
     .wrap--focus{padding-top:10px;}
-    .h1{font-size:28px;}
+    .h1{font-size:var(--fs-display);}
+    .wz-up-h{font-size:var(--fs-body);}
     .wrap>.h1:first-child,.wrap>.sec:first-child>h1:first-child{margin-top:2px;}
     /* `.h1.h1--focus`, the same weight as the 38px desktop rule: with the bare
        class the desktop size won on the phone too (2026-11-10). */
-    .h1.h1--focus{font-size:28px;line-height:1.14;margin-bottom:6px;}
-    .svc-crumb{font-size:13.5px;margin-top:8px;}
-    .svc-sub{font-size:18px;}
-    .srow{grid-template-columns:96px 1fr;gap:11px;padding:12px 14px;}
-    .srow .s-sub{white-space:normal;}
+    .h1.h1--focus{font-size:var(--fs-display);line-height:1.14;margin-bottom:6px;}
+    .svc-crumb{font-size:var(--fs-body);margin-top:8px;}
+    .svc-sub{font-size:var(--fs-block);}
     .mp-hero{gap:15px;}
-    .mp-av{width:88px;height:88px;font-size:32px;}
-    .mp-h1{font-size:26px;}
-    /* mobile: UN botón a lo ancho (el primer turno) y el enlace de otros
-       horarios debajo — dos botones apilados se leían como dos acciones del
-       mismo peso (contraparte técnica, 19/10: «feos botones en dos»). */
-    .mp-band-actions{margin-left:0;width:100%;flex-direction:column;align-items:stretch;gap:var(--space-1);}
-    .mp-band-actions .mp-cta{flex:1;width:100%;}
-    .mp-band-actions .mp-more{align-self:center;padding:10px 4px;}
-    .mp-cta-2{min-height:50px;}
+    .mp-av{width:88px;height:88px;font-size:var(--fs-display);}
+    .mp-h1{font-size:var(--fs-display);}
+    /* mobile: UN botón lleno (el primer turno) que toma el ancho que queda y,
+       en la MISMA fila, el botón con borde de otros horarios (the product
+       owner, 2026-11-18: «no pongas los botones en 2 renglones»; replaces
+       2026-11-16's stack). No dos botones del mismo peso: el segundo no se
+       estira ni lleva color (contraparte técnica, 19/10: «feos botones en
+       dos»). */
+    .mp-band-actions{margin-left:0;width:100%;gap:var(--space-1);}
+    .mp-band-actions .mp-cta{flex:1 1 auto;min-width:0;}
+    .mp-band-actions .mp-more{flex:none;white-space:nowrap;align-self:center;padding:10px 4px;}
+    .mp-more.mp-more--btn{min-height:48px;padding:0 20px;}
   }
 """
+
+# The band's time button beside «Más horarios»: when its label would take a
+# second line (a 320px phone, a long language), the button shows the bare
+# date instead (`.mp-cta--bare`, `site_studies._book_label_html`), and if that
+# still wraps both buttons of the band take less padding (`.mp-band--tight`)
+# and, on a phone, the date 16px and the band's card 8px less right padding
+# (`.mp-band--snug` on the card, set here, not by `:has`, which a phone older
+# than Chrome 105 or Safari 15.4 drops). A 320px phone in the evening needs all
+# of it: the bare date for tomorrow at 07:00 is 120px wide in Manrope 17px,
+# against the 101px the button padding alone left (full CI of package 5,
+# 2026-11-18). The card's left edge does not move, so the band stays on the
+# page's left edge.
+# Only a button beside «Más horarios» (the offer page's lone button keeps its
+# verb). Measured with the full label on, again whenever the band's width
+# changes (the chat panel narrows the page with no window resize) and once
+# the web font is in.
+_BAND_FIT_JS = """
+(function(){
+  function wraps(a){
+    var cs = getComputedStyle(a);
+    var lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.25;
+    var r = document.createRange();
+    r.selectNodeContents(a);
+    return r.getBoundingClientRect().height > lh * 1.5 || a.scrollWidth > a.clientWidth + 1;
+  }
+  function fit(band){
+    var a = band.querySelector(":scope>.mp-cta");
+    if (!a || !a.querySelector(".mp-when-b")) return;
+    var card = cardOf(band);
+    a.classList.remove("mp-cta--bare");
+    band.classList.remove("mp-band--tight");
+    card.classList.remove("mp-band--snug");
+    if (!wraps(a)) return;
+    a.classList.add("mp-cta--bare");
+    if (!wraps(a)) return;
+    band.classList.add("mp-band--tight");
+    card.classList.add("mp-band--snug");
+  }
+  function cardOf(band){ return (band.closest && band.closest(".mp-band")) || band.parentNode; }
+  var bands = Array.prototype.slice.call(document.querySelectorAll(".mp-band-actions"));
+  function all(){ bands.forEach(fit); }
+  all();
+  if (window.ResizeObserver) {
+    // the band's card, by its border box: that width follows the page, not
+    // the label it holds nor the padding the fit gives it. The fit runs on
+    // the next frame, never inside the delivery: a label that rewraps changes
+    // the card's height, the browser's "ResizeObserver loop" error
+    var cards = bands.map(cardOf);
+    var widths = [], due = [], frame = 0;
+    var next = window.requestAnimationFrame || function(f){ return setTimeout(f, 16); };
+    var ro = new ResizeObserver(function(entries){
+      entries.forEach(function(e){
+        var i = cards.indexOf(e.target);
+        var bb = e.borderBoxSize && e.borderBoxSize[0];
+        var w = Math.round(bb ? bb.inlineSize : e.target.getBoundingClientRect().width);
+        if (i < 0 || widths[i] === w) return;
+        widths[i] = w;
+        if (due.indexOf(i) < 0) due.push(i);
+      });
+      if (!due.length || frame) return;
+      frame = next(function(){
+        frame = 0;
+        var now = due;
+        due = [];
+        now.forEach(function(i){ fit(bands[i]); });
+      });
+    });
+    cards.forEach(function(c){ ro.observe(c, {box: "border-box"}); });
+  } else {
+    window.addEventListener("resize", all);
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(all);
+})();
+"""
+
+# The list pair's fit (time + «Más horarios» on one row, the bare date where
+# the verb would not fit) is ONE block of static/platform/listing.mjs, between
+# its pair-fit markers: inlined here into a page whose server markup already
+# holds a pair, so the row fits before the module arrives; the module runs the
+# same block for the rows it draws (one run per page).
+_PAIR_FIT_START, _PAIR_FIT_END = "// pair-fit:start", "// pair-fit:end"
+_pair_fit_cache = []
+
+
+def _pair_fit_js():
+    if not _pair_fit_cache:
+        path = os.path.join(paths.PROJECT_ROOT, "static", "platform", "listing.mjs")
+        with open(path, encoding="utf-8") as f:
+            src = f.read()
+        _pair_fit_cache.append(src[src.index(_PAIR_FIT_START):src.index(_PAIR_FIT_END)])
+    return _pair_fit_cache[0]
+
 
 def _site_footer():
     """Render the one shared Jinja footer with legacy shell whitespace.
@@ -667,9 +755,9 @@ def _booking_launcher_anchor():
 # navigation (.browse h2 / .browse a), not a 13.5px label (the product owner's review of
 # PR 55, 2026-10-15: readable text).
 _INFO_RELATED_CSS = (".info-related{margin:32px 0 0;}"
-                     ".info-related h2{margin:0 0 12px;font-size:18px;line-height:1.3;font-weight:650;letter-spacing:-.01em;}"
+                     ".info-related h2{margin:0 0 12px;font-size:var(--fs-block);line-height:1.3;font-weight:650;letter-spacing:-.01em;}"
                      ".info-related .info-list{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:0 24px;}"
-                     ".info-related .info-list a{display:inline-flex;align-items:center;min-height:44px;font-size:16px;line-height:1.4;color:var(--link,var(--accent));}"
+                     ".info-related .info-list a{display:inline-flex;align-items:center;min-height:44px;font-size:var(--fs-body);line-height:1.4;color:var(--link,var(--accent));}"
                      ".info-related .info-list a:hover{color:var(--link-hover,var(--accent-hover));}")
 
 
@@ -685,6 +773,17 @@ def _info_related_html(path):
     links = "".join(f'<li><a href="{site_base._esc(r["href"])}">{site_base._esc(r["label"])}</a></li>' for r in rows)
     return (f'\n<nav class="info-related" aria-label="{title}">'
             f'<h2>{title}</h2><ul class="info-list">{links}</ul></nav>\n')
+
+
+def _closed_days_attr():
+    """` data-closed-days="2026-11-23 …"`: the site holidays from today on,
+    which hours.mjs reads so a walk-in sign the browser redraws closes on them
+    exactly as the server-drawn one does (site_listing_render.walkin_state).
+    Empty without any, so a site with no holidays serves the same bytes."""
+    from app.patient_web import site_listing_render
+    today = site_base._today_art().isoformat()
+    days = sorted(d for d in site_listing_render.closed_days() if d >= today)
+    return f' data-closed-days="{" ".join(days)}"' if days else ""
 
 
 def _shell(title, section, body, desc="", chrome="full", contacto="",
@@ -728,23 +827,27 @@ def _shell(title, section, body, desc="", chrome="full", contacto="",
     # within a single request, no reason to hash the same file three times.
     nav_js = static_fingerprint.url("platform/nav.mjs")
     chat_js = _chat_bootstrap()
+    # The bar's brand ships in the HTML: the first paint never shows an empty band.
+    # One theme read per response: the brand and data-theme never disagree.
+    tid = theme.current()
+    brand = theme.nav_brand_html(tid)
     hatch = f'\n  <p class="wizard-help">{contacto}</p>\n' if contacto else ""
     if chrome == "focus":
         # The product owner 2026-07-17: the wizard carries the site's standard bar (nav +
         # logo) — same as the rest of the pages. Chat also stays: opening it
         # compresses the wizard just like any public page.
-        header = (f'<header id="stznav" data-section="{section}"></header>'
+        header = (f'<header id="stznav" data-section="{section}">{brand}</header>'
                   f'<script type="module" src="{nav_js}"></script>'
                   f'{chat_js}')
         wrap_cls = "wrap wrap--focus"
         footer = hatch + _site_footer()
     elif chrome == "chat":
-        header = (f'<header id="stznav" data-section="{section}"></header>'
+        header = (f'<header id="stznav" data-section="{section}">{brand}</header>'
                   f'<script type="module" src="{nav_js}"></script>')
         wrap_cls = "wrap wrap--chat"
         footer = _site_footer()
     else:
-        header = (f'<header id="stznav" data-section="{section}"></header>'
+        header = (f'<header id="stznav" data-section="{section}">{brand}</header>'
                   f'<script type="module" src="{nav_js}"></script>'
                   f'{chat_js}')
         wrap_cls = "wrap"
@@ -754,8 +857,12 @@ def _shell(title, section, body, desc="", chrome="full", contacto="",
         body = body + related
         head_extra = head_extra + f"\n<style>{_INFO_RELATED_CSS}</style>"
     body_attr = f' class="{body_class}"' if body_class else ""
+    if 'class="mp-when-b"' in body:
+        footer = footer + f"\n<script>{_BAND_FIT_JS}</script>"
+    if 'class="lst-timecell"' in body and " data-bare=" in body:
+        footer = footer + f"\n<script>{_pair_fit_js()}</script>"
     document = f"""<!DOCTYPE html>
-<html lang="{lang}" data-theme="{theme.current()}">
+<html lang="{lang}" data-theme="{tid}"{_closed_days_attr()}>
 <head>{theme._branding_style()}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -795,6 +902,20 @@ def _account_or_renaper(current_user, next_path):
     except Exception:  # noqa: BLE001 — never break the redirect over this
         pass
     return next_path
+
+
+def portal_off_features():
+    """The patient-login features this installation's identity portal turned
+    off, as the marker flags of `site_news` («own_signup», «assistant_link»).
+    Read from the installation environment; the shell owns the site's login
+    method, so the pages above it ask here instead of importing `cuentas`."""
+    from app.cuentas import portal_identity
+    off = set()
+    if portal_identity.patient_login_enabled():
+        off.add("own_signup")
+    if portal_identity.municipal_patient_login():
+        off.add("assistant_link")
+    return off
 
 
 _CAL_ICON = ('<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" '

@@ -110,6 +110,16 @@ def key_status():
         return {"configured": False, "fingerprint": None, "invalid": True}
 
 
+def saved_copy_matches(encoded):
+    """True when `encoded` (the operator's saved copy, as `generate_key` printed it) is the live recovery
+    key. Compares fingerprints only; neither value is ever printed or logged."""
+    live = key_status()
+    try:
+        return bool(live.get("fingerprint")) and crypto.key_id(crypto.decode_key(encoded.strip())) == live["fingerprint"]
+    except (crypto.FormatError, ValueError, AttributeError):
+        return False
+
+
 def generate_key(*, rotate=False):
     if config.locked():
         raise ValueError("Backup configuration is locked")

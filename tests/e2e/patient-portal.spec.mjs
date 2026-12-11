@@ -271,7 +271,7 @@ test("a portal visitor's first booking creates the account, asks the name and la
   expect(req.servicio_id).toBe(SERVICE_ID);
 
   // «Solicitud enviada» (the product owner 26.10): the name typed on Confirmá is the
-  // patient's on the receipt, the slot goes to the calendar from its row,
+  // patient's on the receipt, the slot goes to the calendar from its card,
   // the coverage card carries the page's one primary button, and nothing in
   // the top bar claims this page («Centros» did, through the breadcrumb).
   const coverage = page.locator(".sc-postcoverage form[data-coverage-form]");
@@ -279,9 +279,8 @@ test("a portal visitor's first booking creates the account, asks the name and la
   await shoot(testInfo, page, "4-solicitud-enviada");
   const pacienteRow = page.locator(".wz-success-row").filter({ hasText: "Paciente" });
   await expect(pacienteRow.locator(".wz-success-val")).toHaveText("Ana Pérez");
-  const fechaRow = page.locator(".wz-success-row").filter({ hasText: "Fecha y hora" });
-  const ics = fechaRow.locator('a[href$=".ics"]');
-  await expect(ics).toHaveText("Agregar al calendario");
+  const ics = page.locator(".wz-success-turno .pt-calendar-link");
+  await expect(ics).toHaveText("Al calendario");
   const icsHref = await ics.getAttribute("href");
   expect(icsHref).toMatch(/^\/api\/appointment\/\d+\.ics$/);
   const icsAnswer = await page.request.get(gateway.url + icsHref);
@@ -305,7 +304,7 @@ test("a portal visitor's first booking creates the account, asks the name and la
   await page.locator(".mt-confirm [data-si]").click();
   const past = page.locator(".req-muted").first();
   await expect(past).toBeVisible({ timeout: 10000 });
-  await expect(past.locator(".req-when")).toHaveText(/\d/);
+  await expect(past.locator(".pt-cuando")).toHaveText(/\d/);
   await holdsFor(async () => expect(await page.locator(".ms-feed-link").count()).toBe(0), { during: 1500 });
   await shoot(testInfo, page, "5-mis-solicitudes-cancelada");
 });
@@ -362,6 +361,10 @@ test("a nameless portal account on a service with an age range still reads «Par
   await page.goto(gateway.url + "/service/pediatria-riverside-clinic/book", { waitUntil: "load", timeout: 15000 });
   await expect(page.locator(".wz-seg-opt").first()).toBeVisible({ timeout: 15000 });
   await page.locator(".wz-seg-opt").first().click();
+  // A children-only service asks the holder «¿Para quién es la atención?»
+  // first (her age is unknown); she answers «Yo» and goes on.
+  await expect(page.locator("#wz-paciente")).toBeVisible({ timeout: 10000 });
+  await page.locator("#wz-paciente .dep-choice").first().click();
   await expect(page.locator("#wz-send")).toBeVisible({ timeout: 10000 });
   await shoot(testInfo, page, "5-confirma-con-edad");
   expect(await page.locator(".wz-pac").innerText()).not.toContain("—");

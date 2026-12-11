@@ -45,10 +45,23 @@ bot-challenge tokens, and network metadata required to serve a request.
 The application tables at Alembic head (`alembic/schema-head.txt`), by area:
 
 - Appointments and availability: `booking_requests`, `appointment_events`, `attendance_events`,
-  `day_queue_events`, `waitlist`, `appointment_offers`, `slot_holds`, and
-  `alert_claims`. The queue-event replay log contains scheduling coordinates
-  but no patient identifier, attendance value, or operator.
-- Accounts and access: `users`, `dependents`, `sessions`, `reset_tokens`,
+  `patient_data_changes` (who edited a patient's name, birth date, sex, phone or email, with the
+  value before and after; erased with the person), `day_queue_events`, `day_queue_revisions`, `waitlist`, `appointment_offers`,
+  `slot_holds`, and `alert_claims`. The queue-event replay log contains
+  scheduling coordinates but no patient identifier, attendance value, or
+  operator; the day revisions hold only a date and a counter.
+- Staff feedback: `feedback_messages` (what a hospital employee wrote in the panel's «Tu opinión» with the login as `author`, the role and the center; legacy rows of the retired patient form may carry the account DNI when
+  signed in, an optional contact they typed, the page they came from, and the desk's status and
+  note; erased with the person by DNI or contact). A staff message sent from the floating
+  button of a screen carries that screen's path and query and, unless the sender unticked it, a
+  picture of the screen in the installation's file store under `feedback/` (named in `screenshot`;
+  `data/feedback/` with the local store): it may show the patients on that screen, so it is never
+  mailed, the housekeeping deletes it after 90 days and an erasure with its row (both journaled in
+  `purged_files`); off-box it lives only inside the encrypted full backup.
+- Accounts and access: `users`, `dependents`, `patient_animals` (the dogs and cats an account
+  registers to book the Zoonosis service: name, species, breed, sex, approximate birth year,
+  weight or height, whether it is neutered; pets are not patients, never appear in clinical
+  screens, and are erased with the owner by DNI), `sessions`, `reset_tokens`,
   `dni_claims` (the accounts whose document number the front desk has not checked yet: the number
   claimed, the key of the account asking, the status and who closed it),
   `operators`, `roles`, `operator_access`, `admin_preferences`, `admin_reset_tokens`,
@@ -84,12 +97,23 @@ The application tables at Alembic head (`alembic/schema-head.txt`), by area:
   `0028_data_subject_requests`; the registry of where each person's data lives
   is `app/core/personal_data.py`, detail in
   `docs/architecture/derechos-de-los-titulares.md`.
+- Portal bindings: `portal_binding_events` — one row each time a portal
+  account is bound to a staff or patient account, a staff account's recorded
+  CUIT follows the portal's corrected one, or a patient account moves to the
+  portal account that now holds its DNI's CUIT. Only HMACs of the portal
+  account id, the CUIT and the patient's DNI, plus the staff username; never
+  the values. Append-only by trigger. Forward revision:
+  `0046_portal_binding_events`; detail in `docs/portal-gateway-identity.md`.
 - Messaging and AI: `chat_messages`, `chat_summaries`, `chat_handoffs`,
   `chat_compactions`, `ai_prompts`, `ai_prompts_history`, `ai_costs`,
   `mcp_ai_budget`, `ai_register_changes`, and `translations`.
   `ai_register_changes` holds AI configuration/prompt hashes and lengths,
   operator identity, observation time and notification references; no
   patient data or prompt text. Forward revision: `0019_ai_register_changes`.
+  `ai_costs` keeps, beside the IP, the key the fair-use window counts a call under
+  (`window_key`: `ip|browser` on the web, else the IP) so the web counts what the queue worker
+  recorded; both are blanked after 180 days and on an erasure. Forward revision:
+  `0071_ai_costs_window_key`.
 - Integration and operational state: `hsi_outbox`, `hsi_inbox`,
   `hsi_sync_conflicts`, `hsi_patients`, `hsi_doctor_schedules`,
   `hsi_appointments`, `hsi_checkpoints`, `refeps_cache`, `searches`,
@@ -108,6 +132,71 @@ The application tables at Alembic head (`alembic/schema-head.txt`), by area:
   the referral retention deleted on purpose.
   `backup_purge_state` is one row with counts and times of the last remote purge pass
   (no path, no content).
+- Doctors' lists being imported: where the queue worker imports «Cargar lista» (doctors' names, emails,
+  registrations), the list waits in the file store under `imports/` (`data/imports/` with the local
+  store) only until the job read it: the job removes it, an import and the housekeeping sweep any left
+  for an hour, and no backup holds it (a short-lived area, `file_store.TRANSIENT`).
+- Patient-data zips (Ley 25.326 art. 14): where the queue worker builds the export, the zip waits in the
+  file store under `exports/` (`data/exports/` with the local store) only until the administrator who
+  asked downloads it — then it is removed — or an hour passes (the next kept file and the housekeeping
+  sweep it); no backup holds it (a short-lived area, `file_store.TRANSIENT`). The job's row holds the
+  DNI, phone and email searched only while it waits. The door poster's PDF a staff job draws (a QR to
+  the doctor's interview link, no patient data) waits there the same way.
+- Account photo uploads: where the queue worker decodes the patient's photo, the upload as it came waits in
+  the file store under `fotos-subidas/` (`data/fotos-subidas/` with the local store), named by a random
+  token, only until the job stored the account's photo: the job removes it, an upload and the
+  housekeeping sweep any left for an hour, and no backup holds it (a short-lived area,
+  `file_store.TRANSIENT`). The job's row names the account id and the token and lives 15 minutes. The
+  account email's Gravatar, fetched by a job there, waits in the file store under `gravatar/`
+  (`data/gravatar/` with the local store, a short-lived area too), named by a keyed hash of the email's
+  MD5 (never the email), for ten minutes — the in-memory cache it replaces; the job's row holds only the
+  picture's type. An upload and the housekeeping sweep it after the ten minutes, no backup holds it, and
+  an erasure does not find it: it is gone before one could be answered.
+- Doctor and center photo uploads: where the queue worker decodes them, the upload as it came waits in the
+  file store under `retratos-subidos/` (`data/retratos-subidos/` with the local store), named by a random
+  token, only until the staff job wrote the photo (then it is the doctor's or center's photo above): the
+  job removes it, an upload and the housekeeping sweep any left for an hour, and no backup holds it (a
+  short-lived area, `file_store.TRANSIENT`).
+- Order pairings: `order_pairings` holds a «Sacale una foto con el celular» pairing for 15 minutes — a
+  random code, the SHA-256 of the computer's secret and, once the phone attached its photo, the
+  pending order's token (no name, no DNI); create sweeps the expired ones.
+- WhatsApp deliveries: `whatsapp_seen` holds the id of each WhatsApp message the webhook received (the
+  provider's opaque id and when; no phone, no text) so a repeat delivery is processed once; the
+  housekeeping removes rows older than seven days. Forward revision: `0072_whatsapp_seen`. Where the
+  queue worker processes the messages, each sender's part of an envelope (their number and text) waits
+  in the file store under `whatsapp/` (`data/whatsapp/` with the local store) until the job ran: the job
+  removes it, the housekeeping sweeps any left for an hour, and no backup holds it (a short-lived area,
+  `file_store.TRANSIENT`).
+- Notices to the patient: where the queue worker runs, `notice_outbox` holds each notice about a request
+  (the email «we got your request», the confirmation's email and WhatsApp, …) until it leaves — the
+  address or phone and the text in `payload`, blanked once the notice is sent, skipped or failed; the
+  housekeeping removes rows after 30 days and an erasure removes the rows of the person's requests.
+  The waitlist's offer of a sooner appointment belongs to no request (`request_id` empty): its address
+  and text are blanked when it leaves, seconds later, and the row goes with the rest after 30 days.
+  Forward revision: `0073_notice_outbox`.
+- Shared process state: `shared_state` holds what the web and the queue worker both write — the pause
+  after a Meta WhatsApp rate limit, Meta's last error code and the last verification code's state
+  (key `meta_wa`: numbers and timestamps only, no phone, no name, no message text).
+- Background jobs: `job_results` holds the state of an on-demand job (core/jobs.py) — its kind, an
+  opaque id, the token or request it serves, and its result, which may hold what was read off an order
+  or a lab file. Rows expire after two days and the housekeeping removes them; an erasure removes the
+  rows of the person's requests. The reading of a DNI photo (`dni.read`: the name, number, sex, birth
+  date or address printed on the card) lives 15 minutes, is never served once expired, and the next
+  reading sweeps it; it names no person (a random token), so it is not found by an erasure — it is
+  gone before one could be answered. Its photo, with a note of the side to read and who asked (the IP
+  or the desk account, for the AI cost ledger), waits in the file store under `dni/` (`data/dni/` with
+  the local store) only while the queue worker reads it: the job removes both, an upload and the
+  housekeeping sweep any left for an hour (a reading still queued then finds no photo and answers «not
+  available»), and they are in no backup — `dni/` is a short-lived area (`file_store.TRANSIENT`): the
+  full archive skips the folder (`transient_area`), the per-file copy to B2 never takes it, and with S3
+  it is not a staged prefix (`tests/test_transient_areas.py`). The analysis that closes an
+  interview (`interview.close`) and the summary of «Contanos tu caso» (`case.finish`) write where they
+  always did (the interview row, the case chat); their rows hold only the interview's id or the chat's
+  token, and a waiting case summary the signed-in patient's DNI for the scrubber until it ends. A
+  dictated chat message (`voice.transcribe`) waits in the file store under `voz/` (`data/voz/` with the
+  local store) only while the queue worker transcribes it — the job removes it, an upload and the
+  housekeeping sweep any left for an hour, and no backup holds it (a short-lived area,
+  `file_store.TRANSIENT`) — and its row, the text the patient said, lives 15 minutes like a DNI reading.
 - Operational counters: `launch_signal_counters` holds, per hour, how many times a fixed list of
   events happened (a staff sign-in, a mail sent or failed, a swallowed background failure); the
   worker sends the totals of the last day to the error tracker. Only the hour, the code from the
@@ -146,12 +235,16 @@ paths actually used by their configuration.
 
 The persistent `data/` volume can contain referral uploads in `ordenes/` and
 short-lived upload staging in `ordenes/pending/`; account identity photographs
-in `cuenta-fotos/`; professional and centre photographs; branding uploads;
-an avatar-sprite cache; data packs; a private clinical-history import/fallback
+in `cuenta-fotos/` (a folder per account id since 2026-11-30 named by the account, never the DNI;
+an older installation may still have `cuenta-fotos/<dni>.<ext>` until
+`manage.py files migrate` moves them); professional and centre photographs; branding uploads;
+an avatar-sprite cache (the atlases of the doctors' and centres' small portraits and, where the queue
+worker builds them, each doctor's page thumbnail and two lists naming the current ones — derived from the
+photographs, no other data); data packs; a private clinical-history import/fallback
 archive under `private/`; local availability and medical-slot snapshots; and
-operational housekeeping state, including `private/meta-wa-state.json` (the
-pause after a Meta WhatsApp rate limit and Meta's last error code: numbers and
-timestamps only, no phone, no name, no message text). In the default container geometry it can also
+operational housekeeping state (an older installation may still have
+`private/meta-wa-state.json`, which nothing reads since 2026-11-30: that state is
+the `shared_state` row below). In the default container geometry it can also
 contain `/app/data/turnos.env`, a raw configuration and credentials file.
 `data/calendar.json`, where an older installation still has it, is a
 dormant compatibility store (it held an owner iCalendar capability URL) that no current
@@ -163,8 +256,11 @@ Some stores are intentionally outside that volume by default. An installation
 older than 2026-08-27 may still hold the legacy HTTP handler's access log under
 `logs/` (timestamp, client IP, full request line, status, user agent; it rotated
 at 10 MB with five retained files); that handler was deleted with the legacy
-topology, and nothing writes there now. The referral-analysis cache is
-module-relative and contains structured AI results only. The WebTurno
+topology, and nothing writes there now. The referral-analysis cache (since
+2026-11-30 in the installation's file store under `cache/orden-analysis/`, or a
+private folder of the system's temporary directory with the local store) contains
+structured AI results only — which can hold what was read off the order: the
+patient's name, DNI and what the order asks for. The WebTurno
 connector can use an operator-supplied local password file. Their paths, as
 well as configured overrides, need separate consideration in a deployment
 backup plan.
@@ -225,7 +321,7 @@ silently substituting a different provider.
 
 - AI inference is used for referral reading, booking chat, intake,
   chart-summary, laboratory-analysis, and translation flows, through
-  OpenRouter to Gemini 3 Flash (one reading). Shared booking
+  OpenRouter to GLM 5.3 Flash (one reading). Shared booking
   chat, chart-summary, laboratory, and translation paths apply the central
   PII scrubber. Intake analysis, health-profile analysis, and consultation
   composition call AI directly and mask the patient's identifiers themselves
@@ -329,7 +425,8 @@ referral sweep, so an operator must not interpret it as deletion. Pending
 referral staging is cleaned on a best-effort 48-hour basis.
 
 The referral-analysis cache defaults to a 24-hour lifetime and is bounded to
-512 entries; it keeps structured AI output rather than the original file. Other
+512 entries; it keeps structured AI output rather than the original file, and an
+erasure removes the entry of each of the person's orders (keyed by the file). Other
 database, account-photo, catalog, messaging, clinical, backup, and
 browser-storage retention is not given a universal application TTL. The
 responsible institution must set and document its legal and operational
@@ -468,7 +565,7 @@ It is not a filename allowlist that silently omits new subdirectories.
   {
     "location": "referral-analysis cache",
     "policy": "exclude",
-    "reason": "Regenerable, module-relative AI result cache with 24h TTL; source files/database are backed up"
+    "reason": "Regenerable AI result cache with 24h TTL, outside the backed-up data volume and the staged store prefixes; source files/database are backed up"
   },
   {
     "location": "WebTurno local password file",

@@ -55,6 +55,9 @@ _db = _dbtest.PerModuleDb("sana_turnos_test_intakesettings", seed=lambda: db_ope
 
 def setUpModule():
     global HAVE_DB, DB_SKIP_REASON, _TEST_URL
+    # Only for this file's tests, put back when they are done: set at import it stayed in the process and
+    # switched modules off for every file run after it in the one-process run.
+    _env.set_env_for_module(ENABLED_MODULES="turnos,intake")
     # Approval mails carry links; without a public origin they are not sent.
     _env.set_env_for_module(TURNOS_PUBLIC_ORIGIN="https://example.health.invalid")
     _db.set_up()
@@ -78,7 +81,6 @@ def _reset_tables():
     config._reset_cache_para_tests()
 
 
-_env.process_set(ENABLED_MODULES="turnos,intake")
 _APP = FastAPI()
 _APP.add_exception_handler(
     core_deps.AdminGateError, core_deps.render_admin_gate_error)
@@ -366,6 +368,64 @@ class TestActivePosterPdf(BaseSettingsTestCase):
                                headers=_cookie("dr-fernandez", "medico"))
         self.assertEqual(response.status_code, 404)
         self.assertNotIn("entrevista_qr_token", _doc(_MED1["id"]))
+
+    def test_the_panel_asks_how_the_pdf_comes_and_without_worker_downloads_it(self):
+        _seed_doctor(dict(_MED1, entrevista_habilitada=True, entrevista_qr_token="pdf-fixture"))
+        with _env.patched_env(TURNOS_QUEUE_WORKER=None):
+            response = _CLIENT.get(f'/api/admin/intake/door/{_MED1["id"]}?format=pdf&como=trabajo',
+                                   headers=_admin_headers())
+        self.assertEqual((response.status_code, response.json()), (200, {"directo": True}))
+
+
+class TestPosterPdfJob(BaseSettingsTestCase):
+    """The poster PDF as the staff job `door.pdf` (owner, 2026-11-30: heavy work never in the web process; spec
+    stage 4, D5): where the heavy-queue worker runs the request checks the doctor and the token as before and
+    answers the job's id; the job draws the PDF and keeps it in the file store until the one who asked
+    downloads it once (`GET /api/admin/trabajos/<id>/archivo`)."""
+
+    def setUp(self):
+        super().setUp()
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app.core import admin_jobs, jobs
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.kept = Path(tmp.name) / "exports"
+        self.enterContext(patch.object(admin_jobs, "FILES_DIR", str(self.kept)))
+        self.deferred = []
+        self.enterContext(_env.patched_env(TURNOS_QUEUE_WORKER="1", TURNOS_WORKER_GROUPS=None))
+        real = jobs.submit
+        self.enterContext(patch.object(jobs, "submit", lambda *a, **k: real(
+            *a, defer=lambda job_result_id, conn, lock=None: self.deferred.append(job_result_id), **k)))
+
+    def test_the_pdf_is_drawn_by_the_job_and_downloaded_once(self):
+        from unittest.mock import patch
+        from app.core import admin_jobs, file_store, jobs
+        _seed_doctor(dict(_MED1, entrevista_habilitada=True, entrevista_qr_token="pdf-fixture"))
+        with patch.object(intake_admin, "door_poster_pdf", wraps=intake_admin.door_poster_pdf) as drawn:
+            response = _CLIENT.get(f'/api/admin/intake/door/{_MED1["id"]}?format=pdf&como=trabajo',
+                                   headers=_admin_headers())
+            drawn.assert_not_called()
+            self.assertEqual((response.status_code, response.json()["estado"]), (200, "trabajando"))
+            jobs.run(self.deferred[0])
+            drawn.assert_called_once()
+        status, body = admin_jobs.state(response.json()["lectura"], {"usuario": "admin"})
+        self.assertEqual((status, body["tipo"], body["nombre"]), (200, "application/pdf", "cartel-entrevista-previa.pdf"))
+        self.assertEqual(admin_jobs.state(response.json()["lectura"], {"usuario": "otro"})[0], 404, "only its owner")
+        data, remove = admin_jobs.take_file(body["archivo"])
+        self.assertTrue(data.startswith(b"%PDF-"))
+        remove()
+        with self.assertRaises(file_store.Missing):
+            admin_jobs.take_file(body["archivo"])
+        self.assertEqual(_doc(_MED1["id"])["entrevista_qr_token"], "pdf-fixture")
+
+    def test_an_inactive_poster_is_still_404_before_any_job(self):
+        _seed_doctor(dict(_MED1, entrevista_habilitada=False))
+        response = _CLIENT.get(f'/api/admin/intake/door/{_MED1["id"]}?format=pdf&como=trabajo',
+                               headers=_admin_headers())
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.deferred, [])
 
 
 # ---------------------------------------------------------------- matriz de efectivo
@@ -676,7 +736,25 @@ class TestEntrevistaConMedicoDelSlot(BaseSettingsTestCase):
         # (un idem_key ya resuelto, dos pasos) y `_with_interview` (la aprobada
         # automática, el choque auto-confirm y la pendiente). Ningún otro sitio
         # arma la respuesta de éxito a mano.
-        self.assertEqual(src.count("_entrevista_field(sid, slot_medico_id)"), 2)
+        # El comportamiento: las dos formas de respuesta (nueva y repeat por
+        # idem_key) piden el campo con el médico del slot y llevan `llevar`.
+        from unittest import mock
+        calls = []
+
+        def fake_field(sid, medico_id=None, **kw):
+            calls.append((sid, medico_id))
+            return {"ofrecer": True, "url": "/entrevista/%s" % sid}
+
+        with mock.patch.object(booking_create.bkr, "_entrevista_field", fake_field), \
+                mock.patch.object(booking_create.bkr, "receipt_bring",
+                                  lambda sid: ["Tu DNI"]):
+            nueva = booking_create._with_interview({"ok": True}, 7, "med-x")
+            repeat = booking_create._respuesta_idem_existente(
+                {"id": 8, "estado": "pendiente", "ai_json": None}, "med-y")
+        self.assertEqual(calls, [(7, "med-x"), (8, "med-y")])
+        for out in (nueva, repeat):
+            self.assertTrue(out["entrevista"]["ofrecer"])
+            self.assertEqual(out["llevar"], ["Tu DNI"])
         self.assertEqual(src.count("_respuesta_idem_existente(existente, slot_medico_id)"), 1)
         self.assertEqual(src.count("_respuesta_idem_existente(b.fila, b.slot_medico_id)"), 1)
         self.assertEqual(src.count("return 200, _with_interview(out, "), 3)
@@ -699,14 +777,17 @@ class PinamarPackScopingTestCase(unittest.TestCase):
         with open(path, encoding="utf-8") as f:
             medicos = json.load(f)["medicos"]
         habilitados = [m["id"] for m in medicos if m.get("entrevista_habilitada") is True]
-        self.assertEqual(habilitados, ["diego-coronel"])
-        # El resto tiene que traer el override explícito en False, no
-        # ausente — ausente heredaría el default del sistema (OFF desde
-        # 2026-10-21), pero el explícito documenta la decisión del hospital.
-        deshabilitados = [m["id"] for m in medicos if m["id"] != "diego-coronel"]
-        for mid in deshabilitados:
-            doc = next(m for m in medicos if m["id"] == mid)
-            self.assertIs(doc.get("entrevista_habilitada"), False, mid)
+        # The doctor is named only in the private pack: the public tree carries
+        # no real doctor's name (public cut, 2026-11-15), so the rule is the
+        # shape — exactly one.
+        self.assertEqual(len(habilitados), 1, habilitados)
+        # Nobody else turns it on: the rest carry an explicit False or nothing,
+        # which inherits the system default (OFF since 2026-10-21). The
+        # professionals the hospital team added from the panel (pack of
+        # 2026-10-27) carry no flag at all, so an explicit False is not required.
+        for m in medicos:
+            if m["id"] not in habilitados:
+                self.assertIs(m.get("entrevista_habilitada", False), False, m["id"])
 
 
 class ExampleTownPackScopingTestCase(unittest.TestCase):

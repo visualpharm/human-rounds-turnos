@@ -24,7 +24,9 @@ class TestMobilePublicUi(unittest.TestCase):
         self.assertIn("placeholder=\"{{ t('home.search.placeholder'", home)
         # Demo review 2026-11-15: the examples are dark, 16px and WRAP — the
         # same ones on a phone and a desktop, none hidden, none cut.
-        self.assertIn(".ejemplos{margin:0 2px var(--home-gap-l);font-size:16px;line-height:1.4;color:var(--text);", home)
+        # Usability round 55 (J1): the 11px each chip's 44px tap box adds under
+        # the words comes back out of the 40px gap after the line.
+        self.assertIn(".ejemplos{margin:0 2px calc(var(--home-gap-l) - 11px);font-size:var(--fs-body);line-height:1.4;color:var(--text);", home)
         self.assertIn("flex-wrap:wrap", home)
         self.assertNotIn(".ejemplos a:nth-of-type", home)
         self.assertNotIn("overflow:hidden;}\n  .ejemplos a", home)
@@ -65,11 +67,11 @@ class TestMobilePublicUi(unittest.TestCase):
         self.assertNotIn(">Íconos por Icons8</a>", rendered)
 
     def test_directory_uses_air_between_fields_and_commas_within_location(self):
-        listing = source("static/platform/listing.mjs")
-        # Preserve space between fields without forcing a long center into
-        # an indivisible inline-block. Real ES/EN viewport and chat-container
-        # bounds are enforced by listing-long-name-fit.spec.mjs.
-        self.assertIn("td.lst-td-sub{margin-top:0;margin-left:10px;white-space:normal;}", listing)
+        listing = source("static/platform/listing.css")
+        # Fields are joined by a «·» hung on the piece before (2026-11-16);
+        # a center wraps whole but never wider than the row. Real ES/EN
+        # viewport and chat-container bounds: listing-long-name-fit.spec.mjs.
+        self.assertIn("td.lst-td-sub:not(.lst-hide-sm):not(:empty){display:inline-block;max-width:100%;margin-top:0;white-space:normal;", listing)
         self.assertIn(".lst-linkcell{display:inline;}", listing)
         self.assertNotIn("td.lst-td-sub::before", listing)
         row = site_listing._service_center_row({
@@ -80,7 +82,10 @@ class TestMobilePublicUi(unittest.TestCase):
             "modo": "walkin",
             "horario": "",
         })
-        self.assertEqual(row["centro"], "Riverside Clinic, Centro Cultural")
+        # The venue is the cell's second line, never glued onto the center
+        # (product owner 2026-11-24, site_centers.center_cell).
+        self.assertEqual(row["centro"], "Riverside Clinic")
+        self.assertEqual(row["centro_sub"], "Centro Cultural")
 
     def test_mobile_nav_features_order_upload_and_account_menu(self):
         nav = source("static/platform/nav.mjs")
@@ -98,16 +103,23 @@ class TestMobilePublicUi(unittest.TestCase):
         self.assertIn("stznav-account-section", nav)
         self.assertIn('function fetchAuthMode(signal)', nav)
         self.assertIn('"/auth/sso?provider=renaper&next=%2Faccount"', nav)
-        self.assertIn('color:var(--nav-ink,var(--text));text-decoration:none;font-size:var(--nav-size,15px)', nav)
+        self.assertIn('color:var(--nav-ink,var(--text));text-decoration:none;font-size:var(--nav-size,16px)', nav)
         self.assertNotIn('color:var(--accent-hover);text-decoration:none;font-size:15px', nav)
 
     def test_mobile_account_hides_profile_rail_and_quiets_signout(self):
         account = source("templates/account.html")
-        # On a phone the rail becomes one strip of every section (hr-patient
-        # review #1, 2026-11-15): the profile block hides, the sections stay.
+        # On a phone the rail is ONE row (2026-11-30, 599a40fb1): a switcher naming
+        # the open section + «Cerrar sesión»; the profile block hides and the full
+        # list opens under the row on tap, one section per line.
         self.assertNotIn(".rail{display:none;}", account)
         self.assertIn(".rail-id{display:none;}", account)
-        self.assertIn(".rail-nav{margin-top:0;flex-direction:row;", account)
+        phone = account[account.index("@media(max-width:900px){\n    .dash{"):]
+        phone = phone[:phone.index(".rail-out{white-space")]
+        self.assertIn(".rail-switch{display:flex;", phone)
+        self.assertIn(".rail-nav{display:none;margin-top:0;flex-direction:column;", phone)
+        self.assertIn(".rail.open .rail-nav{display:flex;}", phone)
+        self.assertIn("flex-wrap:wrap;}\n    .rail-id", phone)
+        self.assertNotIn("overflow-x:auto", phone)
         self.assertIn(".rail-out{width:auto;border:0;background:none", account)
         self.assertIn("static('platform/account.mjs')", account)
         self.assertNotIn("window.__sanaAccountHashHandler", account)

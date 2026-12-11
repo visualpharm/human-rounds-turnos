@@ -83,6 +83,7 @@ class ResetPasswordIn(BodyModel):
     usuario: str | None = None
     token: str | None = None
     password: str | None = None
+    email: str | None = None
 
 
 class PanelEventIn(BodyModel):

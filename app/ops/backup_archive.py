@@ -24,11 +24,20 @@ ROOT = Path(paths.PROJECT_ROOT).resolve()
 MAX_FILE = 200 * 1024 * 1024
 ALLOWLIST = {"legacy_backup_manifest": "Obsolete B2 producer cache; durable receipts are in PostgreSQL",
              "config_write_staging": "Ephemeral canonical-env writer staging may contain the KEK; regenerate, never archive",
-             "recovery_key_excluded": "KEK and retained KEKs must be held outside the encrypted archive"}
+             "recovery_key_excluded": "KEK and retained KEKs must be held outside the encrypted archive",
+             "transient_area": "A file-store area whose files a background job takes within minutes "
+                               "(core/file_store.TRANSIENT); never archived"}
+# The roots that are a data volume: their top-level short-lived areas are skipped, not archived.
+_DATA_ROOTS = ("data", "legacy-data")
 
 
 class ArchiveError(ValueError):
     pass
+
+
+def _transient():
+    from app.core import file_store
+    return file_store.TRANSIENT
 
 
 def timestamp():
@@ -239,6 +248,8 @@ class _Copier:
                 st = os.stat(name, dir_fd=fd, follow_symlinks=False)
                 if stat.S_ISLNK(st.st_mode):
                     self.skip(member, "symlink")
+                elif stat.S_ISDIR(st.st_mode) and label in _DATA_ROOTS and name + "/" in _transient():
+                    self.skip(member, "transient_area")
                 elif stat.S_ISDIR(st.st_mode):
                     child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
                     try:

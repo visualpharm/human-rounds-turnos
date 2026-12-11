@@ -48,8 +48,7 @@ from app.auth import admin_auth, turnstile  # noqa: E402
 from app.core import config, i18n, jinja_env, tz  # noqa: E402
 from app.core import db_booking  # noqa: E402
 from app.core import db_operators  # noqa: E402
-from app.core import format as display_format  # noqa: E402
-from app.admin_panel import admin_cola_screen  # noqa: E402
+from app.admin_panel import admin_cola_initial  # noqa: E402
 from app.cuentas import accounts  # noqa: E402
 from app.modules.turnos import booking_create, doctor_appointments  # noqa: E402
 from app.patient_web import catalog  # noqa: E402
@@ -91,19 +90,18 @@ class TestColaInitialRenderEscapes(unittest.TestCase):
         try:
             return jinja_env.render(
                 "admin/partials/day_queue_initial.html",
-                queue_data={"grupos": [{
-                    "medico": "Dra. María José Fernández",
+                # La misma vista que arma admin_cola_screen: normaliza
+                # mayúsculas, NO escapa — el escape es del entorno.
+                queue_view=admin_cola_initial.build({"grupos": [{
+                    "medico": "Dra. María José Fernández" + PAYLOAD,
                     "turnos": [{
+                        "id": 1,
                         "hora": "10:00",
                         "paciente": PAYLOAD + " XSS",
                         "servicio": "Cardiología",
                         "asistencia": None,
                     }],
-                }], "total": 1},
-                # El mismo formateador que admin_cola_screen pasa al template:
-                # normaliza mayúsculas, NO escapa — el escape es del entorno.
-                queue_display_name=display_format.person_name,
-                queue_name_age=admin_cola_screen.name_age,
+                }], "total": 1, "dia": "2026-11-16", "hoy": True}, "admin"),
             )
         finally:
             i18n.unbind(token)

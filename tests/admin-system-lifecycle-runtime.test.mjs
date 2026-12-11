@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mount } from "../static/platform/admin-system.mjs";
+import { installEmptyState } from "./helpers/shell-empty-state.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 async function settle(turns = 6) {
@@ -49,10 +50,11 @@ function systemFixture({ fetches, confirmar = () => Promise.resolve(false) }, t)
   const handles = [];
   globalThis.__systemConfirm = confirmar;
   globalThis.document = document;
-  globalThis.window = { SANA_STATIC: {
+  globalThis.window = installEmptyState({ SANA_STATIC: {
     "platform/admin-session.mjs": "data:text/javascript,export const confirmar=(r)=>globalThis.__systemConfirm(r)",
     "platform/i18n.mjs": "data:text/javascript,export const t=(key,vars,fallback)=>fallback",
-  } };
+    "platform/admin-title.mjs": new URL("../static/platform/admin-title.mjs", import.meta.url).href,
+  } });
   const signals = [];
   globalThis.fetch = (url, options) => {
       assert.equal(url, "/api/admin/system");
@@ -188,4 +190,58 @@ test("an authorized System response renders cards, badge, and the settings deep 
   assert.match(page.system.innerHTML, /Pending/);
   assert.match(page.system.innerHTML, /href="\/admin\/settings\?field=MAILGUN_DOMAIN"/);
   assert.equal(page.badge.textContent, "100%");
+});
+
+test("Estado opens on the flagged rows, errors first; the healthy rows of a flagged cluster fold (16.11)", async (t) => {
+  // ui-expert review 16.11: five healthy rows (Servidor…Recordatorios) of a
+  // flagged cluster stood above the first one that asks for a hand.
+  const body = { ok: 1, total: 3, clusters: [
+    { clave: "app", estado: "warn", titulo: "Aplicación", items: [
+      { label: "Servidor", valor: "Funcionando", estado: "ok" },
+      { label: "Recordatorios", valor: "Enviando", estado: "ok" },
+      { label: "Lista de espera", valor: "Apagado", estado: "warn" },
+    ] },
+    { clave: "mail", estado: "error", titulo: "Email", items: [{ label: "Proveedor", valor: "Sin configurar", estado: "error" }] },
+    { clave: "dom", estado: "ok", titulo: "Dominio", items: [{ label: "Dominio", valor: "demo.example", estado: "ok" }] },
+  ] };
+  const page = systemFixture({ fetches: [Promise.resolve(response({ body }))] }, t);
+  await page.execute().ready;
+  await settle();
+  const html = page.system.innerHTML;
+  const fold = html.indexOf('<details class="sis-rest"');
+  assert.ok(fold > 0, "the healthy rows wait behind «Sin novedades»");
+  const onTop = html.slice(0, fold), folded = html.slice(fold);
+  assert.ok(onTop.indexOf("Sin configurar") < onTop.indexOf("Apagado"), "the error comes before the warning");
+  assert.doesNotMatch(onTop, /Funcionando|Enviando|demo\.example/);
+  assert.match(folded, /Aplicación[\s\S]*Funcionando[\s\S]*Enviando/, "the healthy rows keep their cluster title");
+  assert.doesNotMatch(folded, /Apagado|Sin configurar/);
+});
+
+test("a flagged cluster is ONE [data-cluster] card that keeps its neutral rows; the folded half is data-cluster-rest (16.11)", async (t) => {
+  // hsi-disabled.spec step 10: the HSI card holds the mode and the centers'
+  // numbers. The fold of 16.11 put «Modo» (neutral, «na») in a second card with
+  // the same data-cluster, so `[data-cluster="hsi"]` found two.
+  const body = { ok: 1, total: 2, clusters: [
+    { clave: "hsi", estado: "warn", titulo: "HSI (turnos)", items: [
+      { label: "Modo", valor: "Desactivado", estado: "na" },
+      { label: "Instituciones en HSI", valor: "0 de 5 centros con número", estado: "warn" },
+    ] },
+    { clave: "app", estado: "warn", titulo: "Aplicación", items: [
+      { label: "Servidor", valor: "Funcionando", estado: "ok" },
+      { label: "Lista de espera", valor: "Apagado", estado: "warn" },
+    ] },
+  ] };
+  const page = systemFixture({ fetches: [Promise.resolve(response({ body }))] }, t);
+  await page.execute().ready;
+  await settle();
+  const html = page.system.innerHTML;
+  for (const clave of ["hsi", "app"]) {
+    assert.equal(html.split('data-cluster="' + clave + '"').length - 1, 1, "one element per cluster carries data-cluster=" + clave);
+  }
+  assert.equal(html.split('data-cluster-rest="app"').length - 1, 1, "the healthy half of a flagged cluster is marked apart");
+  assert.equal(html.split('data-cluster-rest="hsi"').length - 1, 0, "a cluster with nothing green folds nothing");
+  const fold = html.indexOf('<details class="sis-rest"');
+  const onTop = html.slice(0, fold);
+  assert.match(onTop, /Desactivado[\s\S]*0 de 5 centros con número/, "the neutral mode stays with the flag it explains");
+  assert.doesNotMatch(onTop, /Funcionando/);
 });

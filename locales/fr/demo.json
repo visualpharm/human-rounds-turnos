@@ -7,5 +7,8 @@
   "demo.banner.link_doctor_demo": "Console médicale",
   "demo.banner.link_patient_demo": "Patient",
   "demo.banner.link_public_site": "Site public",
-  "demo.banner.public": "Démo. Toutes les données sont fictives."
+  "demo.banner.link_zoonosis": "Tableau de bord Zoonoses",
+  "demo.banner.public": "Démo. Toutes les données sont fictives.",
+  "demo.banner.link_doctor_short": "Médecin",
+  "demo.banner.link_zoonosis_short": "Zoonoses"
 }

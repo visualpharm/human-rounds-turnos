@@ -203,11 +203,11 @@ body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   color:#1f1f1f;background:#f4f5f7;text-wrap:pretty}
 main{max-width:400px;margin:48px auto;padding:0 16px}
 .card{background:#fff;border-radius:12px;padding:24px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
-h1{font-size:24px;margin:0 0 8px}
+h1{font-size:28px;margin:0 0 8px}
 p{font-size:16px;line-height:1.5;margin:0 0 16px}
 label{display:block;font-size:16px;font-weight:600;margin:16px 0 8px}
-input{box-sizing:border-box;width:100%%;font-size:18px;padding:12px;border:1px solid #8a8f98;border-radius:8px}
-button,.btn{display:block;box-sizing:border-box;width:100%%;margin-top:24px;padding:14px;font-size:18px;
+input{box-sizing:border-box;width:100%%;font-size:20px;padding:12px;border:1px solid #8a8f98;border-radius:8px}
+button,.btn{display:block;box-sizing:border-box;width:100%%;margin-top:24px;padding:14px;font-size:20px;
   font-weight:600;border:0;border-radius:8px;background:#1d4ed8;color:#fff;text-align:center;
   text-decoration:none;cursor:pointer}
 .err{color:#b91c1c;font-weight:600}

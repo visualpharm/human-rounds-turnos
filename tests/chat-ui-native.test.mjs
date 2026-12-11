@@ -160,6 +160,30 @@ test("renderMini links names despite capitalisation and paints streaming bold", 
   assert.match(ChatUI.renderMini("Podés atenderte en **Hospital de Pinamar", []), /<b>Hospital de Pinamar<\/b>$/);
 });
 
+test("renderMini links whole words only and leaves no space before a full stop", () => {
+  const enlaces = [{ label: "available", href: "/d/x" }, { label: "first", href: "/d/y" }];
+  const html = ChatUI.renderMini("Unavailable now; the first . slot is availab", enlaces);
+  assert.doesNotMatch(html, /<a href="\/d\/x">availab<\/a>/);
+  assert.doesNotMatch(html, /Un<a/);
+  assert.match(html, /<a href="\/d\/y">first<\/a>\./);
+  assert.doesNotMatch(html, /first<\/a> \./);
+  assert.match(ChatUI.renderMini("Is it available?", enlaces), /<a href="\/d\/x">available<\/a>\?/);
+});
+
+test("live demo reply: the short 'Lab' link never underlines the middle of 'available'", () => {
+  // Raw reply of demo.humanrounds.org /api/chat (2026-11-28) with its enlaces.
+  const live = "Yes — **Pediatría** is offered as scheduled appointments at three centres.\n\nSome of the next available times:";
+  const enlaces = [
+    { label: "Pediatría", href: "/d/pediatria" },
+    { label: "Lab", href: "/account#labs" },
+  ];
+  const html = ChatUI.renderMini(live, enlaces);
+  assert.doesNotMatch(html, /avai<a/);
+  assert.doesNotMatch(html, /<a href="\/account#labs">/);
+  assert.match(html, /next available times:/);
+  assert.match(ChatUI.renderMini("Open the Lab results.", enlaces), /<a href="\/account#labs">Lab<\/a> results/);
+});
+
 test("crearLista paints bubbles, options and https-only sources through the real export", () => {
   const restore = installDom();
   try {

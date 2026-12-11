@@ -14,10 +14,12 @@ import os
 import re
 import unittest
 
+from app.core import format
 from app.core import i18n
 from app.patient_web import (
     site_availability,
     site_base,
+    site_catalog,
     site_centers,
     site_listing,
     site_page_centers,
@@ -126,6 +128,34 @@ class TestListadoEnColumna(unittest.TestCase):
         self.assertIn('<div class="sec lst-in-column" data-listado id="x">', en_columna)
         self.assertIn('<div class="sec" data-listado id="x">', suelto)
 
+    def test_tabla_del_servidor_medida_antes_de_pintar(self):
+        """pk4-fit-flake (2026-11-18): the server's one-line guess for a place
+        column wrapped «Más horarios» whenever the time cell named a later
+        day, and the rows jumped once listing.mjs measured. Right after the
+        slot runs listing.mjs's own fitPlaceCols, cut from the served file."""
+        script = site_listing._fit_script()
+        self.assertTrue(script.startswith("<script>(function(){function fitPlaceCols(tbl) {"))
+        # right after a slot with a place column; none where there is nothing to measure
+        block = site_listing._listing_block("x", [dict(site_listing._COL_PRESETS["area"])],
+                                            [{"area": "Traumatología y kinesiología"}])
+        self.assertIn("lst-col-area", block)
+        self.assertIn("</div>" + script + '<script type="application/json"', block)
+        self.assertNotIn(script, site_listing._listing_block("x", [], [], None))
+        from unittest import mock
+        with mock.patch.object(site_listing, "_FIT_MARKS", ("// <no-such-mark>", "// </no-such-mark>")):
+            site_listing._fit_script_cache.clear()
+            self.assertEqual(site_listing._fit_script(), "")  # degrade: the page renders, no script
+        site_listing._fit_script_cache.clear()
+        with open(os.path.join(os.path.dirname(__file__), "..", "static", "platform", "listing.mjs"),
+                  encoding="utf-8") as fh:
+            src = fh.read()
+        fn = src[src.index("// <fit-place-cols>"):src.index("// </fit-place-cols>")]
+        for line in fn.splitlines()[1:]:
+            if line.strip() and not line.lstrip().startswith("//"):
+                self.assertIn(line, script)
+        # the stylesheet not in: the module measures later, nothing is guessed here
+        self.assertIn("if(!cssReady(l[i]))return;if(t)fitPlaceCols(t);", script)
+
     def test_catalogo_sale_de_la_columna(self):
         html = site_page_doctors._page_doctors().decode("utf-8")
         self.assertIn('class="sec" data-listado', html)
@@ -183,9 +213,18 @@ class TestRankingPopularidad(unittest.TestCase):
             "/doctors")
 
     def test_estudios_catalogo_rankea(self):
-        self._asserta_rankeado(
-            self._mount_por_columnas(site_page_doctors._page_cluster("diagnostico").decode(), "estudio"),
-            "/d/diagnostico (estudios)")
+        p = self._mount_por_columnas(site_page_doctors._page_cluster("diagnostico").decode(), "estudio")
+        if p and p["options"].get("groupHeads"):
+            # Cut by center (2026-11-29): the server already ranked each
+            # center's studies by popularity, and the client keeps that order.
+            self.assertNotIn("rank", p["options"])
+            por_centro = {}
+            for r in p["rows"]:
+                por_centro.setdefault(r["grupo"]["id"], []).append(r["horas"])
+            for centro, horas in por_centro.items():
+                self.assertEqual(horas, sorted(horas, reverse=True), centro)
+            return
+        self._asserta_rankeado(p, "/d/diagnostico (estudios)")
 
     @reference_pack_test
     def test_centro_servicios_y_medicos_rankean(self):
@@ -263,7 +302,7 @@ class TestHrefsDeEntidad(unittest.TestCase):
         self.assertTrue(rows)
         for r in rows:
             if r.get("especialidad"):
-                self.assertTrue(r.get("esp_href", "").startswith("/d/"), r)
+                self.assertTrue(r.get("esp_href", "").startswith(("/d/", "/service/")), r)
 
 
 class TestLabelsCanonicos(unittest.TestCase):
@@ -402,52 +441,106 @@ class TestColumnasIdioma(unittest.TestCase):
 
 @reference_pack_case
 class TestSedeEnLugar(unittest.TestCase):
-    """CAPS Ostende tiene dos filas 'Medicina general' — se distinguen por la
-    columna condicional 'lugar' (sede si existe, si no el centro)."""
+    """Two services of one center can carry the same title — they are told
+    apart by the conditional 'lugar' column (the site, `sede`, when there is
+    one, else the center). The sites come from the pack itself: the hospital
+    team edits them in the panel (the Centro Cultural row lost its site in the
+    2026-10-27 import), so a hand-picked one goes stale."""
+
+    @staticmethod
+    def _con_sede():
+        return [s for s in site_catalog._services() if s.get("sede")]
 
     def test_columna_lugar_aparece_por_sede(self):
+        sedes = {s["sede"] for s in self._con_sede() if s.get("centro") == "caps-ostende"}
+        self.assertTrue(sedes, "CAPS Ostende ya no tiene servicios con sede en el pack")
         html = site_page_centers._page_center("caps-ostende").decode("utf-8")
         payloads = _payloads(html)
         con_lugar = [p for p in payloads if "lugar" in [_col_name(c) for c in p["cols"]]]
         self.assertTrue(con_lugar, "CAPS Ostende debería mostrar la columna 'lugar' (tiene sede)")
-        lugares = {r["lugar"] for r in con_lugar[0]["rows"]}
-        self.assertIn("Centro Cultural", lugares)
+        lugares = {r["lugar"] for p in con_lugar for r in p["rows"]}
+        self.assertTrue(sedes & lugares, (sedes, lugares))
 
     def test_centro_sin_sede_no_muestra_columna(self):
-        html = site_page_centers._page_center("hospital-pinamar").decode("utf-8")
-        payloads = _payloads(html)
-        servicios_p = [p for p in payloads if "servicio" in [_col_name(c) for c in p["cols"]]]
-        self.assertTrue(servicios_p)
-        self.assertNotIn("lugar", [_col_name(c) for c in servicios_p[0]["cols"]])
+        con_sede = {s.get("centro") for s in self._con_sede()}
+        sin_sede = sorted({s.get("centro") for s in site_catalog._services()} - con_sede - {None})
+        self.assertTrue(sin_sede, "todos los centros tienen alguna sede")
+        probados = 0
+        for cid in sin_sede:
+            html = site_page_centers._page_center(cid).decode("utf-8")
+            servicios_p = [p for p in _payloads(html)
+                           if "servicio" in [_col_name(c) for c in p["cols"]]]
+            for p in servicios_p:
+                probados += 1
+                self.assertNotIn("lugar", [_col_name(c) for c in p["cols"]], cid)
+        self.assertTrue(probados, sin_sede)
 
     def test_cluster_filas_distinguibles_por_sede(self):
-        # /d/clinica lista dos "Medicina general" de CAPS Ostende: donde el centro
-        # YA es columna, la sede se anexa a su display ("CAPS Ostende · Centro
-        # Cultural") — sin eso las dos filas visibles son idénticas (verificador
-        # adversarial, 2026-07-11).
-        html = site_page_doctors._page_cluster("clinica").decode("utf-8")
-        centros_p = [p for p in _payloads(html)
-                     if "centro" in [_col_name(c) for c in p["cols"]]]
-        self.assertTrue(centros_p, "no se encontró la tabla cluster-centros")
-        rows = centros_p[0]["rows"]
-        vistos = [(r["nombre"], r["centro"]) for r in rows]
-        self.assertEqual(len(vistos), len(set(vistos)),
-                         f"filas visibles indistinguibles: {vistos}")
-        self.assertTrue(any("Centro Cultural" in r["centro"] for r in rows), vistos)
-        # el link del centro sigue siendo el del centro real, no cambia por la sede
-        cc = next(r for r in rows if "Centro Cultural" in r["centro"])
-        self.assertEqual(cc["centro_href"], "/center/caps-ostende")
+        # Donde el centro YA es columna (la página de una especialidad), la sede
+        # se anexa a su display («CAPS Ostende · <sede>») — sin eso dos filas
+        # del mismo título y centro son idénticas (verificador adversarial,
+        # 2026-07-11).
+        probados = 0
+        paginas = {}
+        for s in self._con_sede():
+            if not s.get("cluster"):
+                continue
+            if s["cluster"] not in paginas:
+                paginas[s["cluster"]] = site_page_doctors._page_cluster(s["cluster"]).decode("utf-8")
+            html = paginas[s["cluster"]]
+            centros_p = [p for p in _payloads(html)
+                         if "centro" in [_col_name(c) for c in p["cols"]]]
+            rows = [r for p in centros_p for r in p["rows"]]
+            # the venue is the line under the center («centro_sub»), no longer glued to its name (2026-11-27)
+            fila = next((r for r in rows
+                         if s["sede"] in (r.get("centro") or "") + " " + (r.get("centro_sub") or "")), None)
+            if fila is None:
+                continue
+            probados += 1
+            vistos = [(r["nombre"], r["centro"], r.get("centro_sub")) for p in centros_p for r in p["rows"]]
+            for p in centros_p:
+                una = [(r["nombre"], r["centro"], r.get("centro_sub")) for r in p["rows"]]
+                self.assertEqual(len(una), len(set(una)),
+                                 f"filas visibles indistinguibles: {vistos}")
+            # el link del centro sigue siendo el del centro real, no cambia por la sede
+            self.assertEqual(fila["centro_href"], f"/center/{s['centro']}")
+        self.assertTrue(probados, "ninguna sede llegó al display del centro en su especialidad")
 
     def test_api_servicios_expone_sede(self):
         # The home search template appends the site to the center label:
         # necesita que /api/services (=_services_enriched) la traiga.
         svs = {s["id"]: s for s in site_listing._services_enriched()}
-        self.assertEqual(
-            svs["medicina-general-centro-cultural-ostende"].get("sede"),
-            "Centro Cultural")
+        con_sede = self._con_sede()
+        self.assertTrue(con_sede)
+        for s in con_sede:
+            self.assertEqual(svs[s["id"]].get("sede"), s["sede"], s["id"])
         # y la home la usa de verdad (guardia de regresión del inline script)
         with open(os.path.join(_ROOT, "templates", "index.html"), encoding="utf-8") as f:
             self.assertIn("s.sede", f.read())
+
+    def test_api_servicios_nombre_corto_del_subtipo(self):
+        # Usability study 2026-11-26, round 2: the home search row names a
+        # group's sub-type as its center lists it (format.service_short_names).
+        rows = site_listing._services_enriched()
+        cortos = format.service_short_names(site_catalog._services())
+        # Only when the full name repeats the group: a bare «Urgencias» for
+        # «Urgencias odontológicas» would lose what it is.
+        # And only under general practice: «Ginecología - Pre y postoperatorio»
+        # stays whole (round 21, J8).
+        for s in rows:
+            corto = cortos.get(s["id"])
+            grupo = format._fold(s.get("grupo"))
+            if (corto and corto != s["nombre"] and grupo and grupo in format._fold(s["nombre"])
+                    and site_base._norm_name(s.get("grupo")) in ("medicina general", "clinica medica")):
+                self.assertEqual(s.get("nombre_corto"), corto, s["id"])
+            else:
+                self.assertNotIn("nombre_corto", s, s["id"])
+        sub = {"id": "g-pre", "nombre": "Ginecología - Pre y postoperatorio", "grupo": "Ginecología",
+               "variante": "Pre y postoperatorio"}
+        self.assertFalse(site_listing._short_in_search(sub, "Pre y postoperatorio"))
+        mujer = {"id": "mg-m", "nombre": "Medicina general - Salud de la mujer", "grupo": "Medicina general",
+                 "variante": "Salud de la mujer"}
+        self.assertTrue(site_listing._short_in_search(mujer, "Salud de la mujer"))
 
 
 class TestTitulosLimpios(unittest.TestCase):
@@ -502,8 +595,16 @@ class TestTitulosLimpios(unittest.TestCase):
 
     @reference_pack_test
     def test_sede_solo_donde_corresponde(self):
-        s = next(x for x in self.servicios if x["id"] == "medicina-general-centro-cultural-ostende")
-        self.assertEqual(s.get("sede"), "Centro Cultural")
+        # A site is a field of its own that says something the center does
+        # not: never empty, never the center's own name repeated.
+        con_sede = [s for s in self.servicios if s.get("sede")]
+        self.assertTrue(con_sede)
+        for s in self.servicios:
+            if "sede" in s and s["sede"] is not None:
+                self.assertTrue(str(s["sede"]).strip(), s["id"])
+        for s in con_sede:
+            c = self.centros.get(s.get("centro")) or {}
+            self.assertNotEqual(s["sede"], c.get("name"), s["id"])
 
 
 class TestNoManualFirstPartyVersionedAssets(unittest.TestCase):
@@ -606,7 +707,13 @@ class TestListadosConLinksEnHtml(unittest.TestCase):
     def test_centers_hub_links_every_center(self):
         hrefs = self._hrefs(site_page_centers._page_centers().decode())
         for c in site_centers._centers_web():
-            self.assertIn(f'/center/{c["slug"]}', hrefs)
+            # The center that serves animals is Zoonosis, not part of the hospital's list: its tile
+            # opens its own page, never /center/<slug>.
+            if c.get("animales"):
+                self.assertIn("/zoonosis", hrefs)
+                self.assertNotIn(f'/center/{c["slug"]}', hrefs)
+            else:
+                self.assertIn(f'/center/{c["slug"]}', hrefs)
 
     def test_center_page_links_its_services(self):
         c = site_centers._centers_web()[0]
@@ -619,8 +726,12 @@ class TestListadosConLinksEnHtml(unittest.TestCase):
             self.assertIn(h, hrefs)
 
     def test_listing_links_never_point_at_robots_blocked_booking_steps(self):
-        hrefs = self._hrefs(site_page_doctors._page_doctors().decode())
-        self.assertFalse([h for h in hrefs if "/book" in h])
+        html = site_page_doctors._page_doctors().decode()
+        visible = re.sub(r"<(script|style)\b[\s\S]*?</\1>", " ", html)
+        # The server draws the time pills now: each one points at the booking
+        # step and says rel=nofollow, the others never name /book at all.
+        anchors = re.findall(r'<a\b[^>]*\bhref="[^"]*/book[^"]*"[^>]*>', visible)
+        self.assertFalse([a for a in anchors if 'rel="nofollow"' not in a])
 
 
 class TestResumenPorCentroSaleDeLosMedicos(unittest.TestCase):
@@ -719,6 +830,90 @@ class TestConteoDeLaPortadaEsLaLista(unittest.TestCase):
         self.assertEqual(card["n_medicos"], len(p["rows"]))
 
 
+class TestEsperaDeLaPortada(unittest.TestCase):
+    """A «Más buscadas» card says its specialty's typical wait: the median,
+    over its doctors with a free appointment, of the days to their first one
+    (the product owner, 2026-11-29), never a number of doctors."""
+
+    TODAY = __import__("datetime").date(2026, 12, 1)
+
+    def _wait(self, nexts):
+        from unittest import mock
+        meds = [{"id": str(i)} for i in range(len(nexts))]
+        by_id = {str(i): px for i, px in enumerate(nexts)}
+        with mock.patch.object(site_availability, "_doctor_next",
+                               side_effect=lambda m, s=None: by_id[m["id"]]):
+            return site_listing._cluster_wait_days(meds, {}, self.TODAY)
+
+    @staticmethod
+    def _turno(dia):
+        return {"kind": "turno", "dia": dia, "hora": "08:00", "sort": "0" + dia}
+
+    def test_mediana_por_medicos_de_la_especialidad(self):
+        # 0, 2 and 9 days: the median is the middle doctor, not the mean (3.7)
+        self.assertEqual(self._wait([self._turno("2026-12-01"), self._turno("2026-12-03"),
+                                     self._turno("2026-12-10")]), 2)
+        # even count: the middle pair's mean, rounded up (never sooner than true)
+        self.assertEqual(self._wait([self._turno("2026-12-02"), self._turno("2026-12-03"),
+                                     self._turno("2026-12-05"), self._turno("2026-12-30")]), 3)
+
+    def test_medico_sin_turno_libre_no_cuenta(self):
+        sin = {"kind": "solicitud", "sort": "2", "v": "Lo confirma el centro"}
+        walk = {"kind": "walkin", "sort": "1a", "v": "Hoy"}
+        self.assertEqual(self._wait([sin, walk, self._turno("2026-12-08")]), 7)
+
+    def test_especialidad_sin_turnos_libres_no_dice_espera(self):
+        sin = {"kind": "solicitud", "sort": "2", "v": "Lo confirma el centro"}
+        self.assertIsNone(self._wait([sin, sin]))
+        self.assertIsNone(self._wait([]))
+
+    def test_frase(self):
+        i18n_lang = "es"
+        self.assertEqual(site_listing.wait_phrase(0, i18n_lang), "Turno hoy")
+        self.assertEqual(site_listing.wait_phrase(1, i18n_lang), "Turno mañana")
+        self.assertEqual(site_listing.wait_phrase(3, i18n_lang), "Turno en ~3 días")
+        self.assertEqual(site_listing.wait_phrase(13, i18n_lang), "Turno en ~13 días")
+        self.assertEqual(site_listing.wait_phrase(20, i18n_lang), "Turno en ~3 semanas")
+        # Rounded up: 17 days never reads as two weeks.
+        self.assertEqual(site_listing.wait_phrase(17, i18n_lang), "Turno en ~3 semanas")
+        self.assertEqual(site_listing.wait_phrase(14, i18n_lang), "Turno en ~2 semanas")
+        self.assertEqual(site_listing.wait_phrase(3, "en"), "Appointment in ~3 days")
+        # Russian plural of weeks: 5 takes the "many" form.
+        self.assertEqual(site_listing.wait_phrase(35, "ru"),
+                         "\u0417\u0430\u043f\u0438\u0441\u044c \u0447\u0435\u0440\u0435\u0437 ~5 "
+                         "\u043d\u0435\u0434\u0435\u043b\u044c")
+
+    def test_demanda_espontanea_sin_dias(self):
+        for cl in site_listing._directory_data()["clusters"]:
+            if cl.get("walkin"):
+                self.assertIsNone(cl.get("espera_dias"), cl["id"])
+                self.assertIsNone(cl.get("espera"), cl["id"])
+
+    def test_la_tarjeta_es_la_mediana_de_lo_que_ofrece_su_pagina(self):
+        """The card's days are the doctors' rows of /d/<id>: the first slot
+        each row offers, the one its time button books."""
+        import datetime
+        import math
+        import statistics
+        today = site_base._now_art().date()
+        vistos = 0
+        for cl in site_listing._directory_data()["clusters"]:
+            if cl.get("walkin") or cl.get("top") is None:
+                continue
+            html = site_page_doctors._page_cluster(cl["id"])
+            if html is None:
+                continue
+            p = next((x for x in _payloads(html.decode()) if x["cols"] and _col_name(x["cols"][0]) == "medico"), None)
+            dias = [(datetime.date.fromisoformat(r["proximo"]["dia"]) - today).days
+                    for r in (p["rows"] if p else [])
+                    if (r.get("proximo") or {}).get("kind") == "turno" and r["proximo"].get("dia")]
+            esperado = math.ceil(statistics.median(dias)) if dias else None
+            self.assertEqual(cl.get("espera_dias"), esperado, cl["id"])
+            vistos += bool(dias)
+        if not vistos:
+            self.skipTest("this pack offers no free appointment on any featured specialty")
+
+
 class TestEjemploNoEsLaPropiaPagina(unittest.TestCase):
     """«Probá: Cardiología» on the cardiology page itself searched for the
     page it was on (demo review 2026-11-15, P24)."""
@@ -761,11 +956,36 @@ class TestSinTurnosDaElPasoSiguiente(unittest.TestCase):
         self.assertIn("Beto", rem["texto"])
         self.assertIn("19 de noviembre", rem["texto"])
         self.assertNotIn("remedio", b["proximo"])
+        # the phone's form: the same way on without the date (two lines at most)
+        self.assertEqual(rem["corto"], i18n.t_or("service.noslots.sooner_with_short", "Hay turno con {nombre}",
+                                                 i18n.active(), nombre="Beto"))
+        self.assertNotIn("19", rem["corto"])
+
+    def test_sin_nombre_no_hay_forma_corta(self):
+        """A doctor with no name (a Mi Salud Digital block) gives no «Hay turno
+        con » cut short: the phone keeps the whole phrase."""
+        a = self._fila("Ana", habilita=True)
+        b = self._fila("", sort="02026-11-19 08:00")
+        site_availability._with_remedies([a, b])
+        self.assertNotIn("corto", a["proximo"]["remedio"])
+
+    def test_corto_en_el_html_del_servidor(self):
+        """The server twin draws both forms, like listing.mjs."""
+        from app.patient_web import site_listing_render
+        ap = {"estado": "sin_fechas", "remedio": {"href": "/s/1", "texto": "Hay turno con Ana el jue 19 nov, 14:00",
+                                                   "corto": "Hay turno con Ana"}}
+        html = site_listing_render.habilita_cell(ap, {}, "/d/x")
+        self.assertIn('<a class="lst-closed-next" href="/s/1"><span class="lst-closed-full">Hay turno con Ana el jue 19 nov, '
+                      '14:00</span><span class="lst-closed-short">Hay turno con Ana</span></a>', html)
+        sin = site_listing_render.habilita_cell({"estado": "sin_fechas", "remedio": {"href": "/t", "texto": "Contanos tu caso"}},
+                                                {}, "/d/x")
+        self.assertIn('href="/t">Contanos tu caso</a>', sin)
 
     def test_sin_alternativa_contanos_tu_caso(self):
         a = self._fila("Ana", habilita=True)
         site_availability._with_remedies([a, self._fila("Ceci", sort="02026-11-18 08:00", esp=("Pediatra",))])
-        self.assertEqual(a["proximo"]["remedio"]["href"], "/turno/Ana")
+        # ?slots=1: the case opens first, the referral after it (usability round 14, J5)
+        self.assertEqual(a["proximo"]["remedio"]["href"], "/turno/Ana?slots=1")
         self.assertEqual(a["proximo"]["remedio"]["texto"],
                          i18n.t_or("service.noslots.case_label", "Contanos tu caso", i18n.active()))
 
@@ -777,6 +997,8 @@ class TestSinTurnosDaElPasoSiguiente(unittest.TestCase):
                 "proximo": {"kind": "turno", "sort": "02026-11-19 08:00", "v": "19 nov"}}
         site_availability._with_remedies([centro, otro], by="centro")
         self.assertIn("Hospital", centro["proximo"]["remedio"]["texto"])
+        self.assertEqual(centro["proximo"]["remedio"]["corto"],
+                         i18n.t_or("service.noslots.sooner_at_short", "Hay turno en {centro}", i18n.active(), centro="Hospital"))
         self.assertNotIn("remedio", medico["proximo"])  # the doctor's cell is not touched
 
 

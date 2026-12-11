@@ -83,6 +83,16 @@ class TestBrowserEvent(unittest.TestCase):
         self.assertEqual((frame["filename"], frame["lineno"]), ("/static/x.js", 9))
         self.assertNotIn("colno", frame)
 
+    def test_a_module_that_did_not_load_is_a_handled_load_failure(self):
+        """admin-shell.js shows the failure line with «Recargar» and reports kind `load`."""
+        mechanisms = {kind: error_tracking.browser_event({"kind": kind, "message": "m"})
+                      ["exception"]["values"][0]["mechanism"]
+                      for kind in ("load", "unhandledrejection", "error", "otro")}
+        self.assertEqual(mechanisms["load"], {"type": "load", "handled": True})
+        self.assertEqual(mechanisms["unhandledrejection"], {"type": "unhandledrejection", "handled": False})
+        self.assertEqual(mechanisms["error"], {"type": "error", "handled": False})
+        self.assertEqual(mechanisms["otro"], {"type": "error", "handled": False})
+
     def test_garbage_is_an_event_not_an_exception(self):
         for report in (None, [], "texto", {"message": None, "stack": 12}):
             with self.subTest(report=report):

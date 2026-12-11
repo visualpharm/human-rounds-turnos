@@ -73,6 +73,9 @@ var Table = await importDep("platform/admin-table.mjs", new URL("./admin-table.m
 var I18n = await importDep("platform/i18n.mjs", new URL("./i18n.mjs", import.meta.url));
 // The shared progressive-disclosure rule (empty / no-match / data).
 var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./admin-filter-controls.mjs", import.meta.url));
+// The panel's one screen header (title, crumb); without it the title stays.
+var Title = await importDep("platform/admin-title.mjs", new URL("./admin-title.mjs", import.meta.url))
+  .catch(function () { return null; });
 
   function T(key, vars, fallback) {
     return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
@@ -150,11 +153,9 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
   // way a doctor's card does (admin-content): no empty band above a crumb and
   // a second heading in the page (ui-expert 15.11).
   function titleCrumb(name) {
-    var h1 = $("#adm-h1");
-    if (!h1) return;
-    h1.style.display = "";
-    h1.innerHTML = '<a class="adm-crumb" href="' + listHref() + '" data-users-state="list">'
-      + esc(T("admin.system.users.title", null, "Usuarios")) + '</a><span class="adm-crumb-sep">/</span>' + esc(name);
+    if (Title && typeof Title.crumb === "function") {
+      Title.crumb(T("admin.system.users.title", null, "Usuarios"), listHref(), name, { attrs: { "data-users-state": "list" } });
+    }
   }
 
   function accountHref() {
@@ -185,7 +186,12 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
     var roles = Array.isArray(data.roles) && data.roles.length
       ? data.roles.filter(function (r) { return r && r.slug && r.enabled !== false; }).map(function (r) {
           var fallback = ROLES.filter(function (entry) { return entry[0] === r.slug; })[0];
-          return [r.slug, r.name || r.nombre || (fallback ? fallback[1] : r.slug), r.description || (fallback ? fallback[2] : "")];
+          var described = r.description || (fallback ? fallback[2] : "");
+          // The Zoonosis presets arrive with their Spanish text from the server: the catalog says it in the visitor's language.
+          if (r.slug === "zoonosis_admin" || r.slug === "zoonosis_mesa") {
+            described = T("admin.system.users.role." + r.slug + ".desc", null, described);
+          }
+          return [r.slug, r.name || r.nombre || (fallback ? fallback[1] : r.slug), described];
         }) : ROLES.slice();
     if (selected && !roles.some(function (r) { return r[0] === selected; })) {
       // Preserve an existing disabled role; never silently save it as medico.
@@ -278,7 +284,9 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
 
   function fechaVisita(iso) {
     if (!iso) return "—";
-    if (Dates) return Dates.relativo(iso) || iso;
+    // «Last visit» says how long ago, like My patients' «Last interview»:
+    // one formatter for a past instant in a list cell (2026-11-30).
+    if (Dates) return Dates.antiguedad(iso) || iso;
     return iso;
   }
 
@@ -410,13 +418,13 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
   // Columnas configurables, mismo motor que el resto de las tablas
   // (SanaTable.columnas). `always` = la que identifica la fila.
   var COLS_ALL = [
-    { key: "usuario", label: T("admin.system.users.col.usuario", null, "Usuario"), always: true, min: 130, flex: 1 },
+    { key: "usuario", label: T("admin.system.users.col.usuario", null, "Usuario"), always: true, min: 130, flex: 1, card: "title" },
     { key: "rol", label: T("admin.system.users.col.rol", null, "Rol"), "default": true, min: 130, flex: 1 },
     { key: "email", label: T("admin.system.users.col.email", null, "Email"), "default": true, min: 150, flex: 1 },
     { key: "centros", label: T("admin.system.users.col.centros", null, "Centros"), min: 130, max: 260, flex: 1 },
-    { key: "tiene_2fa", label: T("admin.system.users.col.tfa", null, "2FA"), "default": true, min: 110 },
+    { key: "tiene_2fa", label: T("admin.system.users.col.tfa", null, "2FA"), "default": true, min: 110, card: "label" },
     { key: "activo", label: T("admin.system.users.col.estado", null, "Estado"), "default": true, min: 92 },
-    { key: "ultimo_acceso", label: T("admin.system.users.col.ultima_visita", null, "Última visita"), "default": true, min: 120 }
+    { key: "ultimo_acceso", label: T("admin.system.users.col.ultima_visita", null, "Última visita"), "default": true, min: 120, card: "label" }
   ];
   var COLPICK = null;
   // Repinta la tabla con las columnas nuevas SIN volver a pedir la lista ni
@@ -433,11 +441,7 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
   }
 
   function theadHtml(activas, SORT) {
-    return activas.map(function (c) {
-      return '<th scope="col" class="cnt-th cnt-th-sortable" data-sort="' + esc(c.key)
-        + '" tabindex="0" aria-sort="' + (SORT.key === c.key ? (SORT.dir === 1 ? "ascending" : "descending") : "none")
-        + '">' + esc(c.label) + "</th>";
-    }).join("");
+    return Filters.headHtml(activas, SORT);
   }
 
   function celdaUsuario(it) {
@@ -455,11 +459,12 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
   // The owner account is managed only from its own Cuenta screen; another
   // admin sees what it is, without a form to change it.
   function ownerReadOnlyHtml(item) {
-    // Same read-only rows as a doctor's account (mountDoctorUser).
-    return '<div class="doctor-user-summary" data-owner-readonly>'
+    // Same read-only rows as a doctor's account (mountDoctorUser), held in
+    // one card the way Cuenta holds them; the role and the 2FA said in words.
+    return '<div class="doctor-user-summary usr-owner-card" data-owner-readonly>'
+      + row(T("admin.system.users.col.rol", null, "Rol"), esc(T("admin.system.users.owner_role", { rol: rolLabel(item.rol) }, "{rol}, dueño de la instalación")))
       + (item.email ? row(T("admin.system.users.col.email", null, "Email"), esc(item.email)) : "")
-      + row(T("admin.system.users.col.rol", null, "Rol"), esc(rolLabel(item.rol)))
-      + row(T("admin.system.users.col.tfa", null, "2FA"), '<span class="chip ' + clase2fa(item) + '">' + esc(estado2fa(item)) + "</span>")
+      + row(T("admin.system.users.field.tfa", null, "Verificación en dos pasos"), '<span class="chip ' + clase2fa(item) + '">' + esc(estado2fa(item)) + "</span>")
       + (item.ultimo_acceso ? row(T("admin.system.users.col.ultima_visita", null, "Última visita"), esc(fechaVisita(item.ultimo_acceso))) : "")
       + '</div><p class="usr-owner-note">' + esc(T("admin.system.users.owner_managed_elsewhere", null,
         "Solo esa persona cambia sus datos, desde su pantalla Cuenta.")) + "</p>";
@@ -537,17 +542,23 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
       // to pick or file to take away (2026-11-08 review D14, product owner 26.10: «if
       // there's no content, why to show all the ui?»). The search stays.
       var herramientas = Filters.filtersWorth(items.length);
-      var html = '<div class="cnt-toolbar"><div class="cnt-toolbar-filters">'
-        + '<input class="adm-search cnt-search" id="usr-q" type="search" value="' + esc(FILTERS.q) + '" placeholder="' + esc(T("admin.system.users.search_placeholder", null, "Nombre o mail")) + '">'
-        + '<select class="adm-sel" id="usr-f-rol"><option value="">' + esc(T("admin.system.users.col.rol", null, "Rol")) + '</option>'
-        + presentes.map(function (slug) { return '<option value="' + esc(slug) + '"' + (FILTERS.rol === slug ? " selected" : "") + ">" + esc(rolLabel(slug)) + "</option>"; }).join("")
-        + '</select><select class="adm-sel" id="usr-f-estado"><option value="">' + esc(T("admin.system.users.col.estado", null, "Estado")) + '</option>'
-        + '<option value="activo"' + (FILTERS.estado === "activo" ? " selected" : "") + '>' + esc(T("admin.system.users.filter.active", null, "Activos")) + '</option>'
-        + '<option value="inactivo"' + (FILTERS.estado === "inactivo" ? " selected" : "") + '>' + esc(T("admin.system.users.filter.inactive", null, "Inactivos")) + '</option>'
-        + '</select></div><div class="cnt-toolbar-right">'
-        + (herramientas && COLPICK ? COLPICK.gearHtml() : "")
-        + (herramientas && Table && Table.exportHtml ? Table.exportHtml({ scope: "#usr-results" }) : "")
-        + '</div></div>';
+      var html = Filters.toolbarHtml({
+        search: { id: "usr-q", value: FILTERS.q, placeholder: T("admin.system.users.search_placeholder", null, "Nombre o mail") },
+        filters: Filters.select({
+          value: FILTERS.rol, label: T("admin.system.users.col.rol", null, "Rol"), attrs: { id: "usr-f-rol" },
+          options: [{ value: "", label: T("admin.system.users.col.rol", null, "Rol") }]
+            .concat(presentes.map(function (slug) { return { value: slug, label: rolLabel(slug) }; }))
+        }) + Filters.select({
+          value: FILTERS.estado, label: T("admin.system.users.col.estado", null, "Estado"), attrs: { id: "usr-f-estado" },
+          options: [
+            { value: "", label: T("admin.system.users.col.estado", null, "Estado") },
+            { value: "activo", label: T("admin.system.users.filter.active", null, "Activos") },
+            { value: "inactivo", label: T("admin.system.users.filter.inactive", null, "Inactivos") }
+          ]
+        }),
+        tools: (herramientas && COLPICK ? COLPICK.gearHtml() : "")
+          + (herramientas && Table && Table.exportHtml ? Table.exportHtml({ scope: "#usr-results" }) : "")
+      });
       // La tabla o «ningún usuario coincide»: redraw decide cuál, sin un
       // encabezado de tabla vacío arriba del aviso.
       html += '<div class="cnt-table-wrap" id="usr-results"></div>';
@@ -561,12 +572,12 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
       function redraw() {
         if (!current()) return;
         var activas = cols();
-        var q = String(FILTERS.q || "").toLocaleLowerCase("es");
+        var q = String(FILTERS.q || "");
         var visible = items.filter(function (it) {
           if (FILTERS.rol && it.rol !== FILTERS.rol) return false;
           if (FILTERS.estado === "activo" && it.activo === false) return false;
           if (FILTERS.estado === "inactivo" && it.activo !== false) return false;
-          return !q || [it.usuario, it.email, rolLabel(it.rol)].join(" ").toLocaleLowerCase("es").indexOf(q) !== -1;
+          return !q || Format.coincide([it.usuario, it.email, it.nombre, rolLabel(it.rol)].join(" "), q);
         });
         visible.sort(function (a, b) {
           var av = a[SORT.key], bv = b[SORT.key];
@@ -585,15 +596,13 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
         // The table is built once and then only its body is redrawn, so a
         // header sorted from the keyboard keeps its focus.
         if (!$("#usr-tbody", results)) {
-          results.innerHTML = '<table class="cnt-table"><thead><tr id="usr-thead">' + theadHtml(activas, SORT)
+          results.innerHTML = '<table class="cnt-table tbl-cards"><thead><tr id="usr-thead">' + theadHtml(activas, SORT)
             + '</tr></thead><tbody id="usr-tbody"></tbody></table>';
         }
         var body = "";
         visible.forEach(function (it) {
           body += '<tr class="cnt-tr' + (it.activo !== false ? "" : " cnt-tr-borrado") + '">'
-            + activas.map(function (c) {
-                return '<td data-col="' + esc(c.key) + '">' + celda(c.key, it) + "</td>";
-              }).join("")
+            + activas.map(function (c) { return Filters.cellHtml(c, celda(c.key, it)); }).join("")
             + "</tr>";
         });
         $("#usr-tbody", results).innerHTML = body;
@@ -620,15 +629,14 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
       // trabaja con lector de pantalla y un th sólo-click la deja afuera.
       // La tabla pertenece a esta vista; la sección se reutiliza al navegar.
       // Delegar en ella conserva los listeners al redibujar sólo el encabezado.
-      function ordenar(th) {
-        if (!current()) return;
-        var key = th.getAttribute("data-sort");
-        if (SORT.key === key) SORT.dir *= -1; else { SORT.key = key; SORT.dir = 1; }
+      // The header stays in place (its focus and its resize handles with it):
+      // only the sorted column's mark moves.
+      function ordenar(key) {
+        if (!current() || !key) return;
+        var next = Filters.nextSort(SORT, key);
+        SORT.key = next.key; SORT.dir = next.dir;
         prefsSet("users.sort", SORT);
-        $$("[data-sort]", sec).forEach(function (o) {
-          o.setAttribute("aria-sort", o.getAttribute("data-sort") === SORT.key
-            ? (SORT.dir === 1 ? "ascending" : "descending") : "none");
-        });
+        Filters.markSorted($("#usr-thead", sec), SORT);
         redraw();
       }
       results.addEventListener("click", function (e) {
@@ -642,16 +650,11 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
           renderLista(seq);
           return;
         }
-        var th = e.target.closest && e.target.closest("[data-sort]");
-        if (th && !e.target.closest("[data-tbl-res]")) ordenar(th);
+        ordenar(Filters.sortKeyOf(e));
       });
       results.addEventListener("keydown", function (e) {
-        if (!current()) return;
-        if (e.key !== "Enter" && e.key !== " ") return;
-        var th = e.target.closest && e.target.closest("[data-sort]");
-        if (!th) return;
-        e.preventDefault();
-        ordenar(th);
+        if (!current() || e.key == null) return;
+        ordenar(Filters.sortKeyOf(e));
       });
     });
   }
@@ -672,7 +675,7 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
       var data = results[0], medicos = results[1], centros = results[2];
       var item = isNew ? null : (data.items || []).filter(function (x) { return x.usuario === usuario; })[0];
       if (!isNew && !item) {
-        sec.innerHTML = '<p class="adm-empty">' + esc(T("admin.system.users.not_found", null, "No se encontró ese usuario.")) + '</p>';
+        sec.innerHTML = window.sanaEmptyState({ kind: "error", title: T("admin.system.users.not_found", null, "No se encontró ese usuario.") });
         return;
       }
       if (!isNew && item.es_dueno) {
@@ -712,7 +715,7 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
           + esc(nombre(m.nombre)) + (m.especialidad ? " — " + esc(m.especialidad) : "") + "</option>";
       }).join("");
       var medicoRowHtml = '<div id="usr-medico-wrap" style="display:' + (rolActual === "medico" ? "" : "none") + ';">'
-        + row(T("admin.system.users.field.medico", null, "Médico"), '<select class="cnt-in" id="usr-medico">' + medOptsHtml + "</select>", "usr-medico") + "</div>";
+        + row(T("admin.system.users.field.medico", null, "Médico"), '<select class="adm-sel" id="usr-medico">' + medOptsHtml + "</select>", "usr-medico") + "</div>";
 
       // Alcance por centro (reunión hospital 2026-07-24, Gabriel): la mesa de
       // un CAPS no tiene por qué ver la jornada de los otros. Ninguno tildado
@@ -1011,6 +1014,12 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
         if (transitioned) throw new Error("401");
         return res.json().catch(function () { return {}; });
       }).then(function (data) {
+        // The invitation by email as a staff job (core/admin_jobs.py): wait for its answer.
+        if (!(res.ok && data && data.estado === "trabajando")) return data;
+        return importDep("platform/admin-jobs.mjs", new URL("./admin-jobs.mjs", import.meta.url)).then(function (Jobs) {
+          return Jobs.esperarTrabajo(data, Jobs.pedirJson);
+        });
+      }).then(function (data) {
         if (!res.ok || data?.ok !== true) throw new Error(data?.error || T("admin.system.users.action_error", null, "No se pudo completar la acción."));
         var result = (data.resultados || [])[0] || {};
         if (result.ok !== true) throw new Error(result.error || T("admin.system.users.action_error", null, "No se pudo completar la acción."));
@@ -1023,7 +1032,7 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
   // The invitation of one doctor's account (email optional). Its result is
   // what showInviteOutcome paints.
   export function inviteDoctor(medicoId, email) {
-    return doctorAction(medicoId, "invite", email ? { email: email } : null);
+    return doctorAction(medicoId, email ? "invite" : "invite-link", email ? { email: email } : null);
   }
 
   function doctorUserDefaults(doctor, items) {
@@ -1155,6 +1164,7 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
     var cleanups = [];
     function dispose() { cleanups.splice(0).forEach(function (cleanup) { cleanup(); }); }
     if (!host || !result || !isCurrent()) return dispose;
+    if (result.solo_enlace && result.enlace) return showInviteMessage(host, result, isCurrent, cleanups, dispose);
     if (result.email_enviado) {
       host.innerHTML = '<p class="doctor-user-outcome" role="status">' + esc(result.email
         ? T("admin.system.users.invite_sent_to", { email: result.email }, "Invitación enviada a {email}.")
@@ -1192,6 +1202,56 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
         var status = $(".doctor-user-copy-status", host);
         if (status) status.textContent = ok
           ? T("admin.system.users.link_copied", null, "Enlace copiado.")
+          : T("admin.system.users.link_clipboard_blocked", null, "Portapapeles bloqueado. Seleccioná y copiá el enlace.");
+        if (!ok && field) field.select();
+        button.disabled = false;
+      });
+    };
+    button.addEventListener("click", copy);
+    cleanups.push(function () { button.removeEventListener("click", copy); });
+    return dispose;
+  }
+
+  /* «Invitar» (2026-11-25): nothing is sent. The admin gets what the doctor
+     will be able to do and a ready message with the one-use link, one button
+     to copy it, to send however they like. */
+  function showInviteMessage(host, result, isCurrent, cleanups, dispose) {
+    var vars = { nombre: result.nombre_pila || "", enlace: result.enlace };
+    var message = result.nombre_pila
+      ? T("admin.system.users.invite_message", vars,
+        "Hola {nombre}, registrate en un minuto en {enlace} y vas a poder ver tu lista de pacientes.")
+      : T("admin.system.users.invite_message_anon", vars,
+        "Hola, registrate en un minuto en {enlace} y vas a poder ver tu lista de pacientes.");
+    host.innerHTML = '<div class="doctor-user-credentials doctor-user-invite-link doctor-user-invite-message">'
+      + '<p class="doctor-user-outcome" role="status">' + esc(T("admin.system.users.invite_explain", { dias: result.dias || 7 },
+        "El médico crea su acceso con su email y una contraseña, y ve su lista de pacientes y les da turno él mismo. El enlace sirve una sola vez, durante {dias} días.")) + "</p>"
+      + '<textarea class="cnt-in doctor-user-message-input" readonly rows="1" aria-label="'
+        + esc(T("admin.system.users.invite_message_label", null, "Mensaje para el médico")) + '">' + esc(message) + "</textarea>"
+      + '<div class="doctor-user-link-actions"><button type="button" class="btn btn-ok doctor-user-link-copy">'
+        + esc(T("admin.system.users.copy_message", null, "Copiar mensaje")) + "</button>"
+      + '<span class="doctor-user-copy-status" role="status"></span></div></div>';
+    var button = $(".doctor-user-link-copy", host);
+    var field = $(".doctor-user-message-input", host);
+    // Whole message, no inner scroll: the height follows the content.
+    var fit = function () {
+      if (!field || !field.style) return;
+      field.style.height = "auto";
+      if (field.scrollHeight) field.style.height = field.scrollHeight + 2 + "px";
+    };
+    fit();
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(fit);
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("resize", fit);
+      cleanups.push(function () { window.removeEventListener("resize", fit); });
+    }
+    var copy = function () {
+      if (!isCurrent()) return;
+      button.disabled = true;
+      copyText(Promise.resolve(message), isCurrent).then(function (ok) {
+        if (!isCurrent()) return;
+        var status = $(".doctor-user-copy-status", host);
+        if (status) status.textContent = ok
+          ? T("admin.system.users.message_copied", null, "Mensaje copiado.")
           : T("admin.system.users.link_clipboard_blocked", null, "Portapapeles bloqueado. Seleccioná y copiá el enlace.");
         if (!ok && field) field.select();
         button.disabled = false;
@@ -1266,6 +1326,7 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
     // One email per doctor (2026-11-03): the account logs in, is invited and
     // recovers its password with the email of «Información básica», shown
     // here as it is — never a second field that drifts from it.
+    var portalMode = false;
     function doctorEmailRow(id, accountEmail, invitable) {
       // An account that predates the merge may still hold its own: the
       // invitation goes there (the server reads the account first).
@@ -1273,6 +1334,10 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
       // An account that already came in needs no invitation, so the hint
       // about where the invitation's email goes has nothing to say: no row.
       if (!email && invitable === false) return "";
+      // Invitations are a link the doctor registers with (2026-11-25): only
+      // where staff come in through the portal does the invitation still
+      // travel by email, and only there does the missing address matter.
+      if (!email && !portalMode) return "";
       return row(T("admin.system.users.col.email", null, "Email"), email
         ? '<span class="doctor-user-email" id="' + esc(id) + '">' + esc(email) + "</span>"
         : '<span class="doctor-user-email" id="' + esc(id) + '">' + esc(T("admin.system.users.doctor_email_where", null,
@@ -1312,6 +1377,7 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
       var data = results[0];
       doctor = results[1];
       var portal = !!data.acceso_portal;
+      portalMode = portal;
       var portalSin2fa = portal && !data.acceso_portal_totp;
       var item = (data.items || []).filter(function (x) {
         // A doctor promoted to administrator keeps the link (2026-11-02): the
@@ -1336,7 +1402,7 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
             + esc(T("admin.system.users.repair_link", null, "Reparar vínculo")) + "</button></div>"
             + '<div id="doctor-user-link-form" class="doctor-user-link-form" hidden>'
             + row(T("admin.system.users.existing_user", null, "Usuario existente"),
-              '<select class="cnt-in doctor-user-select" id="doctor-user-existing" name="usuario" aria-describedby="doctor-user-link-error">'
+              '<select class="adm-sel doctor-user-select" id="doctor-user-existing" name="usuario" aria-describedby="doctor-user-link-error">'
                 + '<option value="">' + esc(T("admin.system.users.pick_existing_user", null, "Elegí un usuario…")) + "</option>"
                 + optionMarkup + "</select>"
               + '<p class="doctor-user-link-error" id="doctor-user-link-error" role="alert" hidden></p>',
@@ -1345,8 +1411,8 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
               + '<button type="button" class="btn ' + (defaults.match ? "btn-ok" : "btn-quiet") + '">' + esc(T("admin.system.users.link_as_doctor", null, "Vincular como médico")) + "</button>"
             + "</div></div>"
           : "";
-        host.innerHTML = '<p class="doctor-user-empty">' + esc(T("admin.system.users.doctor_without_account", null,
-            "Este médico todavía no tiene cuenta.")) + "</p>"
+        host.innerHTML = window.sanaEmptyState({ inline: true, title: T("admin.system.users.doctor_without_account", null,
+            "Este médico todavía no tiene cuenta.") })
           + '<div id="doctor-user-create-form" class="doctor-user-link-form">'
           + row(T("admin.system.users.new_username", null, "Usuario nuevo"),
             '<input class="cnt-in doctor-user-select" id="doctor-user-new" name="usuario" type="text" inputmode="text" autocomplete="off" autocapitalize="none" spellcheck="false" value="' + esc(defaults.username) + '" aria-describedby="doctor-user-create-error">'
@@ -1355,7 +1421,7 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
           // Portal-login installation: the account is always an invitation
           // by email — no «usuario y contraseña» to choose.
           + hiddenIf(portal, row(T("admin.system.users.access_mode", null, "Acceso"),
-            '<select class="cnt-in doctor-user-select" id="doctor-user-mode" name="access_mode">'
+            '<select class="adm-sel doctor-user-select" id="doctor-user-mode" name="access_mode">'
             + (portal ? "" : '<option value="create">' + esc(T("admin.system.users.login_password", null, "Usuario y contraseña")) + '</option>')
             + '<option value="invite">' + esc(T("admin.system.users.invite", null, "Invitar")) + '</option></select>', 'doctor-user-mode'))
           + '<div class="doctor-user-link-actions"><button type="button" class="btn ' + (defaults.match ? "btn-quiet" : "btn-ok") + '">'
@@ -1383,7 +1449,7 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
           // flips its own label.
           + row(T("admin.system.users.col.rol", null, "Rol"), '<label class="cnt-check"><input type="checkbox" id="doctor-user-admin"'
             + (esAdmin ? " checked" : "") + '><span>' + esc(rolLabel("admin")) + "</span></label>", "doctor-user-admin")
-          + (sinInvitar || portalSin2fa ? "" : row(T("admin.system.users.col.tfa", null, "2FA"), '<span class="chip ' + clase2fa(item) + '">' + esc(estado2fa(item)) + "</span>"))
+          + (sinInvitar || portalSin2fa ? "" : row(T("admin.system.users.field.tfa", null, "Verificación en dos pasos"), '<span class="chip ' + clase2fa(item) + '">' + esc(estado2fa(item)) + "</span>"))
           // Never came in: the state already says so, no «Última visita —».
           + (item.ultimo_acceso ? row(T("admin.system.users.col.ultima_visita", null, "Última visita"), esc(fechaVisita(item.ultimo_acceso))) : "")
           // The email is a datum of the account like the rows above, not a
@@ -1435,7 +1501,10 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
         setBusy(true);
         var mode = $("#doctor-user-mode", createForm).value;
         var email = String(doctor.email || "").trim();
-        var creation = doctorAction(medicoId, mode, { usuario: username, email: email }, current);
+        // «Invitar» is the one invitation everywhere: outside the portal it is the link and the
+        // ready message (nothing is emailed), the same as «Reenviar invitación».
+        var creation = doctorAction(medicoId, mode === 'invite' && !portal ? 'invite-link' : mode,
+          { usuario: username, email: email }, current);
         var copying = mode === 'create' ? copyDoctorCredentials(creation, current) : Promise.resolve(false);
         creation.then(function (result) {
           if (!current()) return;
@@ -1463,7 +1532,7 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
       if (modeControl) {
         var modeChanged = function () {
           $('button[type="button"]', createForm).textContent = modeControl.value === 'invite'
-            ? T("admin.system.users.send_invite", null, "Enviar invitación")
+            ? T("admin.system.users.invite", null, "Invitar")
             : T("admin.system.users.create_copy_access", null, "Crear y copiar acceso");
         };
         modeControl.addEventListener('change', modeChanged);
@@ -1519,7 +1588,8 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
         error.hidden = true;
         setBusy(true);
         // The doctor's one email (Información básica): the server reads it.
-        doctorAction(medicoId, "invite", null, current).then(function (result) {
+        // Portal installation: the email IS the invitation; elsewhere only a link.
+        doctorAction(medicoId, portal ? "invite" : "invite-link", null, current).then(function (result) {
           if (!current()) return;
           return owner.render({ invite: result });
         }).catch(function (err) {
@@ -1729,12 +1799,8 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
     var parsed = directState();
     showOnly();
     $$("#adm-nav a").forEach(function (a) { a.classList.toggle("on", a.getAttribute("data-nav") === "usuarios"); });
-    var h1 = $("#adm-h1");
-    if (h1) {
-      // An open user keeps the band: renderForm() writes «Usuarios / name».
-      h1.style.display = "";
-      h1.textContent = T("admin.system.users.title", null, "Usuarios");
-    }
+    // An open user keeps the band: renderForm() writes «Usuarios / name».
+    if (Title && typeof Title.set === "function") Title.set(T("admin.system.users.title", null, "Usuarios"));
     // «Nuevo usuario» belongs to the list's band, not to an open user's.
     var nuevo = document.querySelector('.adm-h1row > a[data-users-state="new"]');
     if (nuevo) nuevo.style.display = parsed.id ? "none" : "";
@@ -1748,8 +1814,8 @@ var Filters = await importDep("platform/admin-filter-controls.mjs", new URL("./a
       var sec = document.getElementById("sec-usuarios");
       if (!sec) return;
       sec.innerHTML = String(e.message) === "403"
-        ? '<p class="adm-empty">' + esc(T("admin.system.users.no_permission", null, "No tenés permiso para ver esta sección.")) + '</p>'
-        : '<p class="adm-empty">' + esc(T("admin.system.common.load_error_retry", null, "No se pudo cargar. Reintentá.")) + '</p>';
+        ? window.sanaEmptyState({ title: T("admin.system.users.no_permission", null, "No tenés permiso para ver esta sección.") })
+        : window.sanaEmptyState({ kind: "error", title: T("admin.system.common.load_error_retry", null, "No se pudo cargar. Reintentá.") });
     });
   }
 

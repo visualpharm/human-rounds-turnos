@@ -7,6 +7,83 @@
    componente de auth (native Account, cargado on-demand). */
 /* Canonical Account Requests controller.  The Account shell owns mounting; this
  * module owns only work and listeners created for its current host. */
+// ---- "avisame si se libera un turno antes" (checkbox, toggle en el
+// momento) — vive en la tarjeta de Mis turnos con fecha concreta (wireCards la
+// monta en .pt-wl; it.lista_espera_activo trae el estado real) y en el
+// comprobante del turno recién pedido (service.mjs, round 21 J5: «no encontré
+// cómo activar un aviso»). `deps.T` traduce; `deps.alive` dice si el host
+// sigue montado. ----
+export function waitlistToggle(host, it, deps) {
+  "use strict";
+  deps = deps || {};
+  var T = deps.T || function (key, vars, fallback) { return fallback || key; };
+  var alive = deps.alive || function () { return !!host && host.isConnected !== false; };
+  var activo = !!it.lista_espera_activo;
+  function render() {
+    host.innerHTML =
+      // label de una sola línea arriba del umbral móvil (white-space:nowrap
+      // en .pt-wl label, responsable del producto 2026-09-15): centrado checkbox-texto, sin el
+      // margin-top:2px de la era en que la etiqueta envolvía.
+      '<label style="display:flex;align-items:center;gap:8px;font-size:var(--fs-body);line-height:21px;color:var(--text);cursor:pointer;">' +
+      '<input type="checkbox" data-le' + (activo ? " checked" : "") +
+      ' style="width:16px;height:16px;margin:0;flex:0 0 auto;accent-color:var(--accent);"> ' +
+      T("account.mine.requests.waitlist_toggle", null, "Avisame si se libera un turno antes") + '</label>' +
+      '<div data-le-msg style="margin-top:6px;font-size:var(--fs-body);color:var(--text);"></div>';
+    host.querySelector("[data-le]").addEventListener("change", function (ev) { toggle(ev.target.checked); });
+  }
+  function setMsg(text, isError) {
+    if (!alive()) return;
+    var m = host.querySelector("[data-le-msg]");
+    if (!m) return;
+    m.innerHTML = "";
+    m.style.color = isError ? "#a3352f" : "var(--text)";
+    m.appendChild(document.createTextNode(text));
+  }
+  function toggle(nuevoValor) {
+    if (!alive()) return;
+    setMsg(T("account.mine.requests.saving", null, "Guardando…"));
+    fetch("/api/requests/" + encodeURIComponent(it.id) + "/waitlist", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ activo: nuevoValor })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!alive()) return;
+      var cb = host.querySelector("[data-le]");
+      if (res.ok) {
+        activo = nuevoValor;
+        // the row keeps the saved state: a card drawn again from it agrees (round 23 J1)
+        it.lista_espera_activo = activo;
+        setMsg(activo
+          ? T("account.mine.requests.waitlist_on", null, "Listo, te avisamos por email si se libera un turno antes.")
+          : T("account.mine.requests.waitlist_off", null, "Listo, ya no te avisamos."));
+      } else if (res.j && res.j.error === "falta_email") {
+        if (cb) cb.checked = !nuevoValor;
+        var m = host.querySelector("[data-le-msg]");
+        if (m) {
+          m.innerHTML = "";
+          m.style.color = "#a3352f";
+          m.appendChild(document.createTextNode(T("account.mine.requests.waitlist_needs_email", null, "Para esto necesitás cargar un email. ")));
+          var a = document.createElement("a");
+          a.href = "/account"; a.className = "stz-link";
+          a.textContent = T("account.mine.requests.waitlist_needs_email_cta", null, "Cargalo en Mi cuenta");
+          m.appendChild(a);
+        }
+      } else {
+        if (cb) cb.checked = !nuevoValor;
+        setMsg(T("account.mine.requests.save_error", null, "No pudimos guardarlo. Probá de nuevo."), true);
+      }
+    }).catch(function () {
+      if (!alive()) return;
+      var cb = host.querySelector("[data-le]");
+      if (cb) cb.checked = !nuevoValor;
+      setMsg(T("account.mine.requests.save_error", null, "No pudimos guardarlo. Probá de nuevo."), true);
+    });
+  }
+  render();
+}
+
 const mounts = new WeakMap();
 export function mount(host, options) {
   "use strict";
@@ -25,12 +102,37 @@ export function mount(host, options) {
   var prepUrl = staticUrl("platform/prep.mjs");
   var prepReady = prepUrl ? import(prepUrl).then(function (m) { Prep = m; })
     : Promise.reject(new Error("platform/prep.mjs is not present in window.SANA_STATIC"));
+  // The relationship's wording (`vinculoMeta`), the same module the account's
+  // «Personas a cargo» already loads. Never blocks the list: without it a
+  // card names the person and leaves the relationship out.
+  var Dependents = null;
+  var dependentsUrl = (typeof window !== "undefined" && window.SANA_STATIC && window.SANA_STATIC["platform/dependents.mjs"]) || null;
+  // The list is painted without it; when it lands it words the lines already
+  // on screen in place (`wordRelationships`), never a second paint.
+  if (dependentsUrl) {
+    import(dependentsUrl).then(function (m) { Dependents = m; wordRelationships(); }).catch(function () {});
+  }
+  // THE appointment card: one render function for every state of a turno
+  // (platform/appointment-card.mjs). Its helpers are read when a card is drawn.
+  var Cards = null, Card = null;
+  var cardsUrl = staticUrl("platform/appointment-card.mjs");
+  var cardsReady = cardsUrl ? import(cardsUrl).then(function (m) {
+    Cards = m;
+    Card = m.create({
+      T: T, esc: esc,
+      dates: function () { return Dates; },
+      prep: function () { return Prep; },
+      dependents: function () { return Dependents; },
+      serviceName: nombreServicio,
+      center: function (it) { return centroInfo[it.centro_slug] || {}; },
+    });
+  }) : Promise.reject(new Error("platform/appointment-card.mjs is not present in window.SANA_STATIC"));
 
   var I18n = null;
     var i18nReady = (typeof window !== "undefined" && window.SANA_STATIC && window.SANA_STATIC["platform/i18n.mjs"])
       ? import(window.SANA_STATIC["platform/i18n.mjs"]).then(function (m) { I18n = m; return m; })
       : Promise.reject(new Error("platform/i18n.mjs is not present in window.SANA_STATIC"));
-  var ready = Promise.all([i18nReady, datesReady, prepReady]).catch(function (error) {
+  var ready = Promise.all([i18nReady, datesReady, prepReady, cardsReady]).catch(function (error) {
     return i18nReady.catch(function () {}).then(function () { throw error; });
   });
   ready.catch(function () {});
@@ -101,60 +203,17 @@ export function mount(host, options) {
     }).catch(function () {});
   }
 
-  // Fechas en formato amigable (fechas.js, wizard-design regla 8) con fallback
-  // al texto crudo si el helper no cargó o la fecha no parsea.
-  function fechaAmigable(diaIso, hora) {
-    if (Dates) { var d = Dates.amigable(diaIso, hora); if (d) return d; }
-    return String(diaIso || "") + (hora ? " " + hora : "");
+  // The list holds turnos of more than one person: then the holder's own
+  // cards say «Para vos» (the card decides how, appointment-card.mjs).
+  var listaMixta = false;
+  function wordRelationships() {
+    if (!alive() || !Dependents || typeof Dependents.vinculoMeta !== "function") return;
+    Array.prototype.forEach.call(host.querySelectorAll("[data-vinculo]"), function (el) {
+      var vinculo = Dependents.vinculoMeta(el.getAttribute("data-vinculo"));
+      el.setAttribute("data-vinculo", "");
+      if (vinculo) el.textContent = (el.textContent || "") + ", " + vinculo;
+    });
   }
-  // «Pedida el 3 de noviembre» / «Pedida hoy»: the day a request was made, in
-  // the installation's calendar (`created` may come with an offset or Z).
-  function pedidaTexto(it) {
-    if (!Dates || typeof Dates.paredInstalacion !== "function" || typeof Dates.pasada !== "function" ||
-      typeof Dates.hoyIsoInstalacion !== "function" || !it || !it.created) return "";
-    var pared = Dates.paredInstalacion(it.created);
-    if (!pared || !pared.dia) return "";
-    // Primero hoy: la pasada() de hoy no se usa y no se traduce de más.
-    if (pared.dia === Dates.hoyIsoInstalacion()) return T("account.mine.requests.asked_today", null, "Pedida hoy");
-    var dia = Dates.pasada(pared.dia);
-    if (!dia) return "";
-    return T("account.mine.requests.asked_on", { when: dia }, "Pedida el {when}");
-  }
-  // Wall-clock day of an appointment in the installation's calendar, or "".
-  function diaTurno(it) {
-    var raw = turnoDt(it);
-    if (!raw || typeof raw !== "string") return "";
-    var pared = Dates && typeof Dates.paredInstalacion === "function" && Dates.paredInstalacion(raw);
-    if (pared) return pared.dia;
-    var m = /^(\d{4}-\d{2}-\d{2})/.exec(raw);
-    return m ? m[1] : "";
-  }
-  // La hora sola («09:00») de un turno cuya fecha ya la dice otra cosa — el
-  // encabezado «Hoy» del grupo: repetir «Hoy, 09:00» debajo de «Hoy» es
-  // información repetida (ui-rules).
-  function horaDe(t) {
-    if (!t) return "";
-    if (typeof t === "object") return String(t.hora || "");
-    if (!Dates || typeof Dates.paredInstalacion !== "function") return "";
-    var pared = Dates.paredInstalacion(t);
-    return pared ? pared.hora : "";
-  }
-  function horaTurno(it) { return horaDe(turnoDt(it)); }
-  function turnoTexto(t) {
-    if (!t) return "";
-    if (typeof t === "string") {
-      // turno_dt llega del backend como ISO datetime ("2026-07-10T08:00:00-04:00")
-      // — Dates.delServidor lee fecha y hora literales de la cadena, sin pasar
-      // por Date (evita corrimientos de huso) (wizard-design regla 8).
-      return Dates ? (Dates.delServidor(t) || t) : t.slice(0, 16).replace("T", " ");
-    }
-    var bits = [];
-    var f = t.fecha ? fechaAmigable(t.fecha, t.hora) : (t.hora || "");
-    if (f) bits.push(f);
-    if (t.centro) bits.push(t.centro);
-    return bits.join(" · ");
-  }
-
   // platform/directory.mjs and platform/account-form.mjs are fingerprinted
   // (core/static_fingerprint.py, CLIENT_LOADED). A served file cannot know its
   // current URL, so the shell emits it in window.SANA_STATIC and staticUrl()
@@ -213,7 +272,7 @@ export function mount(host, options) {
     // texto plano — nada de cajas blancas que parecen inputs (ui-rules 2026-07-08)
     host.style.minHeight = "";
     host.innerHTML =
-      '<p style="margin:0 0 4px;font-size:14.5px;color:var(--text-2);">' +
+      '<p style="margin:0 0 4px;font-size:var(--fs-body);color:var(--text-2);">' +
       T("account.mine.requests.login_lede", null, "Ingresá para ver tus solicitudes. Sacar un turno necesita una cuenta.") + '</p>' +
       '<div id="ms-auth"></div>' +
       '<div id="ms-dir"></div>';
@@ -232,7 +291,7 @@ export function mount(host, options) {
       if (!alive()) return;
       var authHost = document.getElementById("ms-auth");
       if (authHost) {
-        authHost.innerHTML = '<p style="font-size:14px;"><a class="stz-link" href="/account">' +
+        authHost.innerHTML = '<p style="font-size:var(--fs-body);"><a class="stz-link" href="/account">' +
           T("account.mine.requests.my_account", null, "Mi cuenta") + '</a></p>';
       }
     });
@@ -243,618 +302,126 @@ export function mount(host, options) {
     if (!alive()) return;
     console.error("[my-requests] canonical module load:", error);
     host.style.minHeight = "";
-    host.innerHTML = '<p role="alert" style="margin:0;font-size:16px;color:var(--text);">' +
+    // A reload that fails (a cancel, the chat, the menu read the list again and
+    // the server answered 502) keeps the list already on screen and says so in
+    // one line above it, with a button that reads it again (usability round 52,
+    // J2: the list emptied into a single sentence). Only a page that never drew
+    // its list gets the sentence alone. Only a failed READ (network, HTTP: `load`
+    // tags it `lectura`) keeps the list; a list that fails to draw is not
+    // something «Reintentar» fixes (round 52 review, R5).
+    var wrap = error && error.lectura && Array.isArray(lastItems) && host.querySelector ? host.querySelector(".mt-wrap") : null;
+    var ref = wrap && (wrap.querySelector(".req-list") || wrap.querySelector(".mt-empty"));
+    if (ref && !wrap.querySelector(".req-loading") && typeof document !== "undefined") {
+      if (avisoLista || canceladoAqui != null) {
+        // A cancel the server already accepted (or answered «ya no se puede»)
+        // caused this read: its card is drawn in its true state and ITS notice
+        // is the one on screen, never «Cancelando…» left under the finger nor
+        // the focus on an older notice (round 52 review, R1).
+        // It was cancelled just now: when the server's time is missing (the
+        // list was read before), the card still leads «Cancelados» (round 53
+        // review, R4).
+        var hecho = canceladoAqui, ahora = new Date().toISOString();
+        renderList(lastItems.map(function (it) {
+          return hecho != null && String(it.id) === String(hecho)
+            ? Object.assign({}, it, { estado: "cancelada", cancelada_por: "paciente",
+                cancelada_en: it.cancelada_en || ahora }) : it;
+        }));
+        wrap = host.querySelector(".mt-wrap");
+        ref = wrap && (wrap.querySelector(".req-list") || wrap.querySelector(".mt-empty"));
+        if (!ref) return;
+      }
+      // With no cancel behind the read, an earlier notice stays as true as the
+      // list under it, and nothing takes the focus (removing a focused notice
+      // would drop the keyboard to the page).
+      var vieja = wrap.querySelector(".mt-recarga");
+      if (vieja) vieja.remove();
+      // The live region enters the page EMPTY and gets its words after: one
+      // inserted already speaking is not announced (round 52 review, R6).
+      var caja = document.createElement("div");
+      caja.className = "mt-recarga";
+      caja.setAttribute("role", "alert");
+      wrap.insertBefore(caja, ref);
+      caja.innerHTML = '<p class="mt-recarga-p" style="margin:0 0 8px;font-size:var(--fs-body);color:var(--text);"></p>' +
+        '<button type="button" class="req-btn" data-reintentar-lista style="margin:0 0 12px;">' +
+        esc(T("account.mine.requests.retry", null, "Reintentar")) + "</button>";
+      var dice = caja.querySelector(".mt-recarga-p");
+      if (dice) dice.textContent = T("account.mine.requests.refresh_error", null, "No pudimos actualizar tus turnos.");
+      var otra = caja.querySelector("[data-reintentar-lista]");
+      if (otra) otra.addEventListener("click", function () { caja.remove(); load(); });
+      return;
+    }
+    host.innerHTML = '<p role="alert" style="margin:0;font-size:var(--fs-body);color:var(--text);">' +
       esc(T("account.mine.requests.load_error", null,
         "No pudimos cargar tus solicitudes. Recargá para intentar de nuevo.")) + "</p>";
   }
 
-  // Un solo estado = una sola frase (responsable del producto, 2026-07-18: "estado y motivo son
-  // dos columnas que dicen lo mismo" — se fusionan en UNA). El segundo
-  // elemento ES lo que se muestra (no un label separado del motivo): para
-  // rechazada, el motivo real (motivo_rechazo) se agrega ADEMÁS, más abajo,
-  // en la misma celda (ver estadoCellHtml).
-  function statusLabels() { return {
-    pendiente: ["amber", T("account.mine.requests.status_pending", null, "El hospital la revisa")],
-    aprobada: ["green", T("account.mine.requests.status_approved", null, "Aprobada")],
-    aprobado: ["green", T("account.mine.requests.status_approved", null, "Aprobada")],
-    rechazada: ["gray", T("account.mine.requests.status_rejected", null, "Rechazada")],
-    rechazado: ["gray", T("account.mine.requests.status_rejected", null, "Rechazada")],
-  }; }
+  function waitlistUi(host, it) { waitlistToggle(host, it, { T: T, alive: alive }); }
 
-  // La cancelación se lee según quién canceló (responsable del producto, 2026-10-26): `cancelada_por` viene del
-  // servidor ("paciente" / "centro"); sin dato, «Cancelada» a secas — nunca una suposición.
-  function cancelledLabel(it) {
-    var por = it && it.cancelada_por;
-    if (por === "paciente") return T("account.mine.requests.status_cancelled_by_patient", null, "Cancelada por vos");
-    if (por === "centro") return T("account.mine.requests.status_cancelled_by_center", null, "Cancelada por el centro");
-    return T("account.mine.requests.status_cancelled", null, "Cancelada");
-  }
-
-  // ---- "avisame si se libera un turno antes" (checkbox, toggle en el
-  // momento) — vive en la tarjeta de la solicitud aprobada con turno futuro
-  // (wireCards la monta en .pt-wl cuando hay fecha concreta; it.lista_espera_activo
-  // trae el estado real). ----
-  function waitlistUi(host, it, opts) {
-    opts = opts || {};
-    var activo = !!it.lista_espera_activo;
-    function render() {
-      host.innerHTML =
-        // label de una sola línea arriba del umbral móvil (white-space:nowrap
-        // en .pt-wl label, responsable del producto 2026-09-15): centrado checkbox-texto, sin el
-        // margin-top:2px de la era en que la etiqueta envolvía.
-        '<label style="display:flex;align-items:center;gap:8px;font-size:15px;line-height:21px;color:var(--text);cursor:pointer;">' +
-        '<input type="checkbox" data-le' + (activo ? " checked" : "") +
-        ' style="width:16px;height:16px;margin:0;flex:0 0 auto;accent-color:var(--accent);"> ' +
-        T("account.mine.requests.waitlist_toggle", null, "Avisame si se libera un turno antes") + '</label>' +
-        '<div data-le-msg style="margin-top:6px;font-size:15px;color:var(--text);"></div>';
-      host.querySelector("[data-le]").addEventListener("change", function (ev) { toggle(ev.target.checked); });
-    }
-    function setMsg(text, isError) {
-      if (!alive()) return;
-      var m = host.querySelector("[data-le-msg]");
-      if (!m) return;
-      m.innerHTML = "";
-      m.style.color = isError ? "#a3352f" : "var(--text)";
-      m.appendChild(document.createTextNode(text));
-    }
-    function toggle(nuevoValor) {
-      if (!alive()) return;
-      setMsg(T("account.mine.requests.saving", null, "Guardando…"));
-      fetch("/api/requests/" + encodeURIComponent(it.id) + "/waitlist", {
-        method: "POST", credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ activo: nuevoValor })
-      }).then(function (r) {
-        return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
-      }).then(function (res) {
-        if (!alive()) return;
-        var cb = host.querySelector("[data-le]");
-        if (res.ok) {
-          activo = nuevoValor;
-          setMsg(activo
-            ? T("account.mine.requests.waitlist_on", null, "Listo, te avisamos por email si se libera un turno antes.")
-            : T("account.mine.requests.waitlist_off", null, "Listo, ya no te avisamos."));
-        } else if (res.j && res.j.error === "falta_email") {
-          if (cb) cb.checked = !nuevoValor;
-          var m = host.querySelector("[data-le-msg]");
-          if (m) {
-            m.innerHTML = "";
-            m.style.color = "#a3352f";
-            m.appendChild(document.createTextNode(T("account.mine.requests.waitlist_needs_email", null, "Para esto necesitás cargar un email. ")));
-            var a = document.createElement("a");
-            a.href = "/account"; a.className = "stz-link";
-            a.textContent = T("account.mine.requests.waitlist_needs_email_cta", null, "Cargalo en Mi cuenta");
-            m.appendChild(a);
-          }
-        } else {
-          if (cb) cb.checked = !nuevoValor;
-          setMsg(T("account.mine.requests.save_error", null, "No pudimos guardarlo. Probá de nuevo."), true);
-        }
-      }).catch(function () {
-        if (!alive()) return;
-        var cb = host.querySelector("[data-le]");
-        if (cb) cb.checked = !nuevoValor;
-        setMsg(T("account.mine.requests.save_error", null, "No pudimos guardarlo. Probá de nuevo."), true);
-      });
-    }
-    render();
-  }
-
-  // ---- solicitudes como TARJETAS (handoff "Mis Turnos" 2026-07-21, Claude
-  // Design) --------------------------------------------------------------------
-  // TODAS las solicitudes vigentes (aprobadas futuras y pendientes) usan la
-  // MISMA tarjeta rica: foto/ícono 64, título grande, médico, centro + dirección
-  // en la misma línea, cuándo a la derecha con "Al calendario". La primera
-  // aprobada dice "Tu próximo turno" DENTRO de su propio título (2026-08-02,
-  // ver richCardHtml) y trae su preparación abierta.
-  // Rechazadas/canceladas/pasadas van bajo "Anteriores" en tarjetas apagadas.
-  // Peso tipográfico deliberadamente bajo (responsable del producto, 2026-07-21: "much less bold"):
-  // negrita sólo en título, cuándo y el header de la caja de preparación.
+  // ---- the list's own stylesheet: the page around the cards (title row,
+  // section headings, the empty state, the cancel question, the interview
+  // side panel). The card and its buttons bring theirs (`Cards.injectCss`).
   var MT_CSS_ID = "mt-cards-style";
   function injectCardsStyle() {
     if (document.getElementById(MT_CSS_ID)) return;
+    // the card's own sheet first (shared with «Mis animales»), the list's after it
+    Cards.injectCss(document);
     var css =
-      // Fila de título dentro de la columna (el mockup no tiene encabezado de
-      // página aparte): h1 "Mis turnos" (el nombre de la pestaña) + acciones a la derecha.
       ".mt-titlerow{display:flex;align-items:center;justify-content:space-between;gap:14px 20px;flex-wrap:wrap;margin:0 0 26px;}" +
-      ".mt-h1{font-size:clamp(28px,3.4vw,38px);font-weight:700;color:var(--text);letter-spacing:-.02em;line-height:1.05;margin:0;}" +
+      ".mt-h1{font-size:var(--fs-display);font-weight:700;color:var(--text);letter-spacing:-.02em;line-height:1.05;margin:0;}" +
       ".mt-titleacts{display:flex;gap:10px;align-items:center;flex-wrap:wrap;}" +
-      ".mt-sacar{display:inline-flex;align-items:center;gap:7px;background:var(--panel);color:var(--text);border:1.5px solid var(--border-strong);" +
-        "font:400 15px var(--font);padding:10px 17px;border-radius:var(--btn-radius,9px);text-decoration:none;white-space:nowrap;transition:filter .12s;}" +
-      ".mt-sacar:hover{background:var(--hover-bg-soft);border-color:var(--hover-bd-strong);color:var(--hover-ink);}" +
-      // Los controles secundarios son neutros. El acento lleno queda reservado
-      // para el contacto clínico (Actualizar síntomas) y el chat con IA.
-      ".req-btn{display:inline-flex;align-items:center;gap:7px;background:var(--btn2-bg,var(--panel));color:var(--btn2-fg,var(--text));" +
-        "border:1.5px solid var(--btn2-bd,var(--border-strong));" +
-        "font:400 15px var(--font);padding:9px 15px;border-radius:var(--btn-radius,9px);cursor:pointer;white-space:nowrap;" +
-        "text-decoration:none;transition:background .12s;min-height:44px;}" +
-      ".req-btn:hover{background:var(--btn2-bg-hover,var(--hover-bg-soft));border-color:var(--hover-bd-strong);color:var(--hover-ink);}" +
-      ".req-btn svg{flex-shrink:0;}" +
-      ".mt-ico{display:inline-block;flex-shrink:0;background:currentColor;-webkit-mask-position:center;mask-position:center;" +
-        "-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;}" +
-      ".req-btn-sm{font-size:15px;padding:8px 13px;margin-top:10px;}" +
-      // "Al calendario" chico de la columna del cuándo (mockup: 12.5px).
-      ".req-btn-xs{font-size:15px;padding:6px 12px;gap:6px;min-height:40px;}" +
-      // Primario lleno (2026-08-02, mismo peso que .mp-cta de patient_web/site_*.py
-      // — no se reusa esa clase tal cual porque esta tarjeta también vive
-      // embebida en /account, que no carga ese CSS; ver injectCardsStyle
-      // arriba, self-contenido a propósito).
-      ".req-btn-primary{background:var(--btn-bg,var(--accent));border-color:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);font-weight:700;}" +
-      // Estado vacio: texto >=18px y un boton lleno de ancho completo, >=56px.
+      ".req-loading{margin:0;font-size:var(--fs-body);color:var(--text);}" +
+      ".mt-sacar{display:inline-flex;align-items:center;gap:7px;font-size:var(--fs-body);padding:10px 17px;white-space:nowrap;}" +
+      // Empty state: text of 18px or more and one filled, full-width button.
       ".mt-empty{display:flex;flex-direction:column;gap:20px;max-width:560px;}" +
-      ".mt-empty-p{margin:0;font-size:18px;line-height:1.5;color:var(--text);}" +
-      ".mt-empty-cta{justify-content:center;width:100%;min-height:58px;font-size:19px;padding:14px 22px;box-sizing:border-box;}" +
-      ".req-btn-primary:hover{background-image:var(--hover-fill);color:var(--btn-fg,#fff);}" +
-      // Cancelar es una accion real, no un boton apagado: tinta oscura en
-      // reposo (el gris de --text-2 en el tema del demo se leia deshabilitado).
-      ".req-btn-danger{color:var(--btn2-fg,var(--text));border-color:var(--border-strong);}" +
-      ".req-btn-danger:hover{background:var(--danger-soft);border-color:var(--danger);color:var(--danger);}" +
-      // "Si, cancelar ..." de la confirmacion: el unico boton lleno de la
-      // pregunta, en el color de peligro.
-      ".req-btn-danger-fill{background:var(--danger);border-color:var(--danger);color:#fff;font-weight:700;}" +
-      ".req-btn-danger-fill:hover{background:var(--danger);background-image:var(--hover-fill);border-color:var(--danger);color:#fff;}" +
-      // Tarjetas
+      ".mt-empty-p{margin:0;font-size:var(--fs-block);line-height:1.5;color:var(--text);}" +
+      ".mt-empty-cta{justify-content:center;width:100%;min-height:58px;font-size:var(--fs-block);padding:14px 22px;box-sizing:border-box;}" +
       ".req-list{display:flex;flex-direction:column;gap:16px;}" +
-      ".req{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:20px 22px;" +
-        "box-shadow:0 12px 40px -34px rgba(14,26,18,.5);}" +
-      ".req-rich{border-radius:16px;padding:24px 26px;}" +
-      ".req-muted{background:#fafaf9;border-color:#eceeec;box-shadow:none;}" +
-      // Tarjeta rica: la cita es el dato principal. Servicio/profesional a la
-      // izquierda; fecha y calendario forman una sola fila a la derecha.
-      ".pt-top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:start;}" +
-      ".pt-lead{display:flex;gap:16px;align-items:flex-start;min-width:0;flex:1;}" +
-      ".pt-av{width:64px;height:64px;aspect-ratio:1/1;border-radius:50%;object-fit:cover;flex-shrink:0;background:var(--border-soft);}" +
-      ".pt-av-init{width:64px;height:64px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;" +
-        "justify-content:center;background:linear-gradient(135deg,var(--av-hero-a),var(--av-hero-b));color:#fff;font:700 22px var(--font);}" +
-      ".pt-ico{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;}" +
-      ".pt-title{display:block;font-size:clamp(22px,2.4vw,26px);font-weight:700;color:var(--text);letter-spacing:-.02em;" +
-        "line-height:1.12;hyphens:auto;overflow-wrap:break-word;}" +
-      ".pt-medico{font-size:16px;margin-top:7px;}" +
-      ".pt-medico a{color:var(--text);font-weight:400;text-decoration:none;}" +
-      ".pt-medico a:hover{color:var(--hover-link);}" +
-      // centro + dirección en la MISMA línea (responsable del producto, 2026-07-21: "the direction
-      // is next to the hospital").
-      ".pt-lugar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:5px;}" +
-      ".pt-centro{display:inline-flex;align-items:center;min-height:24px;font-size:16px;font-weight:400;color:var(--accent);text-decoration:none;}" +
-      ".pt-centro:hover{color:var(--accent-hover);}" +
-      ".pt-when{min-width:0;text-align:right;}" +
-      // Date over «Al calendario», not beside it: a long date plus the link
-      // took the whole right column and pushed the title into it.
-      ".pt-when-row{display:flex;flex-direction:column;align-items:flex-end;gap:6px;}" +
-      ".pt-cuando{font-size:16px;font-weight:700;color:var(--text);letter-spacing:-.01em;white-space:nowrap;}" +
-      ".pt-calendar-link{display:inline-flex;align-items:center;gap:5px;color:var(--accent);font-size:15px;" +
-        "font-weight:600;text-decoration:none;white-space:nowrap;min-height:24px;}" +
-      ".pt-calendar-link:hover{color:var(--accent-hover);}" +
-      ".mt-sec-note{margin:2px 0 0;font-size:16px;line-height:1.5;color:var(--text);max-width:60ch;}" +
-      ".pt-pref-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;}" +
-      // Acciones alineadas bajo el texto (64 de foto + 16 de gap). La espera
-      // vive en el mismo footer, a la derecha, sin competir con los botones.
-      // flex-wrap en el footer + .pt-wl sin shrink (responsable del producto, 2026-09-15: el
-      // checkbox "avisame si se libera" partía su etiqueta en dos renglones
-      // cuando el footer se quedaba sin ancho): si la fila no da para todo,
-      // la ESPERA salta entera a su propio renglón — la etiqueta nunca se
-      // parte, y los botones quedan en una sola línea.
-      ".pt-footer{display:flex;flex-direction:column;align-items:flex-start;gap:12px;margin-top:20px;margin-left:80px;}" +
-      ".pt-acts{display:flex;gap:10px;flex-wrap:wrap;align-items:center;flex-shrink:0;}" +
-      ".pt-expand{margin-top:16px;}" +
-      ".pt-wl{display:flex;justify-content:flex-start;}" +
-      ".pt-wl label{display:inline-flex;align-items:center;gap:8px;min-height:44px;white-space:nowrap;}" +
-      ".pt-wl input{width:24px!important;height:24px!important;min-width:24px;min-height:24px;}" +
-      // Entrevista dentro de Mi cuenta: panel lateral, sin abandonar ni
-      // recargar la lista de turnos.
+      ".mt-sec-note{margin:2px 0 0;font-size:var(--fs-body);line-height:1.5;color:var(--text);max-width:60ch;}" +
+      // The interview inside the account: a side panel, the list stays.
       ".iv-side-shade{position:fixed;inset:0;z-index:410;background:rgba(25,22,17,.32);}" +
       ".iv-side-panel{position:absolute;inset:0 0 0 auto;width:min(470px,100%);background:var(--bg);" +
         "box-shadow:-18px 0 50px rgba(0,0,0,.18);}" +
       ".iv-side-frame{display:block;width:100%;height:100%;border:0;background:var(--bg);}" +
-      // Tarjeta apagada (Anteriores)
-      ".req-head{display:flex;gap:16px;align-items:flex-start;}" +
-      ".req-av{width:44px;height:44px;aspect-ratio:1/1;border-radius:50%;object-fit:cover;flex-shrink:0;background:var(--border-soft);}" +
-      ".req-av-init{width:44px;height:44px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;" +
-        "justify-content:center;background:linear-gradient(135deg,var(--av-hero-a),var(--av-hero-b));color:#fff;font:700 16px var(--font);}" +
-      ".req-icon{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;}" +
-      ".req-icon-pend{background:var(--warn-soft);color:#b67a1e;}" +
-      ".req-icon-off{background:#eff1ef;color:var(--hint-ink);}" +
-      ".req-icon-ok{background:var(--accent-soft);color:var(--accent-hover);}" +
-      ".req-main{flex:1;min-width:0;}" +
-      ".req-meta{display:flex;justify-content:space-between;gap:18px;align-items:flex-start;}" +
-      ".req-left{min-width:0;}" +
-      ".req-title{font-size:17px;font-weight:600;color:var(--text);}" +
-      // Historial en tinta oscura (2026-11-10): la escala transparente
-      // --text-2..4 del tema del demo apagaba fechas y nombres hasta parecer
-      // deshabilitados; aqui son datos que la persona viene a leer.
-      ".req-title-off{color:var(--text);}" +
-      ".req-sub{font-size:15px;color:var(--hint-ink);margin-top:2px;line-height:1.4;}" +
-      ".req-sub a{color:var(--hint-ink);font-weight:400;text-decoration:none;}" +
-      ".req-sub a:hover{color:var(--hover-ink);}" +
-      ".req-status{font-size:15px;margin-top:6px;line-height:1.45;}" +
-      ".req-status-rejected{color:var(--danger);}" +
-      ".req-status-off{color:var(--hint-ink);}" +
-      ".req-right{text-align:right;flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;}" +
-      ".req-dot{display:inline-flex;align-items:center;gap:7px;font-size:15px;font-weight:400;color:#8a5a12;}" +
-      ".req-dot:before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor;flex-shrink:0;}" +
-      // "Pediste: <fecha>" NO se achica (responsable del producto, 2026-08-01: "don't change the
-      // font for the date when the appointment was requested, keep it the same
-      // size"): es el dato que la persona vino a mirar, va al mismo cuerpo que
-      // la nota de al lado.
-      ".req-pref{font-size:15px;color:var(--text);margin-top:0;}" +
-      ".req-pref-cal{margin-top:0;}" +
-      ".req-when{font-size:15px;font-weight:400;color:var(--text);white-space:nowrap;}" +
-      ".req-acts{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:15px;}" +
-      ".req-maps{display:inline-flex;align-items:center;gap:6px;font-size:15px;font-weight:400;color:var(--accent);" +
-        "text-decoration:none;min-height:24px;}" +
-      ".req-maps:hover{color:var(--accent-hover);}" +
-      ".req-maps svg{flex-shrink:0;}" +
-      ".req-expand{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:9px 6px;cursor:pointer;" +
-        "color:var(--accent-hover);font:400 15px var(--font);}" +
-      ".req-expand .mt-ico{transition:transform .18s;}" +
-      ".req-expand.abierto .mt-ico{transform:rotate(180deg);}" +
-      // Caja ámbar "Cómo prepararte".
-      ".mt-prepbox{background:#fbf4e4;border:1px solid #eadfb8;border-radius:12px;padding:14px 16px;}" +
-      ".mt-prepbox-h{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700;color:#6f4f0c;}" +
-      ".mt-prepbox ul{margin:10px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;}" +
-      ".mt-prepbox li{display:flex;gap:9px;font-size:15px;line-height:1.45;color:#7a5410;}" +
-      ".mt-prepdot{width:5px;height:5px;border-radius:50%;background:#c9a14a;flex-shrink:0;margin-top:7px;}" +
-      // "Hoy" / "Próximos" / "Anteriores": encabezado de sección en tinta
-      // oscura y en caja normal (2026-11-10) — la línea gris en versalitas era
-      // un kicker y se leía apagada.
-      ".mt-hist{font-size:var(--section-h-size,18px);font-weight:var(--section-h-weight,650);color:var(--text);" +
+      // «Hoy» / «Próximos» / «Anteriores»: section headings in dark ink.
+      ".mt-hist{font-size:var(--fs-block);font-weight:var(--section-h-weight,650);color:var(--text);" +
         "letter-spacing:-.01em;line-height:1.3;margin:12px 0 -4px;}" +
       ".mt-hist:first-child{margin-top:0;}" +
-      // container query, no @media (criterio heredado de la tabla, 2026-07-18):
-      // este contenido vive tanto en /my-requests como EMBEBIDO en /account
-      // (rail 280px + gap), asi que el umbral de apilado mide el ancho REAL
-      // del contenedor, no la ventana.
-      ".mt-wrap{container-type:inline-size;container-name:mt;}" +
-      // Confirmación de cancelar: crece en el lugar del botón que la abrió —
-      // una pregunta que nombra qué se cancela y dos botones de verdad.
+      // The cancel question grows where the button that opened it was.
       ".mt-confirm{display:flex;flex-direction:column;align-items:flex-start;gap:12px;}" +
-      ".mt-confirm-q{margin:0;font-size:16px;font-weight:600;line-height:1.4;color:var(--text);}" +
+      ".mt-confirm-q{margin:0;font-size:var(--fs-body);font-weight:600;line-height:1.4;color:var(--text);}" +
       ".mt-confirm-btns{display:flex;gap:10px;flex-wrap:wrap;}" +
-      ".mt-confirm-note{margin:0;font-size:15px;color:var(--text);}" +
-      ".mt-confirm-fail{margin:0;font-size:15px;color:var(--danger);}" +
-      "@container mt (max-width:640px){" +
-        ".pt-top{grid-template-columns:1fr;gap:14px;}" +
-        ".pt-when{text-align:left;}" +
-        ".pt-when-row{align-items:flex-start;}" +
-        ".pt-cuando{white-space:normal;}" +
-        ".pt-footer{margin-left:0;}" +
-        ".req-meta{flex-direction:column;gap:10px;}" +
-        ".req-right{text-align:left;align-items:flex-start;}" +
-        ".req-when{white-space:normal;}" +
-      "}" +
-      "@container mt (max-width:420px){" +
-                // Recién a este ancho la etiqueta de la espera puede volver a envolver:
-        // es el umbral donde el mockup apila los botones a full width.
-        ".pt-wl label{white-space:normal;}" +
-              "}";
+      ".mt-confirm-note{margin:0;font-size:var(--fs-body);color:var(--text);}" +
+      ".mt-confirm-fail{margin:0;font-size:var(--fs-body);color:var(--danger);}";
     var el = document.createElement("style"); el.id = MT_CSS_ID; el.textContent = css;
     document.head.appendChild(el);
   }
 
-  function turnoDt(it) { return it.turno_dt || it.turno || it.fecha_turno; }
-  function esAprob(it) {
-    var e = String(it.estado || "").toLowerCase();
-    return e === "aprobada" || e === "aprobado";
-  }
-  // History is a display category, not a claim that care was completed.
-  // The server compares concrete appointment times in the hospital timezone.
-  function esPasado(it) {
-    var e = String(it.estado || "").toLowerCase();
-    if (e === "rechazada" || e === "rechazado" || e === "cancelada" || e === "cancelado") return true;
-    if (typeof it.turno_pasado === "boolean") return it.turno_pasado;
-    // Older embedded payloads may lack the flag. Only parse an explicit
-    // offset; treating a hospital wall-clock value as browser-local is wrong.
-    var raw = String(turnoDt(it) || "");
-    if (/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(raw)) {
-      var time = Date.parse(raw);
-      if (Number.isFinite(time)) return time <= Date.now();
-    }
-    return false;
-  }
-  // se puede cancelar: pendiente, o aprobado con turno futuro.
-  function esActivo(it) {
-    if (it.hsi_imported || esPasado(it)) return false;
-    var e = String(it.estado || "").toLowerCase();
-    if (e === "pendiente") return true;
-    if (e === "aprobada" || e === "aprobado") return !esPasado(it);
-    return false;
-  }
-  // ¿Esta fila tiene una fecha/hora CONCRETA para agendar? Aprobada futura
-  // (turno_dt) o pendiente con un hold vigente (turno elegido en el wizard,
-  // ver reservas.py — `hold` lo manda booking_requests._public_row). Una franja
-  // ("A la mañana") o "sin elegir todavía" NO cuentan: no hay fecha real que
-  // ponerle a un evento de calendario.
-  function fechaConcreta(it) {
-    var e = String(it.estado || "").toLowerCase();
-    if ((e === "aprobada" || e === "aprobado") && turnoDt(it) && !esPasado(it)) return true;
-    if (e === "pendiente" && !esPasado(it) && it.hold && it.hold.dia && it.hold.hora) return true;
-    return false;
-  }
-  // Íconos de las tarjetas: archivos del pack SF Regular de Icons8 en
-  // static/icons/ (revisión 2026-11-15: nada dibujado a mano), pintados con
-  // currentColor por máscara — el tono lo pone el texto de al lado.
-  function mtIco(file, px) {
-    return '<span class="mt-ico" aria-hidden="true" style="width:' + px + 'px;height:' + px +
-      'px;-webkit-mask-image:url(/static/icons/' + file + ');mask-image:url(/static/icons/' + file + ');"></span>';
-  }
-  var MT_CAL_ICON = mtIco("calendar-plus-sf-regular.svg", 16);
-  var MTC_ICO_CLOCK = mtIco("clock-sf-regular.svg", 22);
-  var MTC_ICO_CLOCK_LG = mtIco("clock-sf-regular.svg", 30);
-  // Chinche de mapa al lado de la dirección (responsable del producto,
-  // 2026-08-01: "make the Google Maps icon"): el marker de Icons8.
-  var MTC_ICO_DIR = mtIco("marker-sf-regular.svg", 16);
-  var MTC_ICO_CLOCK_SM = mtIco("clock-sf-regular.svg", 17);
-  var MTC_ICO_WARN = mtIco("error-sf-regular.svg", 22);
-  var MTC_ICO_X = mtIco("cancel-sf-regular.svg", 20);
-  var MTC_ICO_XS = mtIco("cancel-sf-regular.svg", 16);
-  var MTC_ICO_REPRO = mtIco("refresh-sf-regular.svg", 17);
-  var MTC_ICO_CHEV = mtIco("expand-arrow-sf-regular.svg", 15);
-  var MTC_ICO_CAL = mtIco("calendar-sf-regular.svg", 22);
-  var MTC_ICO_CALTODOS = mtIco("calendar-plus-sf-regular.svg", 18);
-  var MTC_ICO_PLUS = mtIco("plus-sf-regular.svg", 17);
-
-  // Caja ambar "Como prepararte": aplana las entradas de it.preparacion
-  // (ai_json.preparacion, matcheadas en servidor) en UNA lista de pasos —
-  // el ayuno primero (la nota redactada si existe, si no la frase de
-  // prep.mjs). Es un RESUMEN: sólo lo que hay que hacer antes de venir. Las
-  // otras secciones (avisá, no hace falta, después) viven en la tarjeta
-  // desplegable de abajo, no en una caja de tres líneas.
-  function prepBoxHtml(it) {
-    var P = Prep;
-    var entries = it.preparacion || [];
-    var pasos = [];
-    entries.forEach(function (e) {
-      var ay = P.ayuno(e);
-      if (ay.hay) pasos.push(ay.nota || ay.texto);
-      P.antes(e).forEach(function (paso) { pasos.push(paso); });
-    });
-    if (!pasos.length) return "";
-    return '<div class="mt-prepbox"><div class="mt-prepbox-h">' + MTC_ICO_CLOCK_SM +
-      T("account.mine.requests.prep_heading", null, "C\u00f3mo prepararte") + "</div><ul>" +
-      pasos.map(function (paso) { return '<li><span class="mt-prepdot"></span><span>' + esc(paso) + "</span></li>"; }).join("") +
-      "</ul></div>";
-  }
-
-  // Avatar de la tarjeta rica (64): aprobada con medico → foto (fallback
-  // iniciales); aprobada sin medico → calendario verde (nunca un circulo
-  // vacio); pendiente → reloj ambar.
-  function richAvatarHtml(it) {
-    var e = String(it.estado || "").toLowerCase();
-    if (e === "aprobada" || e === "aprobado") {
-      var ini = initialsOf(it.medico_asignado);
-      if (it.medico_asignado_id) {
-        var url = "/doctor-photo/" + encodeURIComponent(it.medico_asignado_id);
-        return '<img class="pt-av" src="' + esc(url) + '" alt="" width="64" height="64" ' +
-          'onerror="this.outerHTML=\'<span class=&quot;pt-av-init&quot;>' + esc(ini) + '</span>\'">';
-      }
-      if (ini) return '<span class="pt-av-init">' + esc(ini) + "</span>";
-      return '<span class="pt-ico req-icon-ok">' + MTC_ICO_CAL + "</span>";
-    }
-    return '<span class="pt-ico req-icon-pend">' + MTC_ICO_CLOCK_LG + "</span>";
-  }
-
-  // Avatar de la tarjeta apagada (44): rechazada → triangulo gris;
-  // cancelada → cruz gris; aprobada pasada → foto/iniciales del medico.
-  function mutedAvatarHtml(it) {
-    var e = String(it.estado || "").toLowerCase();
-    if (e === "aprobada" || e === "aprobado") {
-      var ini = initialsOf(it.medico_asignado);
-      if (it.medico_asignado_id) {
-        var url = "/doctor-photo/" + encodeURIComponent(it.medico_asignado_id);
-        return '<img class="req-av" src="' + esc(url) + '" alt="" width="44" height="44" ' +
-          'onerror="this.outerHTML=\'<span class=&quot;req-av-init&quot;>' + esc(ini) + '</span>\'">';
-      }
-      if (ini) return '<span class="req-av-init">' + esc(ini) + "</span>";
-      return '<span class="req-icon req-icon-ok">' + MTC_ICO_CAL + "</span>";
-    }
-    if (e === "pendiente") return '<span class="req-icon req-icon-pend">' + MTC_ICO_CLOCK + "</span>";
-    if (e === "rechazada" || e === "rechazado") return '<span class="req-icon req-icon-off">' + MTC_ICO_WARN + "</span>";
-    return '<span class="req-icon req-icon-off">' + MTC_ICO_X + "</span>";
-  }
-
-  // Tarjeta RICA: todas las solicitudes vigentes (aprobada futura o pendiente)
-  // comparten esta anatomia (handoff 2026-07-21: "all the cards are similar") --
-  // la primera aprobada trae su preparación abierta por defecto. El contexto
-  // de la página ya deja claro que es el próximo turno, así que el título
-  // prioriza el nombre concreto del servicio. Todo lo que hay para hacer con la
-  // solicitud (cancelar, avisame si se libera antes) vive EN la tarjeta —
-  // ya no hay una página de detalle aparte (responsable del producto, 2026-08-01: "everything
-  // should be in the acc list"), así que el título es texto plano.
-  function richCardHtml(it, idx, opts) {
-    opts = opts || {};
-    var e = String(it.estado || "").toLowerCase();
-    var aprob = e === "aprobada" || e === "aprobado";
-    var nombre = nombreServicio(it, T("account.mine.requests.default_name", null, "Solicitud"));
-    var centro = centroInfo[it.centro_slug] || {};
-
-    var txt = '<div style="min-width:0;">';
-    txt += '<span class="pt-title">' + esc(nombre) + "</span>";
-    // El profesional se muestra apenas se sabe, aunque la solicitud todavía
-    // espere confirmación (revisión 2026-11-15: la nota decía «te avisamos
-    // cuando asigne profesional» con el profesional ya elegido).
-    if (it.medico_asignado) {
-      var med = it.medico_asignado_id
-        ? '<a href="/doctor/' + encodeURIComponent(it.medico_asignado_id) + '">' + esc(it.medico_asignado) + "</a>"
-        : esc(it.medico_asignado);
-      txt += '<div class="pt-medico">' + med + "</div>";
-    }
-    if (centro.name) {
-      // centro + direccion en la MISMA linea (responsable del producto, 2026-07-21).
-      var lugar = '<a class="pt-centro" href="/center/' + esc(it.centro_slug) + '">' + esc(centro.name) + "</a>";
-      if (centro.address && centro.maps_url) {
-        lugar += '<a class="req-maps" href="' + esc(centro.maps_url) + '" target="_blank" rel="noopener">' +
-          MTC_ICO_DIR + esc(centro.address) + "</a>";
-      }
-      txt += '<div class="pt-lugar">' + lugar + "</div>";
-    }
-    if (!aprob) {
-      // El estado y el aviso viven UNA vez bajo el encabezado de la sección
-      // (renderList), no repetidos en cada tarjeta.
-      // Lo que la persona ya eligio (slot del wizard / franja) no se pierde.
-      var pref = String(it.preferencia_horario || "").trim();
-      if (pref || (fechaConcreta(it) && it.id != null)) {
-        txt += '<div class="pt-pref-row">';
-        if (pref) txt += '<div class="req-pref">' + T("account.mine.requests.you_asked_for", null, "Pediste: ") + esc(pref) + "</div>";
-      // Al calendario TAMBIÉN sin confirmar (responsable del producto, 2026-08-01: "even if it's
-      // not confirmed yet, people may want to block it in the calendar"). Sólo
-      // si eligió un horario concreto en el wizard — una franja no es una
-      // fecha. El .ics ya sabía servir la pendiente (calendar_feed.py marca el
-      // evento como TENTATIVE); lo que faltaba era el botón. Mismo botón que
-      // el de la tarjeta aprobada: misma clase, mismo ícono, mismo texto.
-      if (fechaConcreta(it) && it.id != null) {
-        txt += '<a class="req-btn req-btn-xs req-pref-cal" href="/api/appointment/' +
-          encodeURIComponent(it.id) + '.ics">' + MT_CAL_ICON + T("account.mine.requests.to_calendar", null, "Al calendario") + "</a>";
-      }
-        txt += "</div>";
-      }
-    }
-    txt += "</div>";
-    var showsWaitlist = aprob && esActivo(it) && fechaConcreta(it);
-
-    var when = "";
-    if (aprob) {
-      var cuandoTxt = opts.soloHora ? (horaTurno(it) || turnoTexto(turnoDt(it))) : turnoTexto(turnoDt(it));
-      when = '<div class="pt-when"><div class="pt-when-row"><div class="pt-cuando">' +
-        esc(cuandoTxt || T("account.mine.requests.to_confirm", null, "A confirmar")) + "</div>";
-      if (fechaConcreta(it) && it.id != null) {
-        when += '<a class="pt-calendar-link" href="/api/appointment/' + encodeURIComponent(it.id) + '.ics">' +
-          MT_CAL_ICON + T("account.mine.requests.to_calendar", null, "Al calendario") + "</a>";
-      }
-      when += "</div></div>";
-    }
-
-    var actionsRow = "";
-    var prepRow = "";
-    var waitlistRow = "";
-    if (aprob && esActivo(it)) {
-      var prep = prepBoxHtml(it);
-      // Entrevista previa (modules/intake/): _public_row trae `entrevista`
-      // en las filas aprobadas; si falta (intake apagado, fila vieja) el
-      // bloque simplemente no entra.
-      // Un único primario lleno: la conversación clínica. La reprogramación
-      // se retira de esta tarjeta porque duplicaba/confundía el cambio de
-      // síntomas; cancelar sigue secundario y sólo se vuelve rojo al hover.
-      var acts = "";
-      if (it.entrevista && it.entrevista.ofrecer && it.entrevista.url) {
-        // Sin contestar → la invitación. YA contestada → poder agregar algo
-        // más (the product owner, 2026-08-01: "if the patient did the chat and responded to
-        // the questions, there should be an option to add more commentary").
-        // El backend ya sabía reabrirla (POST /reopen) y el detalle ya ofrecía
-        // el link; lo que faltaba era la salida acá, que es donde la persona
-        // mira sus turnos.
-        acts += '<button type="button" class="req-btn req-btn-primary" data-entrevista="' +
-          esc(it.entrevista.url) + '" data-actualizar="' + (it.entrevista.completada ? "1" : "0") + '">' +
-          (it.entrevista.completada
-            ? T("account.mine.requests.update_symptoms", null, "Actualizar síntomas")
-            : T("account.mine.requests.tell_symptoms", null, "Contar síntomas")) + "</button>";
-      }
-      if (prep) {
-        acts += '<button type="button" class="req-expand' + (opts.expanded ? " abierto" : "") + '" data-exp>' +
-          (opts.expanded
-            ? T("account.mine.requests.hide_prep", null, "Ocultar preparación ")
-            : T("account.mine.requests.show_prep", null, "Cómo preparar ")) + MTC_ICO_CHEV + "</button>";
-      }
-      acts += '<button type="button" class="req-btn req-btn-danger req-btn-cancel" data-cancel>' +
-        MTC_ICO_XS + T("account.mine.requests.cancel_appointment", null, "Cancelar turno") + "</button>";
-      actionsRow = '<div class="pt-acts">' + acts + "</div>";
-      if (prep) prepRow = '<div class="pt-expand"' + (opts.expanded ? "" : " hidden") + ">" + prep + "</div>";
-      // "Avisame si se libera un turno antes" — vivía sólo en /request/<id>;
-      // esa página ya no existe, así que la caja se muda acá (responsable del producto,
-      // 2026-08-01: "everything should be in the acc list").
-      if (showsWaitlist) waitlistRow = '<div class="pt-wl" data-wl></div>';
-    } else if (!aprob && it.id != null) {
-      // Pendiente: sin turno todavía, así que la única acción es cancelar la
-      // solicitud — antes vivía en /request/<id>, ahora en la misma tarjeta
-      // (mismo botón chico/rojo/con borde que "Cancelar turno" arriba).
-      actionsRow = '<div class="pt-acts"><button type="button" class="req-btn req-btn-danger req-btn-cancel" data-cancel>' +
-        MTC_ICO_XS + T("account.mine.requests.cancel_request", null, "Cancelar solicitud") + "</button></div>";
-    }
-
-    var rows = (actionsRow || waitlistRow)
-      ? '<div class="pt-footer">' + actionsRow + waitlistRow + "</div>" + prepRow
-      : prepRow;
-
-    return '<section class="req req-rich" data-idx="' + idx + '">' +
-      '<div class="pt-top"><div class="pt-lead">' + richAvatarHtml(it) + txt + "</div>" + when + "</div>" +
-      rows +
-      "</section>";
-  }
-
-  // Tarjeta APAGADA (Anteriores): rechazada con motivo o cancelada, las dos con
-  // "Volver a solicitar" (2026-11-10); aprobada ya pasada con su cuando a la derecha.
-  function mutedCardHtml(it, idx) {
-    var e = String(it.estado || "").toLowerCase();
-    var nombre = nombreServicio(it, T("account.mine.requests.default_name", null, "Solicitud"));
-    var centro = centroInfo[it.centro_slug] || {};
-    var aprob = e === "aprobada" || e === "aprobado";
-    var rej = e === "rechazada" || e === "rechazado";
-    var canc = e === "cancelada" || e === "cancelado";
-
-    var left = '<span class="req-title req-title-off">' + esc(nombre) + "</span>";
-    if (aprob) {
-      // Dos hechos distintos (con quién, dónde) — cada uno su propia línea,
-      // nunca unidos con " · " (ui-rules), mismo criterio que pt-medico/
-      // pt-lugar en la tarjeta activa de arriba.
-      if (it.medico_asignado) left += '<div class="req-sub">' + T("account.mine.requests.with_doctor", null, "con ") + esc(it.medico_asignado) + "</div>";
-      if (centro.name) left += '<div class="req-sub"><a href="/center/' + esc(it.centro_slug) + '">' + esc(centro.name) + "</a></div>";
-    }
-    if (rej) {
-      left += '<div class="req-status req-status-rejected"><strong>' +
-        T("account.mine.requests.rejected_label", null, "Rechazada:") + '</strong> ' + esc(it.motivo_rechazo || "") + "</div>";
-    }
-    if (canc) left += '<div class="req-status req-status-off">' + cancelledLabel(it) + "</div>";
-    var pend = e === "pendiente";
-    if (pend) left += '<div class="req-status req-status-off">' + T("account.mine.requests.past_unconfirmed", null, "El hospital no llegó a confirmarla") + "</div>";
-    // El día en que se pidió es un dato de la solicitud, no del turno: va a la
-    // izquierda, con el estado. La columna derecha dice sólo cuándo era el
-    // turno (revisión 2026-11-15: mezclaba las dos fechas).
-    if (!aprob) {
-      var pedida = pedidaTexto(it);
-      if (pedida) left += '<div class="req-status req-status-off">' + esc(pedida) + "</div>";
-    }
-
-    // A rejected or cancelled request has lost its hold: `turno_pedido` is the
-    // appointment it asked for, kept on the request itself (the product owner 26.10: show
-    // the day the patient tried to book).
-    var historicalTime = turnoDt(it) || (it.hold && {fecha: it.hold.dia, hora: it.hold.hora}) || it.turno_pedido;
-    // A request that never named a slot (a time band, a referral) still gets a
-    // date in the history: the day it was asked for (2026-11-10).
-    // Bajo el encabezado «Hoy» la tarjeta dice sólo la hora; el resto de la
-    // historia, fecha y hora completas.
-    var deHoy = aprob && !!Dates && typeof Dates.hoyIsoInstalacion === "function" &&
-      diaTurno(it) === Dates.hoyIsoInstalacion();
-    var whenTxt = historicalTime
-      ? ((deHoy ? horaDe(historicalTime) : "") || turnoTexto(historicalTime))
-      : "";
-    var estado = whenTxt ? '<div class="req-when">' + esc(whenTxt) + "</div>" : "";
-
-    var rows = "";
-    // Una pendiente que se quedó en el pasado tampoco es un callejón sin
-    // salida: la misma acción que una rechazada o cancelada.
-    if ((rej || canc || pend) && it.servicio_id) {
-      rows = '<div class="req-acts"><a class="req-btn" href="/service/' + encodeURIComponent(it.servicio_id) + '/book">' +
-        MTC_ICO_REPRO + T("account.mine.requests.request_again", null, "Volver a solicitar") + "</a></div>";
-    }
-
-    return '<div class="req req-muted" data-idx="' + idx + '">' +
-      '<div class="req-head">' + mutedAvatarHtml(it) +
-        '<div class="req-main">' +
-          '<div class="req-meta"><div class="req-left">' + left + '</div><div class="req-right">' + estado + "</div></div>" +
-          rows +
-        "</div>" +
-      "</div></div>";
-  }
+  // What a turno is and how its card looks live in platform/appointment-card.mjs;
+  // the list only asks.
+  function turnoDt(it) { return Card.turnoDt(it); }
+  function esAprob(it) { return Card.esAprob(it); }
+  function esPasado(it) { return Card.esPasado(it); }
+  function fechaConcreta(it) { return Card.fechaConcreta(it); }
+  function turnoTexto(t) { return Card.turnoTexto(t); }
 
   // La pregunta nombra lo que se cancela (2026-11-10): una aprobada es un
   // turno, una pendiente todavía es una solicitud. Dos botones de verdad,
   // el lleno dice la acción entera — mismo patrón que la cola del panel
   // (admin-queue cancelarConfirmHtml: «Sí, cancelar el turno» / «No»).
-  function cancelConfirmHtml(it) {
+  // The question names the turno it cancels (usability round 8, J110): on a
+  // phone the card's service, doctor and day are scrolled out of view when
+  // «¿Cancelar…?» shows at its bottom. `que` is turnoQue(it), the same words
+  // the notice after the cancel says.
+  function cancelConfirmHtml(it, que) {
     var e = String(it.estado || "").toLowerCase();
     var turno = e === "aprobada" || e === "aprobado";
-    var q = turno
-      ? T("account.mine.requests.confirm_cancel", null, "¿Cancelar el turno?")
-      : T("account.mine.requests.confirm_cancel_request", null, "¿Cancelar la solicitud?");
+    var q = que
+      ? (turno
+        ? T("account.mine.requests.confirm_cancel_what", { que: que }, "¿Cancelar el turno de {que}?")
+        : T("account.mine.requests.confirm_cancel_request_what", { que: que }, "¿Cancelar la solicitud de {que}?"))
+      : (turno
+        ? T("account.mine.requests.confirm_cancel", null, "¿Cancelar el turno?")
+        : T("account.mine.requests.confirm_cancel_request", null, "¿Cancelar la solicitud?"));
     var si = turno
       ? T("account.mine.requests.confirm_yes_appointment", null, "Sí, cancelar el turno")
       : T("account.mine.requests.confirm_yes_request", null, "Sí, cancelar la solicitud");
@@ -914,9 +481,7 @@ export function mount(host, options) {
         if (!box) return;
         box.hidden = !box.hidden;
         exp.classList.toggle("abierto", !box.hidden);
-        exp.innerHTML = (box.hidden
-          ? T("account.mine.requests.show_prep", null, "Cómo preparar ")
-          : T("account.mine.requests.hide_prep", null, "Ocultar preparación ")) + MTC_ICO_CHEV;
+        exp.innerHTML = Card.prepToggleLabel(!box.hidden);
       });
       var wlHost = card.querySelector("[data-wl]");
       if (wlHost) waitlistUi(wlHost, it);
@@ -925,7 +490,7 @@ export function mount(host, options) {
       cBtn.addEventListener("click", function () {
         if (!alive()) return;
         var cell = cBtn.parentElement;
-        cell.innerHTML = cancelConfirmHtml(it);
+        cell.innerHTML = cancelConfirmHtml(it, turnoQue(it));
         var noBtn = cell.querySelector("[data-no]");
         noBtn.addEventListener("click", function () { renderList(lastItems); });
         // The button that opened the question is gone: keep the keyboard on
@@ -949,17 +514,27 @@ export function mount(host, options) {
           if (viva && typeof viva.focus === "function") viva.focus();
           fetch("/api/requests/" + encodeURIComponent(it.id) + "/cancel", { method: "POST", credentials: "same-origin" })
             .then(function (r) {
-              if (r.ok) return { ok: true };
+              // «Ya no te avisamos…» only when the server says the notice is
+              // off now (`aviso_apagado`, round 53 review, R6)
+              if (r.ok) return r.json().catch(function () { return {}; }).then(function (j) { return { ok: true, aviso: !!(j && j.aviso_apagado) }; });
               return r.json().catch(function () { return {}; }).then(function (j) { return { ok: false, code: j && j.error }; });
             })
             .then(function (res) {
               if (!alive()) return;
-              if (res.ok) { load(); return; }
+              if (res.ok) {
+                // Said where the patient looks after the list reflows: the
+                // cancelled turno moved to «Anteriores» and other cards now
+                // sit under the finger (usability round 7, J101).
+                canceladoAqui = it.id;
+                avisoLista = cancelacionTexto(res.aviso ? it : Object.assign({}, it, { lista_espera_activo: false }));
+                Promise.resolve(load()).then(mostrarAviso);
+                return;
+              }
               if (res.code === "no_cancelable" || res.code === "turno_pasado") {
                 avisoLista = res.code === "turno_pasado"
                   ? T("account.mine.requests.already_past", null, "Ese turno ya pasó: no hace falta cancelarlo.")
                   : T("account.mine.requests.already_cancelled", null, "Esta solicitud ya estaba cancelada o resuelta.");
-                load();
+                Promise.resolve(load()).then(mostrarAviso);
                 return;
               }
               fallo();
@@ -984,17 +559,6 @@ export function mount(host, options) {
     });
   }
 
-  function initialsOf(nombre) {
-    // El tratamiento no es un nombre: "Dra. Lucía Martín" → LM, no DL.
-    // p && …: "".split(/\s+/) devuelve [""] (no []), y ""[0] es undefined —
-    // sin este guard una aprobada sin médico mostraba "UNDEFINED" en el círculo.
-    var partes = String(nombre || "").trim().split(/\s+/).filter(function (p) {
-      return p && !/^(dr|dra|lic|od|enf|klgo|klga)\.?$/i.test(p);
-    });
-    if (!partes.length) return "";
-    return (partes[0][0] + (partes.length > 1 ? partes[partes.length - 1][0] : "")).toUpperCase();
-  }
-
   // Suscripción al feed de calendario (todos los turnos aprobados futuros, se
   // actualiza solo cuando el hospital confirma uno nuevo) — link plano con
   // ícono, visible sólo si el feed existe. El link YA NO navega al .ics
@@ -1013,32 +577,26 @@ export function mount(host, options) {
       // misma fila, así que necesita chrome propio de botón para no leerse
       // como un link perdido — pero bordeado/panel, nunca accent, para no
       // competir con la acción primaria. ≥44px de alto para el toque.
-      ".ms-feed-link{display:inline-flex;align-items:center;gap:8px;padding:10px 16px;min-height:24px;" +
-        "border:1.5px solid var(--border-strong);border-radius:var(--btn-radius,9px);background:var(--panel);min-height:44px;" +
-        "font-size:15px;font-weight:400;color:var(--text);text-decoration:none;white-space:nowrap;" +
-        "transition:border-color .12s,color .12s;}" +
-      ".ms-feed-link:hover{border-color:var(--hover-bd-strong);color:var(--hover-ink);}" +
+      // Su aspecto es el botón secundario común de human-rounds.css.
+      ".ms-feed-link{display:inline-flex;align-items:center;gap:8px;padding:10px 16px;min-height:44px;" +
+        "font-size:var(--fs-body);white-space:nowrap;}" +
       ".ms-feed-link svg{flex-shrink:0;}" +
       ".ms-cal-overlay{position:fixed;inset:0;background:rgba(25,22,17,.45);z-index:220;display:flex;align-items:center;justify-content:center;padding:16px;}" +
       ".ms-cal-pop{position:relative;background:var(--bg);border-radius:14px;max-width:540px;width:100%;max-height:90vh;overflow-y:auto;padding:24px 26px 22px;box-shadow:0 18px 50px rgba(0,0,0,.28);}" +
       ".ms-cal-x{position:absolute;top:8px;right:8px;}" +
-      ".ms-cal-h{margin:0 0 6px;font-size:19px;font-weight:700;color:var(--text);}" +
-      ".ms-cal-lede{margin:0 0 16px;font-size:14.5px;line-height:1.5;color:var(--text-2);}" +
+      ".ms-cal-h{margin:0 0 6px;font-size:var(--fs-block);font-weight:700;color:var(--text);}" +
+      ".ms-cal-lede{margin:0 0 16px;font-size:var(--fs-body);line-height:1.5;color:var(--text-2);}" +
       ".ms-cal-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 16px;}" +
-      ".ms-cal-lbl{font-size:14.5px;color:var(--text-2);}" +
-      ".ms-cal-sel{padding:9px 12px;font:inherit;font-size:15px;color:var(--text);background:var(--panel);border:1px solid var(--border-strong);border-radius:10px;cursor:pointer;}" +
-      ".ms-cal-btn{display:inline-block;padding:11px 18px;background:var(--btn-bg,var(--accent));color:var(--btn-fg,#fff);border-radius:var(--btn-radius,10px);font-size:15px;font-weight:600;text-decoration:none;}" +
-      ".ms-cal-btn:hover{background-image:var(--hover-fill);color:var(--btn-fg,#fff);}" +
-      ".ms-cal-steps{margin:14px 0 0;padding-left:22px;font-size:14.5px;line-height:1.5;color:var(--text-2);}" +
+      ".ms-cal-lbl{font-size:var(--fs-body);color:var(--text-2);}" +
+      ".ms-cal-sel{padding:9px 12px;font:inherit;font-size:var(--fs-body);color:var(--text);background:var(--panel);border:1px solid var(--border-strong);border-radius:10px;cursor:pointer;}" +
+      ".ms-cal-btn{display:inline-block;padding:11px 18px;font-size:var(--fs-body);}" +
+      ".ms-cal-steps{margin:14px 0 0;padding-left:22px;font-size:var(--fs-body);line-height:1.5;color:var(--text-2);}" +
       ".ms-cal-steps li{margin:0 0 6px;}" +
-      ".ms-cal-nota{margin:12px 0 0;font-size:13.5px;line-height:1.5;color:var(--text-3);}" +
+      ".ms-cal-nota{margin:12px 0 0;font-size:var(--fs-body);line-height:1.5;color:var(--text-3);}" +
       ".ms-cal-urlrow{display:flex;gap:8px;margin-top:16px;}" +
-      ".ms-cal-url{flex:1;min-width:0;padding:10px 12px;font:inherit;font-size:13px;color:var(--text-2);background:var(--panel);border:1px solid var(--border);border-radius:10px;}" +
-      ".ms-cal-copy{padding:10px 14px;font:inherit;font-size:14px;font-weight:600;color:var(--text);background:var(--panel);border:1px solid var(--border-strong);border-radius:10px;cursor:pointer;white-space:nowrap;}" +
-      ".ms-cal-copy:hover{border-color:var(--hover-bd-strong);}" +
-      ".ms-cal-once{margin:14px 0 0;font-size:14.5px;line-height:1.5;color:var(--text-2);}" +
-      "button.ms-cal-btn{border:0;font:inherit;font-size:15px;font-weight:600;cursor:pointer;}" +
-      "button.ms-cal-btn[disabled]{opacity:.6;cursor:default;}";
+      ".ms-cal-url{flex:1;min-width:0;padding:10px 12px;font:inherit;font-size:var(--fs-body);color:var(--text-2);background:var(--panel);border:1px solid var(--border);border-radius:10px;}" +
+      ".ms-cal-copy{padding:10px 14px;font-size:var(--fs-body);white-space:nowrap;}" +
+      ".ms-cal-once{margin:14px 0 0;font-size:var(--fs-body);line-height:1.5;color:var(--text-2);}";
     var el = document.createElement("style");
     el.id = MS_FEED_CSS_ID;
     el.textContent = css;
@@ -1156,7 +714,7 @@ export function mount(host, options) {
     function paintAddress(feedUrl) {
       main.innerHTML =
         '<p class="ms-cal-lede">' + T("account.mine.requests.cal_popup_lede", null,
-          "Suscribite una sola vez: cada turno que el hospital confirme aparece solo en tu calendario, y si cambia se actualiza.") + '</p>' +
+          "Suscribite una sola vez: cada turno confirmado aparece solo en tu calendario, y si cambia se actualiza.") + '</p>' +
         '<div class="ms-cal-row"><label class="ms-cal-lbl" for="ms-cal-sel">' +
           T("account.mine.requests.cal_which", null, "¿Qué calendario usás?") + '</label>' +
         '<select class="ms-cal-sel" id="ms-cal-sel">' +
@@ -1258,7 +816,7 @@ export function mount(host, options) {
     // Boton outline junto a "Sacar turno" (mockup): suscribe TODOS los
     // turnos de una vez, de ahi el nombre. La dirección se pide recién al
     // abrir el popup: el servidor la muestra entera una sola vez.
-    el.innerHTML = '<button type="button" class="req-btn ms-feed-link">' + MTC_ICO_CALTODOS +
+    el.innerHTML = '<button type="button" class="req-btn ms-feed-link">' + Cards.ico("calendar-plus-sf-regular.svg", 18) +
       T("account.mine.requests.add_all_to_calendar", null, "Agregar todos al calendario") + "</button>";
     el.querySelector(".ms-feed-link").addEventListener("click", function () { openCalPopup(); });
   }
@@ -1266,10 +824,64 @@ export function mount(host, options) {
   var lastItems = null;
   // One line said once above the list after a reload it caused (TASK-55).
   var avisoLista = "";
-  function avisoHtml() {
-    var t = avisoLista;
+  // The id of a request the server just cancelled, until a list is drawn: a
+  // reload that fails still draws its card as cancelled (round 52 review, R1).
+  var canceladoAqui = null;
+  // What a cancel is about, in the words both the question and the notice
+  // after it say (usability round 8, J110): the service, for whom when it is
+  // not the account holder, the professional, and the day and time.
+  function turnoQue(it) {
+    var e = String(it.estado || "").toLowerCase();
+    var turno = e === "aprobada" || e === "aprobado";
+    // A request names the time it asked for: two pending kinesiology
+    // requests are told apart by it.
+    var pedida = it.hold && it.hold.dia && it.hold.hora ? { fecha: it.hold.dia, hora: it.hold.hora }
+      : (String(it.turno_pedido || "").length >= 16 ? it.turno_pedido : null);
+    var cuando = turnoTexto(turno ? turnoDt(it) : pedida);
+    var quien = it.paciente_vinculo != null ? String(it.paciente_nombre || "").trim() : "";
+    var medico = String(it.medico_asignado || it.medico_pedido || "").trim();
+    var que = nombreServicio(it, T("account.mine.requests.default_name", null, "Solicitud"));
+    if (quien) que = T("account.mine.requests.what_for", { que: que, nombre: quien }, "{que} para {nombre}");
+    if (medico) que = T("account.mine.requests.what_doctor", { que: que, medico: medico }, "{que}, con {medico}");
+    if (cuando) que = T("account.mine.requests.what_when", { que: que, when: cuando }, "{que}: {when}");
+    return que;
+  }
+  function cancelacionTexto(it) {
+    var e = String(it.estado || "").toLowerCase();
+    var vars = { que: turnoQue(it) };
+    var dice = e === "aprobada" || e === "aprobado"
+      ? T("account.mine.requests.cancelled_turno_what", vars, "Cancelaste el turno de {que}.")
+      : T("account.mine.requests.cancelled_request_what", vars, "Cancelaste la solicitud de {que}.");
+    // The earlier-slot notice ends with the turno (the server turns it off on every cancel): one
+    // line says so, only when it was on (usability round 53, J4).
+    if (it.lista_espera_activo) {
+      dice += " " + T("account.mine.requests.cancelled_waitlist_off", null, "Ya no te avisamos si se libera un turno antes.");
+    }
+    return dice;
+  }
+  // The notice a cancel caused takes the view and the focus once rendered.
+  function mostrarAviso() {
+    // A reload that drew no list (an error, the login) drops the notice: it
+    // must not surface later, after another action.
     avisoLista = "";
-    return t ? '<p class="mt-aviso" role="status" style="margin:0 0 12px;font-size:16px;color:var(--text);">' + esc(t) + "</p>" : "";
+    if (!alive()) return;
+    var el = host.querySelector(".mt-aviso");
+    if (!el) return;
+    if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center" });
+    if (typeof el.focus === "function") el.focus({ preventScroll: true });
+  }
+  function avisoHtml() {
+    // «Cambiar día» (service.mjs) left the new day in the session; it is read
+    // when the list renders, once the catalog is loaded, and said once.
+    var cambiado = "";
+    try {
+      cambiado = window.sessionStorage.getItem("st_turno_cambiado") || "";
+      if (cambiado) window.sessionStorage.removeItem("st_turno_cambiado");
+    } catch (e) {}
+    var t = avisoLista || (cambiado
+      ? T("account.mine.requests.changed", { when: cambiado }, "Listo, tu turno cambió: {when}.") : "");
+    avisoLista = "";
+    return t ? '<p class="mt-aviso" role="status" tabindex="-1" style="margin:0 0 12px;font-size:var(--fs-body);color:var(--text);">' + esc(t) + "</p>" : "";
   }
   // Fila de titulo del mockup: h1 "Mis turnos" (el de la pestaña) + acciones ("Sacar turno"
   // primero, despues el feed — orden del handoff 2026-07-21). Vive DENTRO de
@@ -1278,13 +890,17 @@ export function mount(host, options) {
     // Lista vacía: el único botón lleno es el del cuerpo (instrucción + CTA);
     // el secundario «Sacar turno» de la fila no se repite.
     return '<div class="mt-titlerow"><h1 class="mt-h1">' + T("account.dash.nav_turnos", null, "Mis turnos") + '</h1>' +
-      '<div class="mt-titleacts">' + (sinSacar ? "" : '<a class="mt-sacar" href="/">' + MTC_ICO_PLUS +
+      '<div class="mt-titleacts">' + (sinSacar ? "" : '<a class="mt-sacar" href="/">' + Cards.ico("plus-sf-regular.svg", 17) +
       T("account.mine.requests.book_appointment", null, "Sacar turno") + "</a>") +
       '<span id="ms-feed"></span></div></div>';
   }
   function renderList(items) {
     if (!alive()) return;
     lastItems = items;
+    canceladoAqui = null;
+    // The shell's «Mis turnos» counter follows the list it sits next to: a
+    // cancel or a change reloads the list, and the number must agree with it.
+    if (typeof options === "object" && options && options.onItems) options.onItems(items || []);
     injectCardsStyle();
     // The account shell paints before its catalogs resolve. Keep the footer
     // below the initial viewport, then swap the reserve and final cards in a
@@ -1315,13 +931,15 @@ export function mount(host, options) {
     // their own, never mixed into «Anteriores» a few rows down; under the
     // heading the card says just the time, the heading already says the day.
     // Una sola pasada por la lista: el día de cada turno se calcula una vez.
-    var hoyIso = Dates && typeof Dates.hoyIsoInstalacion === "function" ? Dates.hoyIsoInstalacion() : "";
-    var dias = items.map(function (it) { return hoyIso ? diaTurno(it) : ""; });
+    listaMixta = items.some(function (it) { return it && it.paciente_vinculo != null; }) &&
+      items.some(function (it) { return it && it.paciente_vinculo == null && !it.animal_nombre; });
+    // The card's own state decides the group: one switch for the heading and the card.
     var hoy = [], futuros = [], pendientes = [], pasados = [];
-    items.forEach(function (it, i) {
-      if (hoyIso && dias[i] === hoyIso && esAprob(it)) { hoy.push(it); return; }
-      if (esPasado(it)) { pasados.push(it); return; }
-      if (esAprob(it)) futuros.push(it); else pendientes.push(it);
+    var estados = new Map();
+    items.forEach(function (it) {
+      var st = Card.state(it);
+      estados.set(it, st);
+      (st === "today" ? hoy : st === "previous" ? pasados : st === "upcoming" ? futuros : pendientes).push(it);
     });
     var porTurno = function (a, b) { return String(turnoDt(a) || "").localeCompare(String(turnoDt(b) || "")); };
     hoy.sort(porTurno);
@@ -1329,25 +947,72 @@ export function mount(host, options) {
     // Sin confirmar no se mezcla con «Próximos» (revisión 2026-11-15): las
     // pendientes tienen su propio encabezado y UNA sola nota debajo, en vez
     // de repetir el aviso gris en cada tarjeta.
-    var orden = hoy.concat(futuros, pendientes, pasados);
+    // The same request asked and cancelled again (same service, person or animal, time and who
+    // cancelled) is one card in «Anteriores», not four identical ones (2026-11-28); the list comes
+    // newest first, so the latest stays.
+    function sinRepetidas(lista) {
+      var vistas = {};
+      return lista.filter(function (it) {
+        var e = String(it.estado || "").toLowerCase();
+        // Only a cancelled request with its own time: two «Mañana» requests months apart stay two.
+        var hora = it.turno_dt || it.turno_pedido;
+        if ((e !== "cancelada" && e !== "cancelado") || !hora) return true;
+        var clave = [it.servicio_id, it.centro_slug, it.paciente_dni, it.animal_nombre,
+          hora, it.cancelada_por].map(String).join("|");
+        if (vistas[clave]) return false;
+        vistas[clave] = true;
+        return true;
+      });
+    }
+    // A cancelled turno whose day is still ahead is not history (usability round 47, J6): it has
+    // its own «Cancelados» group, after what is still to come and before «Anteriores». Only one
+    // with a day: a cancelled request that never had one is history (code review of round 47, R3 —
+    // the server's turno_pasado is false for it forever). A request cancelled while still pending
+    // has no booked day but the time it asked for, `turno_pedido`: it goes by that day (usability
+    // round 48, J1), read against today — the server's flag never looks at it.
+    var hoyDia = Card.hoyIso();
+    function canceladoAdelante(it) {
+      var e = String(it.estado || "").toLowerCase();
+      if (e !== "cancelada" && e !== "cancelado") return false;
+      var dia = Card.diaTurno(it);
+      if (dia && typeof it.turno_pasado === "boolean") return !it.turno_pasado;
+      dia = dia || Card.diaPedido(it);
+      return !!dia && !!hoyDia && dia >= hoyDia;
+    }
+    var cancelados = sinRepetidas(pasados.filter(canceladoAdelante));
+    // The most recent cancellation first (usability round 53, J3: a turno cancelled a minute ago
+    // sat under one cancelled days before, the group went by the turno's own day). By the time it
+    // was cancelled, `cancelada_en`, compared as the instant it is; a row without it (one read on
+    // its own) keeps the server's order — newest request first — after the ones that carry it.
+    var canceladaEn = function (it) { var t = Date.parse(it.cancelada_en || ""); return isNaN(t) ? null : t; };
+    cancelados.sort(function (a, b) {
+      var x = canceladaEn(a), y = canceladaEn(b);
+      if (x == null || y == null) return x == null && y == null ? 0 : x == null ? 1 : -1;
+      return y - x;
+    });
+    pasados = sinRepetidas(pasados.filter(function (it) { return !canceladoAdelante(it); }));
+    var orden = hoy.concat(futuros, pendientes, cancelados, pasados);
     // «Tu próximo turno» es el primer aprobado que TODAVÍA no pasó — puede
     // ser el de hoy a la tarde, aunque el de hoy a la mañana ya esté apagado.
     var proximo = null;
     orden.forEach(function (it) { if (!proximo && esAprob(it) && !esPasado(it)) proximo = it; });
+    // Round 12 (J36): arriving from a booking (?turno=<id>) lands on that
+    // turno's card, and only its preparation is open; the rest stay folded.
+    var nuevo = turnoDelEnlace(orden);
+    var abierto = nuevo || proximo;
     var html = titleRowHtml() + avisoHtml() + '<div class="req-list">';
     function seccion(key, fallback) { return '<h2 class="mt-hist">' + T(key, null, fallback) + "</h2>"; }
     orden.forEach(function (it, i) {
       if (hoy.length && it === hoy[0]) html += seccion("account.mine.requests.today", "Hoy");
       if ((hoy.length || pendientes.length) && futuros.length && it === futuros[0]) html += seccion("account.mine.requests.upcoming", "Próximos");
       if (pendientes.length && it === pendientes[0]) {
-        html += seccion("account.mine.requests.awaiting", "Esperan confirmación del hospital") +
+        html += seccion("account.mine.requests.awaiting", "Esperan confirmación") +
           '<p class="mt-sec-note">' + T("account.mine.requests.pending_note", null,
-            "Te avisamos por acá apenas el hospital confirme el día y la hora.") + "</p>";
+            "Te avisamos por acá apenas te confirmemos el día y la hora.") + "</p>";
       }
+      if (cancelados.length && it === cancelados[0]) html += seccion("account.mine.requests.cancelled", "Cancelados");
       if (pasados.length && it === pasados[0]) html += seccion("account.mine.requests.previous", "Anteriores");
-      html += esPasado(it)
-        ? mutedCardHtml(it, i)
-        : richCardHtml(it, i, { eyebrow: it === proximo, expanded: it === proximo, soloHora: hoy.indexOf(it) !== -1 });
+      html += Card.cardHtml(it, { idx: i, expanded: it === abierto, mixed: listaMixta, state: estados.get(it) });
     });
     html += "</div>";
     host.innerHTML = '<div class="mt-wrap">' + html + "</div>";
@@ -1355,26 +1020,108 @@ export function mount(host, options) {
     // «Agregar todos al calendario» only when there is an appointment to add
     // (the product owner 26.10): a list of past or rejected requests offers nothing.
     if (orden.some(fechaConcreta)) renderFeed("ms-feed");
+    // a notice on top (a cancel just done) keeps the view where it is
+    if (nuevo && !renderList.turnoVisto && html.indexOf('class="mt-aviso"') < 0) irAlTurno(nuevo);
+
+    // The booking receipt links to /my-requests?turno=<id> (the redirect keeps
+    // it on /account?turno=<id>#turnos). Its card stays the open one on every
+    // redraw, but the view moves to it only once, so a later reload (a
+    // cancel, a change) keeps the patient where they are.
+    function turnoDelEnlace(lista) {
+      var search = typeof window !== "undefined" && window.location ? String(window.location.search || "") : "";
+      var m = /[?&]turno=(\d+)(?:&|$)/.exec(search);
+      if (!m) return null;
+      var hallado = null;
+      lista.forEach(function (it) { if (!hallado && String(it.id) === m[1] && !esPasado(it)) hallado = it; });
+      return hallado;
+    }
+    function irAlTurno(it) {
+      var el = host.querySelector ? host.querySelector("#turno-" + String(it.id)) : null;
+      if (!el) return;
+      renderList.turnoVisto = true;
+      if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "start" });
+    }
   }
 
+  // Each catalog is fetched once per page: a request whose service was deleted
+  // never finds its name, and the list is read again on every chat booking and
+  // every menu choice (code review of round 32, finding 8). The list waits for
+  // the names at most NOMBRES_ESPERA_MS, then draws, and draws again when they
+  // arrive — only if no later read has drawn since (`lecturaN`).
+  var catalogoPedido = { servicios: null, centros: null };
+  var NOMBRES_ESPERA_MS = 1200;
+  var lecturaN = 0;
+
   function load() {
-    if (!alive()) return;
-    fetch("/api/requests", { credentials: "same-origin" })
+    if (!alive()) return Promise.resolve();
+    var n = ++lecturaN;
+    return fetch("/api/requests", { credentials: "same-origin" })
       .then(function (r) {
         if (r.status === 401 || r.status === 403) { renderLogin(); return null; }
-        if (!r.ok) throw new Error("Requests lookup failed");
+        if (!r.ok) throw Object.assign(new Error("Requests lookup failed"), { lectura: true });
         return r.json();
+      }, function (e) {
+        // the network failed: a READ failure, the kind that keeps the list (R5)
+        throw Object.assign(e && typeof e === "object" ? e : new Error(String(e)), { lectura: true });
       })
       .then(function (j) {
         if (!alive()) return;
         if (j == null) return; // ya mostramos el login
         var items = Array.isArray(j) ? j : (j.solicitudes || j.items || []);
-        renderList(items);
+        // The names came with the page for the requests it had; a turno
+        // booked since (the chat, on this same page) names a service or a
+        // centre the page never carried. The card waits for them, so the
+        // card inserted live is the card a reload draws — never the id
+        // humanized, never a centre without its address (usability round 32, J5).
+        var nombres = nombresQueFaltan(items);
+        function dibujar() { if (alive() && n === lecturaN) renderList(items); }
+        var llegaron = new Promise(function (resolve) {
+          var timer = setTimeout(function () { timers.delete(timer); resolve(false); }, NOMBRES_ESPERA_MS);
+          timers.add(timer);
+          nombres.then(function () { clearTimeout(timer); timers.delete(timer); resolve(true); });
+        });
+        return llegaron.then(function (a_tiempo) {
+          dibujar();
+          if (!a_tiempo) nombres.then(dibujar);
+        });
       })
-      .catch(renderLoadError);
+      // a read a later one already replaced says nothing, like its success (round 52 review, R3)
+      .catch(function (e) { if (n === lecturaN) renderLoadError(e); });
+  }
+
+  function nombresQueFaltan(items) {
+    var faltan = [];
+    if (items.some(function (it) { return it.servicio_id && !svcName[it.servicio_id] && !it.servicio_nombre; })) {
+      catalogoPedido.servicios = catalogoPedido.servicios || loadServicios();
+      faltan.push(catalogoPedido.servicios);
+    }
+    if (items.some(function (it) { return it.centro_slug && !centroInfo[it.centro_slug]; })) {
+      catalogoPedido.centros = catalogoPedido.centros || loadCentros();
+      faltan.push(catalogoPedido.centros);
+    }
+    return Promise.all(faltan);
+  }
+
+  // The list reads itself again when the chat books a turno on this same page
+  // and every time «Mis turnos» is chosen from the menu: the card the chat
+  // just made is there without a reload (usability round 31, J2).
+  function escucharCambios(target, leer) {
+    if (!target || typeof target.addEventListener !== "function") return function () {};
+    function alCambiar() { leer(); }
+    function alElegir(ev) {
+      var d = ev && ev.detail;
+      if (d && d.tab === "turnos") leer();
+    }
+    target.addEventListener("stz:turnos-changed", alCambiar);
+    target.addEventListener("stz:account-tab", alElegir);
+    return function () {
+      target.removeEventListener("stz:turnos-changed", alCambiar);
+      target.removeEventListener("stz:account-tab", alElegir);
+    };
   }
 
   if (host) {
+    closeOverlays.add(escucharCambios(typeof window !== "undefined" ? window : null, load));
     ready.then(function () {
     if (!alive()) return;
     var preloaded = options.requests;
@@ -1393,13 +1140,38 @@ export function mount(host, options) {
     if (host.getAttribute("data-embedded")) {
       host.style.minHeight = "min(760px, calc(100vh - 180px))";
     }
-    host.innerHTML = '<p style="margin:0;font-size:16px;color:var(--text);">' +
-      T("account.mine.requests.loading", null, "Cargando…") + "</p>";
+    // The page already carries the names this person's requests need
+    // (`options.catalogo`, from the server's bootstrap): with them the list
+    // is drawn at once, no catalog fetch. Without them the title and the
+    // actions are on screen from the start and only the cards wait (a quiet
+    // placeholder, never a «Cargando…» over the whole screen).
+    var cat = options.catalogo;
+    var catalogReady;
+    var catDelServidor = !!(cat && cat.servicios && cat.centros);
+    if (catDelServidor) {
+      Object.keys(cat.servicios).forEach(function (id) { svcName[id] = cat.servicios[id]; });
+      Object.keys(cat.centros).forEach(function (slug) { centroInfo[slug] = cat.centros[slug]; });
+      svcNamesReady = true;
+      catalogReady = Promise.resolve();
+    } else {
+      catalogoPedido.servicios = loadServicios();
+      catalogoPedido.centros = loadCentros();
+      catalogReady = Promise.all([catalogoPedido.servicios, catalogoPedido.centros]);
+    }
+    // While the list is on its way the card area says so in words: two grey
+    // skeleton boxes read as an empty list (usability round 13, J6). Only a
+    // list that comes with its names is drawn without the line.
+    if (!(Array.isArray(preloaded) && catDelServidor)) {
+      injectCardsStyle();
+      host.innerHTML = '<div class="mt-wrap">' + titleRowHtml(false) +
+        '<div class="req-list" aria-busy="true" role="status"><p class="req-loading">' +
+        esc(T("account.mine.requests.loading_list", null, "Cargando tus turnos…")) + "</p></div></div>";
+    }
     if (Array.isArray(preloaded)) {
-      Promise.all([loadServicios(), loadCentros(), datesReady, prepReady]).then(function () { renderList(preloaded); })
+      Promise.all([catalogReady, datesReady, prepReady]).then(function () { renderList(preloaded); })
         .catch(renderLoadError);
     } else {
-      Promise.all([loadServicios(), loadCentros(), datesReady, prepReady]).then(load)
+      Promise.all([catalogReady, datesReady, prepReady]).then(load)
         .catch(renderLoadError);
     }
     }).catch(renderLoadError);

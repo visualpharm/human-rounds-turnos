@@ -1,4 +1,6 @@
 {
+  "admin.settings.doctors_may_book": "Ärztinnen und Ärzte können Termine vergeben",
+  "admin.settings.doctors_edit_schedule": "Die Ärztinnen und Ärzte bearbeiten ihren eigenen Dienstplan",
   "admin.settings.horizon_days": "Tage im Voraus",
   "admin.settings.opening_time": "Uhrzeit der Terminöffnung",
   "admin.settings.horizon_range": "Die Tage im Voraus müssen zwischen 1 und 365 liegen.",
@@ -17,5 +19,7 @@
   "admin.settings.holidays.bad_date": "Jeder Feiertag benötigt ein gültiges Datum.",
   "admin.settings.holidays.no_name": "Jeder Feiertag benötigt einen Namen.",
   "admin.settings.holidays.long_name": "Der Name eines Feiertags darf maximal {max} Zeichen lang sein.",
-  "admin.settings.holidays.too_many": "Es können maximal {max} Feiertage geladen werden."
+  "admin.settings.holidays.too_many": "Es können maximal {max} Feiertage geladen werden.",
+  "admin.settings.doctors_book_invalid": "Ungültige Einstellung für die Terminvergabe durch Ärzte.",
+  "admin.settings.doctors_schedule_invalid": "Ungültige Einstellung für Arzttermine."
 }

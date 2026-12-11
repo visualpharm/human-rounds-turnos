@@ -2,6 +2,7 @@
 from copy import deepcopy
 from app.core import db_operators
 from app.patient_web import catalog
+from app.patient_web import person_names
 from app.modules.turnos import schedule_policy
 from app.admin_panel import admin_content
 
@@ -61,32 +62,64 @@ def _center_name(names, cid):
     return names.get(cid) or i18n.t_or('admin.doctor.unknown_center', 'Centro sin nombre', i18n.active())
 
 
-def schedule_rows(doctor, services, centers):
+def schedule_rows(doctor, services, centers, can_edit_services=False):
     names = {c['slug']: c.get('name') or c.get('nombre') or c['slug'] for c in centers}
+    doctor = schedule_policy.panel_view(doctor)
     assigned = deepcopy(doctor.get('centros') or [])
     if not assigned and doctor.get('centro'):
         agenda = doctor.get('agenda') or {}
-        assigned = [{'centro': doctor['centro'], 'franjas': agenda.get('franjas') or ([agenda] if agenda.get('dias') else []), 'excepciones': agenda.get('excepciones') or []}]
+        assigned = [{'centro': doctor['centro'], 'franjas': agenda.get('franjas') or ([agenda] if agenda.get('dias') else []), 'excepciones': agenda.get('excepciones') or [],
+                     schedule_policy.CHANGES: doctor.get(schedule_policy.CHANGES) or []}]
     managed = schedule_policy.managed_services(doctor, services)
     rows = []
     for center in assigned:
         cid = center.get('centro')
         owned = [s for s in managed if s.get('centro') == cid]
         if owned:
-            for service in owned:
-                agenda = service['agenda']
+            for position, service in enumerate(owned):
+                shown = schedule_policy.panel_view(service)
+                agenda = shown['agenda']
+                # The doctor's own days off at this center, said once (they close every service there).
+                own_days_off = schedule_policy.doctor_closures(doctor, service) if not position else []
                 rows.append({'centro': cid, 'center': _center_name(names, cid), 'consultorio': service.get('consultorio') or service.get('nombre') or '',
-                             'franjas': agenda.get('franjas') or [agenda], 'excepciones': agenda.get('excepciones') or [], 'editable': False,
-                             'message': admin_content._schedule_message()})
+                             # `franjas` present = that list, even when no hours hold today (they start later).
+                             'franjas': agenda['franjas'] if 'franjas' in agenda else [agenda],
+                             'excepciones': list(agenda.get('excepciones') or []) + own_days_off, 'editable': False,
+                             'cambios': shown.get(schedule_policy.CHANGES) or [],
+                             'message': admin_content._schedule_message(can_edit_services)})
         else:
             rows.append({'centro': cid, 'center': _center_name(names, cid), 'consultorio': center.get('consultorio') or doctor.get('consultorio') or '',
                          'franjas': center.get('franjas') or [], 'excepciones': center.get('excepciones') or [], 'editable': not bool(managed),
-                         'message': admin_content._schedule_message() if managed else ''})
+                         'cambios': center.get(schedule_policy.CHANGES) or [],
+                         'message': admin_content._schedule_message(can_edit_services) if managed else ''})
     for row in rows:
         row['closures'] = [closure_summary(exc) for exc in row['excepciones']]
         row['closures'] = [line for line in row['closures'] if line]
+        row['changes'] = [change_summary(change) for change in row.get('cambios') or []]
         row['servicios'] = _band_services(doctor, services, row['centro']) if row['editable'] else []
     return rows
+
+
+def change_summary(change):
+    """«Desde el martes 1 de diciembre: …»: hours the desk scheduled from a date, as the doctor reads
+    them on «Mis agendas» (twin of doctor-workspace.mjs scheduledChanges). The date is always the
+    absolute one — «Desde el mañana» is not a sentence."""
+    import datetime
+    from app.core import format as display_format, i18n
+    from app.patient_web import site_base, site_schedule
+    lang = i18n.active()
+    day = str(change.get('desde') or '')
+    try:
+        today = min(site_base._today_art(), datetime.date.fromisoformat(day[:10]) - datetime.timedelta(days=2))
+    except ValueError:
+        today = None
+    fecha = site_schedule._friendly_date(day, hoy=today) or day
+    if lang in ('es', 'pt', 'fr', 'it', 'ru', 'uk'):
+        fecha = fecha[:1].lower() + fecha[1:]
+    horario = '; '.join(filter(None, (display_format.schedule_band(band) for band in change.get('franjas') or [])))
+    if horario:
+        return i18n.t_or('admin.content.hours.change.line', 'Desde el {fecha}: {horario}', lang, fecha=fecha, horario=horario)
+    return i18n.t_or('admin.content.hours.change.none', 'Desde el {fecha}: sin horarios', lang, fecha=fecha)
 
 
 def closure_summary(exc):
@@ -167,7 +200,8 @@ def missing_message(missing):
 
 
 def workspace_data(identity):
-    doctors = deepcopy(catalog.admin_list('medicos'))
+    # The hours of today, a change scheduled for later apart (`schedule_policy.panel_view`).
+    doctors = [schedule_policy.panel_view(d) for d in deepcopy(catalog.admin_list('medicos'))]
     services = catalog.admin_list('servicios')
     centers = catalog.admin_list('centros')
     if identity.get('rol') == 'medico':
@@ -178,7 +212,13 @@ def workspace_data(identity):
     from app.core import format as display_format
     for doctor in doctors:
         doctor['nombre'] = display_format.person_name(doctor.get('nombre') or '')
-    rows = [dict(row, doctor_id=d['id'], doctor_name=d.get('nombre') or '') for d in doctors for row in schedule_rows(d, services, centers)]
+    can_edit_services = admin_content._can_edit_services(identity)
+    # «Los médicos editan su agenda» (core/doctor_schedule_edit.py) speaks to the
+    # doctor only: what the desk sees here is unchanged.
+    own = identity.get('rol') == 'medico'
+    flags = {d['id']: admin_content.self_edit_flags(d, services) for d in doctors} if own else {}
+    rows = [dict(row, doctor_id=d['id'], doctor_name=d.get('nombre') or '') for d in doctors
+            for row in schedule_rows(d, services, centers, can_edit_services)]
     legacy = (doctors[0].get('nombre') or '').split() if doctors else []
     from app.patient_web import doctor_photos
     photo = doctor_photos.preview_payload(doctors[0]['id']) if identity.get('rol') == 'medico' and doctors else None
@@ -194,6 +234,8 @@ def workspace_data(identity):
         other_centers = [{'slug': c['slug'], 'name': c.get('name') or c.get('nombre') or c['slug']}
                          for c in centers if not c.get('_borrado') and c.get('slug') and c.get('slug') not in assigned]
     return {'doctors': doctors, 'photo': photo, 'schedules': rows, 'editable': any(r['editable'] for r in rows),
+            # The service sets the hours; the doctor still loads their own days off.
+            'closures_editable': any(f['closures'] for f in flags.values()),
             'other_centers': other_centers, 'common_minutes': common_minutes(rows),
             # Only next to hours that exist: a doctor with no schedule yet
             # has nothing a holiday could close (progressive disclosure).
@@ -228,6 +270,36 @@ def _own_doctor(identity):
                  if d.get('id') == own and not d.get('_borrado')), None)
 
 
+def _name_key(word):
+    import unicodedata
+    return ''.join(c for c in unicodedata.normalize('NFD', word.casefold()) if unicodedata.category(c) != 'Mn')
+
+
+def name_parts(nombre, nombre_pila='', apellido=''):
+    """(given name, surname) to prefill the two fields. A record that stores
+    only ONE part gets the other from what is left of the full name — never
+    the blind last-word split next to a stored two-word surname, which saved
+    «María Ana Soto» + «Soto Ledesma» (2026-11-28)."""
+    words = str(nombre or '').split()
+    nombre_pila, apellido = str(nombre_pila or '').strip(), str(apellido or '').strip()
+    if nombre_pila and apellido:
+        return nombre_pila, apellido
+    keys = [_name_key(w) for w in words]
+    if apellido:
+        part = [_name_key(w) for w in apellido.split()]
+        if len(part) < len(keys) and keys[-len(part):] == part:
+            return ' '.join(words[:-len(part)]), apellido
+        return '', apellido
+    if nombre_pila:
+        part = [_name_key(w) for w in nombre_pila.split()]
+        if len(part) < len(keys) and keys[:len(part)] == part:
+            return nombre_pila, ' '.join(words[len(part):])
+        return nombre_pila, ''
+    if len(words) > 1:
+        return ' '.join(words[:-1]), words[-1]
+    return ' '.join(words), ''
+
+
 def own_profile(identity):
     """`{item, especialidades}` for the session's doctor; `item` None when the
     account has no linked doctor."""
@@ -236,11 +308,11 @@ def own_profile(identity):
     if not doctor:
         return {'ok': True, 'item': None, 'especialidades': []}
     nombre = display_format.person_name(doctor.get('nombre') or '')
-    legacy = nombre.split()
+    nombre_pila, apellido = name_parts(nombre, doctor.get('nombre_pila'), doctor.get('apellido'))
     return {'ok': True, 'item': {
         'nombre': nombre,
-        'nombre_pila': doctor.get('nombre_pila') or (' '.join(legacy[:-1]) if len(legacy) > 1 else ' '.join(legacy)),
-        'apellido': doctor.get('apellido') or (legacy[-1] if len(legacy) > 1 else ''),
+        'nombre_pila': nombre_pila,
+        'apellido': apellido,
         'especialidad': doctor.get('especialidad') or '',
         'telefono': doctor.get('telefono') or '',
     }, 'especialidades': [s.get('nombre') for s in catalog.specialties() if s.get('nombre')]}
@@ -265,5 +337,13 @@ def save_own_profile(identity, body):
     if len(merged['telefono']) > 40:
         raise admin_content.ContentError(400, i18n.t_or(
             'admin.srv.account.profile_phone_long', 'El teléfono tiene que tener hasta 40 caracteres.', i18n.active()))
-    admin_content.edit_item('medicos', doctor['id'], dict(clean, _agenda_sin_cambios=True), identity)
+    try:
+        admin_content.edit_item('medicos', doctor['id'], dict(clean, _agenda_sin_cambios=True), identity)
+    except admin_content.ContentError as exc:
+        if str(exc) != person_names.NOT_A_PERSON:
+            raise
+        # «Tecnica/o» (person_names.py): the remedy, never the code.
+        raise admin_content.ContentError(400, i18n.t_or(
+            'admin.srv.account.profile_name_person', 'Escribí tu nombre y tu apellido, no el cargo.',
+            i18n.active())) from None
     return own_profile(identity)

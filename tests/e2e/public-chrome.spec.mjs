@@ -71,13 +71,9 @@ async function chromeProbe(page) {
     const nav = document.getElementById("stznav");
     const style = footer && getComputedStyle(footer);
     const viewport = document.documentElement.clientWidth;
-    // The footer is separated from the content by ONE hairline divider (the product owner,
-    // 2026-10-17, human-rounds.css «COMPACT FOOTER»). On the home page the
-    // specialties strip right above it carries that divider and the footer
-    // drops its own, so the divider is whichever of the two owns it.
-    const prev = footer && footer.previousElementSibling;
-    const dividerOwner = style && style.borderTopWidth === "0px" && prev && prev.classList.contains("browse") ? prev : footer;
-    const divider = dividerOwner && getComputedStyle(dividerOwner);
+    // The footer has NO divider line (the product owner, 2026-11-29): spacing
+    // alone separates it from the content.
+    const divider = style;
     // Name what sticks out, so a failure says where to look.
     const culprits = [...document.body.querySelectorAll("*")]
       .filter((el) => el.getBoundingClientRect().right > viewport + 1)
@@ -160,7 +156,7 @@ for (const width of WIDTHS) {
       const failures = failuresFor(page);
       try {
         await page.goto(route, { waitUntil: "load", timeout: 20_000 });
-        await page.locator("#stznav .stznav-inner").waitFor({ state: "visible", timeout: 10_000 });
+        await page.locator("#stznav.stznav .stznav-inner").waitFor({ state: "visible", timeout: 10_000 });
         await page.locator("footer").waitFor({ state: "visible", timeout: 10_000 });
         // /account renders its form client-side (account-form.mjs), usually
         // after `load`. Measure the page a person actually ends up seeing: the
@@ -175,8 +171,8 @@ for (const width of WIDTHS) {
         expect(Math.abs(probe.footerGap),
           `${route} at ${width}px leaves ${probe.footerGap}px under the footer, which belongs on the bottom edge`).toBeLessThanOrEqual(1);
         expect(probe.overflow, `${route} overflows ${width}px by ${probe.overflow}px: ${probe.culprits.join(", ")}`).toBeLessThanOrEqual(1);
-        expect(probe.footerStyle, `${route} footer must remain page continuation behind one hairline divider, not a card`).toEqual({
-          divider: "1px solid", borderRight: "0px", borderBottom: "0px", borderLeft: "0px",
+        expect(probe.footerStyle, `${route} footer must remain page continuation with no divider line, not a card`).toEqual({
+          divider: "0px none", borderRight: "0px", borderBottom: "0px", borderLeft: "0px",
           radius: "0px", shadow: "none", background: "rgba(0, 0, 0, 0)",
         });
         expect(failures, `${route} runtime failures`).toEqual([]);
@@ -374,6 +370,7 @@ for (const width of [390, 1440]) {
 async function directoryCard(page, { total, portraits }) {
   await page.route("**/api/directory", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ clusters: [{
     id: "avatar-proof", nombre: "Avatar proof", top: 1, n_medicos: total,
+    espera_dias: 3, espera: "Turno en ~3 días",
     avatares: Array.from({ length: portraits }, (_, index) => ({ ph: `background-position:-${index * 44}px 0` })),
   }] }) }));
   await page.goto("/", { waitUntil: "load", timeout: 20_000 });
@@ -395,7 +392,7 @@ test("real directory renderer draws up to six portraits and never a +N badge", a
     await directoryCard(page, { total: 7, portraits: 7 });
     await expect(page.locator(".dir-card .dc-av--ph")).toHaveCount(6);
     await expect(page.locator(".dir-card .dc-av--more")).toHaveCount(0);
-    await expect(page.locator(".dir-card .dc-sub")).toHaveText("7 médicos");
+    await expect(page.locator(".dir-card .dc-sub")).toHaveText("Turno en ~3 días");
     await saveShot(testInfo, page, path.join(EVIDENCE, "directory-seven-390.png"), { fullPage: true });
   } finally { await close(); }
 });
@@ -697,7 +694,7 @@ for (const theme of ["pinamar", "humanrounds"]) {
     try {
       await page.locator("#stz-chat-launcher").waitFor({ state: "attached" });
       await page.mouse.move(0, 0);
-      const seen = { shown: 0, covering: [] };
+      const seen = { shown: 0, inline: 0, covering: [] };
       const end = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
       for (let y = 0; y <= end + 40; y += 40) {
         await page.evaluate((v) => window.scrollTo(0, v), Math.min(y, end));
@@ -708,11 +705,25 @@ for (const theme of ["pinamar", "humanrounds"]) {
             requestAnimationFrame(() => requestAnimationFrame(() => {
               const l = document.getElementById("stz-chat-launcher");
               const r = l.getBoundingClientRect();
-              const shown = getComputedStyle(l).display !== "none" && !l.classList.contains("stzc-launcher--aside");
+              // Round 36 (J5): on the phone home the button is INLINE under the
+              // search, part of the page and scrolling with it; only the
+              // floating one must keep clear of content.
+              const inline = l.classList.contains("stzc-booking-inline");
+              const shown = !inline && getComputedStyle(l).display !== "none" && !l.classList.contains("stzc-launcher--aside");
               const under = [];
               const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
               for (let n = walker.nextNode(); n; n = walker.nextNode()) {
                 if (!n.textContent.trim() || l.contains(n)) continue;
+                // The inline button is part of the page: text pinned above it (the skip link,
+                // the sticky search) slides over it and is not covered by it.
+                if (inline) {
+                  let pinned = false;
+                  for (let p = n.parentElement; p && p !== document.body; p = p.parentElement) {
+                    const pos = getComputedStyle(p).position;
+                    if (pos === "fixed" || pos === "sticky") { pinned = true; break; }
+                  }
+                  if (pinned) continue;
+                }
                 const range = document.createRange();
                 range.selectNodeContents(n);
                 for (const q of range.getClientRects()) {
@@ -721,14 +732,39 @@ for (const theme of ["pinamar", "humanrounds"]) {
                   }
                 }
               }
-              done({ y: Math.round(window.scrollY), shown, under });
+              // The inline button is part of the flow: its rectangle must clear every neighbouring
+              // block, control and image (measured, not assumed from the layout).
+              const inlineShown = inline && getComputedStyle(l).display !== "none" && r.width > 0 && r.height > 0;
+              if (inlineShown) {
+                for (const el of document.body.querySelectorAll("img, button, input, select, textarea, a, h1, h2, h3, p, li, [class*='card'], [class*='row']")) {
+                  if (el === l || l.contains(el) || el.contains(l)) continue;
+                  const cs = getComputedStyle(el);
+                  if (cs.display === "none" || cs.visibility === "hidden") continue;
+                  // Sticky or fixed chrome (the search bar pinned to the top) slides over the
+                  // page's own button as it scrolls away: it sits above it, the button covers nothing.
+                  let pinned = false;
+                  for (let p = el; p && p !== document.body; p = p.parentElement) {
+                    const pos = getComputedStyle(p).position;
+                    if (pos === "fixed" || pos === "sticky") { pinned = true; break; }
+                  }
+                  if (pinned) continue;
+                  const q = el.getBoundingClientRect();
+                  if (q.width > 0 && q.height > 0 && q.left < r.right - 1 && q.right > r.left + 1 && q.top < r.bottom - 1 && q.bottom > r.top + 1) {
+                    under.push("inline over " + (el.tagName + "." + String(el.className)).slice(0, 40));
+                  }
+                }
+              }
+              done({ y: Math.round(window.scrollY), shown, inline, inlineShown, under });
             }));
           }));
-          return !at.shown || at.under.length === 0;
+          return !(at.shown || at.inlineShown) || at.under.length === 0;
         }, { message: `the chat button sits on content (scrollY ${y})`, timeout: 5000 }).toBe(true);
         if (at.shown) seen.shown++;
+        if (at.inlineShown) seen.inline++;
       }
-      expect(seen.shown, "the button is visible where nothing is under it").toBeGreaterThan(0);
+      // Either it floats clear of content somewhere, or (round 36) it is the
+      // inline button in the page, there at every scroll position's page.
+      expect(seen.shown + seen.inline, "the button is visible where nothing is under it").toBeGreaterThan(0);
       await saveShot(testInfo, page, path.join(HOME_EVIDENCE, `fab-clear-${theme}-390.png`));
     } finally { await close(); }
   });

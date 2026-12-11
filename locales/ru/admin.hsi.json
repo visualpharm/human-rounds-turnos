@@ -43,18 +43,20 @@
   "admin.hsi.sync_dni_copiado": "DNI {dni} скопирован: вставь его в HSI.",
   "admin.hsi.sync_dni": "DNI {dni}: введи его в HSI.",
   "admin.hsi.sync_instalar": "Установи HSI Humanizador, чтобы загружать данные одним нажатием",
+  "admin.hsi.sync_activar": "Уже установили? Нажмите на её иконку в Chrome и выберите «Activar en {sitio}» (только один раз).",
   "admin.hsi.sync_recientes": "Недавно одобренные",
   "admin.hsi.sync_aprobada": "Одобрено",
   "admin.hsi.instalar_tienda": "Установи HSI Humanizador в Chrome",
   "admin.hsi.instalar_zip": "Скачай HSI Humanizador (ZIP)",
   "admin.hsi.instalar_guia": "Инструкция по установке (PDF)",
   "admin.hsi.instalar_link": "Загружайте талоны в HSI одним касанием",
-  "admin.hsi.instalar_que": "HSI Humanizador — это расширение для Chrome. Рядом с каждым талоном появится кнопка «Cargar en HSI»: одним нажатием она заполнит форму «Nuevo turno» в вашей вкладке HSI, а вам останется только проверить данные и нажать Confirmar.",
+  "admin.hsi.instalar_que": "HSI Humanizador — расширение для Chrome. Рядом с каждым приёмом появляется «Cargar en HSI»: одно нажатие заполняет форму «Nuevo turno» в HSI на твоей вкладке, а ты проверяешь и нажимаешь Confirmar.",
   "admin.hsi.instalar_paso_hsi": "Откройте HSI в другой вкладке Chrome под своим логином.",
   "admin.hsi.instalar_paso_recargar": "Обновите эту страницу: рядом с каждым талоном появится кнопка «Cargar en HSI».",
   "admin.hsi.instalar_cerrar": "Закрыть",
   "admin.hsi.col_center": "Центр",
   "admin.hsi.col_institution": "Учреждение в HSI",
   "admin.hsi.no_number": "Без номера",
-  "admin.hsi.centers_heading": "Учреждения в HSI"
+  "admin.hsi.centers_heading": "Учреждения в HSI",
+  "admin.hsi.add_number": "Добавить номер"
 }

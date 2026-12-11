@@ -7,7 +7,7 @@ them there still reaches this module.
 """
 
 import re
-from datetime import timezone
+from datetime import datetime, timezone
 
 from app.modules.turnos import booking_requests_store as store
 from app.auth import admin_auth
@@ -15,6 +15,7 @@ from app import connectors
 from app.connectors.refeps import refeps  # RefepsError + record shaping (mejor_match/simplify)
 from app.core import format
 from app.core import i18n
+from app.core import tz
 from app.modules.turnos import schedule_policy as _schedule_policy
 from app.modules.turnos import booking_requests as bkr
 
@@ -47,12 +48,29 @@ def _approved_by_doctor_art():
         dt = r.get("turno_dt")
         if not (nombre or mid) or dt is None:
             continue
-        local = dt.astimezone(bkr._ART) if dt.tzinfo else dt.replace(tzinfo=timezone.utc).astimezone(bkr._ART)
+        local = _art_wall(dt)
+        if local is None:
+            continue
         # By id when the row has one (2026-10-23); the name only for legacy
         # rows without it — _doctor_busy_slots reads both keys.
         key = f"id:{mid}" if mid else "nombre:" + site_base._norm_name(nombre)
         out.setdefault(key, set()).add((local.strftime("%Y-%m-%d"), local.strftime("%H:%M")))
     return out
+
+
+def _art_wall(value):
+    """A stored moment as the installation's wall clock (naive), or None.
+    The columns are TIMESTAMPTZ; a naive value (an ISO string without an
+    offset) is UTC, as Postgres hands it over — one rule for the whole queue."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    aware = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return aware.astimezone(tz.tzinfo()).replace(tzinfo=None)
 
 
 def _doctor_busy_slots(ocupados_por_medico, medico):
@@ -86,7 +104,11 @@ def _requested_doctor_name(s, pedido):
         from app.patient_web import catalog
         mid = None
         if pedido and pedido.get("dia") and pedido.get("hora"):
-            mid = bkr._resolve_slot_doctor(s.get("servicio_id"), pedido["dia"], pedido["hora"])
+            # Read the windows as they were when the request was sent: the
+            # doctor named must not change once a second window reaches the day.
+            mid = bkr._resolve_slot_doctor(s.get("servicio_id"), pedido["dia"], pedido["hora"],
+                                           now=_art_wall(s.get("created")), prefer=s.get("slot_medico_id"),
+                                           live=False)
         mid = mid or s.get("slot_medico_id")
         medico = catalog.doctor_by_id(mid) if mid else None
         return format.person_name((medico or {}).get("nombre")) or ""
@@ -94,7 +116,40 @@ def _requested_doctor_name(s, pedido):
         return ""
 
 
-def _suggested_doctor(s, ocupados_por_medico, pedido=None):
+def _service_agenda(servicio_id):
+    """(servicio, [(doctor, slots)]) of the service's candidate doctors, each with every day of the window
+    (the patient's grid skips full days, so the slot she picked can lie past the first six agenda days);
+    (None, []) when the catalog or the service is unknown, and for lab work, which has no doctor by design
+    (an explicit rule, not an accident of «no candidates»: it has the roster's technician)."""
+    from app.patient_web import site_availability
+    try:
+        from app.patient_web import catalog
+        medicos = catalog.doctors() or []
+    except Exception:  # noqa: BLE001
+        return None, []
+    servicio = bkr._service_full(servicio_id)
+    if not servicio or bkr._is_lab(servicio):
+        return None, []
+    from app.modules.turnos import doctor_windows, schedule_policy
+    candidatos = [m for m in schedule_policy.pool(servicio, medicos, keep=schedule_policy.person)
+                  if schedule_policy.has_schedule(servicio) or schedule_policy.doctor_has_schedule(m)]
+    if servicio.get("cluster") in _CATCHALL_CLUSTERS:
+        candidatos = [m for m in candidatos
+                      if _specialty_matches_service(m.get("especialidad"), servicio.get("nombre"))]
+    por_medico = []
+    for m in candidatos:
+        try:
+            slots = [slot for filtered in doctor_windows.for_service(m, servicio)
+                     for slot in site_availability._agenda_slots(filtered, service=servicio,
+                         doctor=None if schedule_policy.has_schedule(servicio) else m,
+                         all_days=True)]
+        except Exception:  # noqa: BLE001
+            continue
+        por_medico.append((m, slots))
+    return servicio, por_medico
+
+
+def _suggested_doctor(s, ocupados_por_medico, pedido=None, memo=None):
     """{"nombre","slot_iso"} of the service's next available doctor.
 
     `pedido` ({"dia","hora"}, the slot the patient picked in the wizard)
@@ -105,27 +160,23 @@ def _suggested_doctor(s, ocupados_por_medico, pedido=None):
     chronological appointment wins. If there's no preferred opening, the
     first available one is used. Lab work stays without a doctor by design.
     """
-    from app.patient_web import site_availability, site_base
-    try:
-        from app.patient_web import catalog
-        medicos = catalog.doctors() or []
-    except Exception:  # noqa: BLE001
+    from app.patient_web import site_base
+    # The queue asks once per pending request, and the service's whole agenda
+    # (every doctor, every day of the window) is the same for all the requests
+    # of one service: `memo` (one per queue read) computes it once per service.
+    sid = s.get("servicio_id")
+    if memo is not None and sid in memo:
+        servicio, por_medico = memo[sid]
+    else:
+        servicio, por_medico = _service_agenda(sid)
+        if memo is not None:
+            memo[sid] = (servicio, por_medico)
+    if not servicio or not por_medico:
         return None
-    servicio = bkr._service_full(s.get("servicio_id"))
-    if not servicio:
-        return None
-    if bkr._is_lab(servicio):
-        # Explicit rule, not an accident of "no candidates": lab work has
-        # no doctor, it has the roster's technician.
-        return None
-    from app.modules.turnos import doctor_windows, schedule_policy
-    candidatos = [m for m in schedule_policy.pool(servicio, medicos, keep=schedule_policy.person)
-                  if schedule_policy.has_schedule(servicio) or schedule_policy.doctor_has_schedule(m)]
-    if servicio.get("cluster") in _CATCHALL_CLUSTERS:
-        candidatos = [m for m in candidatos
-                      if _specialty_matches_service(m.get("especialidad"), servicio.get("nombre"))]
     disponibles = []
-    pref = bkr._norm_specialty(s.get("preferencia_horario"))
+    # only the first segment before " · " is the band: «desde mañana» or a
+    # tapped «Mañana» after it is a date (reports._band_from_preference)
+    pref = bkr._norm_specialty(str(s.get("preferencia_horario") or "").split(" · ")[0])
 
     def _franja(hora):
         try:
@@ -137,30 +188,34 @@ def _suggested_doctor(s, ocupados_por_medico, pedido=None):
         return "tarde" if h >= 13 else "manana"
 
     pref_franja = "noche" if "noche" in pref else "tarde" if "tarde" in pref else "manana" if "manana" in pref else ""
-    for m in candidatos:
-        try:
-            slots = [slot for filtered in doctor_windows.for_service(m, servicio)
-                     for slot in site_availability._agenda_slots(filtered, service=servicio,
-                         doctor=None if schedule_policy.has_schedule(servicio) else m)]
-        except Exception:  # noqa: BLE001
-            continue
+    for m, slots in por_medico:
         ocupados = _doctor_busy_slots(ocupados_por_medico, m)
         for slot in slots:
             dia_iso, hora = slot.get("dia"), slot.get("hora")
             if not dia_iso or not hora or (dia_iso, hora) in ocupados:
                 continue
-            disponibles.append((dia_iso, hora, str(m.get("nombre") or ""), _franja(hora)))
+            disponibles.append((dia_iso, hora, str(m.get("nombre") or ""), _franja(hora), m.get("id")))
     if not disponibles:
         return None
     if pedido and pedido.get("dia") and pedido.get("hora"):
         asignado = site_base._norm_name(s.get("medico_asignado"))
         exactos = [d for d in disponibles if (d[0], d[1]) == (pedido["dia"], pedido["hora"])]
         if exactos:
-            exactos.sort(key=lambda d: (0 if asignado and site_base._norm_name(d[2]) == asignado else 1, d[2]))
-            dia_iso, hora, nombre, _ = exactos[0]
+            # The minute's owner as the submit check saw it (the doctor whose
+            # window reaches it when the request was sent, or the one the
+            # patient pinned), then the doctor already assigned, then the name.
+            try:
+                dueno = bkr._resolve_slot_doctor(s.get("servicio_id"), pedido["dia"], pedido["hora"],
+                                                 now=_art_wall(s.get("created")),
+                                                 prefer=s.get("slot_medico_id"), live=False)
+            except Exception:  # noqa: BLE001 — the queue never breaks over a suggestion
+                dueno = None
+            exactos.sort(key=lambda d: (0 if dueno and str(d[4]) == str(dueno) else 1,
+                                        0 if asignado and site_base._norm_name(d[2]) == asignado else 1, d[2]))
+            dia_iso, hora, nombre, _, _ = exactos[0]
             return {"nombre": nombre, "slot_iso": f"{dia_iso}T{hora}:00-03:00", "pedido": True}
     disponibles.sort(key=lambda x: (0 if pref_franja and x[3] == pref_franja else 1, x[0], x[1], x[2]))
-    dia_iso, hora, nombre, _ = disponibles[0]
+    dia_iso, hora, nombre, _, _ = disponibles[0]
     return {"nombre": nombre, "slot_iso": f"{dia_iso}T{hora}:00-03:00"}
 
 
@@ -182,6 +237,22 @@ def _add_case_summaries(admin_rows):
             r["caso_chat"] = True
 
 
+def _add_emails(admin_rows):
+    """The email of the account behind each request (the same person `patient_contact.contacto` names),
+    as `email` for the turno card; absent when the account has none or it is the contact already shown.
+    One batched read; best-effort. Rides the clinical read the caller already logs."""
+    try:
+        from app.core import db_clinical, patient_contact
+        cuentas = db_clinical.users_by_dnis(patient_contact.personas_de(admin_rows))
+        for r in admin_rows:
+            mail = patient_contact.email_de(r.get("dni"), r.get("solicitante_dni"), cuentas,
+                                            r.get("contacto"))
+            if mail:
+                r["email"] = mail
+    except Exception:  # noqa: BLE001 — the queue never goes down over the email
+        return
+
+
 def staff_case_chat(identity, sid):
     """GET /api/admin/requests/<id>/case-chat — «Ver conversación»: the
     whole «Contanos tu caso» chat of one request. Clinical data, so the
@@ -201,6 +272,26 @@ def staff_case_chat(identity, sid):
         return 404, {"error": i18n.t_or("admin.srv.error.caso_sin_chat",
                                         "esta solicitud no tiene conversación", i18n.active())}
     return 200, {"resumen": data.get("resumen") or {}, "mensajes": data["mensajes"]}
+
+
+def staff_request_detail(identity, sid):
+    """GET /api/admin/requests/<id> — one request, as the queue shows it, for the doctor calendar's card
+    (the card opens for every turno of the calendar, not only those the queue list carries). Same scope as
+    every staff action on one request (`_staff_row_or_error`: a doctor only their own patients, a
+    center-scoped account only its centers; what it cannot see answers 404) and the same clinical access
+    log as the list (`solicitudes`), the refused attempt on a request that exists included."""
+    row, err = bkr._staff_row_or_error(identity, sid)
+    vista = row if row is not None else store.get_booking_request(sid)
+    if vista:
+        from app.core import access_log
+        access_log.record(identity, "solicitudes", vista.get("dni"), target_id=sid,
+                          allowed=err is None)
+    if err is not None:
+        return err
+    r = bkr._admin_row(row)
+    _add_case_summaries([r])
+    _add_emails([r])
+    return 200, {"solicitud": r}
 
 
 def _admin_list_core(identity, qs):
@@ -248,13 +339,20 @@ def _admin_list_core(identity, qs):
     # history without one request per patient. The current mark stays on the
     # request, the log lives under ``asistencia.historial``.
     try:
-        asistencia = store.attendance_summary_by_dnis(
-            [r.get("dni") for r in admin_rows], bkr._no_show_limit())
+        # Each row reads the history of its own world: a Zoonosis row never shows the hospital's
+        # no-shows nor the other way round (2026-11-27). One read per world present in the page.
+        por_mundo = {}
         for r in admin_rows:
-            r["asistencia_resumen"] = asistencia.get(
-                str(r.get("dni") or ""), {"visitas": 0, "presentes": 0, "faltas": 0,
-                                            "bloqueado_web": False, "historial": []})
-            r["no_show_limit"] = bkr._no_show_limit()
+            por_mundo.setdefault(store.attendance_world(r.get("centro_slug")), []).append(r)
+        for mundo, filas in por_mundo.items():
+            dnis = [r.get("dni") for r in filas]
+            asistencia = (store.attendance_summary_by_dnis(dnis, bkr._no_show_limit(), mundo=mundo)
+                          if mundo else store.attendance_summary_by_dnis(dnis, bkr._no_show_limit()))
+            for r in filas:
+                r["asistencia_resumen"] = asistencia.get(
+                    str(r.get("dni") or ""), {"visitas": 0, "presentes": 0, "faltas": 0,
+                                                "bloqueado_web": False, "historial": []})
+                r["no_show_limit"] = bkr._no_show_limit()
     except Exception:  # noqa: BLE001 — the clinical queue never goes down over the auxiliary summary
         for r in admin_rows:
             r["asistencia_resumen"] = {"visitas": 0, "presentes": 0, "faltas": 0,
@@ -263,12 +361,18 @@ def _admin_list_core(identity, qs):
     # The same ranking that orders the patient list, so the queue and the
     # profile say the same thing about the same patient. Best-effort by contract.
     from app.modules.turnos import patient_ranking
-    rank = patient_ranking.by_dnis([r.get("dni") for r in admin_rows])
-    for r in admin_rows:
-        r["ranking"] = rank.get(str(r.get("dni") or ""), patient_ranking.neutral())
+    por_mundo = {}
+    for r in admin_rows:  # the same split as the attendance summary above
+        por_mundo.setdefault(store.attendance_world(r.get("centro_slug")), []).append(r)
+    for mundo, filas in por_mundo.items():
+        dnis = [r.get("dni") for r in filas]
+        rank = patient_ranking.by_dnis(dnis, mundo=mundo) if mundo else patient_ranking.by_dnis(dnis)
+        for r in filas:
+            r["ranking"] = rank.get(str(r.get("dni") or ""), patient_ranking.neutral())
     pendientes = [r for r in admin_rows if r.get("estado") == "pendiente"]
     if pendientes:
         ocupados_por_medico = _approved_by_doctor_art()
+        agendas = {}   # one agenda computation per service, not per request
         for r in pendientes:
             # The exact slot the patient picked (its hold). The panel shows it
             # and preselects it while free; taken → says so, preselects nothing
@@ -280,7 +384,7 @@ def _admin_list_core(identity, qs):
             r["turno_pedido"] = None
             r["medico_pedido"] = _requested_doctor_name(r, pedido)
             try:
-                r["medico_sugerido"] = _suggested_doctor(r, ocupados_por_medico, pedido)
+                r["medico_sugerido"] = _suggested_doctor(r, ocupados_por_medico, pedido, memo=agendas)
                 if pedido and pedido.get("dia") and pedido.get("hora"):
                     r["turno_pedido"] = {
                         "dia": pedido["dia"], "hora": pedido["hora"],
@@ -302,6 +406,7 @@ def _admin_list_core(identity, qs):
     # K10: cada solicitud lleva la lectura IA de su orden (diagnóstico,
     # prácticas) — una fila del registro de accesos por paciente mostrado.
     _add_case_summaries(admin_rows)
+    _add_emails(admin_rows)
     from app.core import access_log
     access_log.record_many(identity, "solicitudes",
                            [(r.get("dni"), r.get("id")) for r in admin_rows])
@@ -311,14 +416,16 @@ def _admin_list_core(identity, qs):
     # Sin envío del servidor a HSI, la mesa carga las aprobadas con su
     # extensión (2026-10-27, d1122568): «hsi_extension» es la tienda cuando
     # este sitio es uno de los suyos, y entonces el panel ofrece el botón.
+    # Zoonosis never gets either: animals do not go to HSI (same rule as «Pacientes de hoy»).
     emr = bkr._emr_sync_enabled()
+    sin_extension = emr or admin_auth.is_zoonosis_identity(identity)
     from app.core import hsi_extension
     return 200, {"solicitudes": admin_rows, "total": total,
                 "emr_sync_active": emr,
-                "hsi_extension": None if emr else hsi_extension.store_url(),
+                "hsi_extension": None if sin_extension else hsi_extension.store_url(),
                 # dónde se instala, mientras la computadora no la tenga
                 # (the reference-deployment counterpart, 2026-10-27)
-                "hsi_instalar": None if emr else hsi_extension.install(),
+                "hsi_instalar": None if sin_extension else hsi_extension.install(),
                 "medicos_por_servicio": _doctor_pool_by_service()}
 
 

@@ -16,7 +16,7 @@ _env.process_defaults(TURNOS_ADMIN_PASS="test-pass-123")
 _env.process_set(TURNOS_ADMIN_TOTP_SECRET="", TURNOS_TURNSTILE_SECRET="", TURNOS_NO_SHOW_LIMIT="3")
 
 from app.auth import admin_auth  # noqa: E402
-from app.core import db_booking  # noqa: E402
+from app.core import db_attendance, db_booking  # noqa: E402
 from app.core import db_hsi  # noqa: E402
 from app.modules.turnos import hsi_journal  # noqa: E402
 from app.modules.turnos import booking_create  # noqa: E402
@@ -61,14 +61,14 @@ class AttendanceDbTests(unittest.TestCase):
         ids = [_past_request("30111222") for _ in range(3)]
         for sid in ids:
             db_booking.mark_attendance(sid, "ausente", "operadora")
-        summary = db_booking.attendance_summary_dni("30111222", 3)
+        summary = db_attendance.attendance_summary_dni("30111222", 3)
         self.assertEqual(summary["visitas"], 3)
         self.assertEqual(summary["presentes"], 0)
         self.assertEqual(summary["faltas"], 3)
         self.assertTrue(summary["bloqueado_web"])
 
         db_booking.mark_attendance(ids[0], "presente", "operadora")
-        summary = db_booking.attendance_summary_dni("30111222", 3)
+        summary = db_attendance.attendance_summary_dni("30111222", 3)
         self.assertEqual(summary["visitas"], 3)
         self.assertEqual(summary["presentes"], 1)
         self.assertEqual(summary["faltas"], 2)
@@ -78,6 +78,44 @@ class AttendanceDbTests(unittest.TestCase):
         self.assertEqual(summary["historial"][0]["a_asistencia"], "presente")
         self.assertIsInstance(summary["historial"][0]["created"], str)
 
+    def test_zoonosis_and_the_hospital_do_not_count_each_others_absences(self):
+        """Three missed castrations block the web inside Zoonosis and leave the hospital open, and
+        the other way round; with no animal center there is one world, as before (2026-11-27)."""
+        def absent(dni, servicio, centro, n=3):
+            for _ in range(n):
+                sid = db_booking.create_booking_request(dni, "Ana", "Prueba", "1980-01-01", "wa:1",
+                                                        servicio, centro)
+                db_booking.approve(sid, datetime.now(_ART) - timedelta(days=1), {"estado": "skip"})
+                db_booking.mark_attendance(sid, "ausente", "operadora")
+        zoo, hosp = ("zoo", ("zoonosis",)), ("hospital", ("zoonosis",))
+        absent("30111230", "castracion-perro", "zoonosis")
+        absent("30111231", "cardio", "centro")
+        absent("30111231", "castracion-gato", "zoonosis", n=1)
+        en = lambda dni, mundo: db_attendance.attendance_summary_dni(dni, 3, mundo)   # noqa: E731
+        self.assertEqual((en("30111230", zoo)["faltas"], en("30111230", zoo)["bloqueado_web"]), (3, True))
+        self.assertEqual((en("30111230", hosp)["faltas"], en("30111230", hosp)["bloqueado_web"]), (0, False))
+        self.assertEqual(en("30111230", hosp)["historial"], [])
+        self.assertEqual((en("30111231", hosp)["faltas"], en("30111231", hosp)["bloqueado_web"]), (3, True))
+        self.assertEqual((en("30111231", zoo)["faltas"], en("30111231", zoo)["bloqueado_web"]), (1, False))
+        self.assertEqual(len(en("30111231", zoo)["historial"]), 1)
+        # one world (no animal center, or a caller that does not say): everything counts, as before
+        self.assertEqual(en("30111231", None)["faltas"], 4)
+        self.assertEqual(en("30111231", ("hospital", ()))["faltas"], 4)
+        # the ranking's history is split the same way
+        filas = lambda mundo: len(db_attendance.booking_requests_for_ranking(["30111231"], mundo=mundo))  # noqa: E731
+        self.assertEqual((filas(hosp), filas(zoo), filas(None)), (3, 1, 4))
+
+    def test_an_hsi_absence_is_the_hospitals_alone(self):
+        db_hsi.hsi_mirror_patient("502", "30111232", {"id": "502", "document_number": "30111232"})
+        db_hsi.hsi_mirror_appointment("602", "11", "502", {
+            "id": "602", "schedule_id": "11", "patient_id": "502",
+            "scheduled_at": "2026-07-10T09:00:00-03:00", "state": "no_show",
+            "patient": {"id": "502", "document_number": "30111232"},
+        })
+        zoo, hosp = ("zoo", ("zoonosis",)), ("hospital", ("zoonosis",))
+        self.assertEqual(db_attendance.attendance_summary_dni("30111232", 3, hosp)["faltas_hsi"], 1)
+        self.assertEqual(db_attendance.attendance_summary_dni("30111232", 3, zoo)["faltas"], 0)
+
     def test_unlinked_hsi_absence_counts_once_and_is_visible_in_history(self):
         db_hsi.hsi_mirror_patient("501", "30111225", {"id": "501", "document_number": "30111225"})
         db_hsi.hsi_mirror_appointment("601", "11", "501", {
@@ -85,7 +123,7 @@ class AttendanceDbTests(unittest.TestCase):
             "scheduled_at": "2026-07-10T09:00:00-03:00", "state": "no_show",
             "patient": {"id": "501", "document_number": "30111225"},
         })
-        summary = db_booking.attendance_summary_dni("30111225", 3)
+        summary = db_attendance.attendance_summary_dni("30111225", 3)
         self.assertEqual(summary["visitas"], 1)
         self.assertEqual(summary["faltas"], 1)
         self.assertEqual(summary["faltas_hsi"], 1)
@@ -96,7 +134,7 @@ class AttendanceDbTests(unittest.TestCase):
         sid = _past_request("30111225")
         db_booking.update_hsi(sid, {"estado": "ok", "appointment_id": "601", "patient_id": "501"})
         db_booking.mark_attendance(sid, "ausente", "HSI", origen="hsi", exigir_no_futuro=False)
-        summary = db_booking.attendance_summary_dni("30111225", 3)
+        summary = db_attendance.attendance_summary_dni("30111225", 3)
         self.assertEqual(summary["faltas"], 1)
         self.assertEqual(summary["faltas_hsi"], 0)
 

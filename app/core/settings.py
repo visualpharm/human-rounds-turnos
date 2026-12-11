@@ -16,6 +16,8 @@ unusable value falls back to the default:
     WorkerSettings        the stalled-worker threshold       the queue worker; a non-number is exit 2
     DatabaseSettings      DATABASE_URL, the migration URL    environment, then the env file (a blank value is unset)
     InstallationSettings  public origin, required packs      environment, then the env file (an empty value is unset)
+    AiSettings            provider pin, referral reading     environment, then the env file (an empty value is unset)
+    FilesSettings         where patient files are kept       environment, then the env file (an empty value is unset)
 
 A parse that raises raises the very ValueError its reader raised before (`int()`'s, `float()`'s), not
 pydantic's wrapper. The env file is opened only when a field of the class is not set in the environment.
@@ -51,6 +53,7 @@ WEB_LOCK_TIMEOUT_DEFAULT = 5.0
 WORKER_GRACEFUL_TIMEOUT_DEFAULT = 20.0
 WORKER_HEALTH_PORT_DEFAULT = 7710
 WORKER_STALLED_DEFAULT = 30.0
+HEAVY_MAX_QUEUED_DEFAULT = 20
 
 
 # ---- the parses (each one is what its call site did before) ----------------------------------------------
@@ -71,6 +74,11 @@ def _exactly_one(raw):
 
 def _one_after_strip(raw):
     return raw.strip() == "1"
+
+
+def _not_zero(raw):
+    # «off», «false» and «no» switch off too: an operator who writes one of them means off.
+    return raw.strip().lower() not in ("0", "false", "off", "no")
 
 
 def size_or(raw, default):
@@ -274,6 +282,12 @@ class ProcessSettings(_ProcessKeys):
     # Loopback port of the queue worker's own health endpoint (worker.py).
     worker_health_port: Annotated[int, _number_or(int, WORKER_HEALTH_PORT_DEFAULT)] = Field(
         WORKER_HEALTH_PORT_DEFAULT, validation_alias="TURNOS_WORKER_HEALTH_PORT")
+    # The queue worker's processes, `<group>:<concurrency>,...`, as written (`core.queue_infra.worker_groups()`
+    # is its one parse; unset = `periodic:1,heavy:2,bulk:1`).
+    worker_groups: str | None = Field(None, validation_alias="TURNOS_WORKER_GROUPS")
+    # Jobs waiting in the queue `heavy` above which a new one is not queued but answered "later" (core/jobs.py).
+    heavy_max_queued: Annotated[int, _size(HEAVY_MAX_QUEUED_DEFAULT)] = Field(
+        HEAVY_MAX_QUEUED_DEFAULT, validation_alias="TURNOS_HEAVY_MAX_QUEUED")
     # The fail-closed outbound kill switch (core/outbound_guard.py).
     outbound_kill: Annotated[bool, _raw_text(_one_after_strip)] = Field(False, validation_alias="TURNOS_OUTBOUND_KILL")
     # `config.get()`: env/.env win over the panel's overrides (core/config.py `locked`).
@@ -338,6 +352,34 @@ class InstallationSettings(_ProcessKeys):
     required_packs: str | None = Field(None, validation_alias="TURNOS_REQUIRED_PACKS")
 
 
+class FilesSettings(_ProcessKeys):
+    """Where patient files are kept (core/file_store.py): the data volume, or an S3-compatible server inside
+    the installation that the web and a separate worker service both reach. The environment, then the env
+    file; an empty value counts as unset. The store checks that the S3 set is complete, not this class."""
+
+    _reads_env_file: ClassVar[bool] = True
+
+    @staticmethod
+    def _env_counts(value):
+        return value not in (None, "")
+
+    # `local` (the data volume, the default) or `s3`.
+    backend: Annotated[str, _raw_text(_stripped)] = Field("local", validation_alias="TURNOS_FILES_BACKEND")
+    # The store's endpoint: HTTPS, or plain HTTP on an internal name only (core/file_store.validate_endpoint).
+    s3_endpoint: Annotated[str, _raw_text(_stripped)] = Field("", validation_alias="TURNOS_FILES_S3_ENDPOINT")
+    # The bucket that holds the files.
+    s3_bucket: Annotated[str, _raw_text(_stripped)] = Field("", validation_alias="TURNOS_FILES_S3_BUCKET")
+    # The access key id of the store's credential.
+    s3_key_id: Annotated[str, _raw_text(_stripped)] = Field("", validation_alias="TURNOS_FILES_S3_KEY_ID")
+    # The secret of the store's credential.
+    s3_secret: Annotated[str, _raw_text(_stripped)] = Field("", validation_alias="TURNOS_FILES_S3_SECRET")
+    # The SigV4 signing region the server expects.
+    s3_region: Annotated[str, _raw_text(_stripped)] = Field("auto", validation_alias="TURNOS_FILES_S3_REGION")
+    # Ask the server to encrypt every object (SSE-S3); `0` only for a server whose bucket encrypts by itself.
+    s3_sse: Annotated[bool, _raw_text(_not_zero)] = Field(
+        True, validation_alias="TURNOS_FILES_S3_SSE")
+
+
 class AnalyticsSettings(_ProcessKeys):
     """The anonymous analytics stream (turnos/analytics_export.py). Off unless `TURNOS_ANALYTICS=1`: on, the
     installation's own database collects page/search/step events and a daily public-schedule snapshot, and
@@ -351,8 +393,28 @@ class AnalyticsSettings(_ProcessKeys):
         400, validation_alias="TURNOS_ANALYTICS_RETENTION_DAYS")
 
 
+class AiSettings(_ProcessKeys):
+    """How the external AI may be used, decided by whoever runs the installation, never from the panel: the
+    environment, then the env file; an empty value counts as unset. Both are on unless set to `0`, and with
+    no AI key (or `TURNOS_AI_DISABLED=1`) neither changes anything: there is no AI to restrict."""
+
+    _reads_env_file: ClassVar[bool] = True
+
+    @staticmethod
+    def _env_counts(value):
+        return value not in (None, "")
+
+    # 0 = off; on, every OpenRouter call of the shared cloud profile is served only by Google Vertex, with no
+    # fallback to another provider and only on zero-data-retention endpoints (ai/ai_client.py `provider_pin`).
+    provider_pin: Annotated[bool, _raw_text(_not_zero)] = Field(True, validation_alias="TURNOS_AI_PROVIDER_PIN")
+    # 0 = the referral and studies reading never calls the AI: every upload goes to the desk's manual review,
+    # as with no AI key (ai/ai_referral.py `reading_enabled`).
+    referral_reading: Annotated[bool, _raw_text(_not_zero)] = Field(
+        True, validation_alias="TURNOS_AI_REFERRAL_READING")
+
+
 CLASSES = (ServerSettings, ProcessSettings, WorkerSettings, DatabaseSettings, InstallationSettings,
-           AnalyticsSettings)
+           AnalyticsSettings, AiSettings)
 
 
 def declared_names():

@@ -112,7 +112,7 @@ def sources(medico, services=None):
         from app.patient_web import site_availability
         for s in pool:
             if (s.get("_borrado") or schedule_policy.has_schedule(s) or not schedule_policy.belongs(medico, s)
-                    or not site_availability._offers_appointments(s)):
+                    or not site_availability._books_by_mode(s)):
                 continue
             out += [{"franjas": _bands(a), "excepciones": a.get("excepciones") or [],
                      "centro": s.get("centro"), "servicio": s.get("id")}
@@ -139,13 +139,13 @@ def windows_of_day(fuentes, dia):
         d = dia if isinstance(dia, date) else date.fromisoformat(str(dia)[:10])
     except ValueError:
         return []
-    weekday = d.isoweekday() % 7
+    from app.modules.turnos import schedule_policy
     seen = set()
     for src in fuentes:
         excs = site_availability._day_exceptions(src.get("excepciones") or [], d.isoformat())
         if any(e.get("tipo") == "cerrado" for e in excs):
             continue
-        ventanas = [fr for fr in src.get("franjas") or [] if isinstance(fr, dict) and weekday in (fr.get("dias") or [])]
+        ventanas = schedule_policy.bands_for_day(src.get("franjas"), d)
         ventanas += [e for e in excs if e.get("tipo") == "extra"]
         for v in ventanas:
             desde, hasta = hhmm(v.get("desde")), hhmm(v.get("hasta"))

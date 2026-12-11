@@ -447,7 +447,7 @@ class TestMonitorsAreWired(unittest.TestCase):
         _env.set_env(self, TURNOS_SENTRY_SIGNALS=None, TURNOS_SENTRY_DSN=None)
         worker._register_jobs(App())
         self.assertNotIn("worker.maintenance.launch_signals", names)
-        self.assertEqual(worker._maint_tasks(), worker._MAINT_TASKS)
+        self.assertNotIn("worker.maintenance.launch_signals", worker._maint_tasks())
         self.assertNotIn("worker.maintenance.launch_signals", worker._allowed_task_names())
         _env.set_env(self, TURNOS_SENTRY_SIGNALS="crons", TURNOS_SENTRY_DSN=_DSN)
         names.clear()
@@ -863,14 +863,13 @@ class TestSwallowedAfterSave(unittest.TestCase):
             self.assertEqual(mail.deliver("a@b.co", "s", "t"), mail.SKIPPED)
         self.assertFalse(hasattr(mail, "unsendable"), "one function decides; no second copy of its conditions")
 
-    def test_a_new_request_reports_a_lost_hold_link_and_a_lost_reading(self):
+    def test_a_new_request_reports_a_lost_reading(self):
+        # (the slot hold is bound inside the request's own transaction: there is no «lost link» to report)
         from types import SimpleNamespace
         from app.modules.turnos import booking_create
         store = booking_create.store
-        b = SimpleNamespace(sid="41", slot_dt=object(), hold_token="t", stored_ai={"x": 1}, dni=_DNI,
+        b = SimpleNamespace(sid="41", stored_ai={"x": 1}, dni=_DNI,
                             nombre=_FIRST, apellido=_LAST, servicio_id="eco-abdominal", orden_filename=None)
-        with patch.object(store, "hold_link_booking_request", side_effect=RuntimeError(_DNI)):
-            self._swallowed(lambda: self.assertIsNone(booking_create._step_link_hold(b)), "booking_hold_link_failed")
         with patch.object(booking_create.ai_referral, "reconcile_with_request", return_value={}), \
                 patch.object(store, "save_ai", side_effect=RuntimeError(_DNI)):
             self._swallowed(lambda: self.assertIsNone(booking_create._step_analysis(b)), "booking_ai_save_failed")
@@ -892,7 +891,8 @@ class TestSwallowedAfterSave(unittest.TestCase):
             def request():
                 with open(pending, "wb") as fh:
                     fh.write(b"%PDF-1.4")
-                return SimpleNamespace(sid="41", pending_path=pending, orden_token="tok", orden_bytes=b"%PDF-1.4",
+                return SimpleNamespace(sid="41", pending_path=pending, pending_ref={"orden_path": pending},
+                                       orden_token="tok", orden_bytes=b"%PDF-1.4",
                                        orden_mime="application/pdf", orden_filename="orden.pdf")
 
             with patch.object(booking_create.bkr, "REFERRALS_DIR", folder), \
@@ -902,8 +902,7 @@ class TestSwallowedAfterSave(unittest.TestCase):
                     self._swallowed(lambda: booking_create._step_referral_file(b), "booking_referral_failed")
                 self.assertTrue(b.orden_path, "the file itself was stored")
                 b = request()
-                with patch.object(booking_create.os, "replace", side_effect=OSError(28, "full")), \
-                        patch("shutil.copyfile", side_effect=OSError(28, "full")), \
+                with patch.object(booking_create.referral_storage, "put", side_effect=OSError(28, "full")), \
                         patch.object(store, "set_referral") as linked:
                     self._swallowed(lambda: booking_create._step_referral_file(b), "booking_referral_failed")
                 self.assertIsNone(b.orden_path)
@@ -963,8 +962,7 @@ class TestNewCodesLeaveAsCodes(_Sdk):
     def test_each_code_of_2026_11_10_reaches_the_tracker_as_its_code_alone(self):
         codes = ("notify_received_failed", "notify_approved_failed", "notify_rejected_failed",
                  "notify_cancelled_failed", "reminder_failed", "interview_reminder_failed", "booking_referral_failed",
-                 "booking_ai_save_failed",
-                 "booking_hold_link_failed", "db_unavailable")
+                 "booking_ai_save_failed", "db_unavailable")
         with patch.object(launch_signals, "count"):
             for code in codes:
                 self.assertIn(code, launch_signals.FAILURE_CODES)

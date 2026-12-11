@@ -205,13 +205,24 @@ async def login_screen(request: Request):
     pairs = list(request.query_params.multi_items())
     # `via=portal` marks the way back from the portal's sign-in (below).
     via_portal = ("via", _VIA_PORTAL) in pairs
-    pairs = [p for p in pairs if p != ("via", _VIA_PORTAL)]
+    # `password=1` asks the demo for its password form (the owner account).
+    own_password = ("password", "1") in pairs
+    pairs = [p for p in pairs if p not in (("via", _VIA_PORTAL), ("password", "1"))]
     next_param = pairs[0][1] if len(pairs) == 1 and pairs[0][0] == "next" else ""
     safe_next = admin_navigation.canonical_admin_target(next_param)
     if not safe_next:
         safe_next = "/admin"
 
     from app.auth import staff_portal
+    # The public demo never shows a password form: the sign-in gate (and so every
+    # «your session ended» redirect) opens the demo account by itself and comes
+    # back to the screen the visitor was on.
+    if not own_password and not staff_portal.enabled() and not request.query_params.get("staff"):
+        from app.ops import demo_installation_router
+        demo_entry = demo_installation_router.admin_login_entry(request, safe_next)
+        if demo_entry:
+            return Response(status_code=303, headers={"Location": demo_entry,
+                                                      "Cache-Control": "no-store"})
     if staff_portal.enabled():
         # The portal is the login: an identified account goes straight in,
         # anyone else gets the one remedy that applies — no password form.

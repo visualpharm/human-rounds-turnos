@@ -69,9 +69,10 @@ def _urls():
                           for cid in catalog.doctor_clusters(m)}
         # The walk-in page («Demanda espontánea», a `"kind": "walkin"`
         # cluster) has content whenever any walk-in service exists.
-        hay_walkin = any(s.get("modo") == "walkin" and "grupos" not in
-                         (s.get("categoria"), s.get("cluster"))
-                         for s in catalog.services())
+        # The page's own list decides (a service whose appointment is given
+        # at an admission desk is not on it).
+        from app.patient_web import site_catalog
+        hay_walkin = bool(site_catalog._walkin_services())
         for cl in data_packs.compose("clusters.json"):
             if cl.get("id") and (cl["id"] in con_contenido
                                  or (cl.get("kind") == "walkin" and hay_walkin)):

@@ -88,8 +88,9 @@ test("Solicitudes with requests shows its tools; a search that hides every row k
     // No AI notice over the list: it rides with the reading of an open request (2026-11-09).
     await expect(page.locator("#sec-solicitudes [data-ai-notice]")).toHaveCount(0);
     await expect(page.locator(".sol-cols")).toBeVisible();
-    // Seven requests: a list read at a glance — no doctor/specialty/service/
-    // centre/analysis/suggestion select (FILTER_MIN_ROWS = 10), labels are
+    // Seven requests: a list read at a glance — no specialty/service/
+    // centre/analysis/suggestion select (FILTER_MIN_ROWS = 10), and the
+    // doctor is never a select unless one is already set (A5); labels are
     // the field names; on the phone the «Filtros» toggle goes with them
     // unless the state select (two states) is left.
     for (const id of ["#f-medico", "#f-especialidad", "#f-servicio", "#f-centro", "#f-verdict", "#f-sug"]) {
@@ -97,7 +98,7 @@ test("Solicitudes with requests shows its tools; a search that hides every row k
     }
     await expect(page.locator("#f-medico option").first()).toHaveText("Médico");
     await page.setViewportSize({ width: 390, height: 844 });
-    if (await page.locator("#f-estado").evaluate((el) => el.hidden)) await expect(page.locator("#adm-filter-toggle")).toBeHidden();
+    if (await page.locator("#f-estado").evaluate((el) => el.hidden)) await expect(page.locator("#sec-solicitudes [data-filter-toggle]")).toBeHidden();
     await page.setViewportSize({ width: 1440, height: 900 });
     await shots(page, "solicitudes-short", SHOTS2);
 

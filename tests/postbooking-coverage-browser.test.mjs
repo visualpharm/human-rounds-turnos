@@ -38,7 +38,7 @@ async function fixture(t, options = {}) {
   };
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', e => { if(e.type() === 'error' && e.text().includes('[service]')) t.diagnostic(e.text()); });
-  const modules = ['i18n','account-form','age','calendar-grid','dates','format','prep','turnstile','dependents'];
+  const modules = ['i18n','account-form','age','calendar-grid','dates','format','prep','turnstile','dependents','choice-tiles'];
   const manifest = Object.fromEntries(modules.map(n => [`platform/${n}.mjs`, `/static/platform/${n}.mjs`]));
   const catalog = Object.assign({}, ...['account.form','service','date'].map(n => JSON.parse(readFileSync(new URL(`locales/es/${n}.json`, root), 'utf8'))));
   await page.route('**/*', async route => {
@@ -82,7 +82,7 @@ async function fixture(t, options = {}) {
     if (path === '/fixture') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
       <style>html{box-sizing:border-box}*,*:before,*:after{box-sizing:inherit}body{margin:16px;font:16px/1.5 Arial,sans-serif;--font:Arial,sans-serif;--text:#24352d;--text-2:#4c5a51;--panel:#fff;--border:#ccd5cf;--accent:#14764f;--line:#ccd5cf}main{max-width:860px;margin:auto}.sec{min-width:0}a{color:var(--accent)}button,input{font:inherit}</style>
       <script>window.SANA_COUNTRY_PHONE=${JSON.stringify(country.phone)};window.SANA_I18N=${JSON.stringify({ active: options.lang || 'es', catalog: options.fallback ? {} : catalog })};window.SANA_STATIC=${JSON.stringify(manifest)};${options.service && !options.fresh ? 'history.replaceState({wzStep:"success",wzRequestId:77},"");' : ''}</script></head><body><main>
-      ${options.service ? `<h1 id="svc-title"></h1><div id="svc-steps"></div><div id="svc-sub"></div><div id="svc-form-host"></div><script id="svc-data" type="application/json">${JSON.stringify({ servicio: { id: 'demo', centro: 'demo', nombre: 'Consulta de prueba', modo: 'solicitud' }, centro: { name: 'Centro de prueba' } })}</script><script type="module">import {boot} from '/modules/turnos/service.mjs';boot();</script>` : `<h1>Solicitud enviada</h1><a id="receipt" href="/my-requests">Ver mis turnos</a><section id="coverage"></section><script type="module">import {renderPostbookingCoverage} from '/static/platform/account-form.mjs';window.mount=()=>renderPostbookingCoverage(document.querySelector('#coverage'),{requestId:77,userKey:'05123456'});window.stop=window.mount();</script>`}
+      ${options.service ? `<h1 id="svc-title"></h1><div id="svc-steps"></div><div id="svc-sub"></div><div id="svc-form-host"></div><script id="svc-data" type="application/json">${JSON.stringify({ servicio: { id: 'demo', centro: 'demo', nombre: 'Consulta de prueba', modo: 'solicitud' }, centro: { name: 'Centro de prueba' } })}</script><script type="module">import {boot} from '/modules/turnos/service.mjs';import * as upload from '/modules/turnos/wz-upload.mjs';import * as logic from '/modules/turnos/service-logic.mjs';boot({upload,logic});</script>` : `<h1>Solicitud enviada</h1><a id="receipt" href="/my-requests">Ver mis turnos</a><section id="coverage"></section><script type="module">import {renderPostbookingCoverage} from '/static/platform/account-form.mjs';window.mount=()=>renderPostbookingCoverage(document.querySelector('#coverage'),{requestId:77,userKey:'05123456'});window.stop=window.mount();</script>`}
       </main><button id="outside">Otra acción</button></body></html>` });
     return route.fulfill({ status: 404, body: 'Outside synthetic fixture scope' });
   });
@@ -134,6 +134,8 @@ test('one primary save, no «none»/«later», and query alone cannot save', asy
 });
 for (const reason of ['dependent', 'identity']) test(`${reason} does not render holder editor or write`, async t => {
   const f = await fixture(t, { reason });
+  // The module loads its own imports first: wait for its coverage GET, then for its status to settle.
+  await until(() => f.getCount(), 'the coverage GET is asked');
   await f.page.waitForFunction(() => !document.querySelector('[data-coverage-status]'));
   assert.equal(await f.page.locator('#sc-os-0').count(), 0);
   if (reason === 'dependent') assert.match(await f.page.locator('#coverage').textContent(), /admisión/);
@@ -185,7 +187,7 @@ for (const width of [320,390,1280]) for (const estado of ['aprobada','pendiente'
   assert.match(await f.page.locator('#svc-title').textContent(), estado === 'aprobada' ? /Turno confirmado/ : /Solicitud enviada/);
   assert.equal(await f.page.getByRole('link', { name: 'Contanos qué te pasa', exact: true }).count(), 1);
   assert.equal(await f.page.getByRole('link', { name: 'Ver mis turnos', exact: true }).count(), 0);
-  assert.equal(await f.page.locator('.wz-success-summary').evaluate(el => el.nextElementSibling.classList.contains('sc-postcoverage')), true);
+  assert.equal(await f.page.locator('.wz-success-turno').evaluate(el => el.nextElementSibling.classList.contains('sc-postcoverage')), true);
   await pick(f.page, 'Obra Social Sintética de Trabajadores Municipales', 'Agregar «Obra Social Sintética de Trabajadores Municipales» como obra social');
   const dir = process.env.TEST_POSTCOVERAGE_SCREENSHOT_DIR;
   if (dir) { mkdirSync(dir, { recursive: true }); await f.page.screenshot({ path: join(dir, `postcoverage-${estado}-${width}.png`), fullPage: true }); }

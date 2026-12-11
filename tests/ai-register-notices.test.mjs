@@ -11,7 +11,7 @@ const surfaces = [
   ["every booking order upload", "app/modules/turnos/wz-upload.mjs", "ai.notice.order", '<div class="wz-uploadzone"'],
   ["MCP connection", "static/platform/account.mjs", "ai.notice.mcp", 'id="acc-mcp-ver"'],
   ["DNI photo", "static/platform/account-form.mjs", "ai.notice.dni", 'id="sc-scan-f"'],
-  ["consultation", "app/modules/intake/admin-consult.mjs", "ai.notice.clinical", "updated + '<p class=\"cst-oneliner\">'"],
+  ["consultation", "app/modules/intake/admin-consult.mjs", "ai.notice.clinical", "updated + '<dl class=\"cst-dl cst-soap\">'"],
 ];
 
 test("interview identifies AI once in the first message instead of a duplicate heading notice", () => {
@@ -59,14 +59,21 @@ for (const [surface, filename, key, control] of surfaces) {
   });
 }
 
-test("consultation: the one AI notice is concatenated into the AI card, and the summary below is told not to repeat it", () => {
+test("consultation: the one AI notice is a mark beside the headline that opens its sentence, and the summary below is told not to repeat it", () => {
   const source = readFileSync(new URL("../app/modules/intake/admin-consult.mjs", import.meta.url), "utf8");
   // Built once...
   assert.equal(source.split('T("ai.notice.clinical"').length - 1, 1);
-  assert.match(source, /var aiNotice = '<p class="adm-ai-notice" data-ai-notice-inline="clinical">'/);
-  // ...and actually rendered, first thing inside the card that holds the AI text.
-  assert.ok(source.includes("'<div class=\"card cst-brief\">' + aiNotice + updated + '<p class=\"cst-oneliner\">'"));
+  // ...as a button (owner, 2026-11-30: the screen speaks medicine, the notice
+  // is a mark, not a paragraph) that opens the sentence right under the
+  // headline of the card that holds the drafted lines.
+  assert.match(source, /var aiNotice = '<button type="button" class="cst-ai-mark" data-ai-notice-inline="clinical" data-ai-toggle aria-expanded="false" aria-controls="cst-ai-text"/);
+  assert.ok(source.includes("\"</h3>\" + aiNotice + '</div><p class=\"cst-ai-text\" id=\"cst-ai-text\" hidden>' + esc(noticeText) + \"</p>\" + updated + '<dl class=\"cst-dl cst-soap\">'"));
   assert.equal(source.split("aiNotice +").length - 1, 1);
+  assert.match(source, /var noticeText = T\("ai\.notice\.clinical"/);
+  // The mark answers a click: the sentence is one tap away, never hover-only.
+  assert.match(source, /target\(event, "\[data-ai-toggle\]"\)[\s\S]{0,200}aiText\.hidden = !aiText\.hidden/);
+  // The screen itself never says «IA»: the headline is the day list's line.
+  assert.doesNotMatch(source, /ia_titulo|Resumen de la IA|de la IA/);
   // The patient summary would otherwise say it a second time.
   assert.match(source, /PatientSummary\.mount\(summaryHost, \{[^}]*aiNotice: false[^}]*\}\)/);
   // In-card notice: not the list-level marker the disclosure CSS hides.

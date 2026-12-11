@@ -1,0 +1,12 @@
+{
+  "booking.error.animal_required": "Choisis ton animal, ou ajoute-le à ton compte, pour demander ce rendez-vous.",
+  "booking.error.animal_required_action": "Ajouter mon animal",
+  "booking.error.animal_neutered": "{nombre} est déjà castré.",
+  "booking.error.animal_has_booking": "{nombre} a déjà un rendez-vous demandé pour ce service. Pour le modifier, annule-le dans Mes rendez-vous et demande-en un nouveau.",
+  "booking.error.question_unanswered": "Veuillez répondre à : {pregunta}",
+  "booking.error.question_unanswered_action": "Retourner aux questions",
+  "booking.error.animal_neutered_f": "{nombre} est déjà stérilisée.",
+  "booking.error.animal_wrong_species": "{servicio} ne convient pas à {nombre}.",
+  "booking.error.animal_wrong_species_action": "Demander {servicio}",
+  "booking.error.animal_choose_other_action": "Choisir un autre animal"
+}

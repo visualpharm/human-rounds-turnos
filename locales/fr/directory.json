@@ -20,7 +20,7 @@
   "directory.wait.none": "Aucun rendez-vous en ligne",
   "directory.wait.today": "Rendez-vous aujourd'hui",
   "directory.wait.tomorrow": "Rendez-vous demain",
-  "directory.wait.week_one": "Rendez-vous dans ~{n} semaine",
+  "directory.wait.weeks_one": "Rendez-vous dans ~{n} semaine",
   "directory.wait.weeks": "Rendez-vous dans ~{n} semaines",
   "directory.walkin_sub": "Sans rendez-vous, par ordre d'arrivée"
 }

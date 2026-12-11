@@ -386,6 +386,21 @@ class RecuperoTestCase(_CatalogoStubMixin, unittest.TestCase):
         self.assertEqual(j["sin_dato"], 1)
         self.assertAlmostEqual(j["kpis"]["pct_del_total"], 80.0, places=1)
 
+    def test_asistencia_suma_el_total_con_cobertura(self):
+        # ui-expert 16.11: «55 consultas» sobre «19 + 23»; las 13 restantes
+        # no tenian marca y no se veian. Sumandos distintos (3, 2, 1) para que
+        # una suma cruzada no pase por casualidad.
+        marcas = ["presente"] * 3 + ["ausente"] * 2 + [None]
+        for i, marca in enumerate(marcas):
+            dni = "3100000" + str(i)
+            _seed_usuario(dni, cobertura={"obras_sociales": [{"nombre": "IOMA"}]})
+            _seed("svc-cardio", dni=dni, turno_dias_atras=2, asistencia=marca)
+        _seed("svc-cardio", dni="31000099", turno_dias_atras=1, asistencia="ausente")  # sin cobertura
+
+        k = _CLIENT.request("GET", "/api/admin/reports/cost-recovery?days=90", headers=_admin_headers()).json()["kpis"]
+        self.assertEqual((k["presentes"], k["ausentes"], k["sin_marca"]), (3, 2, 1))
+        self.assertEqual(k["presentes"] + k["ausentes"] + k["sin_marca"], k["consultas_con_cobertura"])
+
     def test_solo_futuro_o_no_aprobada_no_cuenta(self):
         _seed_usuario("30000010", cobertura={"obras_sociales": [{"nombre": "IOMA"}]})
         # turno en el FUTURO: no es una consulta "ya realizada" -- no debe entrar.

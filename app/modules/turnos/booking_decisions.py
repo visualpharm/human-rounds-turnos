@@ -11,12 +11,12 @@ that patches them there still reaches this module.
 import re
 import copy
 import secrets
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 from app.modules.turnos import booking_requests_store as store
 from app.ai import ai_referral
 from app.auth import admin_auth
-from app.core import clock, i18n
+from app.core import clock, db_slots, i18n, tz
 from app.modules.turnos import booking_requests as bkr
 from app.modules.turnos import booking_capacity
 from app.modules.turnos import booking_patient
@@ -174,7 +174,12 @@ def _assign_core(identity, row, sid, read_body):
     same reason `_reschedule_core` keeps it a callable: the already-resolved
     409 below must fire BEFORE any body parsing is attempted, exactly as
     the retired `handle()`'s dispatch order did). `(status, payload)` out."""
-    if row.get("estado") != "pendiente":
+    # A confirmed turno with no doctor can be given one (2026-12-01); one that already has a doctor,
+    # or any other resolved state, is answered before the body is read.
+    aprobada = row.get("estado") == "aprobada"
+    if aprobada and (row.get("medico_asignado") or row.get("medico_asignado_id")):
+        return 409, {"error": i18n.t_or("admin.srv.assign.ya_tiene_medico", "El turno ya tiene médico.", i18n.active())}
+    if row.get("estado") != "pendiente" and not aprobada:
         return 409, {"error": i18n.t_or("admin.srv.request.ya_resuelta", "La solicitud ya fue resuelta.", i18n.active())}
     try:
         body = read_body()
@@ -194,6 +199,14 @@ def _assign_core(identity, row, sid, read_body):
     if not medico:
         return 400, {"error": i18n.t_or("admin.srv.assign.medico_invalido", "Médico inválido.", i18n.active())}
     resolved_medico_id = str(medico.get("id") or "").strip()
+    if aprobada:
+        servicio = bkr._service_full(row.get("servicio_id"))
+        if bkr._doctor_serves_service(str(medico.get("nombre") or ""), servicio) is False:
+            return 409, {"error": "medico_no_atiende_servicio"}
+        turno_dt = row.get("turno_dt")
+        if turno_dt and not row.get("sobreturno") and booking_capacity._doctor_appointment_busy(
+                str(medico.get("nombre") or ""), turno_dt, sid, medico_id=resolved_medico_id):
+            return 409, {"error": "turno_medico_tomado"}
     # The assignment makes the patient the doctor's (access_log.may_see): leave the row first, and assign
     # nothing when it cannot be written (security review 2026-11, M-2).
     from app.core import access_log
@@ -204,11 +217,92 @@ def _assign_core(identity, row, sid, read_body):
         return status, payload
     except access_log.AccessLogFailed:
         return 500, {"error": "registro_de_accesos"}
+    if aprobada:
+        updated = store.assign_approved_without_doctor(
+            sid, str(medico.get("nombre") or ""), resolved_medico_id,
+            "mesa:" + str((identity or {}).get("usuario") or "admin"))
+        if not updated:
+            return 409, {"error": i18n.t_or("admin.srv.assign.ya_tiene_medico", "El turno ya tiene médico.", i18n.active())}
+        _requeue_hsi_create(updated)
+        return 200, {"ok": True, "solicitud": bkr._admin_row(updated)}
     updated = store.assign_pending_booking_request(
         sid, str(medico.get("nombre") or ""), resolved_medico_id)
     if not updated:
         return 409, {"error": i18n.t_or("admin.srv.request.ya_resuelta", "La solicitud ya fue resuelta.", i18n.active())}
     return 200, {"ok": True, "solicitud": bkr._admin_row(updated)}
+
+
+def _assign_options_core(identity, row, sid):
+    """GET /api/admin/requests/<id>/assign-options — the doctors the desk may name on a confirmed turno
+    that has none: those of its service, the ones whose hours hold that minute first, then the rest
+    (2026-12-01). A turno that is not confirmed-ahead-and-doctorless has nothing to offer: 409."""
+    turno_dt = row.get("turno_dt")
+    if row.get("estado") != "aprobada" or row.get("medico_asignado") or row.get("medico_asignado_id") or not turno_dt:
+        return 409, {"error": i18n.t_or("admin.srv.assign.ya_tiene_medico", "El turno ya tiene médico.", i18n.active())}
+    try:
+        from datetime import datetime
+        from app.patient_web import catalog
+        when = turno_dt if isinstance(turno_dt, datetime) else datetime.fromisoformat(str(turno_dt))
+        servicio = bkr._service_full(row.get("servicio_id"))
+        pool = bkr._doctor_pool(servicio, [m for m in (catalog.doctors() or [])
+                                           if isinstance(m, dict) and not m.get("_borrado") and m.get("nombre")])
+    except Exception:  # noqa: BLE001 — no catalog or an unreadable minute: nobody to offer
+        return 200, {"ok": True, "medicos": []}
+    out = []
+    for m in pool:
+        nombre, mid = str(m.get("nombre") or ""), str(m.get("id") or "")
+        try:
+            ventana, _ = booking_capacity._doctor_appointment_in_schedule(nombre, when, row, mid or None, staff_capacity=True)
+        except Exception:  # noqa: BLE001
+            ventana = None
+        out.append({"id": mid, "nombre": nombre, "cubre": bool(ventana)})
+    out.sort(key=lambda x: (not x["cubre"], x["nombre"].lower()))
+    return 200, {"ok": True, "medicos": out}
+
+
+def _requeue_hsi_create(updated):
+    """A confirmed turno that was never pushed to HSI carries its doctor in the create it still has to
+    send: queue it again (an unsettled create is returned as is). One already linked keeps the
+    professional HSI knows; changing that is a different operation. Never breaks the assignment."""
+    if updated.get("hsi_appointment_id") or not bkr._emr_sync_enabled() or not (updated.get("dni") or "").strip():
+        return
+    try:
+        from app.modules.turnos import hsi_journal
+        intent = hsi_journal.enqueue_appointment(updated)
+        if intent:
+            hsi_journal.replay_item(intent["id"])
+    except Exception:  # noqa: BLE001 — the doctor is saved; the resync picks the turno up
+        pass
+
+
+def _owner_of_minute(fila, servicio_id, turno_dt):
+    """(name, id) of the doctor whose agenda holds the approved minute, when
+    the approval names nobody and the request carries nobody yet; else
+    (None, None). A confirmed turno never has an owner-less minute the
+    catalog can name (the reception, 2026-12-01: a confirmed Ginecología turno
+    that showed no doctor — the desk approved a «Contanos tu caso» request
+    without picking one). A minute no agenda holds (or a service with its own
+    clock, or lab work) stays without a doctor: the card says so."""
+    if (fila.get("medico_asignado") or fila.get("medico_asignado_id")
+            or fila.get("assigned_doctor") or fila.get("assigned_doctor_id")
+            or fila.get("slot_medico_id") or fila.get("slot_doctor_id")):
+        return None, None
+    try:
+        from app.modules.turnos import booking_create
+        sid_servicio = servicio_id or fila.get("servicio_id")
+        local = turno_dt.astimezone(tz.tzinfo()) if turno_dt.tzinfo else turno_dt
+        owner = bkr._resolve_slot_doctor(
+            sid_servicio, local.strftime("%Y-%m-%d"), local.strftime("%H:%M"), live=False)
+        return booking_create._auto_confirm_doctor(sid_servicio, owner)
+    except Exception:  # noqa: BLE001 — an unresolved owner never blocks the approval
+        return None, None
+
+
+def _slot_capacity(servicio_id, turno_dt):
+    """The `slot_capacity` of a doctor-less web approval: how many doctors of the service offer the
+    minute (`slot_holds.capacity_at`) — one turno each, so the minute stays bookable while one is free."""
+    from app.modules.turnos import slot_holds
+    return slot_holds.capacity_at(servicio_id, turno_dt)
 
 
 def _persist_approval(sid, turno_dt, servicio_id=None, medico=None,
@@ -232,6 +326,8 @@ def _persist_approval(sid, turno_dt, servicio_id=None, medico=None,
             medico, medico_id = doctor_appointments.resolve_pair(medico, medico_id)
         except Exception:  # noqa: BLE001 — legacy free-text clinician remains valid
             medico_id = None
+    if not (medico or medico_id):
+        medico, medico_id = _owner_of_minute(fila_previa, servicio_id, turno_dt)
     # All staff paths converge here (queue approval and desk-created
     # appointments).  Deriving here prevents a caller from skipping the
     # band-level atomic policy by merely omitting an optional argument.
@@ -248,7 +344,7 @@ def _persist_approval(sid, turno_dt, servicio_id=None, medico=None,
             overbooking_policy.pop("_overbooking_doctor_id", None)
     # Only the restore passes the flag: test fakes of `store.approve` keep their signature.
     restaurar_kw = {"restaurar": True} if restaurar else {}
-    if not bkr._emr_sync_enabled() or not (fila_previa.get("dni") or "").strip():
+    if not bkr._emr_sync_enabled(centro_slug or fila_previa.get("centro_slug")) or not (fila_previa.get("dni") or "").strip():
         # A local-only installation deliberately has no clinical EMR handoff.
         # Keep its explicit state rather than manufacturing retry work.
         # No DNI also means no handoff is possible: an appointment loaded
@@ -277,8 +373,9 @@ def _persist_approval(sid, turno_dt, servicio_id=None, medico=None,
             intent = hsi_journal.enqueue_appointment(updated)
             if intent:
                 # Claim this exact item before replaying: it records sending,
-                # attempts, and a lease before the first external call.
-                hsi_journal.replay_item(intent["id"])
+                # attempts, and a lease before the first external call. Where
+                # the heavy worker runs, its job makes the attempt.
+                hsi_journal.first_attempt(intent["id"])
             updated = store.get_booking_request(sid) or updated
         except Exception:  # noqa: BLE001 — pending local decision stays visible
             updated = store.get_booking_request(sid) or updated
@@ -341,24 +438,28 @@ def _mark_attendance_core(identity, sid, read_body):
         try:
             from app.modules.turnos import hsi_journal as durable_hsi
             durable_hsi.enqueue_attendance(row, asistencia)
-            durable_hsi.replay(limit=1)
+            durable_hsi.first_attempt()
             after = store.get_booking_request(sid) or row
             hsi_sync = after.get("hsi_estado") or "pendiente"
             row = after
         except Exception:  # noqa: BLE001 — the local mark/audit log was already confirmed
             hsi_sync = "pendiente"
-    resumen = store.attendance_summary_dni(row.get("dni"), bkr._no_show_limit())
+    mundo = store.attendance_world(row.get("centro_slug"))
+    resumen = (store.attendance_summary_dni(row.get("dni"), bkr._no_show_limit(), mundo=mundo)
+               if mundo else store.attendance_summary_dni(row.get("dni"), bkr._no_show_limit()))
     admin_row = bkr._admin_row(row)
     admin_row["asistencia_resumen"] = resumen
     admin_row["no_show_limit"] = bkr._no_show_limit()
     # Marking a no-show changes the ranking on the spot: the row that goes
     # back to the client must carry it recalculated, not the pre-mark one.
     from app.modules.turnos import patient_ranking
-    admin_row["ranking"] = patient_ranking.by_dni(row.get("dni"))
-    # `store.mark_attendance()` writes the queue invalidation in the same
-    # transaction as this attendance change. SSE readers replay that durable,
-    # non-PHI record rather than receiving a post-commit in-process hint.
-    return 200, {"ok": True, "solicitud": admin_row, "hsi_sync": hsi_sync}
+    admin_row["ranking"] = (patient_ranking.by_dni(row.get("dni"), mundo=mundo) if mundo
+                            else patient_ranking.by_dni(row.get("dni")))
+    # The database announces this change itself: the deferred trigger on
+    # booking_requests (Alembic 0048/0049) bumps the day revision and writes
+    # the durable, non-PHI queue event at commit; the SSE feed replays it.
+    return 200, {"ok": True, "solicitud": admin_row, "hsi_sync": hsi_sync,
+                 **db_slots.day_revision_answer(row.get("turno_dt"))}
 
 
 # ---- POST /api/admin/requests/<id>/reject -------------------------------------
@@ -461,7 +562,12 @@ _PATIENT_DATA_KEYS = ("nombre", "apellido", "nacimiento", "sexo")
 _MAX_NAME_LEN = 80
 
 
-def _patient_data_core(row, sid, body):
+def _operator(identity):
+    """The username the change log names: the staff account that edits."""
+    return str((identity or {}).get("usuario") or "?")
+
+
+def _patient_data_core(identity, row, sid, body):
     """The desk completes what HSI needs to register this patient (names,
     birth date, sex) at the moment the appointment is loaded into HSI, and it
     is kept here so nobody is asked twice. Any subset of the four keys; an
@@ -497,19 +603,135 @@ def _patient_data_core(row, sid, body):
     if not campos:
         return 400, {"error": "faltan datos (nombre, apellido, nacimiento o sexo)"}
 
-    actual = store.update_booking_patient_data(sid, campos) or row
+    actor = _operator(identity)
+    actual = store.update_booking_patient_data(sid, campos, actor=actor) or row
     dni = str(row.get("dni") or "").strip()
     cuenta = store.get_user(dni) if dni else None
     if cuenta:
         faltantes = {k: v for k, v in campos.items() if not cuenta.get(k)}
         if faltantes:
-            store.user_admin_update(dni, faltantes)
+            store.user_admin_update(dni, faltantes, actor=actor)
     return 200, {"ok": True, "paciente": {
         "nombre": actual.get("nombre") or None,
         "apellido": actual.get("apellido") or None,
         "nacimiento": str(actual.get("nacimiento") or "") or None,
         "sexo": actual.get("sexo") or None,
     }}
+
+
+# ---- GET /api/admin/requests/<id>/changes, POST .../changes/<id>/restore ----------
+#
+# The log of the desk's edits of the patient's data (`patient_data_changes`, alembic 0050): who changed
+# which field from which value to which. The reading is a clinical-adjacent read of personal data, so
+# it leaves its access row (the request is already scoped to staff that may see this patient). A
+# restore writes the old value back through the same two edit paths (so it is logged too, naming the
+# row it undid) and is refused when it would leave a name, surname, birth date or sex empty.
+
+def _changes_core(identity, row, sid):
+    from app.core import access_log
+    dni = str(row.get("dni") or "").strip()
+    try:
+        access_log.record(identity, "ficha", dni, target_id="cambios:%s" % sid)
+    except access_log.AccessLogUnavailable as exc:
+        return access_log.error_body(exc)
+    except access_log.AccessLogFailed:
+        return 500, {"error": "registro_de_accesos"}
+    # The account's rows and THIS turno's rows: another turno's edits are not restorable here.
+    items = store.patient_changes_history(dni, 60, request_id=sid) if dni else []
+    return 200, {"ok": True, "items": [_change_item(c) for c in items]}
+
+
+def _installation_iso(value):
+    """ISO-8601 in the installation's zone (`tz.py`); "" when the row has no instant."""
+    if isinstance(value, datetime):
+        return tz.iso(value if value.tzinfo else value.replace(tzinfo=timezone.utc)) or ""
+    return str(value or "")
+
+
+def _change_item(c):
+    return {
+        "id": c.get("id"), "target": c.get("target"), "request_id": c.get("request_id"),
+        "field": c.get("field"), "old": c.get("old_value") or "", "new": c.get("new_value") or "",
+        "operator": c.get("operator"), "at": _installation_iso(c.get("changed_at")),
+        "restores_id": c.get("restores_id"),
+    }
+
+
+def patient_changes_list(dni, limit=100, identity=None):
+    """The patient file's view (`/admin/pacientes`): ALL the person's rows, the account's and every turno's.
+    The caller already opened the file through `access_log.check`."""
+    from app.modules.turnos import booking_requests
+    seen = {}
+
+    def visible(c):
+        # A turno row is shown only when this session may see that turno (the same rule as the restore).
+        sid = c.get("request_id")
+        if identity is None or c.get("target") != "turno" or sid is None:
+            return True
+        if sid not in seen:
+            seen[sid] = booking_requests._staff_row_or_error(identity, sid)[1] is None
+        return seen[sid]
+    return {"ok": True, "items": [_change_item(c) for c in store.patient_changes_history(dni, limit) if visible(c)]}
+
+
+def patient_restore_change(identity, dni, change_id):
+    """Restore from the patient file: an account row goes back through the account edit; a turno row through
+    that turno's own copy, which must be one this session may see (what it cannot see does not exist for it)."""
+    from app.modules.turnos import booking_requests
+    change = store.patient_change_get(change_id)
+    if not change or str(change.get("dni") or "") != dni:
+        return 404, {"error": i18n.t_or("admin.srv.changes.no_encontrado",
+                                        "Ese cambio no existe.", i18n.active())}
+    if change.get("target") == "turno":
+        sid = change.get("request_id")
+        row, err = booking_requests._staff_row_or_error(identity, sid)
+        if err is not None:
+            return err
+        return _restore_change_core(identity, row, sid, change_id)
+    return _restore_change_core(identity, {"dni": dni}, None, change_id)
+
+
+def _restore_change_core(identity, row, sid, change_id):
+    from app.core import access_log, db_patient_changes as pc
+    dni = str(row.get("dni") or "").strip()
+    change = store.patient_change_get(change_id)
+    if not change or str(change.get("dni") or "") != dni:
+        return 404, {"error": i18n.t_or("admin.srv.changes.no_encontrado",
+                                        "Ese cambio no existe.", i18n.active())}
+    campo = change.get("field")
+    valor = str(change.get("old_value") or "")
+    if campo in pc.NEVER_EMPTY and not valor.strip():
+        return 409, {"error": i18n.t_or(
+            "admin.srv.changes.vacio", "No se puede restaurar un valor vacío: ese dato es obligatorio.",
+            i18n.active())}
+    es_turno = change.get("target") == "turno"
+    if es_turno and (change.get("request_id") != sid or campo not in _PATIENT_DATA_KEYS):
+        return 409, {"error": i18n.t_or("admin.srv.changes.otro_turno",
+                                        "Ese cambio es de otro turno.", i18n.active())}
+    cuenta = None if es_turno else store.get_user(dni)
+    if not es_turno and not cuenta:
+        return 404, {"error": i18n.t_or("admin.srv.changes.no_encontrado",
+                                        "Ese cambio no existe.", i18n.active())}
+    try:
+        access_log.record(identity, "edicion", dni, target_id="restaurar:%s" % change_id)
+    except access_log.AccessLogUnavailable as exc:
+        return access_log.error_body(exc)
+    except access_log.AccessLogFailed:
+        return 500, {"error": "registro_de_accesos"}
+    actor = _operator(identity)
+    # Only the latest word on a field can be undone: after a later edit, or a restore already made,
+    # putting the old value back would silently revert somebody's correction. The check runs INSIDE
+    # the edit's transaction, under the row lock (`db_patient_changes.guard_restore`).
+    try:
+        if es_turno:
+            store.update_booking_patient_data(sid, {campo: valor}, actor=actor, restores_id=change_id)
+        else:
+            store.user_admin_update(dni, {campo: valor}, actor=actor, restores_id=change_id)
+    except pc.StaleRestore:
+        return 409, {"error": i18n.t_or(
+            "admin.srv.changes.desactualizado",
+            "Ese dato ya cambió después o ya se restauró: no se puede volver atrás desde acá.", i18n.active())}
+    return 200, {"ok": True}
 
 
 # ---- POST /api/admin/requests/<id>/cancel (the desk cancels) -----------------
@@ -532,7 +754,7 @@ def _desk_cancel_core(identity, row, sid, handler=None):
         return 409, {"error": i18n.t_or(
             "admin.srv.cancel.turno_pasado",
             "Ese turno ya pasó: marcá la asistencia en lugar de cancelarlo.", i18n.active())}
-    emr_selected = bkr._emr_sync_enabled()
+    emr_selected = bkr._emr_sync_enabled(row.get("centro_slug"))
     updated = store.cancel(sid, actor=identity.get("usuario"),
                            skip_hsi_without_connector=not emr_selected,
                            pending_hsi_with_connector=emr_selected)
@@ -545,7 +767,160 @@ def _desk_cancel_core(identity, row, sid, handler=None):
         notifications.notify_cancelled(updated, handler)
     except Exception:  # noqa: BLE001
         pass
-    return 200, {"ok": True, "solicitud": bkr._admin_row(updated)}
+    return 200, {"ok": True, "solicitud": bkr._admin_row(updated),
+                 **db_slots.day_revision_answer(updated.get("turno_dt") or turno_dt)}
+
+
+# ---- POST /api/admin/requests/<id>/reschedule (the desk moves an appointment) -
+#
+# The product owner, 2026-11-25 (hospital meeting): cancelling was not enough,
+# the desk also has to move a turno. «Reprogramar» on the turno card picks
+# another day/time of the SAME doctor and service, with the rules of the desk's
+# own booking (`admin_appointments`: the doctor's agenda, the doctor's other
+# turnos, the desk's hold on the minute). The old minute is freed (waitlist
+# re-offer), the event «reasignada» records who moved it, HSI gets the move
+# through the journal, and the patient gets the approval email with the new time.
+
+def _desk_move_error(body):
+    """The desk helpers answer with machine codes the booking form maps itself;
+    the card's toast has no such map, so the codes become the sentence here."""
+    code = str((body or {}).get("error") or "")
+    sentences = {
+        "turno_tomado": ("turno_tomado", "Ese horario ya fue tomado."),
+        "turno_medico_tomado": ("turno_medico_tomado", "Ese médico ya tiene un turno a esa hora."),
+        "medico_no_atiende_servicio": ("medico_no_atiende",
+                                       "Ese médico no atiende este servicio."),
+        "turno_medico_sin_agenda": ("medico_sin_agenda", "Ese horario está fuera de la agenda del médico."),
+    }
+    if code not in sentences:
+        return body
+    key, text = sentences[code]
+    return {**body, "error": i18n.t_or("admin.srv.reschedule." + key, text, i18n.active())}
+
+
+def _desk_not_movable(reason):
+    """The sentence for a turno the row lock found no longer movable (the route's first read was stale)."""
+    if reason == "inactivo":
+        return i18n.t_or("admin.srv.reschedule.no_reprogramable", "Ese turno ya no está activo.", i18n.active())
+    if reason == "asistencia":
+        return i18n.t_or("admin.srv.reschedule.con_asistencia",
+                         "Ese turno ya tiene la asistencia marcada: no se puede mover.", i18n.active())
+    if reason == "sobreturno":
+        return i18n.t_or("admin.srv.reschedule.sobreturno",
+                         "Un sobreturno no se mueve: cancelalo y cargá otro.", i18n.active())
+    if reason == "ya_movido":
+        return i18n.t_or("admin.srv.reschedule.ya_movido",
+                         "Ese turno ya se movió: se actualizó desde otro lugar.", i18n.active())
+    if reason == "hsi":
+        return i18n.t_or("admin.srv.reschedule.en_hsi",
+                         "Ese turno ya está en HSI: se mueve de horario, no de médico ni de centro.", i18n.active())
+    return i18n.t_or("admin.srv.reschedule.turno_pasado",
+                     "Ese turno ya pasó: marcá la asistencia en lugar de reprogramarlo.", i18n.active())
+
+
+def _desk_reschedule_core(identity, row, sid, body, handler=None, destino=None, liberar_lista=True,
+                          esperado=False):
+    """Typed `identity`/`row` (already scoped by `_staff_row_or_error`) and the
+    parsed `body` ({dia, hora}) in, `(status, payload)` out. `destino` ({servicio_id, medico}), only
+    from the group reschedule of a closed agenda (`group_resched`): the turno lands on that service
+    and doctor (another center included) instead of its own; everything else is this same path.
+    `liberar_lista=False` (the group move) does not re-offer the vacated minute to the waitlist: it
+    sits inside a closed agenda and nobody may take it. `esperado=True` (the group move) makes the store
+    check, under the row lock, that the turno still sits at the minute `row` was read at: a second
+    process that read the same old minute gets `ya_movido` and nobody is told twice."""
+    from app.admin_panel import admin_appointments
+    from app.admin_panel.native_json import ApiError
+    if not isinstance(body, dict):
+        return 400, {"error": "datos inválidos"}
+    turno_actual = row.get("turno_dt")
+    # An overbooking sits on top of another turno and spends a quota: it is cancelled and booked
+    # again through those checks. The same sentences answer the locked recheck in the store.
+    for motivo, falla in (
+            ("inactivo", row.get("estado") != "aprobada"),
+            ("pasado", not turno_actual or turno_actual <= clock.utcnow()),
+            ("asistencia", bool(row.get("asistencia"))),
+            ("sobreturno", bool(row.get("sobreturno")))):
+        if falla:
+            return 409, {"error": _desk_not_movable(motivo)}
+    servicio_id = row.get("servicio_id")
+    viejo_servicio_id = servicio_id
+    token = None
+    try:
+        if destino:
+            servicio_id = destino["servicio_id"]
+        servicio = admin_appointments._appointment_service(identity, servicio_id)
+        dia, hora, turno_dt = admin_appointments._appointment_minute(servicio, body)
+        if turno_dt <= clock.utcnow():
+            raise ApiError({"error": "dia/hora inválidos"}, status=400)
+        if turno_actual and turno_dt == turno_actual and not destino:
+            # Same minute: nothing moves, nobody is notified, no event is written.
+            return 409, {"error": i18n.t_or(
+                "admin.srv.reschedule.mismo_horario",
+                "Ese turno ya está en ese horario: elegí otro día u hora.", i18n.active())}
+        medico = admin_appointments._appointment_doctor(
+            identity, None, servicio,
+            {"medico": destino.get("medico") if destino else row.get("medico_asignado")}, False, turno_dt)
+        token = admin_appointments._take_desk_hold(servicio_id, medico, dia, hora, turno_dt)
+    except ApiError as e:
+        return e.status, _desk_move_error(e.body)
+
+    actor = "mesa:" + str(identity.get("usuario") or "admin")
+    try:
+        emr = bkr._emr_sync_enabled(servicio.get("centro"))
+        try:
+            to_agenda = None
+            if destino:
+                from app.modules.turnos import doctor_appointments
+                nombre, medico_id = doctor_appointments.resolve_pair(medico, None)
+                to_agenda = {"servicio_id": servicio_id, "centro_slug": servicio.get("centro"),
+                             "medico": nombre, "medico_id": medico_id}
+            updated = store.reassign_appointment(
+                sid, turno_dt, {"estado": "pendiente" if emr else "skip"},
+                actor=actor, slot_capacity=None if medico else _slot_capacity(servicio_id, turno_dt),
+                desk_move=True, destino=to_agenda,
+                esperado_dt=turno_actual if esperado else None)
+        except store.SlotConflict:
+            return 409, {"error": _desk_move_error({"error": "turno_medico_tomado"})["error"]}
+        except store.NotMovable as nm:
+            return 409, {"error": _desk_not_movable(nm.reason)}
+        if updated is None:
+            return 409, {"error": i18n.t_or(
+                "admin.srv.reschedule.no_reprogramable", "Ese turno ya no está activo.", i18n.active())}
+        # A hold the patient's own reschedule linked to this request would
+        # keep the OLD minute hidden from everyone.
+        try:
+            store.holds_release_booking_request(sid)
+        except Exception:  # noqa: BLE001
+            pass
+        if emr:
+            try:
+                from app.modules.turnos import hsi_journal
+                if row.get("hsi_appointment_id"):
+                    hsi_journal.enqueue_reassign(row, turno_dt)
+                    hsi_journal.first_attempt()
+                else:
+                    hsi_journal.first_attempt(move_row=updated)
+                updated = store.get_booking_request(sid) or updated
+            except Exception:  # noqa: BLE001 — the journal persists the intent and retries
+                pass
+    finally:
+        if token:
+            db_slots.hold_release(token)
+    try:
+        from app.notifications import send as notifications
+        notifications.notify_rescheduled(updated, handler=handler)
+    except Exception:  # noqa: BLE001
+        pass
+    if liberar_lista:
+        try:
+            from app.modules.turnos import waitlist
+            waitlist.release_slot(viejo_servicio_id, row.get("centro_slug"), turno_actual, handler=handler)
+        except Exception:  # noqa: BLE001
+            pass
+    # The revision floor is the OLD day's: the card was opened on that day's screen, and a stale read
+    # of it would bring the moved turno back. (A move inside one day counts the same day.)
+    return 200, {"ok": True, "solicitud": bkr._admin_row(updated),
+                 **db_slots.day_revision_answer(turno_actual)}
 
 
 # ---- POST /api/admin/requests/<id>/restore (the desk undoes a cancel) --------
@@ -628,7 +1003,7 @@ def _restore_service_closed(servicio_id, local):
         servicio = next((s for s in catalog.services() if str(s.get("id")) == str(servicio_id)), None)
         if servicio is None:
             return False   # a service gone from the catalog: the turno was real, undoing a mistake is fine
-        if not site_availability._offers_appointments(servicio):
+        if not site_availability._books_by_mode(servicio):
             return True
         return bool(site_availability._opens_same_day(servicio)) and local.date() != clock.today()
     except Exception:  # noqa: BLE001 — fail closed: «Reprogramar» stays
@@ -663,7 +1038,8 @@ def _desk_restore_core(identity, row, sid, handler=None):
         updated = _persist_approval(
             sid, row["turno_dt"], medico=medico, medico_id=row.get("medico_asignado_id"),
             resuelta_por=identity.get("usuario"), handler=handler,
-            slot_capacity=None if medico else 1, restaurar=True)
+            slot_capacity=None if medico else _slot_capacity(row.get("servicio_id"), row["turno_dt"]),
+            restaurar=True)
     except store.AlreadyProcessed:
         return 409, {"error": "no_restaurable"}
     except store.SlotConflict:

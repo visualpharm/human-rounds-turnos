@@ -14,6 +14,7 @@ ever imported `server.py`; the native transport that calls `match()` is
 
 import hashlib
 import pathlib
+import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -94,6 +95,15 @@ class TestRenderedParity(unittest.TestCase):
             self.assertNotIn(classic_nav, rendered)
         doctor = doctor.replace(native_nav, classic_nav)
         specialty = specialty.replace(native_nav, classic_nav)
+        # 2026-11-16: the top bar arrives with its brand from the server (no
+        # empty band before nav.mjs mounts). Removing exactly that one block
+        # keeps the byte pins proving nothing else moved.
+        from app.core import theme
+        brand = theme.nav_brand_html().encode("utf-8")
+        for rendered in (doctor, specialty):
+            self.assertEqual(rendered.count(brand), 1)
+        doctor = doctor.replace(brand, b"")
+        specialty = specialty.replace(brand, b"")
         # Regenerated 2026-09-15 (native-nav merge): shared assets moved on
         # main between the Sept-10 snapshot and this cutover (hover tokens,
         # account-requests and filter-control fingerprints); reversing the
@@ -101,16 +111,25 @@ class TestRenderedParity(unittest.TestCase):
         # Re-pinned 2026-11-09: 2b0d35329 moved the photo close button onto
         # the shared `.hr-x` icon (-72 bytes: the × glyph and its own size and
         # font rules); the Spanish label through i18n renders the same bytes.
-        self.assertEqual(len(doctor), 12474)
+        # 2026-12-01: the specialty page is drawn by the shared listing table
+        # and carries its fingerprinted assets, which move with every change
+        # of that engine on main; only those eight-hex suffixes are masked so
+        # the pin keeps proving the page's own bytes.
+        specialty = re.sub(rb"\.[0-9a-f]{8}\.(m?js|css)\b", rb".HASH8.\1", specialty)
+        self.assertEqual(len(doctor), 12301)
         self.assertEqual(
             hashlib.sha256(doctor).hexdigest(),
-            "6da4b42312b5325942f20609e801dd35fc810ec9e0a43de8f161d533f441cee6",
+            "c9a6ecb2db178261db744c4ef77a08862e40d98b47130d1cca31f8addeee1dfb",
         )
-        self.assertEqual(len(specialty), 4392)
+        self.assertEqual(len(specialty), 6854)
         self.assertEqual(
             hashlib.sha256(specialty).hexdigest(),
-            "e5987b70021a488725177b981a521a7d679daf7a9bd6e89f2379ed4e313e720a",
+            "4c6d183c2b620480af33f94b56bb2794b44e2a27f041cf6f917a6bdd319be3ef",
         )
+        # 2026-12-02: a doctor with no appointment is the «No hay turnos» cell
+        # of every other list (habilita), not the old «Sin turno próximo» text.
+        self.assertIn(b'"habilita":{"estado":"sin_fechas"}', specialty.replace(b'": ', b'":').replace(b', "', b',"'))
+        self.assertNotIn("Sin turno próximo".encode(), specialty)
 
     def test_photo_close_button_is_named_through_i18n_in_the_pages_language(self):
         """The doctor photo's close button is named through i18n, not a literal (09.11).

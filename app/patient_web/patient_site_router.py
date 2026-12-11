@@ -28,16 +28,20 @@ such as `branding_router.py`/`core/site_identity_router.py`. The router is
 mounted automatically by `app_modules.mount_module_routers()` through this
 file's `router_attr` manifest entry — no central `app.py` edit."""
 
+import logging
+import re
 import urllib.parse
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
 from app.core import api_body
 from app.core import deps
 from app.core import gzip_bridge
+from app.core import format as fmt
 from app.core import i18n
+from app.core import log_pii
 from app.cuentas import accounts
 from app.patient_web import (
     api_models,
@@ -51,12 +55,14 @@ from app.patient_web import (
     site_page_service,
     site_preparation,
     site_shell,
+    site_slot_lines,
     site_studies,
 )
 from app.core.http_json import gzip_json_response as _json_response
 from app.core.terminal_response import redirect_response as _redirect_response
 
 router = APIRouter()
+_log = logging.getLogger(__name__)
 _require_turnos = deps.require_module_enabled("turnos")
 
 
@@ -89,12 +95,13 @@ def _not_found_response(request: Request) -> Response:
     return Response(content=out, status_code=404, headers=headers)
 
 
-async def _prelude(request: Request):
+async def _prelude(request: Request, keep=()):
     """Shared prelude every route below runs first: a valid ``?lang=``
     switch answers immediately (even with `turnos` disabled), otherwise the
     module-enabled gate applies. Returns a `Response` to send now, or
-    `None` to continue into the route's own logic."""
-    switch = i18n.lang_switch_redirect(request.url.query, request.url.path)
+    `None` to continue into the route's own logic. `keep` names the query
+    parameters of the page that survive the switch's clean redirect."""
+    switch = i18n.lang_switch_redirect(request.url.query, request.url.path, keep=keep)
     if switch is not None:
         location, cookie = switch
         return Response(
@@ -144,12 +151,16 @@ async def _doctor_page(request: Request, mid: str):
     return _html_response(request, body)
 
 
-async def _cluster_page(request: Request, cid: str):
-    early = await _prelude(request)
+async def _cluster_page(request: Request, cid: str, center: str = Query(
+        "", max_length=120,
+        description="Slug of the center the specialty was opened from; its doctors are listed first.")):
+    # switching language keeps the center the specialty was opened from
+    early = await _prelude(request, keep=("center",))
     if early is not None:
         return early
     cid = cid.strip("/").lower()
-    body = await run_in_threadpool(site_page_doctors._page_cluster, cid)
+    # from a center's page the specialty lists that center first (round 6, #39)
+    body = await run_in_threadpool(site_page_doctors._page_cluster, cid, center.strip().lower() or None)
     if body is None:
         return _redirect_response("/")
     return _html_response(request, body)
@@ -296,18 +307,146 @@ async def _api_links(request: Request):
 
 
 def _service_slots_sync(sid, hold_token, doctor, preferred):
-    slots = _service_slots_only(sid, hold_token, doctor, preferred)
+    # one reading of what is taken for the whole answer: the grid and the
+    # days of each person offered beside it
+    with site_availability.one_taken_read():
+        return _service_slots_answer(sid, hold_token, doctor, preferred)
+
+
+def _service_slots_answer(sid, hold_token, doctor, preferred):
+    sv = site_catalog._service_by_id(sid)
+    slots = _service_slots_only(sid, hold_token, doctor, preferred, sv=sv)
+    # The choice of who attends travels with every grid but a fixed doctor's
+    # (an approved turno's own agenda): a grid opened for a preferred person
+    # (search, «Más horarios», a doctor's row, a move) keeps the others in
+    # reach (usability round 8 J108: «Más horarios» locked the grid to one doctor).
+    if slots.get("medicos") and not doctor:
+        slots = _with_professionals(sv, slots, hold_token, preferred=preferred)
+    # how far the others reach is read into the calendar line, never sent
+    otros_hasta = slots.get("otros_hasta")
+    if "otros_hasta" in slots:
+        slots = {k: v for k, v in slots.items() if k != "otros_hasta"}
+    if slots.get("medicos") and sv:
+        # Each block's calendar says when the first greyed day opens
+        # (usability round 14, J2), and each greyed day says why it is grey:
+        # full, or when it opens (usability round 33, J3).
+        blocks = []
+        for m in slots["medicos"]:
+            if not isinstance(m, dict):
+                blocks.append(m)
+                continue
+            line = site_slot_lines._others_until_line(site_slot_lines._next_day_line(sv, m), m, otros_hasta)
+            try:
+                grises = site_slot_lines._calendar_days(sv, m)
+            except Exception as exc:  # noqa: BLE001 — the greyed days are extra, the slots go out
+                # code review of round 33, finding 9: a calendar that fails
+                # never takes the patient's slots down with it
+                _log.error("calendar days of %s: %s", sid, log_pii.exc(exc))
+                grises = None
+            extra = {k: v for k, v in (("siguiente", line), ("dias_grises", grises)) if v}
+            blocks.append(dict(m, **extra) if extra else m)
+        slots = dict(slots, medicos=blocks)
     if slots.get("medicos"):
-        return slots
+        # How long this grid stays true: the wizard re-reads it when its
+        # earliest hour passes, so a gone hour never stays on screen.
+        ttl = site_availability._grid_refresh_in(slots)
+        return dict(slots, refrescar_en=ttl) if ttl else slots
     # Empty grid: the wizard says when turnos appear again and whom to call
     # (the reference-deployment counterpart, 2026-10-17) — computed here, from the same schedules.
-    sv = site_catalog._service_by_id(sid)
     info = site_availability._no_slots_info(sv, doctor or preferred) if sv else None
     return dict(slots, sin_turnos=info) if info else slots
 
 
-def _service_slots_only(sid, hold_token, doctor, preferred):
-    sv = site_catalog._service_by_id(sid)
+# Past this many people the service's list is a directory, not a choice to
+# offer over one grid (and each one costs a grid of their own).
+_PICK_AT_MOST = 8
+
+
+def _with_professionals(sv, slots, hold_token=None, preferred=None):
+    """A grid that names nobody (the service's own agenda) gets the people
+    who see patients there, when there are two or more, so the patient can
+    pick one and open that person's own grid (usability study 2026-11-28,
+    J91: «a patient who wants a woman cannot choose her»). Only a person
+    whose OWN grid here has hours is offered: the link keeps the choice
+    (`prefer_medico`), so a person without windows of their own would fall
+    back to this same unnamed grid and one with every window closed would
+    open an empty one. With a `preferred` person the grid is theirs (it names
+    them), and the list is still offered so the patient can switch; a grid
+    with no preference that already names its people in blocks needs none."""
+    if not sv:
+        return slots
+    if not preferred and any(m.get("medico_id") or m.get("medico") for m in slots["medicos"]):
+        return slots
+    meds = [m for m in site_page_service.service_doctors(sv)[0] if m.get("id") and m.get("nombre")]
+    # One person sees patients in the service: the unnamed grid's time is
+    # theirs, and Confirmá, the receipt and «Mis turnos» name them instead of
+    # «El profesional lo asigna el centro» (usability round 10, J8).
+    if len(meds) == 1 and not preferred:
+        return dict(slots, profesional_unico={"id": meds[0]["id"], "nombre": fmt.person_name(meds[0]["nombre"])})
+    if not 2 <= len(meds) <= _PICK_AT_MOST:
+        return slots
+    # A person whose own hours here open on a later date is offered too: the
+    # list on the center page names them, and their grid says when the hours
+    # open (round 9, J119). One with no date at all here is not.
+    ultimos = {}
+    horas = {}
+    dias = {}
+
+    def _offered(medico_id):
+        # the person's grid over the whole window, built ONCE per person: the
+        # calendar beside this list is drawn over it, and what is said about
+        # the others' days is read off the same days (usability round 28,
+        # J20). The answer carries its days only (dates) and the first days'
+        # times; what is taken is the reading the grid itself was built on
+        # (`one_taken_read`), not one more per person (code review of round 28).
+        with site_availability.whole_window():
+            grid = site_availability._appointments_for_doctor(sv, medico_id, exclude_token=hold_token)
+        if grid.get("medicos"):
+            turnos = [t for b in grid["medicos"] if isinstance(b, dict)
+                      for t in b.get("turnos") or [] if isinstance(t, dict) and t.get("dia")]
+            suyos = sorted({t["dia"] for t in turnos})
+            if suyos:
+                ultimos[medico_id] = suyos[-1]
+            dias[medico_id] = suyos
+            primeros = set(site_availability._desk_or_six(suyos))
+            horas[medico_id] = sorted({f"{t['dia']}T{t.get('hora') or ''}" for t in turnos if t["dia"] in primeros})
+            return True
+        apertura = site_availability._next_opening(sv, medico_id) or {}
+        return apertura.get("estado") == "fecha"
+    # `horas`: the times of the person's own grid («2026-12-24T08:00»), so
+    # Confirmá names who holds the time picked on the unnamed grid instead of
+    # offering everyone (usability round 20, J3) — the first days' only, as
+    # the grid the patient is shown. `dias`: every day of the window the
+    # person has a free time, for «Cualquiera (N días más)».
+    gente = [{"id": m["id"], "nombre": fmt.person_name(m["nombre"])} for m in meds if _offered(m["id"])]
+    for p in gente:
+        p["horas"] = horas.get(p["id"], [])
+        p["dias"] = dias.get(p["id"], [])
+    if len(gente) < 2:
+        return slots
+    out = dict(slots, profesionales=gente)
+    # The last day another person still offers: a grid opened for one person
+    # said «Podés elegir hasta el jueves 10» as if it were the service's whole
+    # window, with others free until the 28th (usability round 19, J2). It is
+    # that person's real last day of the window, as the marked person's own
+    # last day beside it is (the grid carries the whole window since round
+    # 17), and the screen reaches it: the day is in that person's `dias`, the
+    # days the calendar of their grid — one tap on their name — offers.
+    otros = [d for mid, d in ultimos.items() if mid != preferred]
+    if preferred and otros:
+        out["otros_hasta"] = max(otros)
+    return out
+
+
+def _service_slots_only(sid, hold_token, doctor, preferred, sv=None):
+    # the grid API feeds the wizard's «Otras fechas» calendar: every free day
+    # of the window, the first screen picks its first days (round 17, J1)
+    with site_availability.whole_window():
+        return _service_slots_window(sid, hold_token, doctor, preferred, sv)
+
+
+def _service_slots_window(sid, hold_token, doctor, preferred, sv=None):
+    sv = sv or site_catalog._service_by_id(sid)
     if sv and doctor:
         return site_availability._appointments_for_doctor(
             sv, doctor, exclude_token=hold_token)
@@ -393,14 +532,23 @@ async def _account_redirect(request: Request, target: str):
 
 async def _my_requests_redirect(request: Request):
     # Design-loop "Mis Turnos" (2026-07-19): the page lives INSIDE the
-    # account dashboard (rail + column, #turnos tab).
+    # account dashboard (rail + column, #turnos tab). A receipt's
+    # `?turno=<id>` rides along, so the list opens on that card (round 12, J36).
+    turno = str(request.query_params.get("turno") or "")
+    if re.fullmatch(r"[0-9]{1,12}", turno):
+        return await _account_redirect(request, "/account?turno=" + turno + "#turnos")
     return await _account_redirect(request, "/account#turnos")
 
 
 async def _request_redirect(request: Request, rest: str):
     # The standalone detail page was retired (the product owner, 2026-08-01) — old
     # bookmarks/emails always resolve to /my-requests regardless of id, same
-    # renaper gate as /my-requests itself.
+    # renaper gate as /my-requests itself. A numeric id rides along as
+    # `?turno=<id>` (2026-11-30), so the chat/MCP link and old emails open
+    # Mis turnos on that card, the same way the booking receipt does.
+    turno = str(rest or "").strip("/")
+    if re.fullmatch(r"[0-9]{1,12}", turno):
+        return await _account_redirect(request, "/my-requests?turno=" + turno)
     return await _account_redirect(request, "/my-requests")
 
 

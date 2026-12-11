@@ -147,18 +147,28 @@ class TestTemplateTransport(_Env):
             self.assertFalse(otp_send.enviar_notificacion(_TEL, "x", "turnos_confirmacion", ["a"]))
 
     def test_demo_sends_to_the_test_phone(self):
-        # enviar_texto stays blocked in the demo; the notice path is allowed
-        # by the test list alone.
+        # The demo's free-text chat reply follows the same test list: a phone
+        # outside it gets nothing.
         _env.set_env(self, TURNOS_DEMO_MODE="1", TURNOS_WA_TEST_RECIPIENTS=_TEL)
         ok, bodies = self._send(_TEL, "x", "turnos_recordatorio", ["a"])
         self.assertTrue(ok)
         self.assertEqual(bodies[0]["template"]["name"], "turnos_recordatorio")
         with mock.patch("urllib.request.urlopen",
                         side_effect=AssertionError("transporte prohibido")):
-            self.assertFalse(otp_send.enviar_texto(_TEL, "hola"))
+            self.assertFalse(otp_send.enviar_texto("+54 2254 40-9999", "hola"))
+        sent = []
+
+        def fake(req, timeout=None):
+            sent.append(json.loads(req.data.decode("utf-8")))
+            return _FakeResponse()
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake):
+            self.assertTrue(otp_send.enviar_texto(_TEL, "hola"))
+        self.assertEqual(sent[0]["type"], "text")
+        self.assertEqual(sent[0]["to"], _TEL_WA)
 
 
-class TestConfirmation(_Env):
+class _NoticeBase(_Env):
     def setUp(self):
         super().setUp()
         _env.set_env(self, TURNOS_WA_NOTIFY="1", TURNOS_PUBLIC_ORIGIN="https://demo.humanrounds.org")
@@ -200,6 +210,8 @@ class TestConfirmation(_Env):
         row.update(extra)
         return row
 
+
+class TestConfirmation(_NoticeBase):
     def test_confirmation_carries_the_whole_appointment(self):
         notifications.notify_approved(self._row())
         self.assertEqual(len(self.calls), 1)
@@ -214,7 +226,8 @@ class TestConfirmation(_Env):
             "Dra. Ana González",
             "Tu DNI, la orden médica y estudios anteriores",
             "Ayuno de 8 horas. Podés tomar agua.",
-            "https://demo.humanrounds.org/my-requests",
+            # the link opens Mis turnos on this appointment's card
+            "https://demo.humanrounds.org/my-requests?turno=41",
         ])
         for value in params:
             self.assertIn(value, txt)
@@ -249,6 +262,82 @@ class TestConfirmation(_Env):
                                   lambda *a, **k: sent.append(a) or True):
             notifications.notify_approved(self._row())
         self.assertEqual(self.calls, [])
+        self.assertEqual(len(sent), 1)
+
+
+class TestCancelAndMove(_NoticeBase):
+    """The desk cancels or moves a turno (and the automatic cancel when HSI
+    removed it, which goes through the same `notify_cancelled`): one WhatsApp,
+    its own template, off unless the installation allows it, never breaking
+    what already persisted (2026-11-25)."""
+
+    def test_cancel_goes_once_with_the_way_to_book_again(self):
+        notifications.notify_cancelled(self._row())
+        self.assertEqual(len(self.calls), 1)
+        tel, txt, plantilla, params = self.calls[0]
+        self.assertEqual(tel, "542254401234")
+        self.assertEqual(plantilla, "turnos_cancelacion")
+        self.assertEqual(params, [
+            "Juana Pérez", "Laboratorio", "Miércoles 28 de octubre, 09:30",
+            "https://demo.humanrounds.org/service/laboratorio"])
+        self.assertIn("cancelado por el centro", txt)
+        self.assertIn(params[3], txt)
+
+    def test_cancel_is_independent_of_the_email(self):
+        sent = []
+        with mock.patch.object(notifications, "_destination_email", lambda row: "p@example.com"), \
+                mock.patch.object(notifications.mail, "send",
+                                  lambda *a, **k: sent.append(a) or True):
+            notifications.notify_cancelled(self._row())
+        self.assertEqual((len(sent), len(self.calls)), (1, 1))
+
+    def test_cancel_skipped_without_phone_flag_or_time(self):
+        notifications.notify_cancelled(self._row(contacto="paciente@example.com"))
+        notifications.notify_cancelled(self._row(turno_dt=None))
+        _env.set_env(self, TURNOS_WA_NOTIFY=None)
+        notifications.notify_cancelled(self._row())
+        self.assertEqual(self.calls, [])
+
+    def test_cancel_send_failure_never_raises(self):
+        with mock.patch.object(otp_send, "enviar_notificacion", side_effect=RuntimeError("meta")):
+            notifications.notify_cancelled(self._row())  # no debe levantar
+
+    def test_move_sends_the_new_time_and_not_the_confirmation(self):
+        notifications.notify_rescheduled(self._row())
+        self.assertEqual(len(self.calls), 1)
+        tel, txt, plantilla, params = self.calls[0]
+        self.assertEqual(plantilla, "turnos_reprogramacion")
+        self.assertEqual(params, [
+            "Juana Pérez", "Laboratorio", "Miércoles 28 de octubre, 09:30",
+            "Hospital Comunitario de Pinamar (Av. Shaw 255)", "Dra. Ana González",
+            "https://demo.humanrounds.org/my-requests?turno=41"])
+        self.assertIn("se reprogramó", txt)
+        self.assertNotIn("quedó confirmado", txt)
+        self.assertIn("Disculpá los inconvenientes.", txt)
+
+    def test_the_patients_own_change_of_day_carries_no_apology(self):
+        notifications.notify_rescheduled(self._row(), by_patient=True)
+        self.assertEqual(len(self.calls), 1)
+        _tel, txt, plantilla, _params = self.calls[0]
+        self.assertEqual(plantilla, "turnos_reprogramacion")
+        self.assertIn("se reprogramó", txt)
+        self.assertNotIn("Disculp", txt)
+        self.assertFalse(txt.endswith("\n"))
+
+    def test_move_skipped_without_phone_flag_or_time(self):
+        notifications.notify_rescheduled(self._row(contacto=""))
+        notifications.notify_rescheduled(self._row(turno_dt=None))
+        _env.set_env(self, TURNOS_WA_NOTIFY=None)
+        notifications.notify_rescheduled(self._row())
+        self.assertEqual(self.calls, [])
+
+    def test_move_send_failure_never_raises_and_the_email_still_goes(self):
+        sent = []
+        with mock.patch.object(otp_send, "enviar_notificacion", side_effect=RuntimeError("meta")), \
+                mock.patch.object(notifications, "_destination_email", lambda row: "p@example.com"), \
+                mock.patch.object(notifications.mail, "send",
+                                  lambda *a, **k: sent.append(a) or True):
+            notifications.notify_rescheduled(self._row())
         self.assertEqual(len(sent), 1)
 
 

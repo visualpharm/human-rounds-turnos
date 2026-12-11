@@ -11,7 +11,7 @@ import { expect } from "@playwright/test";
 export async function pickQueueDoctor(page, doctorId, { timeout = 30_000 } = {}) {
   // A doctor's own «Pacientes de hoy» is already only her patients: no doctor
   // column, no heading, nothing to choose.
-  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout });
+  await expect(page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout });
   if (await page.evaluate(() => window.CURRENT_ROLE === "medico")) return;
   const chosen = page.locator(`#sec-cola .queue-doctor-head[data-cola-elegido="${doctorId}"]`);
   const all = page.locator("#sec-cola .queue-doctor-all");

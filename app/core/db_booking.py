@@ -23,7 +23,9 @@ from datetime import datetime, timedelta, timezone
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql as _pg
 
+from app.core import clock
 from app.core import db
+from app.core import db_patient_changes
 from app.core import db_slots
 from app.core import db_wire
 from app.core import db_values
@@ -115,18 +117,21 @@ def create_booking_request(dni, nombre, apellido, nacimiento, contacto,
 
 
 _SET_REFERRAL = _P(sa.update(bk).where(bk.c.id == _bp("sid", bk.c.id)).values(
-    referral_path=_bp("referral_path", bk.c.referral_path)))
+    referral_path=_bp("referral_path", bk.c.referral_path), referral_key=_bp("referral_key", bk.c.referral_key)))
 _SET_REFERRAL_MIME = _P(sa.update(bk).where(bk.c.id == _bp("sid", bk.c.id)).values(
-    referral_path=_bp("referral_path", bk.c.referral_path), referral_mime=_bp("referral_mime", bk.c.referral_mime)))
+    referral_path=_bp("referral_path", bk.c.referral_path), referral_mime=_bp("referral_mime", bk.c.referral_mime),
+    referral_key=_bp("referral_key", bk.c.referral_key)))
 
 
-def set_referral(sid, orden_path, orden_mime=None):
-    """Registra dónde quedó guardado el archivo de la orden."""
+def set_referral(sid, orden_path, orden_mime=None, orden_key=None):
+    """Registra dónde quedó guardado el archivo de la orden: su clave en core/file_store
+    (`orden_key`) y, con el volumen local, también la ruta en disco (`orden_path`)."""
     with db._connect() as conn, conn.cursor() as cur:
         if orden_mime is None:
-            _SET_REFERRAL.run(cur, sid=sid, referral_path=orden_path)
+            _SET_REFERRAL.run(cur, sid=sid, referral_path=orden_path, referral_key=orden_key)
         else:
-            _SET_REFERRAL_MIME.run(cur, sid=sid, referral_path=orden_path, referral_mime=orden_mime)
+            _SET_REFERRAL_MIME.run(cur, sid=sid, referral_path=orden_path, referral_mime=orden_mime,
+                                   referral_key=orden_key)
 
 
 _SAVE_AI = _P(sa.update(bk).where(bk.c.id == _bp("sid", bk.c.id)).values(
@@ -139,10 +144,11 @@ def save_ai(sid, ai_json):
         return db_wire._wire(_SAVE_AI.run(cur, sid=sid, ai_json=ai_json).fetchone(), "booking_requests")
 
 
-def update_booking_patient_data(sid, campos):
+def update_booking_patient_data(sid, campos, actor=None, restores_id=None):
     """Partial update of the patient's own data on one booking: only the keys
     present in `campos` (nombre, apellido, nacimiento, sexo) are written.
-    Returns the updated row, or None when the booking does not exist."""
+    Returns the updated row, or None when the booking does not exist. Every field that really
+    changes leaves a row in `patient_data_changes` (who: `actor`), in the same transaction."""
     columna = {"nombre": "first_name", "apellido": "last_name",
                "nacimiento": "birth_date", "sexo": "sex"}
     values = {}
@@ -153,8 +159,16 @@ def update_booking_patient_data(sid, campos):
     if not values:
         return get_booking_request(sid)
     with db._connect() as conn, conn.cursor() as cur:
-        return db_wire._wire(sqlcore.run(cur, sa.update(bk).where(bk.c.id == sid).values(
-            **values).returning(*_ROW)).fetchone(), "booking_requests")
+        antes = sqlcore.run(cur, sa.select(bk.c.dni, bk.c.first_name, bk.c.last_name, bk.c.birth_date,
+                                           bk.c.sex).where(bk.c.id == sid).with_for_update()).fetchone()
+        if restores_id is not None and antes is not None:
+            db_patient_changes.guard_restore(cur, restores_id, dict(antes))
+        crudo = sqlcore.run(cur, sa.update(bk).where(bk.c.id == sid).values(
+            **values).returning(*_ROW)).fetchone()
+        if crudo is not None and antes is not None:
+            db_patient_changes.record_diff(cur, antes["dni"], "turno", sid, dict(antes), dict(crudo),
+                                           actor, restores_id)
+        return db_wire._wire(crudo, "booking_requests")
 
 
 _GET = _P(sa.select(bk).where(bk.c.id == _bp("sid", bk.c.id)))
@@ -177,6 +191,31 @@ def assign_pending_booking_request(sid, medico, medico_id):
                         "booking_requests")
 
 
+_ASSIGN_APPROVED = _P(sa.update(bk).where(
+    bk.c.id == _bp("sid", bk.c.id), bk.c.status == _APROBADA,
+    bk.c.appointment_at > _bp("ahora", bk.c.appointment_at),
+    sa.func.coalesce(bk.c.assigned_doctor, "") == "",
+    sa.func.coalesce(bk.c.assigned_doctor_id, "") == "",
+).values(
+    assigned_doctor=_bp("medico", bk.c.assigned_doctor),
+    assigned_doctor_id=_bp("medico_id", bk.c.assigned_doctor_id)).returning(*_ROW))
+
+
+def assign_approved_without_doctor(sid, medico, medico_id, actor):
+    """Names the doctor of a confirmed, future turno that has none (reception, 2026-12-01).
+    One statement decides: it matches only an approved row in the future with no doctor stored,
+    so a turno that already has one is never overwritten (None). The change is logged in the same
+    transaction (`appointment_events`, kind `medico_asignado`)."""
+    with db._connect() as conn, conn.cursor() as cur:
+        fila = _ASSIGN_APPROVED.run(cur, sid=sid, medico=medico, medico_id=medico_id,
+                                    ahora=clock.utcnow()).fetchone()
+        if fila is None:
+            return None
+        _log_appointment_event(cur, sid, "medico_asignado", actor, fila["status"], fila["status"],
+                               fila["appointment_at"], fila["appointment_at"])
+        return db_wire._wire(fila, "booking_requests")
+
+
 _UNASSIGN_PENDING = _P(sa.update(bk).where(
     bk.c.assigned_doctor_id == _bp("medico_id", bk.c.assigned_doctor_id), bk.c.status == _PENDIENTE
 ).values(assigned_doctor=sa.null(), assigned_doctor_id=sa.null()))
@@ -193,9 +232,9 @@ def unassign_pending_of_doctor(medico_id):
 _PENDING_AI = _P(sa.select(
     bk.c.id, bk.c.dni, bk.c.first_name.label("nombre"), bk.c.last_name.label("apellido"),
     bk.c.service_id.label("servicio_id"), bk.c.referral_path.label("orden_path"),
-    bk.c.referral_mime.label("orden_mime"),
+    bk.c.referral_mime.label("orden_mime"), bk.c.referral_key.label("orden_key"),
 ).where(
-    bk.c.status == _PENDIENTE, bk.c.referral_path.is_not(None),
+    bk.c.status == _PENDIENTE, sa.or_(bk.c.referral_path.is_not(None), bk.c.referral_key.is_not(None)),
     bk.c.ai_json["verdict"].astext == _lit("pendiente_ia"),
 ).order_by(bk.c.created.asc()).limit(sa.bindparam("limit", type_=sa.Integer)))
 _COUNT_PENDING_AI = _P(sa.select(sa.func.count().label("n")).select_from(bk).where(
@@ -245,16 +284,17 @@ def referrals_to_purge(retention_days, limit=200):
         (bk.c.status == _RECHAZADA, sa.func.coalesce(bk.c.resolved_at, bk.c.created)),
         else_=sa.null(),
     ).label("terminal_at")
-    t = sa.select(bk.c.id, bk.c.referral_path, terminal_at).where(
-        bk.c.referral_path.is_not(None)).subquery("t")
+    t = sa.select(bk.c.id, bk.c.referral_path, bk.c.referral_key, terminal_at).where(
+        sa.or_(bk.c.referral_path.is_not(None), bk.c.referral_key.is_not(None))).subquery("t")
     with db._connect() as conn, conn.cursor() as cur:
-        return sqlcore.run(cur, sa.select(t.c.id, t.c.referral_path.label("orden_path")).where(
+        return sqlcore.run(cur, sa.select(t.c.id, t.c.referral_path.label("orden_path"),
+                                          t.c.referral_key.label("orden_key")).where(
             t.c.terminal_at.is_not(None), t.c.terminal_at < db_values._days_ago(int(retention_days))
         ).order_by(t.c.terminal_at.asc()).limit(int(limit))).fetchall()
 
 
 _CLEAR_REFERRAL = _P(sa.update(bk).where(bk.c.id == _bp("sid", bk.c.id)).values(
-    referral_path=sa.null(), referral_mime=sa.null()))
+    referral_path=sa.null(), referral_mime=sa.null(), referral_key=sa.null()))
 
 
 def clear_referral_path(sid):
@@ -302,8 +342,14 @@ _LIST_BY_DNI = _P(sa.select(
     bk.c.id, bk.c.dni, bk.c.first_name, bk.c.last_name, bk.c.requester_dni, bk.c.service_id,
     bk.c.center_slug, bk.c.status, bk.c.appointment_at, bk.c.time_preference,
     bk.c.assigned_doctor, bk.c.assigned_doctor_id, bk.c.rejection_reason,
-    bk.c.created, bk.c.ai_json, bk.c.requested_at,
+    bk.c.created, bk.c.ai_json, bk.c.requested_at, bk.c.animal,
+    # The doctor the patient picked and the order on disk: the card names the
+    # one and opens the other (usability round 6 J80 — left out, the card said
+    # «lo asigna el centro» and had no «Tu orden»). _public_row never passes the path on.
+    bk.c.slot_doctor_id, bk.c.referral_path, bk.c.referral_key,
     _CANCEL_ACTOR_OF.correlate(bk).scalar_subquery().label("cancelled_actor"),
+    # when it was cancelled: the chat's «¿cuál cancelé?» goes latest first (round 31, J8)
+    bk.c.cancelled_at,
 ).where(sa.or_(bk.c.dni == _bp("dni", bk.c.dni), bk.c.requester_dni == _bp("dni", bk.c.requester_dni))
         ).order_by(bk.c.created.desc()))
 
@@ -342,17 +388,19 @@ def list_by_dni(dni):
 # (`_ADMIN_LIST_DEFAULT_LIMIT` y `_ADMIN_LIST_RESOLVED_WINDOW_DAYS` quedan en core/db.py.)
 
 _BY_STATE = bk.c.status == _bp("estado", bk.c.status)
-_ADMIN_VIEW = sa.or_(
-    bk.c.status == _PENDIENTE,
-    sa.and_(bk.c.status != _PENDIENTE,
-            bk.c.created > sa.func.now() - (sa.bindparam("window", type_=sa.Integer)
-                                            * sa.literal_column("interval '1 day'", sa.Interval))))
+_RESOLVED_RECENT = sa.and_(bk.c.status != _PENDIENTE, bk.c.created > sa.func.now() - (
+    sa.bindparam("window", type_=sa.Integer) * sa.literal_column("interval '1 day'", sa.Interval)))
+_ADMIN_VIEW = sa.or_(bk.c.status == _PENDIENTE, _RESOLVED_RECENT)
 _PAGE = (sa.bindparam("limit", type_=sa.Integer), sa.bindparam("offset", type_=sa.Integer))
 # Quién canceló, con la misma subconsulta que `_LIST_BY_DNI`: la fila de la cola dice «por el paciente» /
 # «por el centro» / «Cancelada» (sin columna nueva, sin migración).
 _ADMIN_CANCEL_ACTOR = _CANCEL_ACTOR_OF.correlate(bk).scalar_subquery().label("cancelled_actor")
 _LIST_STATE = _P(sa.select(bk, _ADMIN_CANCEL_ACTOR).where(_BY_STATE).order_by(bk.c.created.desc()).limit(_PAGE[0]).offset(_PAGE[1]))
 _LIST_DEFAULT = _P(sa.select(bk, _ADMIN_CANCEL_ACTOR).where(_ADMIN_VIEW).order_by(bk.c.created.desc()).limit(_PAGE[0]).offset(_PAGE[1]))
+# Without an explicit page every pending row comes back and the cap bites only the resolved ones: a cap over
+# both, newest first, hid the OLDEST pending requests (hospital accessibility notes, 2026-11-18).
+_LIST_ALL_PENDING = _P(sa.select(bk, _ADMIN_CANCEL_ACTOR).where(sa.or_(bk.c.status == _PENDIENTE, bk.c.id.in_(
+    sa.select(bk.c.id).where(_RESOLVED_RECENT).order_by(bk.c.created.desc()).limit(_PAGE[0])))).order_by(bk.c.created.desc()))
 _COUNT_STATE = _P(sa.select(sa.func.count().label("n")).select_from(bk).where(_BY_STATE))
 _COUNT_DEFAULT = _P(sa.select(sa.func.count().label("n")).select_from(bk).where(_ADMIN_VIEW))
 
@@ -362,11 +410,15 @@ def list_admin(estado=None, limit=None, offset=0):
 
     Ver el comentario de arriba para el criterio por defecto sin `estado`.
     """
+    pagina = bool(limit) or bool(offset)
     limit = int(limit) if limit else _ADMIN_LIST_DEFAULT_LIMIT
     offset = int(offset or 0)
     with db._connect() as conn, conn.cursor() as cur:
         if estado:
-            rows = _LIST_STATE.run(cur, estado=estado, limit=limit, offset=offset).fetchall()
+            sin_tope = estado == "pendiente" and not pagina
+            rows = _LIST_STATE.run(cur, estado=estado, limit=None if sin_tope else limit, offset=offset).fetchall()
+        elif not pagina:
+            rows = _LIST_ALL_PENDING.run(cur, window=_ADMIN_LIST_RESOLVED_WINDOW_DAYS, limit=limit).fetchall()
         else:
             rows = _LIST_DEFAULT.run(cur, window=_ADMIN_LIST_RESOLVED_WINDOW_DAYS, limit=limit,
                                      offset=offset).fetchall()
@@ -401,102 +453,13 @@ def approved_in_range(desde, hasta):
         return db_wire._wire_all(_IN_RANGE.run(cur, desde=desde, hasta=hasta).fetchall(), "booking_requests")
 
 
-# ---- asistencia / ausentismo ---------------------------------------------
-
-def _hsi_no_shows(*columns):
-    """The HSI appointments of the patients in `:dnis` that were missed and have no local request linked
-    yet (a linked one is counted as the request, never twice): `columns` over `a` (the appointment) and
-    `p` (its patient). Returns the statement (to order) and `a`."""
-    a, p, q = sm.hsi_appointments.alias("a"), sm.hsi_patients.alias("p"), bk.alias("q")
-    return sa.select(*[c(a, p) for c in columns]).select_from(
-        a.join(p, p.c.hsi_patient_id == a.c.hsi_patient_id)
-    ).where(
-        _in("dnis", p.c.dni), a.c.payload["state"].astext == "no_show",
-        ~sa.exists().where(q.c.hsi_appointment_id == a.c.hsi_appointment_id)
-    ), a
-
-
-_NO_SHOW_COLUMNS = (lambda a, p: p.c.dni, lambda a, p: a.c.hsi_appointment_id,
-                    lambda a, p: a.c.payload["scheduled_at"].astext.label("scheduled_at"))
-_SUMMARY_NO_SHOWS_STMT, _a = _hsi_no_shows(*_NO_SHOW_COLUMNS)
-_SUMMARY_NO_SHOWS = _P(_SUMMARY_NO_SHOWS_STMT.order_by(_a.c.payload["scheduled_at"].astext.desc()))
-_RANKING_NO_SHOWS = _P(_hsi_no_shows(*_NO_SHOW_COLUMNS)[0])
-_SUMMARY_COUNTS = _P(sa.select(
-    bk.c.dni,
-    sa.func.count().filter(bk.c.attendance.is_not(None)).label("visitas"),
-    sa.func.count().filter(bk.c.attendance == _lit("presente")).label("presentes"),
-    sa.func.count().filter(bk.c.attendance == _lit("ausente")).label("faltas"),
-).where(_in("dnis", bk.c.dni)).group_by(bk.c.dni))
-_SUMMARY_EVENTS = _P(sa.select(
-    sm.attendance_events.c.request_id.label("solicitud_id"), sm.attendance_events.c.dni,
-    sm.attendance_events.c.attendance_from.label("de_asistencia"),
-    sm.attendance_events.c.attendance_to.label("a_asistencia"),
-    sm.attendance_events.c.operator.label("operador"), sm.attendance_events.c.source.label("origen"),
-    sm.attendance_events.c.created,
-).where(_in("dnis", sm.attendance_events.c.dni)).order_by(
-    sm.attendance_events.c.created.desc(), sm.attendance_events.c.id.desc()))
-
-
-def attendance_summary_by_dnis(dnis, limite=3):
-    """Estado vigente + bitácora reciente para las filas del operador.
-
-    ``booking_requests.attendance`` cuenta los turnos vinculados y sus
-    correcciones. Las ausencias HSI ya importadas también cuentan cuando
-    todavía no existe una solicitud Sana vinculada; al vincularla, ``NOT
-    EXISTS`` evita contarla dos veces. ``attendance_events`` conserva cada
-    cambio local para auditoría.
-    """
-    clean = sorted({str(d or "").strip() for d in dnis if str(d or "").strip()})
-    empty = lambda: {"visitas": 0, "presentes": 0, "faltas": 0, "faltas_hsi": 0,
-                     "bloqueado_web": False, "historial": []}
-    out = {dni: empty() for dni in clean}
-    if not clean:
-        return out
-    with db._connect() as conn, conn.cursor() as cur:
-        for row in _SUMMARY_COUNTS.run(cur, dnis=clean).fetchall():
-            item = out.setdefault(row["dni"], empty())
-            item["visitas"] = int(row.get("visitas") or 0)
-            item["presentes"] = int(row.get("presentes") or 0)
-            item["faltas"] = int(row.get("faltas") or 0)
-        for row in _SUMMARY_EVENTS.run(cur, dnis=clean).fetchall():
-            event = dict(row)
-            if isinstance(event.get("created"), datetime):
-                event["created"] = event["created"].isoformat()
-            out.setdefault(row["dni"], empty())["historial"].append(event)
-        for row in _SUMMARY_NO_SHOWS.run(cur, dnis=clean).fetchall():
-            item = out.setdefault(row["dni"], empty())
-            item["visitas"] += 1
-            item["faltas"] += 1
-            item["faltas_hsi"] += 1
-            scheduled_at = row.get("scheduled_at")
-            item["historial"].append({
-                "solicitud_id": None, "dni": row["dni"], "de_asistencia": None,
-                "a_asistencia": "ausente", "operador": "HSI", "origen": "hsi",
-                "created": scheduled_at,
-            })
-
-    def _history_time(event):
-        value = event.get("created")
-        if isinstance(value, datetime):
-            return value.timestamp()
-        try:
-            return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
-        except (TypeError, ValueError):
-            return 0
-
-    for item in out.values():
-        # Historial breve en la tabla: suficiente para operar sin incrustar
-        # una auditoría ilimitada en cada fila del listado.
-        item["historial"] = sorted(item["historial"], key=_history_time, reverse=True)[:12]
-        item["bloqueado_web"] = item["faltas"] >= max(1, int(limite or 3))
-    return out
-
-
 _OF_PATIENT = _P(sa.select(
     bk.c.id, bk.c.service_id, bk.c.center_slug, bk.c.status, bk.c.appointment_at,
-    bk.c.requested_at, bk.c.assigned_doctor, bk.c.assigned_doctor_id, bk.c.attendance,
+    bk.c.requested_at, bk.c.assigned_doctor, bk.c.assigned_doctor_id, bk.c.slot_doctor_id, bk.c.attendance,
     bk.c.rejection_reason, bk.c.created, bk.c.overbooking, bk.c.hsi_appointment_id, bk.c.hsi_status,
     _CANCELLED_FROM_OF.correlate(bk).scalar_subquery().label("cancelled_from"),
+    bk.c.cancelled_at,
+    _CANCEL_ACTOR_OF.correlate(bk).scalar_subquery().label("cancelled_actor"),
 ).where(bk.c.dni == _bp("dni", bk.c.dni)).order_by(
     sa.func.coalesce(bk.c.appointment_at, bk.c.requested_at, bk.c.created).desc(),
     bk.c.id.desc(),
@@ -582,66 +545,6 @@ def doctors_by_dnis(dnis):
     return out
 
 
-_RANKING_ROWS = _P(sa.select(
-    bk.c.id, bk.c.dni, bk.c.service_id, bk.c.status, bk.c.appointment_at, bk.c.attendance,
-    bk.c.confirmation, bk.c.cancelled_at, bk.c.created,
-).where(
-    _in("dnis", bk.c.dni), bk.c.status.in_([_APROBADA, _CANCELADA]),
-    sa.func.coalesce(bk.c.appointment_at, bk.c.created) >= _bp("desde", bk.c.created),
-).order_by(bk.c.appointment_at.nulls_last()))
-
-
-def booking_requests_for_ranking(dnis, ventana_dias=1095):
-    """Historial mínimo que necesita patient_ranking.py, en UNA consulta.
-
-    Devuelve sólo las columnas que entran en la fórmula (no el ai_json ni la
-    orden: la lista de la consola son 200 pacientes). Se limita a los turnos
-    OTORGADOS —aprobados o cancelados después de haberlo sido— porque una
-    solicitud pendiente o rechazada nunca ocupó un lugar en la agenda; el
-    módulo lo vuelve a chequear, pero filtrarlo acá es lo que mantiene la
-    consulta barata.
-
-    Las ausencias importadas de HSI que todavía no tienen solicitud Sana
-    vinculada se agregan como filas sintéticas, con el mismo ``NOT EXISTS``
-    que usa ``attendance_summary_by_dnis``: si no, el diálogo de visitas
-    diría "3 ausencias" y el ranking calcularía sobre 0, y dos números que se
-    contradicen en la misma pantalla no los cree nadie.
-    """
-    limpios = sorted({str(d or "").strip() for d in dnis if str(d or "").strip()})
-    if not limpios:
-        return []
-    desde = datetime.now(timezone.utc) - timedelta(days=max(30, int(ventana_dias or 1095)))
-    with db._connect() as conn, conn.cursor() as cur:
-        filas = [db_wire._wire(r, "booking_requests")
-                 for r in _RANKING_ROWS.run(cur, dnis=limpios, desde=desde).fetchall()]
-        for row in _RANKING_NO_SHOWS.run(cur, dnis=limpios).fetchall():
-            scheduled_at = row.get("scheduled_at")
-            if not scheduled_at:
-                continue
-            try:
-                cuando = datetime.fromisoformat(scheduled_at).astimezone(db_values._ART)
-            except ValueError:
-                continue
-            if cuando < desde:
-                continue
-            filas.append({
-                "id": None, "dni": row["dni"],
-                # Sin servicio conocido no se puede juzgar redundancia: se le
-                # da un id propio por turno para que nunca agrupe con otro.
-                "servicio_id": f"hsi:{row.get('hsi_appointment_id')}",
-                "estado": "aprobada", "turno_dt": cuando, "asistencia": "ausente",
-                "confirmacion": None, "cancelada_en": None, "created": cuando,
-            })
-    return filas
-
-
-def attendance_summary_dni(dni, limite=3):
-    return attendance_summary_by_dnis([dni], limite).get(
-        str(dni or "").strip(),
-        {"visitas": 0, "presentes": 0, "faltas": 0, "faltas_hsi": 0,
-         "bloqueado_web": False, "historial": []})
-
-
 _LOCK_ROW = _P(sa.select(bk).where(bk.c.id == _bp("sid", bk.c.id)).with_for_update())
 _SET_ATTENDANCE = _P(sa.update(bk).where(bk.c.id == _bp("sid", bk.c.id)).values(
     attendance=_bp("attendance", bk.c.attendance), attendance_updated_at=sa.func.now(),
@@ -651,13 +554,6 @@ _INSERT_ATTENDANCE_EVENT = _P(sa.insert(sm.attendance_events).values(
     attendance_from=_bp("attendance_from", sm.attendance_events.c.attendance_from),
     attendance_to=_bp("attendance_to", sm.attendance_events.c.attendance_to),
     operator=_bp("operator", sm.attendance_events.c.operator), source=_bp("source", sm.attendance_events.c.source)))
-_queue = sm.day_queue_events
-_INSERT_QUEUE_EVENT = _P(sa.insert(_queue).values(
-    appointment_day=_bp("appointment_day", _queue.c.appointment_day), center_slug=_bp("center_slug", _queue.c.center_slug),
-    assigned_doctor_id=_bp("assigned_doctor_id", _queue.c.assigned_doctor_id),
-    assigned_doctor=_bp("assigned_doctor", _queue.c.assigned_doctor)).returning(_queue.c.id))
-_NOTIFY_QUEUE = _P(sa.select(sa.func.pg_notify(sa.literal_column("'turnos_day_queue'"),
-                                               sa.bindparam("payload", type_=sa.Text))))
 
 
 def mark_attendance(sid, asistencia, operador, origen="sana", exigir_no_futuro=True):
@@ -699,23 +595,13 @@ def mark_attendance(sid, asistencia, operador, origen="sana", exigir_no_futuro=T
             cur, sid, "asistencia", operador if origen == "sana" else f"hsi:{operador}",
             row.get("estado"), row.get("estado"), row.get("turno_dt"), row.get("turno_dt"),
             anterior, asistencia)
-        # Persist this with the attendance mutation. The NOTIFY is only the
-        # latency hint: replay from day_queue_events remains correct after a
-        # missed notification, reconnect, or worker restart.
-        appointment_at = updated.get("turno_dt")
-        if appointment_at:
-            appointment_day = appointment_at.astimezone(db_values._ART).date()
-            event_id = _INSERT_QUEUE_EVENT.run(
-                cur, appointment_day=appointment_day, center_slug=updated.get("centro_slug"),
-                assigned_doctor_id=updated.get("medico_asignado_id"),
-                assigned_doctor=updated.get("medico_asignado")).fetchone()["id"]
-            # Postgres delivers this notification only after commit, so a
-            # listener can always read the referenced durable event.
-            _NOTIFY_QUEUE.run(cur, payload=str(event_id))
+        # The other desks' invalidation (day_queue_events + NOTIFY) is written at commit by the
+        # trigger on booking_requests (Alembic 0048), like every other write of an appointment.
         return updated
 
 
-_LOCK_STATE = _P(sa.select(bk.c.status, bk.c.appointment_at, bk.c.service_id).where(
+_LOCK_STATE = _P(sa.select(bk.c.status, bk.c.appointment_at, bk.c.service_id, bk.c.attendance,
+                           bk.c.overbooking, bk.c.hsi_appointment_id).where(
     bk.c.id == _bp("sid", bk.c.id)).with_for_update())
 
 
@@ -1278,14 +1164,35 @@ _RESCHEDULE_PREFERENCE = _P(sa.update(bk).where(bk.c.id == _bp("sid", bk.c.id)).
     time_preference=_bp("preferencia", bk.c.time_preference)).returning(*_ROW))
 
 
-def reschedule_preference(sid, preferencia):
+_RESCHEDULE_REQUESTED = _P(sa.update(bk).where(bk.c.id == _bp("sid", bk.c.id)).values(
+    time_preference=_bp("preferencia", bk.c.time_preference), requested_at=_bp("requested_at", bk.c.requested_at),
+    slot_doctor_id=_bp("slot_doctor_id", bk.c.slot_doctor_id)).returning(*_ROW))
+
+
+def reschedule_preference(sid, preferencia, turno_pedido=None, slot_medico_id=None, actor=None):
     """El paciente cambia el horario que prefiere en una solicitud todavía
     PENDIENTE (sin turno_dt propio — el hospital no la confirmó todavía):
     sólo actualiza el texto de preferencia, nada más que approve/reject
-    tocan. Devuelve el registro actualizado."""
+    tocan. Devuelve el registro actualizado.
+    With `turno_pedido` (the patient picked another concrete minute, «Cambiar día»): the requested
+    minute and the doctor of that block move with the text, under the row lock, and
+    `appointment_events` records from which minute to which and who. None when the request is no
+    longer pending (the desk decided it meanwhile): nothing is written."""
     with db._connect() as conn, conn.cursor() as cur:
-        return db_wire._wire(_RESCHEDULE_PREFERENCE.run(cur, sid=sid, preferencia=preferencia).fetchone(),
-                        "booking_requests")
+        if turno_pedido is None:
+            return db_wire._wire(_RESCHEDULE_PREFERENCE.run(cur, sid=sid, preferencia=preferencia).fetchone(),
+                                 "booking_requests")
+        previo = _LOCK_ROW.run(cur, sid=sid).fetchone()
+        if not previo or previo["status"] != "pendiente":
+            return None
+        fila = _RESCHEDULE_REQUESTED.run(cur, sid=sid, preferencia=preferencia,
+                                         requested_at=db_values._coerce_dt(turno_pedido),
+                                         slot_doctor_id=slot_medico_id).fetchone()
+        # Its own kind: «reasignada» is the move of an APPROVED appointment, the event the HSI
+        # journal reads as the turno's generation (_MOVE_EVENT); these are asked minutes.
+        _log_appointment_event(cur, sid, "pedido_movido", actor, previo["status"], fila["status"],
+                               previo["requested_at"], fila["requested_at"])
+        return db_wire._wire(fila, "booking_requests")
 
 
 _REASSIGN = _P(sa.update(bk).where(bk.c.id == _bp("sid", bk.c.id)).values(
@@ -1293,9 +1200,25 @@ _REASSIGN = _P(sa.update(bk).where(bk.c.id == _bp("sid", bk.c.id)).values(
     hsi_patient_id=sa.func.coalesce(_bp("patient_id", bk.c.hsi_patient_id), bk.c.hsi_patient_id),
     hsi_appointment_id=sa.func.coalesce(_bp("appointment_id", bk.c.hsi_appointment_id), bk.c.hsi_appointment_id),
     hsi_status=sa.func.coalesce(_bp("estado", bk.c.hsi_status), bk.c.hsi_status)).returning(*_ROW))
+# The group reschedule may move a turno to another doctor/service/center (the agenda it sat on was closed).
+_REASSIGN_AGENDA = _P(sa.update(bk).where(bk.c.id == _bp("sid", bk.c.id)).values(
+    appointment_at=_bp("appointment_at", bk.c.appointment_at), service_id=_bp("servicio_id", bk.c.service_id),
+    center_slug=_bp("centro_slug", bk.c.center_slug), assigned_doctor=_bp("medico", bk.c.assigned_doctor),
+    assigned_doctor_id=_bp("medico_id", bk.c.assigned_doctor_id),
+    hsi_status=sa.func.coalesce(_bp("estado", bk.c.hsi_status), bk.c.hsi_status)).returning(*_ROW))
 
 
-def reassign_appointment(sid, turno_dt, hsi_result=None, actor=None, slot_capacity=None, cur=None):
+class NotMovable(Exception):
+    """The desk's move found, under the row lock, that the turno cannot move any more: `.reason` is
+    `inactivo`, `pasado`, `asistencia`, `sobreturno` or `hsi` (a turno already in HSI keeps its agenda)."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def reassign_appointment(sid, turno_dt, hsi_result=None, actor=None, slot_capacity=None, cur=None,
+                         desk_move=False, destino=None, esperado_dt=None):
     """Reasigna el turno_dt de una solicitud YA aprobada a uno más cercano (el
     paciente aceptó una oferta de waitlist.py). Deja estado='aprobada' —
     a diferencia de `approve`, esto no es una aprobación nueva, es mover la
@@ -1305,6 +1228,14 @@ def reassign_appointment(sid, turno_dt, hsi_result=None, actor=None, slot_capaci
     cambió, `appointment_events` guarda de cuál a cuál y quién (`actor`).
     `cur` (opcional) = el cursor de la transacción de quien llama: el diario
     de HSI mueve el horario que el EMR confirmó dentro de su propio acuse.
+    `desk_move`: el escritorio mueve el turno; bajo el mismo bloqueo de la fila se vuelve a
+    comprobar que sigue adelante, sin asistencia y que no es sobreturno (NotMovable): la lectura
+    que hizo la ruta pudo quedar vieja.
+    `destino` ({servicio_id, centro_slug, medico, medico_id}): el turno pasa a OTRA agenda (reprogramación
+    en grupos de un cierre); un turno ya empujado a HSI no cambia de agenda (NotMovable "hsi").
+    `esperado_dt` (compare-and-set, solo con `desk_move`): el minuto que quien llama leyó; bajo el mismo
+    bloqueo de la fila, si el turno ya no está ahí (otro proceso lo movió) -> NotMovable "ya_movido":
+    dos clics desde dos sitios no mueven ni avisan dos veces.
     Devuelve el registro actualizado."""
     hsi_result = hsi_result or {}
     import contextlib
@@ -1318,17 +1249,37 @@ def reassign_appointment(sid, turno_dt, hsi_result=None, actor=None, slot_capaci
             if not previo:
                 return None
             if previo.get("status") != "aprobada":
+                if desk_move:
+                    raise NotMovable("inactivo")
                 raise SlotConflict("reassign_appointment: request is no longer approved")
-            _enforce_slot_capacity(cur, sid, slot_capacity, turno_dt, None, previo)
+            if desk_move:
+                ahora = clock.utcnow()
+                if previo.get("attendance"):
+                    raise NotMovable("asistencia")
+                if previo.get("overbooking"):
+                    raise NotMovable("sobreturno")
+                if previo.get("appointment_at") is None or previo["appointment_at"] <= ahora:
+                    raise NotMovable("pasado")
+                if esperado_dt is not None and previo["appointment_at"] != db_values._coerce_dt(esperado_dt):
+                    raise NotMovable("ya_movido")
+            # A move to another agenda counts the capacity of the DESTINATION service, not the old one.
+            _enforce_slot_capacity(cur, sid, slot_capacity, turno_dt,
+                                   destino["servicio_id"] if destino else None, previo)
             hsi_status = hsi_result.get("estado")
             if hsi_status == "skip":
                 hsi_status = _no_connector_hsi_status(
                     cur, sid, _HSI_STATUS_OF.run(cur, sid=sid).fetchone()["hsi_status"])
-            fila = _REASSIGN.run(cur, sid=sid, appointment_at=db_values._coerce_dt(turno_dt),
-                                 patient_id=hsi_result.get("patient_id"),
-                                 appointment_id=hsi_result.get("appointment_id"),
-                                 estado=hsi_status).fetchone()
-            if fila is not None and fila["appointment_at"] != previo.get("appointment_at"):
+            if destino:
+                if previo.get("hsi_appointment_id"):
+                    raise NotMovable("hsi")
+                fila = _REASSIGN_AGENDA.run(cur, sid=sid, appointment_at=db_values._coerce_dt(turno_dt),
+                                            estado=hsi_status, **destino).fetchone()
+            else:
+                fila = _REASSIGN.run(cur, sid=sid, appointment_at=db_values._coerce_dt(turno_dt),
+                                     patient_id=hsi_result.get("patient_id"),
+                                     appointment_id=hsi_result.get("appointment_id"),
+                                     estado=hsi_status).fetchone()
+            if fila is not None and (destino or fila["appointment_at"] != previo.get("appointment_at")):
                 _log_appointment_event(cur, sid, "reasignada", actor,
                                           previo.get("status"), fila["status"],
                                           previo.get("appointment_at"), fila["appointment_at"])
@@ -1337,6 +1288,32 @@ def reassign_appointment(sid, turno_dt, hsi_result=None, actor=None, slot_capaci
         # Same guard as `approve`: moving an approved row onto a (doctor,
         # time) another approved row already holds.
         raise SlotConflict(f"reassign_appointment: {e}") from e
+
+
+_KEEP_OVERBOOKING = _P(sa.update(bk).where(bk.c.id == _bp("sid", bk.c.id), bk.c.status == _APROBADA).values(
+    overbooking=sa.true()).returning(*_ROW))
+
+
+def keep_as_overbooking(sid, esperado_dt, actor=None):
+    """The desk keeps an approved turno at its minute inside a closed agenda: it becomes an overbooking
+    (the doctor sees that patient anyway). Same locked recheck as the desk's move (`NotMovable`); the
+    event `sobreturno` records who decided it. Returns the updated row, None for an unknown id."""
+    with db._connect() as conn, conn.cursor() as cur:
+        previo = _lock_appointment_state(cur, sid)
+        if not previo:
+            return None
+        for motivo, falla in (
+                ("inactivo", previo.get("status") != "aprobada"),
+                ("asistencia", bool(previo.get("attendance"))),
+                ("sobreturno", bool(previo.get("overbooking"))),
+                ("pasado", previo.get("appointment_at") is None or previo["appointment_at"] <= clock.utcnow()),
+                ("ya_movido", previo.get("appointment_at") != db_values._coerce_dt(esperado_dt))):
+            if falla:
+                raise NotMovable(motivo)
+        fila = _KEEP_OVERBOOKING.run(cur, sid=sid).fetchone()
+        _log_appointment_event(cur, sid, "sobreturno", actor, previo.get("status"), fila["status"],
+                               previo.get("appointment_at"), fila["appointment_at"])
+        return db_wire._wire(fila, "booking_requests")
 
 
 _BY_IDEM_KEY = _P(sa.select(bk).where(bk.c.idem_key == _bp("idem_key", bk.c.idem_key)))
@@ -1349,7 +1326,7 @@ _INSERT_LIMITED = _pg.insert(bk).values(
     time_preference=_bp("time_preference", bk.c.time_preference),
     requester_dni=_bp("requester_dni", bk.c.requester_dni),
     slot_doctor_id=_bp("slot_doctor_id", bk.c.slot_doctor_id), idem_key=_bp("idem_key", bk.c.idem_key),
-    patient_note=_bp("patient_note", bk.c.patient_note),
+    patient_note=_bp("patient_note", bk.c.patient_note), any_doctor=_bp("any_doctor", bk.c.any_doctor),
     requested_at=_bp("requested_at", bk.c.requested_at))
 _INSERT_LIMITED = _P(_INSERT_LIMITED.on_conflict_do_nothing(
     index_elements=[bk.c.idem_key], index_where=bk.c.idem_key.is_not(None)).returning(*_ROW))
@@ -1360,7 +1337,7 @@ def create_booking_request_with_limit(dni, nombre, apellido, nacimiento, contact
                     preferencia_horario=None, solicitante_dni=None,
                     slot_medico_id=None, idem_key=None,
                     estados_activos=("pendiente", "aprobada"), actor=None,
-                    nota_paciente=None, turno_pedido=None):
+                    nota_paciente=None, turno_pedido=None, hold=None, cualquiera=False):
     """Como `create_booking_request`, pero cuenta-y-crea ATÓMICAMENTE bajo un
     `pg_advisory_xact_lock` scopeado a (dni, servicio_id): cierra la carrera
     de dos POSTs simultáneos del mismo paciente colándose los dos bajo el
@@ -1394,7 +1371,8 @@ def create_booking_request_with_limit(dni, nombre, apellido, nacimiento, contact
     archivo de orden, notificación — sobre la MISMA fila). Levanta
     `LimitReached` si el paciente ya está en el límite — el caller la atrapa
     para el 409 "límite_turnos_activos" existente (mismo `.limite`/
-    `.abiertas` que ya arma ese mensaje)."""
+    `.abiertas` que ya arma ese mensaje). `hold` (`db_slots.hold_take_for_request_cur`): the slot is
+    taken and bound to the new row in this same transaction, or `db_slots.SlotTaken` undoes the row."""
     idem_key = (idem_key or "").strip() or None
     with db._connect() as conn, conn.cursor() as cur:
         if idem_key:
@@ -1438,11 +1416,12 @@ def create_booking_request_with_limit(dni, nombre, apellido, nacimiento, contact
             sex=sexo, contact=contacto, service_id=servicio_id, center_slug=centro_slug,
             referral_mime=orden_mime, time_preference=preferencia_horario,
             requester_dni=solicitante_dni or dni, slot_doctor_id=slot_medico_id, idem_key=idem_key,
-            patient_note=nota_paciente, requested_at=turno_pedido).fetchone()
+            patient_note=nota_paciente, requested_at=turno_pedido, any_doctor=bool(cualquiera)).fetchone()
         creada_ahora = fila is not None
         if creada_ahora:
-            _log_appointment_event(cur, fila["id"], "creada", actor,
-                                      None, "pendiente", None, None)
+            if hold is not None:
+                db_slots.hold_take_for_request_cur(cur, fila["id"], hold, _SLOT_TAKEN)
+            _log_appointment_event(cur, fila["id"], "creada", actor, None, "pendiente", None, None)
         if fila is None:
             # idem_key: another concurrent request with the SAME key won the
             # race between our fast-path SELECT above and this INSERT.
@@ -1463,8 +1442,6 @@ def create_booking_request_with_limit(dni, nombre, apellido, nacimiento, contact
 # estado, también acotado por LIMIT/OFFSET -- ninguna pestaña vuelve a traer
 # la tabla entera. `count_admin` da el total sin el LIMIT, para el "N de M".
 _ADMIN_LIST_DEFAULT_LIMIT = 300
-
-
 _ADMIN_LIST_RESOLVED_WINDOW_DAYS = 30
 
 

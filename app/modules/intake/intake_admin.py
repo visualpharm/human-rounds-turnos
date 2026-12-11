@@ -44,6 +44,7 @@ import io
 from pathlib import Path
 
 from app.core import config
+from app.core import i18n
 from app.core import paths
 from app.core.status_error import StatusError
 from app.patient_web import catalog
@@ -185,7 +186,9 @@ def _qr_svg(url):
     import io
     qr = segno.make(url, error="m")
     buf = io.BytesIO()
-    qr.save(buf, kind="svg", xmldecl=False, svgns=True, scale=10,
+    # omitsize: a viewBox instead of a fixed width/height, so the sheet's CSS
+    # sizes the code (with a fixed size the 88 mm box cropped it).
+    qr.save(buf, kind="svg", xmldecl=False, svgns=True, scale=10, omitsize=True,
             dark="#0b2231", light=None)
     return buf.getvalue().decode("utf-8")
 
@@ -203,91 +206,108 @@ def door_poster_pdf(doc, url):
         raise IntakeAdminError(503, {"error": "pdf no disponible"})
 
     # 150 dpi is sharp enough for a door QR while keeping downloads small.
+    # The sheet is the HTML poster's: one headline in the interface language,
+    # bigger than the QR under it, nothing else (owner 2026-11-29).
     width, height = 1240, 1754
+    mm = width / 210
     image = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(image)
-    # Portable TTF copies of this application's existing Ubuntu webfont
-    # subsets. Pillow's bundled fallback lacks Spanish accented glyphs.
-    fonts = Path(paths.PROJECT_ROOT) / "static" / "fonts"
-    regular = ImageFont.truetype(str(fonts / "ubuntu-400-latin.ttf"), 31)
-    bold = ImageFont.truetype(str(fonts / "ubuntu-700-latin.ttf"), 42)
-    title = ImageFont.truetype(str(fonts / "ubuntu-700-latin.ttf"), 52)
+    # Portable TTF copy of this application's existing Ubuntu webfont subset.
+    # Pillow's bundled fallback lacks Spanish accented glyphs.
+    bold_ttf = str(Path(paths.PROJECT_ROOT) / "static" / "fonts" / "ubuntu-700-latin.ttf")
+    headline = i18n.t_or("intake.poster.headline", "Mientras esperás, contanos qué te pasa",
+                         i18n.active())
+    max_width = width - 2 * 10 * mm
 
-    def center(text, y, font, fill="#0b2231"):
-        box = draw.textbbox((0, 0), text, font=font)
-        draw.text(((width - (box[2] - box[0])) / 2, y), text, font=font, fill=fill)
-
-    def wrapped(text, y, font, max_width, fill="#0b2231", line_height=None):
-        """Center word-wrapped text, splitting an unbroken URL if needed."""
-        words = str(text).split()
+    def lines_for(font, limit):
         lines, current = [], ""
-        for word in words:
+        for word in str(headline).split():
             candidate = (current + " " + word).strip()
-            if current and draw.textlength(candidate, font=font) > max_width:
+            if current and draw.textlength(candidate, font=font) > limit:
                 lines.append(current)
                 current = word
             else:
                 current = candidate
-        if current:
-            lines.append(current)
-        expanded = []
-        for line in lines:
-            while draw.textlength(line, font=font) > max_width:
-                cut = max(1, len(line) - 1)
-                while cut > 1 and draw.textlength(line[:cut], font=font) > max_width:
-                    cut -= 1
-                expanded.append(line[:cut])
-                line = line[cut:]
-            expanded.append(line)
-        step = line_height or int(font.size * 1.3)
-        for index, line in enumerate(expanded):
-            center(line, y + index * step, font, fill)
-        return y + len(expanded) * step
+        return lines + ([current] if current else [])
 
-    nombre = str(doc.get("nombre") or "")
-    detail = "  ·  ".join(x for x in [str(doc.get("especialidad") or ""),
-                              ("Mat. " + str(catalog.license_number(doc)) if catalog.license_number(doc) else "")] if x)
-    y = wrapped(nombre, 115, bold, 940)
-    if detail:
-        y = wrapped(detail, y + 8, regular, 940, "#55606c")
-    y = wrapped("Mientras esperás, contanos qué te pasa", max(300, y + 70), title, 980)
-    copy = ["Escaneá el código con la cámara del celular y respondé unas preguntas.",
-            "El médico las lee durante la consulta: esto no la reemplaza ni da consejos médicos."]
-    for line in copy:
-        y = wrapped(line, y + 12, regular, 960, "#33404c")
+    # 25 mm type, smaller only when one word would not fit the sheet.
+    size = int(25 * mm)
+    font = ImageFont.truetype(bold_ttf, size)
+    while size > 40 and max(draw.textlength(w, font=font) for w in headline.split() or [""]) > max_width:
+        size -= 4
+        font = ImageFont.truetype(bold_ttf, size)
+    lines = lines_for(font, max_width)
+    # Balanced lines, as text-wrap:balance does on the HTML sheet.
+    limit = max_width
+    while limit > size and len(lines_for(font, limit - 10)) == len(lines):
+        limit -= 10
+    lines = lines_for(font, limit)
+    step = int(size * 1.04)
+
     qr = segno.make(url, error="m")
+    scale = max(1, int(88 * mm) // qr.symbol_size()[0])
     qr_buffer = io.BytesIO()
-    scale = max(1, min(12, 690 // qr.symbol_size()[0]))
     qr.save(qr_buffer, kind="png", scale=scale, dark="#0b2231", light="#ffffff")
     qr_image = Image.open(io.BytesIO(qr_buffer.getvalue())).convert("RGB")
+    gap = int(18 * mm)
+    y = max(int(20 * mm), (height - (len(lines) * step + gap + qr_image.height)) // 2)
+    for line in lines:
+        box = draw.textbbox((0, 0), line, font=font)
+        draw.text(((width - (box[2] - box[0])) / 2 - box[0], y), line, font=font, fill="#0b2231")
+        y += step
     # Never resize QR modules: interpolation makes some scanner cameras fail.
-    qr_y = max(540, y + 45)
-    image.paste(qr_image, ((width - qr_image.width) // 2, qr_y))
-    wrapped(url, qr_y + qr_image.height + 35, regular, 1040, "#55606c")
+    image.paste(qr_image, ((width - qr_image.width) // 2, y + gap))
     output = io.BytesIO()
     image.save(output, format="PDF", resolution=150.0)
     return output.getvalue()
+
+
+POSTER_FILENAME = "cartel-entrevista-previa.pdf"
+
+
+def door_pdf_request(medico_id, url, identity):
+    """Where the heavy-queue worker runs, the poster's PDF is drawn by the staff job `door.pdf`
+    (core/admin_jobs.py): (status, body) — «trabajando» and the job's id; the panel downloads it from
+    `/api/admin/trabajos/<id>/archivo`. The caller checked the doctor, the token and that the interview is
+    on."""
+    from app.core import admin_jobs
+    return admin_jobs.run("door.pdf", str(medico_id), {"url": url}, identity, lambda: _door_pdf_job(url))
+
+
+def _door_pdf_job(url):
+    """The job: the PDF drawn as the request did (in the request's language), kept for the one who asked."""
+    from app.core import admin_jobs
+    try:
+        pdf = door_poster_pdf(None, url)
+    except IntakeAdminError as exc:
+        return exc.status, exc.body
+    return 200, dict({"ok": True}, **admin_jobs.keep_file(pdf, POSTER_FILENAME, "application/pdf", "pdf"))
+
+
+def _register_jobs():
+    from app.core import admin_jobs
+    admin_jobs.body("door.pdf")(_door_pdf_job)
+
+
+_register_jobs()
 
 
 def _poster_css():
     return """
 *{box-sizing:border-box;}
 html,body{margin:0;padding:0;background:#eef1f4;}
-body{font-family:Arial,Helvetica,sans-serif;color:#0b2231;}
+body{font-family:Helvetica,Arial,sans-serif;color:#0b2231;}
 .print-bar{position:sticky;top:0;background:#0b2231;color:#fff;padding:10px 16px;
   display:flex;justify-content:flex-end;gap:10px;z-index:9;}
 .print-bar button{font:600 13px Arial,sans-serif;padding:8px 16px;border:0;border-radius:6px;
   background:#fff;color:#0b2231;cursor:pointer;}
 .hoja-wrap{display:flex;justify-content:center;padding:18px 0 40px;}
-.hoja{width:210mm;min-height:297mm;background:#fff;box-shadow:0 4px 24px rgba(0,0,0,.15);
-  padding:20mm;display:flex;flex-direction:column;align-items:center;text-align:center;}
-.cartel-doc{font:700 26px/1.25 Arial;margin:0;}
-.cartel-esp{font:400 15px Arial;color:#55606c;margin:2px 0 0;}
-.cartel-titulo{font:800 30px/1.25 Arial;margin:16mm 0 10mm;max-width:150mm;}
-.cartel-copete{font:400 16px/1.5 Arial;max-width:140mm;margin:0 0 10mm;}
-.cartel-qr{margin:0;}
-.cartel-qr svg{width:100mm;height:100mm;}
-.cartel-qr-fallback{width:100mm;padding:10mm;border:2px dashed #c2ccd6;border-radius:12px;
+.hoja{width:210mm;height:297mm;overflow:hidden;background:#fff;box-shadow:0 4px 24px rgba(0,0,0,.15);
+  padding:20mm 10mm;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:18mm;text-align:center;}
+.cartel-titulo{margin:0;font:800 25mm/1.04 Helvetica,Arial,sans-serif;letter-spacing:-0.5mm;text-wrap:balance;}
+.cartel-qr svg{display:block;width:88mm;height:88mm;}
+.cartel-qr-fallback{width:88mm;padding:10mm;border:2px dashed #c2ccd6;border-radius:12px;
   font:700 15px Arial;color:#55606c;}
 .cartel-url{font:700 14px/1.4 monospace;color:#55606c;margin:4mm 0 0;word-break:break-all;}
 @media print{
@@ -304,18 +324,16 @@ def _print_bar():
 
 
 def _poster_html(doc, url):
+    # The sheet is one headline and the QR, nothing else (owner 2026-11-29):
+    # the doctor's name stays only in the window title.
     nombre = doc.get("nombre") or ""
-    especialidad = doc.get("especialidad") or ""
-    mat = catalog.license_number(doc)
-    detalle = "  ·  ".join(x for x in [especialidad, (f"Mat. {mat}" if mat else "")] if x)
-
     svg = _qr_svg(url)
     if svg:
-        qr_html = f'<div class="cartel-qr">{svg}</div><p class="cartel-url">{site_base._esc(url)}</p>'
+        qr_html = f'<div class="cartel-qr">{svg}</div>'
     else:
         qr_html = (f'<div class="cartel-qr"><div class="cartel-qr-fallback">'
                    f'Instalá segno para el QR — mientras tanto, entrá con la '
-                   f'dirección de abajo.</div></div><p class="cartel-url">{site_base._esc(url)}</p>')
+                   f'dirección de abajo.</div><p class="cartel-url">{site_base._esc(url)}</p></div>')
 
     return f"""<!doctype html>
 <html lang="es">
@@ -331,12 +349,7 @@ def _poster_html(doc, url):
 <body>
 {_print_bar()}
 <div class="hoja-wrap"><div class="hoja">
-  <p class="cartel-doc">{site_base._esc(nombre)}</p>
-  <p class="cartel-esp">{site_base._esc(detalle)}</p>
   <p class="cartel-titulo">Mientras esperás, contanos qué te pasa</p>
-  <p class="cartel-copete">Escaneá el código con la cámara del celular y
-  respondé unas preguntas — el médico las lee durante la consulta: esto no
-  la reemplaza ni da consejos médicos.</p>
   {qr_html}
 </div></div>
 </body>
@@ -353,6 +366,18 @@ def regenerate_payload(medico_id):
     return {"ok": True, "url": f"/api/admin/intake/door/{medico_id}"}
 
 # ---- settings (fase 7): toggle sistema + tabla de médicos ------------------
+
+
+def _specialty_view(doc):
+    """The doctor's specialty in the panel's language from the translation
+    cache (None in the pack's own language or on a miss); the wire
+    `especialidad` stays the pack's — search and sorting read it."""
+    esp = doc.get("especialidad") or ""
+    if not esp:
+        return None
+    from app.modules.turnos import doctor_appointments as da
+    return (da._shown_name("especialidades", esp, esp)
+            or da._shown_name("medicos", doc.get("id"), esp, field="especialidad"))
 
 
 def _medico_summary(doc):
@@ -377,6 +402,7 @@ def _medico_summary(doc):
         "id": medico_id,
         "nombre": doc.get("nombre") or "",
         "especialidad": doc.get("especialidad") or "",
+        "especialidad_vista": _specialty_view(doc),
         "override": override,
         "efectivo": enabled_for(doc),
         "cartel_url": f"/api/admin/intake/door/{medico_id}",
@@ -594,13 +620,15 @@ def _alert_public(iv):
             servicio = _service_name(row.get("servicio_id"))
     if not nombre:
         nombre = " ".join(x for x in (iv.get("entered_name"), iv.get("entered_surname")) if x).strip() or None
-    if not contacto and dni:
+    nacimiento = (row or {}).get("nacimiento") or (row or {}).get("birth_date") if request_id else None
+    if (not contacto or not nacimiento) and dni:
         try:
             u = db_accounts.get_user(dni)
         except Exception:  # noqa: BLE001
             u = None
         if u:
-            contacto = u.get("contacto")
+            contacto = contacto or u.get("contacto")
+            nacimiento = nacimiento or u.get("nacimiento") or u.get("birth_date")
             nombre = nombre or " ".join(x for x in (u.get("nombre"), u.get("apellido")) if x).strip() or None
 
     doctor_id = iv.get("doctor_id")
@@ -616,7 +644,19 @@ def _alert_public(iv):
         "medico": (doc or {}).get("nombre") if doc else None,
         "fecha": _tz.iso(iv.get("created")),
         "request_id": request_id,
+        # The menu's row (the product owner, 2026-11-29): «Name, age» and the
+        # summary with its key phrases marked, as the day's queue shows them.
+        "nacimiento": _tz_date_iso(nacimiento),
+        "resumen": iv.get("summary"),
+        "resumen_claves": list(iv.get("summary_keys") or []),
     }
+
+
+def _tz_date_iso(value):
+    if not value:
+        return None
+    iso = getattr(value, "isoformat", None)
+    return (iso() if iso else str(value))[:10]
 
 
 def _service_name(sid):

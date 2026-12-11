@@ -806,21 +806,21 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}}"
+   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}, \"llevar\": [\"Tu DNI\"], \"avisos\": []}"
   },
   "valid": {
    "status": 200,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}}"
+   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}, \"llevar\": [\"Tu DNI\"], \"avisos\": []}"
   },
   "valid + unknown field": {
    "status": 200,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}}"
+   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}, \"llevar\": [\"Tu DNI\"], \"avisos\": []}"
   },
   "servicio_id=int": {
    "status": 400,
@@ -890,7 +890,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}}"
+   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}, \"llevar\": [\"Tu DNI\"], \"avisos\": []}"
   },
   "contacto=int": {
    "status": 400,
@@ -925,7 +925,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}}"
+   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}, \"llevar\": [\"Tu DNI\"], \"avisos\": []}"
   },
   "preferencia=int": {
    "status": 400,
@@ -960,7 +960,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}}"
+   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}, \"llevar\": [\"Tu DNI\"], \"avisos\": []}"
   },
   "caso=int": {
    "status": 400,
@@ -995,7 +995,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}}"
+   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}, \"llevar\": [\"Tu DNI\"], \"avisos\": []}"
   },
   "idem_key=int": {
    "status": 400,
@@ -1030,7 +1030,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}}"
+   "body": "{\"ok\": true, \"id\": 1, \"estado\": \"pendiente\", \"ai\": {\"verdict\": \"revision_manual\", \"resumen\": \"No se adjuntó una orden para analizar.\", \"campos\": {}, \"documento\": {\"es_orden\": true, \"tipo\": null, \"jurisdiccion_valida\": true, \"jurisdiccion_detectada\": null}, \"pases\": 0, \"confianza\": 0.0, \"modelo\": \"revision_manual\", \"costo_usd\": 0.0}, \"llevar\": [\"Tu DNI\"], \"avisos\": []}"
   },
   "no session: malformed": {
    "status": 401,
@@ -1307,21 +1307,21 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"detalle\": \"Ese día todavía no está habilitado. Elegí un horario disponible en la agenda del servicio o acercate a la admisión: Sampleton Hospital, Main Rd. 123.\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir otro horario\", \"url\": \"/service/<token>/book?slots=1\"}}"
+   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir otro horario\", \"url\": \"/service/<token>/book?slots=1\"}, \"detalle\": \"Ese día todavía no se puede pedir: la agenda abre el sábado 8 de diciembre.\"}"
   },
   "valid": {
    "status": 409,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"detalle\": \"Ese día todavía no está habilitado. Elegí un horario disponible en la agenda del servicio o acercate a la admisión: Sampleton Hospital, Main Rd. 123.\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir otro horario\", \"url\": \"/service/<token>/book?slots=1\"}}"
+   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir otro horario\", \"url\": \"/service/<token>/book?slots=1\"}, \"detalle\": \"Ese día todavía no se puede pedir: la agenda abre el sábado 8 de diciembre.\"}"
   },
   "valid + unknown field": {
    "status": 409,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"detalle\": \"Ese día todavía no está habilitado. Elegí un horario disponible en la agenda del servicio o acercate a la admisión: Sampleton Hospital, Main Rd. 123.\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir otro horario\", \"url\": \"/service/<token>/book?slots=1\"}}"
+   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir otro horario\", \"url\": \"/service/<token>/book?slots=1\"}, \"detalle\": \"Ese día todavía no se puede pedir: la agenda abre el sábado 8 de diciembre.\"}"
   },
   "dia=int": {
    "status": 400,
@@ -1426,7 +1426,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"detalle\": \"Ese día todavía no está habilitado. Elegí un horario disponible en la agenda del servicio o acercate a la admisión: Sampleton Hospital, Main Rd. 123.\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir otro horario\", \"url\": \"/service/<token>/book?slots=1\"}}"
+   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir otro horario\", \"url\": \"/service/<token>/book?slots=1\"}, \"detalle\": \"Ese día todavía no se puede pedir: la agenda abre el sábado 8 de diciembre.\"}"
   },
   "no session: malformed": {
    "status": 401,
@@ -1782,21 +1782,21 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"detalle\": \"Ese día todavía no está habilitado. Elegí un horario disponible en la agenda del servicio o acercate a la admisión: Sampleton Hospital, Main Rd. 123.\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir otro horario\", \"url\": \"/service/<token>/book?slots=1\"}}"
+   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir ese horario\", \"url\": \"/service/<token>/book?slot=2029-12-20T09:00\"}, \"detalle_corto\": \"Ese día todavía no se puede pedir: la agenda abre el sábado 8 de diciembre.\", \"proximo\": {\"dia\": \"2029-12-20\", \"hora\": \"09:00\", \"cuando\": \"jueves 20 de diciembre de 2029, 09:00\"}, \"detalle\": \"Ese día todavía no se puede pedir: la agenda abre el sábado 8 de diciembre. El próximo libre: jueves 20 de diciembre de 2029, 09:00.\"}"
   },
   "valid": {
    "status": 409,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"detalle\": \"Ese día todavía no está habilitado. Elegí un horario disponible en la agenda del servicio o acercate a la admisión: Sampleton Hospital, Main Rd. 123.\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir otro horario\", \"url\": \"/service/<token>/book?slots=1\"}}"
+   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir ese horario\", \"url\": \"/service/<token>/book?slot=2029-12-20T09:00\"}, \"detalle_corto\": \"Ese día todavía no se puede pedir: la agenda abre el sábado 8 de diciembre.\", \"proximo\": {\"dia\": \"2029-12-20\", \"hora\": \"09:00\", \"cuando\": \"jueves 20 de diciembre de 2029, 09:00\"}, \"detalle\": \"Ese día todavía no se puede pedir: la agenda abre el sábado 8 de diciembre. El próximo libre: jueves 20 de diciembre de 2029, 09:00.\"}"
   },
   "valid + unknown field": {
    "status": 409,
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"detalle\": \"Ese día todavía no está habilitado. Elegí un horario disponible en la agenda del servicio o acercate a la admisión: Sampleton Hospital, Main Rd. 123.\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir otro horario\", \"url\": \"/service/<token>/book?slots=1\"}}"
+   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir ese horario\", \"url\": \"/service/<token>/book?slot=2029-12-20T09:00\"}, \"detalle_corto\": \"Ese día todavía no se puede pedir: la agenda abre el sábado 8 de diciembre.\", \"proximo\": {\"dia\": \"2029-12-20\", \"hora\": \"09:00\", \"cuando\": \"jueves 20 de diciembre de 2029, 09:00\"}, \"detalle\": \"Ese día todavía no se puede pedir: la agenda abre el sábado 8 de diciembre. El próximo libre: jueves 20 de diciembre de 2029, 09:00.\"}"
   },
   "servicio_id=int": {
    "status": 400,
@@ -1936,7 +1936,7 @@
    "content-type": "application/json; charset=utf-8",
    "cache-control": "no-store",
    "content-encoding": null,
-   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"detalle\": \"Ese día todavía no está habilitado. Elegí un horario disponible en la agenda del servicio o acercate a la admisión: Sampleton Hospital, Main Rd. 123.\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir otro horario\", \"url\": \"/service/<token>/book?slots=1\"}}"
+   "body": "{\"error\": \"turno_fuera_de_anticipacion\", \"href\": \"/service/<token>\", \"accion\": {\"texto\": \"Elegir ese horario\", \"url\": \"/service/<token>/book?slot=2029-12-20T09:00\"}, \"detalle_corto\": \"Ese día todavía no se puede pedir: la agenda abre el sábado 8 de diciembre.\", \"proximo\": {\"dia\": \"2029-12-20\", \"hora\": \"09:00\", \"cuando\": \"jueves 20 de diciembre de 2029, 09:00\"}, \"detalle\": \"Ese día todavía no se puede pedir: la agenda abre el sábado 8 de diciembre. El próximo libre: jueves 20 de diciembre de 2029, 09:00.\"}"
   }
  }
 }

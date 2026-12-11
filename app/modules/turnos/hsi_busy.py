@@ -61,12 +61,12 @@ def _compute():
     from app.patient_web import catalog, site_availability
     now = datetime.now(tz.tzinfo())
     rows = db_hsi.hsi_future_unlinked_appointments(now.strftime("%Y-%m-%d"))
-    by_doctor, by_service = {}, set()
+    by_doctor, by_service, by_doctor_service = {}, set(), {}
     if not rows:
-        return by_doctor, by_service
+        return by_doctor, by_service, by_doctor_service
     doctors = {m.get("id"): m for m in catalog.doctors()}
     services = [s for s in catalog.services()
-                if not s.get("_borrado") and site_availability._offers_appointments(s)]
+                if not s.get("_borrado") and site_availability._books_by_mode(s)]
     resolved = {}
     for r in rows:
         ap = r["appointment"] or {}
@@ -88,8 +88,12 @@ def _compute():
         if not hit:
             continue
         by_doctor.setdefault(did, set()).add((dia, hora))
-        by_service.update((s["id"], dia, hora) for s in hit)
-    return by_doctor, by_service
+        for s in hit:
+            if schedule_policy.has_schedule(s):
+                by_service.add((s["id"], dia, hora))   # the service's own agenda: the service's minute
+            else:
+                by_doctor_service.setdefault((s["id"], dia, hora), set()).add(did)  # one doctor's minute
+    return by_doctor, by_service, by_doctor_service
 
 
 def _load():
@@ -97,16 +101,24 @@ def _load():
     if _CACHE["val"] is not None and now - _CACHE["ts"] < _TTL:
         return _CACHE["val"]
     try:
-        val = _compute() if _enabled() else ({}, set())
+        val = _compute() if _enabled() else ({}, set(), {})
     except Exception:  # noqa: BLE001 — a mirror problem must never break booking
-        val = ({}, set())
+        val = ({}, set(), {})
     _CACHE["ts"], _CACHE["val"] = now, val
     return val
 
 
 def busy_by_service():
-    """{(servicio_id, dia, hora)} the HSI-made appointments take."""
+    """{(servicio_id, dia, hora)} the HSI-made appointments take of a service whose hours are its
+    own agenda. A service whose hours are its doctors' agendas is read per doctor
+    (`busy_by_doctor_service`): the minute an HSI appointment takes of one ecographist is still
+    free for the others."""
     return set(_load()[1])
+
+
+def busy_by_doctor_service():
+    """{(servicio_id, dia, hora): {doctor id}} the HSI-made appointments take, per doctor."""
+    return {k: set(v) for k, v in _load()[2].items()}
 
 
 def busy_of_doctor(medico_id):

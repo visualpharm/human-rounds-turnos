@@ -41,6 +41,7 @@
   "admin.hsi.sync_dni_copiado": "DNI {dni} をコピーしました。HSIに貼り付けてください。",
   "admin.hsi.sync_dni": "DNI {dni} をHSIに入力してください。",
   "admin.hsi.sync_instalar": "ワンタップで読み込めるように HSI Humanizador をインストールしてください",
+  "admin.hsi.sync_activar": "すでにインストール済みですか？Chromeのアイコンをクリックして「{sitio} で有効にする」を選択してください（一度だけでOKです）。",
   "admin.hsi.sync_recientes": "承認されたばかり",
   "admin.hsi.sync_aprobada": "承認済み",
   "admin.hsi.instalar_tienda": "Chrome に HSI Humanizador をインストールする",
@@ -54,5 +55,6 @@
   "admin.hsi.col_center": "センター",
   "admin.hsi.col_institution": "HSI内の機関",
   "admin.hsi.no_number": "番号なし",
-  "admin.hsi.centers_heading": "HSI内の機関"
+  "admin.hsi.centers_heading": "HSI内の機関",
+  "admin.hsi.add_number": "番号を追加"
 }

@@ -157,9 +157,11 @@ class AdminTurnosTestCase(unittest.TestCase):
         h = _CLIENT.request("POST", "/api/admin/appointments", json=body, headers=_admin_headers() if auth else {})
         return h
 
-    def _slots(self, servicio_id="cardio-hosp", medico=None):
+    def _slots(self, servicio_id="cardio-hosp", medico=None, calendario=False):
         from urllib.parse import quote
         path = "/api/admin/appointment-slots?servicio_id=" + quote(servicio_id)
+        if calendario:
+            path += "&calendario=1"
         if medico:
             path += "&medico=" + quote(medico)
         h = _CLIENT.request("GET", path, headers=_admin_headers())
@@ -181,6 +183,11 @@ class AdminTurnosTestCase(unittest.TestCase):
         self.assertEqual(row["nombre"], "Sofía")
         self.assertEqual(row["apellido"], "Herrera")
         self.assertEqual(row["contacto"], "2254550001")
+        # the revision of its day (Alembic 0047): the desk's floor for the
+        # reread of «Pacientes de hoy» this new appointment starts
+        self.assertEqual(h.json()["revision"], db_slots.day_revision(dia))
+        self.assertGreater(h.json()["revision"], 0)
+        self.assertEqual(h.json()["revision_dia"], dia)
 
     def test_la_hora_se_guarda_en_hora_de_argentina(self):
         # el proceso puede correr en cualquier TZ (en dev se vio New_York):
@@ -252,7 +259,32 @@ class AdminTurnosTestCase(unittest.TestCase):
         del_sitio = []
         for m in (site_availability._appointments_for_service(catalog.services()[0]).get("medicos") or []):
             del_sitio += [(t["dia"], t["hora"]) for t in m["turnos"]]
+        # The approval's time list: the same first six days with room.
         self.assertEqual([(t["dia"], t["hora"]) for t in libres], sorted(del_sitio))
+
+    def test_el_calendario_de_crear_turno_recibe_toda_la_ventana(self):
+        # salud, 2026-11-16: with `calendario=1` the desk goes on to the end of
+        # its own window; the patient's six days are its first days.
+        from app.patient_web import site_availability
+        cortos = [(t["dia"], t["hora"]) for t in self._slots().json()["libres"]]
+        todos = [(t["dia"], t["hora"]) for t in self._slots(calendario=True).json()["libres"]]
+        self.assertTrue(cortos)
+        self.assertEqual(todos[:len(cortos)], cortos)
+        self.assertEqual(len({dia for dia, _hora in cortos}), site_availability._SLOTS_DAYS)
+        self.assertGreater(len({dia for dia, _hora in todos}), site_availability._SLOTS_DAYS)
+
+    def test_seis_dias_completos_no_tapan_los_siguientes(self):
+        # The doctor's nearest days are full: the short list moves on to the
+        # next days with room instead of coming back empty.
+        from app.modules.turnos import slot_holds
+        from app.patient_web import site_availability
+        todos = self._slots(calendario=True).json()["libres"]
+        primeros = sorted({t["dia"] for t in todos})[:site_availability._SLOTS_DAYS]
+        llenos = {("cardio-hosp", t["dia"], t["hora"]) for t in todos if t["dia"] in primeros}
+        with mock.patch.object(slot_holds, "taken", return_value=llenos):
+            cortos = self._slots().json()["libres"]
+        self.assertTrue(cortos)
+        self.assertFalse({t["dia"] for t in cortos} & set(primeros))
 
     def test_un_horario_ocupado_sale_de_los_libres(self):
         dia = _un_dia_habil()

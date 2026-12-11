@@ -207,20 +207,40 @@ ADMIN_SHELL_UTILITIES = frozenset()
 CLIENT_LOADED = frozenset({
     "platform/backup-key.mjs",
     "platform/nav.mjs",
-    "platform/account-requests.mjs", "platform/account-labs.mjs",
+    "platform/account-requests.mjs", "platform/account-labs.mjs", "platform/account-animals.mjs",
+    "platform/animal-breeds.mjs",
+    # 2026-11-28: the patient forms' big choice buttons and «Peso [__] kg»
+    # row (family form, sign-up, profile, animal form).
+    "platform/choice-tiles.mjs",
     "platform/directory.mjs",
-    "platform/dni-barcode.mjs", "platform/dni-scan.mjs", "platform/age.mjs", "platform/calendar-grid.mjs",
+    "platform/dni-barcode.mjs", "platform/dni-scan.mjs", "platform/age.mjs", "platform/given-names.mjs", "platform/calendar-grid.mjs",
     "platform/hours.mjs", "platform/dates.mjs", "platform/format.mjs",
+    "platform/listing.css",
+    # 2026-11-28: the one form of an animal (wizard + «Mis animales»).
+    "platform/animal-form.mjs",
+    # 2026-11-29: THE card of a patient's appointment (every state, one render).
+    "platform/appointment-card.mjs",
     "platform/prep.mjs", "platform/islands.mjs",
     "platform/turnstile.mjs", "platform/passkeys.mjs", "platform/admin-combo.mjs",
     "platform/admin-patient-summary.mjs", "platform/admin-preferences.mjs",
     "platform/admin-filter-controls.mjs",
+    # 2026-11-29: the one owner of the screen header (title, crumb, actions).
+    "platform/admin-title.mjs",
     # 2026-10-27: the attendance forecast («Historial» bars + its Information
     # explanation), shared by «Mis turnos» and «Pacientes».
     "platform/attendance-forecast.mjs",
+    # 2026-11-25: «Historial de cambios» + «Restaurar» of a patient's data — one
+    # component for the queue's turno card, the doctor-calendar card and the
+    # patient file.
+    "platform/change-history.mjs",
     "platform/admin-session.mjs", "platform/admin-table.mjs",
+    # 2026-11-16: the queue table's width description; admin-queue.mjs takes the
+    # server table over through it.
+    "platform/admin-queue-table.mjs",
     "platform/admin-prompts.mjs", "platform/admin-legal.mjs",
     "platform/admin-knowledge.mjs",
+    # 2026-12-01: a staff action that ran as a background job, polled until its answer (core/admin_jobs.py).
+    "platform/admin-jobs.mjs",
     # 2026-10-27: what symptom intake is, told to the doctor — one block for
     # the doctor's Síntomas tab, Sistema › Captura de síntomas and the
     # doctor's own «Pacientes de hoy» header.
@@ -228,6 +248,9 @@ CLIENT_LOADED = frozenset({
     # 2026-11-07: the head of every printed sheet (screen, filters, print
     # time) — nav.mjs fetches it on the patient site, the panel base links it.
     "platform/print-head.mjs",
+    # 2026-11-27: the shared keyboard layer («Saltar al contenido», Tab kept
+    # inside modal windows) — nav.mjs fetches it, the panel base links it.
+    "platform/a11y.mjs",
     # 2026-11-13: the anonymous analytics beacon, fetched by nav.mjs only when window.SANA_EV is set.
     "platform/analytics.mjs",
     # 2026-09-05, the i18n cutover: every consumer that renders translated
@@ -269,6 +292,9 @@ CLIENT_LOADED = frozenset({
     # before rendering any agenda. The classic root admin-hours-editor.js +
     # window.SanaHoursEditor are retired.
     "platform/admin-hours-editor.mjs",
+    # 2026-11-26: the closing wizard, imported on demand by the catalog editors
+    # (a closure just saved) and by the «Pendientes» strip of Solicitudes.
+    "platform/admin-close-wizard.mjs",
     # 2026-09-05, admin-users cutover: /admin/users boots the canonical
     # controller through this manifest and awaits it before painting; the
     # doctors editor awaits the same module for renderDoctorUser. Account's
@@ -317,14 +343,20 @@ _LEGACY_ASSET_ALIASES = {
     "/modules/intake/entrevista.js": "modules/intake/entrevista.js",
     "/modules/intake/entrevista.css": "modules/intake/entrevista.css",
     "/modules/intake/admin-entrevistas.mjs": "modules/intake/admin-entrevistas.mjs",
-    # Turnos native controllers: relative `./wz-upload.mjs` from a hashed
-    # `/static/modules/turnos/service.<hash>.mjs` resolves to the unhashed
-    # path. Redirect that (and the intake-shaped /modules/turnos/* aliases)
-    # to the current immutable URL. Not JS facades; not CLIENT_LOADED.
+    # Turnos native controllers, for OLD pages only: before 2026-11-18 the
+    # controllers imported `./wz-upload.mjs` relatively from their hashed
+    # URL. The page boot now hands wz-upload over (boot opts.upload); a
+    # current controller reached here by an old page without it asks for
+    # the wz-upload alias itself, and paints its own load-error line if that
+    # fails too. Redirect these (and the intake-shaped
+    # /modules/turnos/* aliases) to the current immutable URL. Not JS
+    # facades; not CLIENT_LOADED.
     "/static/modules/turnos/wz-upload.mjs": "modules/turnos/wz-upload.mjs",
     "/static/modules/turnos/service.mjs": "modules/turnos/service.mjs",
+    "/static/modules/turnos/service-logic.mjs": "modules/turnos/service-logic.mjs",
     "/static/modules/turnos/upload-order.mjs": "modules/turnos/upload-order.mjs",
     "/modules/turnos/wz-upload.mjs": "modules/turnos/wz-upload.mjs",
+    "/modules/turnos/service-logic.mjs": "modules/turnos/service-logic.mjs",
     "/modules/turnos/service.mjs": "modules/turnos/service.mjs",
     "/modules/turnos/upload-order.mjs": "modules/turnos/upload-order.mjs",
 }
@@ -349,6 +381,8 @@ MIGRATED = frozenset({
     # Server-routed screens own their shared screen CSS; this is deliberately
     # separate from the retired hash-shell stylesheet.
     "admin-direct.css", "platform/admin-control-fit.mjs",
+    # «Pendientes» strip + group reschedule confirmation on Solicitudes (2026-11-25).
+    "platform/admin-pendientes.mjs", "platform/admin-close-wizard.mjs",
     # Tier 5 slice 3 — vendored Preact+HTM (pinned, committed, provenance in
     # docs/roadmap/tier5-frontend-design.md).
     "vendor/preact.module.js", "vendor/hooks.module.js",
@@ -364,7 +398,17 @@ MIGRATED = frozenset({
     "platform/date-field.mjs",
     # 2026-11-07: the printed sheet's head, linked by the admin base template.
     "platform/print-head.mjs",
+    "platform/a11y.mjs",
     "platform/analytics.mjs",
+    # 2026-11-24: the staff's «Ayuda» button (Chatwoot support chat), linked
+    # by the admin base template only when the installation has it on.
+    "platform/support-chat.mjs",
+    # 2026-11-27: the «Ayuda» window (tips first, then the support chat),
+    # linked by the admin base template on every panel screen.
+    "platform/admin-help.mjs",
+    # 2026-11-29: the picture of the screen «Tu opinión» attaches; the admin
+    # base template hands its URL to admin-help.mjs, which imports it on send.
+    "platform/screen-shot.mjs",
     # Tier 4 slice 6, batch 2 (2026-08-08) — every root-level patient-site/
     # shared asset whose references are ALL server-rendered.
     "platform/i18n.mjs", "platform/admin-charts.mjs",
@@ -374,11 +418,14 @@ MIGRATED = frozenset({
     "platform/hsi-sync.mjs",
     "platform/admin-users.mjs",
     "platform/admin-system.mjs", "platform/admin-settings.mjs",
-    "platform/admin-roles.mjs",
+    "platform/admin-roles.mjs", "platform/admin-opinion.mjs",
     "platform/admin-queue.mjs",
+    # 2026-11-16: the queue table's width description, booted on the server
+    # table by cola.html and shared with admin-queue.mjs.
+    "platform/admin-queue-table.mjs",
     # Catalog screens mount this entry directly; not a shared manifest dependency.
     "platform/admin-content.mjs",
-    "platform/doctor-workspace.mjs", "platform/doctor-workspace.css",
+    "platform/doctor-workspace.mjs", "platform/doctor-workspace.css", "platform/listing.css",
     "platform/admin-queue.css",
     "platform/admin-roadmap.mjs", "platform/admin-alerts.mjs", "platform/admin-reports.mjs", "platform/admin-appearance.mjs",
     # 2026-09-08, HSI cutover: the direct /admin/hsi screen boots the native
@@ -391,6 +438,8 @@ MIGRATED = frozenset({
     "platform/admin-patients.mjs",
     # Server-rendered entry only; do not change the shared CLIENT_LOADED map.
     "platform/admin-preparations.mjs",
+    # Zoonosis' Animales table and its questions editor: imported by its template only.
+    "platform/admin-animals.mjs",
     # Staff Account is imported by its template, not the shared client manifest.
     "platform/admin-account.mjs",
     "platform/admin-my-appointments.mjs", "platform/admin-doctor-patients.mjs",
@@ -400,7 +449,7 @@ MIGRATED = frozenset({
     "platform/photo-zoom.mjs", "platform/week.mjs", "platform/tiles.mjs",
     "platform/centers-map.mjs",
     "platform/account.mjs", "platform/account-requests.mjs",
-    "platform/account-labs.mjs",
+    "platform/account-labs.mjs", "platform/account-animals.mjs",
     "platform/auth-test.mjs",
 }) | ADMIN_ROOT_JAVASCRIPT | ADMIN_SHELL_UTILITIES | CLIENT_LOADED
 
@@ -719,7 +768,7 @@ def transport_target(path):
     suffix = path[len("/static/"):]
     passthrough_type = _PASSTHROUGH.get(suffix)
     if passthrough_type is not None:
-        return (f"/{suffix}", passthrough_type, "public, max-age=300")
+        return (f"/{suffix}", passthrough_type, PASSTHROUGH_CACHE)
     name = _resolve(path)
     if name is None:
         return None
@@ -834,7 +883,16 @@ def invalidate():
 # under `static/` would fork the "one file" the design explicitly wants).
 # tokens.css is NOT added to MIGRATED (no fingerprint churn for it this
 # slice, per the design doc) — this is a literal, un-hashed passthrough, so
-# it gets the same short max-age=300 cache as `/tokens.css`, never immutable.
+# it gets a short max-age=300, never immutable (the root `/tokens.css` keeps
+# the plain max-age=300 of every un-hashed .css; nothing in the product links
+# it). Past those five minutes, and for one hour more, the browser keeps using
+# its copy while it revalidates in the background (`stale-while-revalidate`),
+# and the revalidation is a 304 (`Last-Modified`): the `@import` no longer costs
+# a blocking round trip while someone browses (salud behind the portal gateway:
+# >= 0.4 s each, 2026-11-19). The window stays one hour, not longer: the hashed
+# human-rounds.css that imports it changes with a deploy and tokens.css does
+# not, so a browser back within the hour after a deploy that changed the
+# tokens paints one page with the previous ones (before: within five minutes).
 #
 # The former format.js passthrough was retired when format.mjs became the
 # canonical implementation. Its old plain static path is now an ordinary
@@ -842,6 +900,12 @@ def invalidate():
 _PASSTHROUGH = {
     "tokens.css": "text/css",
 }
+PASSTHROUGH_CACHE = "public, max-age=300, stale-while-revalidate=3600"
+
+
+def is_passthrough(path):
+    """True for a literal, un-hashed passthrough URL (`/static/tokens.css`)."""
+    return path.startswith("/static/") and path[len("/static/"):] in _PASSTHROUGH
 
 
 # ---------------------------------------------------------------- route

@@ -138,6 +138,9 @@ class _Base(unittest.TestCase):
         self.addCleanup(self._drop)
         db_schema._ensured.discard(self.url)
         self.addCleanup(db_schema._ensured.discard, self.url)
+        # A failure scenario leaves its pause behind; the next scenario boots afresh.
+        db_schema._failed.pop(self.url, None)
+        self.addCleanup(db_schema._failed.pop, self.url, None)
 
     def _drop(self):
         with psycopg.connect(self.lane, autocommit=True, connect_timeout=5) as c:

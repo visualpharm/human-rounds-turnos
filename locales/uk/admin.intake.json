@@ -36,5 +36,5 @@
   "admin.intake.explainer.privacy": "перед відправкою тексту до ШІ ім'я, DNI, телефон та адреса замінюються мітками. Фото, додане пацієнтом, надсилається як є.",
   "admin.intake.explainer.privacy_link": "Політика конфіденційності",
   "admin.intake.explainer.privacy_strong": "Дані:",
-  "admin.intake.explainer.summary": "Що таке збір симптомів"
+  "admin.intake.explainer.summary": "Що таке попереднє опитування"
 }

@@ -542,10 +542,15 @@ class TestTokenLifetime(_Base):
 
     def test_a_portal_identity_that_stops_matching_kills_the_token(self):
         """The account of a portal id answers to ITS CUIT: when the portal now
-        asserts another DNI for that id, the token of the old binding dies."""
+        asserts another DNI for that id (a validation corrected on the portal),
+        the portal id lets the old account go and the token of the old binding
+        dies; the portal id goes on to the account of the DNI it holds now."""
         token = self._token()
         moved = {**ANA, "X-User-Cuit": BETO["X-User-Cuit"]}
-        self.assertEqual(self.client.get("/api/account/me", headers=moved).status_code, 401)
+        r = self.client.get("/api/account/me", headers=moved)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn(BETO_DNI, r.text)
+        self.assertNotIn(ANA_DNI, r.text)
         self.assertEqual(self._status(token), 401)
 
 

@@ -149,7 +149,9 @@ test("pediatric wizard waits for Dependents; failed import shows reload recovery
   const failContext = await newContext();
   await failContext.addCookies([patientCookie(app.baseUrl, app.fixture.account_session)]);
   const failed = await failContext.newPage();
-  await failed.route("**/static/platform/dependents.*.mjs", async (route) => {
+  // The boot loader retries a module that did not arrive once, at its own
+  // URL plus ?retry=1; a glob ending in .mjs would let that retry through.
+  await failed.route(/\/static\/platform\/dependents\.[a-f0-9]{8}\.mjs(\?.*)?$/, async (route) => {
     await route.abort("failed");
   });
   await failed.goto(app.baseUrl + `/service/${PEDIATRIC_SERVICE_ID}/book`, {

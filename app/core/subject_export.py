@@ -35,6 +35,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 
 from app.core import access_log, db, personal_data, sqlcore, tz
 from app.core import db_values
+from app.core import referral_storage
 from app.core.personal_data import Subject
 from app.core.schema_model import booking_requests, metadata, patient_lab_uploads, users
 
@@ -205,29 +206,41 @@ def export_subject(subject, fileobj, now=None):
 def _add_files(cur, z, subject, files):
     """Referral files, the profile photo and the lab files the person uploaded."""
     b = booking_requests.c
-    for r in sqlcore.run(cur, sa.select(b.id, b.referral_path).where(
-            b.dni == subject.dni, b.referral_path.is_not(None))).fetchall():
-        path = r["referral_path"]
+    for r in sqlcore.run(cur, sa.select(b.id, b.referral_path, b.referral_key).where(
+            b.dni == subject.dni,
+            sa.or_(b.referral_path.is_not(None), b.referral_key.is_not(None)))).fetchall():
+        ref = {"orden_path": r["referral_path"], "orden_key": r["referral_key"]}
+        name = r["referral_key"] or r["referral_path"] or ""
         item = {"kind": "referral", "request_id": r["id"]}
-        if path and os.path.isfile(path):
-            z.write(path, f"files/referrals/{r['id']}{os.path.splitext(path)[1]}")
+        data = referral_storage.read(ref)
+        if data is not None:
+            z.writestr(f"files/referrals/{r['id']}{os.path.splitext(name)[1]}", data)
             item["included"] = True
         else:
             item.update(included=False, why="the file is no longer on disk (retention sweep)")
         files.append(item)
     from app.cuentas import account_photo
-    for p in account_photo.photo_paths(subject.dni)[:1]:
-        z.write(p, f"files/profile-photo{os.path.splitext(p)[1]}")
+    photo = account_photo.photo_bytes(subject.dni)
+    if photo:
+        z.writestr(f"files/profile-photo.{photo[1]}", photo[0])
         files.append({"kind": "profile_photo", "included": True})
     # Only the person's own files (`dni`): one a guardian uploaded for a dependent is the
     # dependent's. Ids first, then the bytes one file at a time — a patient with dozens of
     # multi-MB PDFs must not be held in memory at once.
     lab = patient_lab_uploads.c
-    for r in sqlcore.run(cur, sa.select(lab.id, lab.deleted, lab.archivo.is_not(None).label("has_bytes"))
+    for r in sqlcore.run(cur, sa.select(lab.id, lab.deleted, lab.archivo_key, lab.filename,
+                                        lab.archivo.is_not(None).label("has_bytes"))
                          .where(lab.dni == subject.dni).order_by(lab.id)).fetchall():
         item = {"kind": "lab_upload", "id": r["id"], "deleted": r["deleted"] is not None,
                 "included": False}
-        if r["has_bytes"]:
+        if r["archivo_key"]:
+            from app.core import file_store, lab_storage
+            try:
+                z.writestr(f"files/lab/{r['id']}-{_safe_name(r['filename'])}", lab_storage.get(r["archivo_key"]))
+                item["included"] = True
+            except file_store.Missing:
+                item["why"] = "the file is no longer in the store (retention)"
+        elif r["has_bytes"]:
             blob = sqlcore.run(cur, sa.select(lab.filename, lab.archivo).where(lab.id == r["id"])).fetchone()
             z.writestr(f"files/lab/{r['id']}-{_safe_name(blob['filename'])}", bytes(blob["archivo"]))
             item["included"] = True
@@ -266,6 +279,37 @@ def iter_and_close(fh, chunk=64 * 1024):
             yield block
     finally:
         fh.close()
+
+
+# ---- the zip as a staff job (core/admin_jobs.py) ---------------------------------------------------
+
+def export_job_request(dni, phone, email, confirm_shared, identity):
+    """Where the heavy-queue worker runs, the zip is built by the staff job `export.zip`: (status, body) —
+    «trabajando» and the job's id. The caller checked the access and logged it already."""
+    from app.core import admin_jobs
+    args = {"dni": dni, "phone": phone, "email": email, "confirm_shared": bool(confirm_shared)}
+    return admin_jobs.run("export.zip", access_log.dni_hash(dni)[:16], args, identity,
+                          lambda: _export_job(**args))
+
+
+def _export_job(dni, phone=None, email=None, confirm_shared=False):
+    """The job: the zip built as the request did, kept for the one who asked (core/admin_jobs.keep_file:
+    `exports/<token>.zip`, until downloaded once or an hour passes)."""
+    from app.core import admin_jobs
+    subject = resolve_subject(dni, phone, email, confirm_shared)
+    _manifest, size, tmp = export_to_tempfile(subject)
+    with tmp:
+        data = tmp.read()
+    kept = admin_jobs.keep_file(data, f"datos-{subject.dni_hash[:8]}.zip", "application/zip", "zip")
+    return 200, dict({"ok": True, "bytes": size}, **kept)
+
+
+def _register_jobs():
+    from app.core import admin_jobs
+    admin_jobs.body("export.zip")(_export_job)
+
+
+_register_jobs()
 
 
 def export_to_bytes(subject):

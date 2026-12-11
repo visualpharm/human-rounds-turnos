@@ -3,7 +3,8 @@
 #
 # Runs the same five surfaces hosted `ci.yml` runs — backend, frontend,
 # routes, cassette replay + audit, e2e — with the same env shape (see each
-# surface's inline comment for the exact parity claim). This is now the
+# surface's inline comment for the exact parity claim), plus a sixth hosted CI
+# never had: the reference-pack tests on the private Pinamar pack. This is now the
 # ENFORCING path: hosted CI's `push`/`pull_request` triggers are disabled
 # (cost decision, product owner 2026-08-05 — see .github/workflows/ci.yml's header),
 # so nothing runs this ladder except a developer's pre-commit hook
@@ -11,7 +12,7 @@
 # and this script, either by hand or via the dev machine nightly LaunchAgent
 # (scripts/nightly-local.plist).
 #
-# Design: run ALL FIVE surfaces every time, never stop at the first red —
+# Design: run ALL SIX surfaces every time, never stop at the first red —
 # a nightly run (or a developer deciding whether to push) needs the whole
 # picture, not just "the first thing that broke." Each surface is still
 # "fail-fast" internally (its own runner exits as soon as IT fails; no
@@ -27,7 +28,8 @@
 # DATABASE_URL/TEST_DATABASE_URL), Node 20+, Playwright's Chromium
 # installed (npx playwright install chromium). A missing prerequisite
 # FAILS the relevant surface loudly — this script never silently skips one
-# (mirrors the e2e gate's own requireOk() doctrine, extended to all five).
+# (mirrors the e2e gate's own requireOk() doctrine, extended to all six; the
+# private pack is not a prerequisite: its absence is a named one-line skip).
 
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -249,7 +251,24 @@ detail=$(tail -1 "$LOG")
 echo "cassette-audit: exit=$audit_exit $detail ($((t1 - t0))s)"
 _record "cassette-audit" "$audit_exit" "$((t1 - t0))" "$detail"
 
-# ---- 5) Browser e2e (Playwright, gate mode — missing prereq FAILS) --------
+# ---- 5) Reference pack (the private Pinamar pack, when this machine has it) --
+# The backend surface runs with the environment scrubbed, so the tests on the
+# reference deployment's real data (tests/_packtest.py) skip there. This surface
+# runs those files again with the private pack wired in (scripts/run_reference_pack.py
+# finds it beside the checkout). A machine without the private data repository
+# gets one explicit line and an OK: the public tree never needs the private data.
+_section "Reference pack (scripts/run_reference_pack.py)"
+t0=$(date +%s)
+LOG="$RUN_ARTIFACTS/reference-pack.log"
+python3 -W error::ResourceWarning scripts/run_reference_pack.py >"$LOG" 2>&1
+reference_exit=$?
+t1=$(date +%s)
+detail=$(grep -E "^reference pack: " "$LOG" | tail -1)
+[ "$reference_exit" -ne 0 ] && tail -n 80 "$LOG"
+echo "reference-pack: exit=$reference_exit $detail ($((t1 - t0))s)"
+_record "reference-pack" "$reference_exit" "$((t1 - t0))" "$detail"
+
+# ---- 6) Browser e2e (Playwright, gate mode — missing prereq FAILS) --------
 _section "E2E gate (npm run e2e)"
 t0=$(date +%s)
 LOG="$RUN_ARTIFACTS/e2e.log"
@@ -288,5 +307,5 @@ if [ "$FAILED" -ne 0 ]; then
     echo "ci_local.sh: RED — see the surface(s) marked FAIL above."
     exit 1
 fi
-echo "ci_local.sh: GREEN — all five surfaces passed."
+echo "ci_local.sh: GREEN — all six surfaces passed."
 exit 0

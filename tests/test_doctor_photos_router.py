@@ -106,16 +106,18 @@ class TestDoctorPhotosRouter(unittest.TestCase):
         self.assertEqual(r.json(), {"error": "falta la foto"})
 
     def test_upload_saves_a_valid_png(self):
-        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 20
-        b64 = base64.b64encode(png).decode("ascii")
+        import io
+        from PIL import Image
+        from app.core import file_store
+        buf = io.BytesIO()
+        Image.new("RGB", (40, 60), (90, 120, 150)).save(buf, format="PNG")
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
         with patch.object(doctor_photos, "_doc", return_value={"id": "1", "nombre": "Dr. Uno"}), \
-             patch.object(doctor_photos, "os") as fake_os, \
-             patch("builtins.open", side_effect=OSError("disco lleno")):
-            fake_os.path.join = os.path.join
-            fake_os.makedirs = lambda *a, **k: None
+             patch.object(doctor_photos, "_portrait_lock"), \
+             patch.object(file_store.LocalStore, "put", side_effect=OSError("disco lleno")):
             r = self.client.post("/api/admin/doctors/1/photo", json={"data_b64": b64},
                                  cookies=self.cookies)
-        # Disk failure -> the same 507 the legacy `_upload` writes.
+        # A store that refuses the file (core/file_store) -> the same 507 the legacy `_upload` writes.
         self.assertEqual(r.status_code, 507)
         self.assertEqual(r.json()["ok"], False)
 

@@ -17,6 +17,19 @@
  */
 "use strict";
 
+function importDep(name, nodeUrl) {
+  if (typeof window !== "undefined") {
+    var u = (window.SANA_STATIC && window.SANA_STATIC[name]) || null;
+    if (!u) return Promise.reject(new Error("[static] " + name + " is not in window.SANA_STATIC"));
+    return import(u);
+  }
+  return import(nodeUrl);
+}
+// The three headings are the panel's one group heading (admin-title.mjs groupHtml).
+var Title = await importDep("platform/admin-title.mjs", new URL("./admin-title.mjs", import.meta.url));
+// The example's triage chip is the panel's one chip (format.mjs triajeHtml).
+var Format = await importDep("platform/format.mjs", new URL("./format.mjs", import.meta.url));
+
 function esc(v) {
   return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
     return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
@@ -25,23 +38,20 @@ function esc(v) {
 
 export const css = [
   ".ix{display:grid;grid-template-columns:minmax(0,62ch) minmax(280px,400px);grid-template-areas:'lead ex' 'act ex' 'gain ex' 'how ex';",
-  "gap:16px 40px;align-items:start;justify-content:start;font-size:16px;line-height:1.5;color:var(--text);max-width:1100px}",
+  "gap:16px 40px;align-items:start;justify-content:start;font-size:var(--fs-body);line-height:1.5;color:var(--text);max-width:1100px}",
   ".ix-lead{grid-area:lead;margin:0}",
   ".ix-action{grid-area:act;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}",
   ".ix-action:empty{display:none}",
   ".ix-gain{grid-area:gain}.ix-how{grid-area:how}",
   ".ix-ex{grid-area:ex;margin:0}",
-  ".ix h3{margin:0 0 8px;font-size:17px;line-height:1.3;color:var(--text)}",
   ".ix ul{margin:0;padding-left:20px}.ix li+li{margin-top:6px}",
   ".ix-card{display:block;margin:0;padding:20px;border:1px solid var(--border);border-radius:8px;background:var(--panel,#fff)}",
   ".ix-card-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:0 0 16px}",
-  ".ix-card h4{margin:16px 0 6px;font-size:16px;color:var(--text)}.ix-card-head+h4{margin-top:0}",
+  ".ix-card h4{margin:16px 0 6px;font-size:var(--fs-body);color:var(--text)}.ix-card-head+h4{margin-top:0}",
   ".ix-card p{margin:0}",
   ".ix-pick{display:flex;align-items:center;gap:10px;min-height:32px}",
   ".ix-pick input{width:20px;height:20px;margin:0;flex:0 0 auto;accent-color:var(--accent)}",
   ".ix-card .btn{margin-top:16px}",
-  // Plegado (Sistema y «Pacientes de hoy»): el título se lee como título.
-  ".ix-details>summary{padding:10px 0;font-size:17px;font-weight:650;color:var(--text);cursor:pointer}.ix-details>.ix{margin-top:8px}",
   "@media(max-width:760px){.ix{grid-template-columns:minmax(0,1fr);grid-template-areas:'lead' 'act' 'ex' 'gain' 'how';gap:16px}}",
 ].join("");
 
@@ -67,19 +77,11 @@ function pick(label, checked) {
   return '<label class="ix-pick"><input type="checkbox"' + (checked ? " checked" : "") + "><span>" + esc(label) + "</span></label>";
 }
 
-/* Plegado bajo «Qué es la captura de síntomas» (Sistema y «Pacientes de
- * hoy», donde el control propio de la pantalla queda afuera).
- * opts.className: clase extra de la pantalla; opts.open: arranca abierto. */
-export function details(T, opts) {
-  opts = opts || {};
-  return '<details class="ix-details' + (opts.className ? " " + esc(opts.className) : "") + '"' + (opts.open ? " open" : "") + "><summary>"
-    + esc(summary(T)) + "</summary>" + html(T) + "</details>";
-}
-
 /* The block's own name, for a screen that opens it from an icon
- * («Pacientes de hoy»): the text stays in this module. */
+ * («Pacientes de hoy», Sistema › Captura de síntomas): the text stays in
+ * this module. */
 export function summary(T) {
-  return T("admin.intake.explainer.summary", null, "Qué es la captura de síntomas");
+  return T("admin.intake.explainer.summary", null, "Qué es la entrevista previa");
 }
 
 /* T: el T(key, vars, fallback) de la pantalla que lo pinta.
@@ -90,7 +92,7 @@ export function html(T, opts) {
     + '<p class="ix-lead"><strong>' + esc(T("admin.intake.explainer.lead_strong", null, "Antes del turno, el paciente cuenta por chat qué le pasa."))
     + "</strong> " + esc(T("admin.intake.explainer.lead", null, "Vos lo recibís con los síntomas ordenados y una propuesta lista para revisar.")) + "</p>"
     + '<div class="ix-action">' + (opts.action || "") + "</div>"
-    + '<section class="ix-gain"><h3>' + esc(T("admin.intake.explainer.gain_title", null, "Qué ganás")) + "</h3><ul>"
+    + '<section class="ix-gain">' + Title.groupHtml({ level: 3, text: T("admin.intake.explainer.gain_title", null, "Qué ganás") }) + "<ul>"
     + item(T("admin.intake.explainer.gain_1_strong", null, "No preguntás de cero:"),
       T("admin.intake.explainer.gain_1", null, "el motivo, desde cuándo, los antecedentes y la medicación ya están escritos."))
     + item(T("admin.intake.explainer.gain_2_strong", null, "Ves los diagnósticos posibles y los estudios sugeridos:"),
@@ -100,7 +102,7 @@ export function html(T, opts) {
     + item(T("admin.intake.explainer.gain_4_strong", null, "Los casos con señales de alarma aparecen primero:"),
       T("admin.intake.explainer.gain_4", null, "en rojo, arriba en «Mis pacientes», y con aviso en la campana."))
     + "</ul></section>"
-    + '<section class="ix-how"><h3>' + esc(T("admin.intake.explainer.how_title", null, "Cómo funciona")) + "</h3><ul>"
+    + '<section class="ix-how">' + Title.groupHtml({ level: 3, text: T("admin.intake.explainer.how_title", null, "Cómo funciona") }) + "<ul>"
     + item(T("admin.intake.explainer.how_1_strong", null, "El paciente recibe «Contale al médico cómo te sentís»"),
       T("admin.intake.explainer.how_1", null, "al pedir el turno, en los emails del turno y el día anterior. En la puerta del consultorio, con el QR del cartel."))
     + item(T("admin.intake.explainer.how_2_strong", null, "Contesta hasta unas 8 preguntas, de a una,"),
@@ -113,10 +115,10 @@ export function html(T, opts) {
     + esc(T("admin.intake.explainer.privacy", null, "antes de mandar el texto a la IA, el nombre, el DNI, el teléfono y el domicilio se reemplazan por etiquetas. Una foto que adjunte el paciente se envía tal cual."))
     + ' <a href="/privacy.html" target="_blank" rel="noopener">' + esc(T("admin.intake.explainer.privacy_link", null, "Política de privacidad")) + "</a></li>"
     + "</ul></section>"
-    + '<figure class="ix-ex"><h3>' + esc(T("admin.intake.explainer.example_title", null, "Así te llega un paciente")) + "</h3>"
+    + '<figure class="ix-ex">' + Title.groupHtml({ level: 3, text: T("admin.intake.explainer.example_title", null, "Así te llega un paciente") })
     + '<div class="ix-card" inert><div class="ix-card-head"><strong>'
     + esc(T("admin.intake.explainer.example_patient", null, "Paciente de ejemplo, 45 años")) + "</strong>"
-    + '<span class="queue-triage queue-triage--amarillo">' + esc(T("admin.queue.triage.amarillo", null, "Amarillo")) + "</span></div>"
+    + Format.triajeHtml("AMARILLO") + "</div>"
     + "<h4>" + esc(T("admin.intake.explainer.example_what", null, "Qué le pasa")) + "</h4>"
     + "<p>" + esc(T("admin.intake.explainer.example_summary", null, "Tos con flema y fiebre de 38,5 °C desde hace 4 días. Le cuesta respirar al subir escaleras. No fuma. Toma enalapril.")) + "</p>"
     + "<h4>" + esc(T("admin.intake.explainer.example_dx", null, "Diagnósticos posibles")) + "</h4>"

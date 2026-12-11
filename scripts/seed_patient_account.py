@@ -27,7 +27,7 @@ Coolify/Cloudflare basic-auth gate — see docs/pinamar/deploy-coolify.md)
 
 Admin credentials, in order: --admin-user/--admin-pass/--admin-totp-code,
 then TURNOS_ADMIN_USER/TURNOS_ADMIN_PASS env, then credential vault
-(`op item get "Human Rounds — Admin" --vault AI`, TOTP resolved live with
+(`op item get "HR Admin" --vault AI`, TOTP resolved live with
 `--otp` so the raw secret never has to leave credential vault). Nothing here is
 ever printed — a freshly generated patient password is written straight
 into credential vault (best-effort) instead of stdout.
@@ -59,7 +59,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-_ADMIN_ITEM = "Human Rounds — Admin"
+_ADMIN_ITEM = "HR Admin"
 _ADMIN_VAULT = "AI"
 
 _ARCHETYPE_BY_SEXO = {"M": "adulto_m", "F": "adulto_f", "X": "adulto_f"}
@@ -243,7 +243,7 @@ def _store_generated_password(dni, password_temporal, target):
     imprimir la contraseña (queda en la respuesta ÚNICA que ya dio la API;
     quien corrió el script la vio una vez en su propia terminal, no en este
     log)."""
-    title = f"Human Rounds — Patient {dni}"
+    title = f"HR Patient {dni}"  # short: the browser plugin cuts a long title
     rc = subprocess.run(
         ["op", "item", "create", "--category=login", f"--title={title}",
          f"--vault={_ADMIN_VAULT}", f"username={dni}", f"password={password_temporal}",
@@ -286,7 +286,7 @@ def main(argv=None):
               f"contacto={'sí' if item.get('contacto') else 'no'}")
         if password_temporal:
             if _store_generated_password(args.dni, password_temporal, args.target):
-                print(f"contraseña temporal guardada en credential vault (\"Human Rounds — Patient {args.dni}\")")
+                print(f"contraseña temporal guardada en credential vault (\"HR Patient {args.dni}\")")
             else:
                 print("aviso: no pude escribir la contraseña temporal en credential vault — "
                       "quedó SOLO en la respuesta de arriba de esta terminal, no la vuelvo a imprimir.")

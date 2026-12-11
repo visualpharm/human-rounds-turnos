@@ -11,7 +11,7 @@
 //   fresh page per test; the tests are independent, so no serial mode).
 // - The admin login is the shared loginAdmin() helper (original: form login, then wait for
 //   any /admin/ page except the login); the editor is opened right after, as before.
-// - Waits are web-first: the «Atiende ahora / Abre ...» wait is `toContainText` on the same
+// - Waits are web-first: the «Atiende ahora / Hoy de ...» wait is `toContainText` on the same
 //   result row (the original polled a function over the first row with that name), the
 //   preview wait is `toHaveText`; the weekly grid texts and the old-global/manifest/
 //   failures checks stay point-in-time reads.
@@ -52,7 +52,10 @@ test("public listing enriches a walk-in schedule through hours.mjs", async ({ pa
   await page.fill("#q", WALKIN_NAME);
   const result = page.locator("#resultados tr").filter({ hasText: WALKIN_NAME }).first();
   await expect(result).toBeVisible({ timeout: 15_000 });
-  await expect(result).toContainText(/Atiende ahora|Abre (?:hoy|mañana|el )/i, { timeout: 10_000 });
+  // the next window, never «Abre …» (2026-12-01): «Hoy de 13 a 17», within six days «Mié 18 de 13 a 17»;
+  // the month shows only when it is not the current one, «Jue 3 dic de 8 a 12» (one month rule, cc83b01a7)
+  // and «Mañana, miércoles 9, de 13 a 14»: tomorrow carries its dated day since usability round 35
+  await expect(result).toContainText(/Atiende ahora|(?:Hoy|Mañana(?:, \S+ \d{1,2}(?: \S+)?,)?|\S+ \d{1,2}(?: \S+)?) (?:de|desde las) \d/i, { timeout: 10_000 });
   expect(await page.evaluate(() => window["Sana" + "Schedules"])).toBeUndefined();
   expect(await page.evaluate(() => window.SANA_STATIC?.["platform/hours.mjs"] || "")).toMatch(/\/static\/platform\/hours\.[a-f0-9]+\.mjs$/);
   expect(failures).toEqual([]);
@@ -64,7 +67,8 @@ test("service schedule paints a real weekly grid without the old global", async 
   const grid = page.locator("[data-semana] .sem-grid");
   await expect(grid).toBeVisible({ timeout: 10_000 });
   expect(await grid.innerText()).toMatch(/Miércoles/i);
-  expect(await grid.innerText()).toMatch(/13:00/);
+  // one form of hours, «de 7 a 10» (no HH:MM)
+  expect(await grid.innerText()).toMatch(/Miércoles,? de 13 a 14/i);
   expect(await page.evaluate(() => window["Sana" + "Schedules"])).toBeUndefined();
   expect(failures).toEqual([]);
 });

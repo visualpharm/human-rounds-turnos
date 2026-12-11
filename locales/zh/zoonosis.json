@@ -10,5 +10,7 @@
   "zoonosis.rodent_h": "预防啮齿动物传播的疾病",
   "zoonosis.whatsapp_lead": "WhatsApp",
   "zoonosis.nota_default": "这是市政卫生服务——宠物的预约不通过此门户网站办理。",
-  "zoonosis.landline": "固定电话"
+  "zoonosis.landline": "固定电话",
+  "zoonosis.nota_mesa": "你可以在这里以主人的名义申请绝育预约：选择你的猫或狗以及日期。如有其他咨询，请通过 WhatsApp 联系或拨打电话。",
+  "zoonosis.book_cta": "预约绝育"
 }

@@ -20,7 +20,7 @@
   "admin.roles.perm.crear_turnos": "Può cercare o registrare pazienti e prenotare appuntamenti dal pannello.",
   "admin.roles.perm.pacientes": "Può aprire la scheda di un paziente e correggere i suoi dati e il suo gruppo familiare.",
   "admin.roles.perm.historia_clinica": "Può aggiungere precedenti alla cartella clinica di un paziente.",
-  "admin.roles.perm.atencion_medica": "Può operare come medico: vedere i propri appuntamenti, i pazienti e i colloqui precedenti.",
+  "admin.roles.perm.atencion_medica": "Può prestare assistenza come medico: vedere i propri appuntamenti, i pazienti e i colloqui preliminari.",
   "admin.roles.perm.todos_los_pacientes": "Può vedere i pazienti di tutti i medici, non solo quelli del medico del proprio account (caposervizio, controllo). Ogni accesso viene registrato.",
   "admin.roles.perm.medicos": "Può modificare i medici: i loro orari, i giorni di visita e le chiusure dell'agenda.",
   "admin.roles.perm.servicios": "Può modificare i servizi, i centri sanitari e le preparazioni per gli esami.",
@@ -31,5 +31,6 @@
   "admin.roles.perm.hsi": "Può controllare e risolvere la sincronizzazione con HSI.",
   "admin.roles.perm.sistema": "Può vedere lo stato del sistema e la tabella di marcia.",
   "admin.roles.perm.legal": "Può modificare i termini e le condizioni e l'informativa sulla privacy.",
-  "admin.roles.perm.usuarios": "Può creare utenti, scegliere cosa può fare ognuno e modificare i ruoli."
+  "admin.roles.perm.usuarios": "Può creare utenti, scegliere cosa può fare ognuno e modificare i ruoli.",
+  "admin.roles.perm.animales": "Può vedere gli animali, i loro proprietari e le loro visite."
 }

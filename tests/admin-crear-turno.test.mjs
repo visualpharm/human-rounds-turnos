@@ -71,7 +71,10 @@ test('el delegado del modal se ata UNA vez (si no, cada click corre N veces)', (
 });
 
 test('propone el primer horario libre y deja abrir el calendario entero', () => {
-  assert.match(src, /return S\.sel \|\| \(S\.libres \|\| \[\]\)\[0\] \|\| null;/);
+  // a day picked in the open calendar proposes its own first hour, and a pool
+  // doctor is never proposed a minute they already give (2026-11-16); the
+  // behavior is pinned in admin-create-appointment-native.test.mjs
+  assert.match(src, /var lista = S\.calendario && S\.diaCal \? porDia\(S\.diaCal\)\.libres : \(S\.libres \|\| \[\]\);/);
   assert.match(src, /Ver todos los horarios/);
   assert.match(src, /function calendarioHtml\(\)/);
   // los días del mes se miden por lugar disponible, no por existir
@@ -111,15 +114,18 @@ test('desde el calendario del médico se crea con médico y día puestos', () =>
 test('el contexto del médico limita los servicios y se puede quitar', () => {
   const servicio = /function pasoServicio\(\)[\s\S]*?\n  \}/.exec(src)[0];
   const sugerir = /function sugerirServicios\(q\)[\s\S]*?\n  \}/.exec(src)[0];
-  const abrir = /function abrir\(pre, options\)[\s\S]*?\n  \}/.exec(src)[0];
-  assert.match(servicio, /data-cambiar="medico"/);
+  // abrir() hands the catalog step to seguirConCatalogo (a failed read retries it)
+  const abrir = /function seguirConCatalogo\(estado, pre\)[\s\S]*?\n  \}/.exec(src)[0];
+  // the doctor row is the shared «elegido» row whose button clears the doctor
+  assert.match(servicio, /elegidoHtml\(esc\(nombreMedico\(S\.medicoPre\)\), "", "medico", /);
+  assert.match(src, /data-cambiar="' \+ cambiar \+ '"/);
   assert.match(sugerir, /var catalogo = S\.medicoPre \? serviciosDe\(S\.medicoPre\) : SERVICIOS;/);
   assert.match(src, /if \(q === "medico"\) \{\s*S\.medicoPre = "";\s*if \(S\.servicio\) \{ cargarSlots\(\); return; \}/);
   assert.match(abrir, /var permitidos = pre\.medico \? serviciosDe\(pre\.medico\) : SERVICIOS;/);
 });
 
 test('quitar el médico invalida la selección y un request viejo no pisa la disponibilidad nueva', () => {
-  const slots = /function cargarSlots\(\)[\s\S]*?\n  \}/.exec(src)[0];
+  const slots = /function cargarSlots\(reintento\)[\s\S]*?\n  \}/.exec(src)[0];
   assert.match(src, /function limpiarSlots\(\) \{\s*SLOTS_REQUEST \+= 1;/);
   assert.match(slots, /var estado = S, request = \+\+SLOTS_REQUEST;/);
   assert.match(slots, /if \(S !== estado \|\| request !== SLOTS_REQUEST\) return;/);
@@ -145,6 +151,9 @@ test('los listeners de elementos van ARRIBA del guard de una-sola-vez', () => {
     'el keydown tiene que atarse antes del guard _ctWired');
 });
 
+// The listbox helpers the suggestion code calls (roles, the marked option).
+const sugHelpers = () => /function sugInputAttrs\(listId\)[\s\S]*?\n  function sugMove\(input, step\) \{[\s\S]*?\n  \}/.exec(src)[0];
+
 test('el render asíncrono conserva la búsqueda de paciente, sugerencias y caret', () => {
   const capturar = /function capturaBusquedaPaciente\(\) \{[\s\S]*?\n  \}/.exec(src)?.[0];
   const restaurar = /function restauraBusquedaPaciente\(busqueda\) \{[\s\S]*?\n  \}/.exec(src)?.[0];
@@ -159,7 +168,7 @@ test('el render asíncrono conserva la búsqueda de paciente, sugerencias y care
     $: (selector) => selector === '#ct-pac' ? input : (selector === '#ct-pac-sug' ? lista : null)
   };
   vm.createContext(context);
-  vm.runInContext(`${capturar}; ${restaurar}; globalThis.capturar = capturaBusquedaPaciente; globalThis.restaurar = restauraBusquedaPaciente;`, context);
+  vm.runInContext(`${sugHelpers()}; ${capturar}; ${restaurar}; globalThis.capturar = capturaBusquedaPaciente; globalThis.restaurar = restauraBusquedaPaciente;`, context);
   const busqueda = context.capturar();
 
   input = {
@@ -187,6 +196,7 @@ test('una respuesta de pacientes tardía escribe en las sugerencias que sobreviv
   let lista = { innerHTML: '' };
   const context = {
     S: estado, PACIENTES_REQUEST: 0, PAC_CACHE: {}, NOTA_PENDIENTE: '',
+    usoPrimerasLetras: () => false, pistaUsada() {},
     api: () => enVuelo,
     esc: (value) => String(value),
     dniVisible: (value) => String(value),
@@ -195,7 +205,7 @@ test('una respuesta de pacientes tardía escribe en las sugerencias que sobreviv
     $: (selector) => selector === '#ct-pac' ? input : (selector === '#ct-pac-sug' ? lista : null)
   };
   vm.createContext(context);
-  vm.runInContext(`${sugerir}; globalThis.sugerir = sugerirPacientes;`, context);
+  vm.runInContext(`${sugHelpers()}; ${sugerir}; globalThis.sugerir = sugerirPacientes;`, context);
   const pendiente = context.sugerir('Carla');
 
   // Simula el render que ejecuta cargarCatalogo(): los nodos viejos ya no
@@ -222,15 +232,30 @@ test('un choque de horario se explica y refresca la grilla, no se traga', () => 
   assert.match(src, /Ese horario se ocupó recién/);
 });
 
-test('create closes before POST but announces only saving until acknowledgement', () => {
+test('create keeps the window open while saving and says only «Guardando…» until acknowledgement', () => {
   const fn = /function crear\(\) \{[\s\S]*?\n  \}/.exec(src)[0];
-  assert.ok(fn.indexOf('quitarModal(false)') < fn.indexOf('api("/api/admin/appointments"'));
+  // Usability round 2: closed before the POST and reopened as «Turno creado»,
+  // the desk pressed something else in between and never saw the confirmation.
+  // The only removal inside `crear` is the session leaving the page.
+  assert.equal(fn.split("quitarModal(").length - 1, 1);
+  assert.match(fn, /if \(String\(e\.message\) === "redirect"\) \{ quitarModal\(true\); return; \}/);
+  assert.ok(fn.indexOf('marcarGuardando()') > 0 && fn.indexOf('marcarGuardando()') < fn.indexOf('api("/api/admin/appointments"'));
   // Behavioral proof: held POST and malformed acknowledgement cases in
   // admin-create-appointment-native.test.mjs. This is only a wiring guard.
-  assert.match(fn, /admin\.queue\.create_appt\.saving", null, "Guardando…"/);
+  const busy = /function marcarGuardando\(\) \{[\s\S]*?\n  \}/.exec(src)[0];
+  assert.match(busy, /admin\.queue\.create_appt\.saving", null, "Guardando…"/);
+  assert.match(busy, /cuerpo\.inert = true/);
+  assert.match(busy, /aria-busy/);
   assert.doesNotMatch(fn, /turno_creado_guardando/);
   assert.match(src, /function montarModal\(\)/);
-  assert.match(fn, /S = estado;\s*montarModal\(\)/);
+  assert.match(fn, /S = estado;\s*mostrarModal\(\)/);
+  // a redraw while saving (hours arriving late) does not hand the button back
+  assert.match(src, /if \(GUARDANDO\) marcarGuardando\(\);/);
+  // closed by hand while saving, the state is kept for the answer; the owner leaving drops it
+  // …and the keyboard goes back to what opened it (round 5 J4)
+  assert.match(src, /function cerrarModal\(\) \{ quitarModal\(!GUARDANDO\); devolverFoco\(\); \}/);
+  // the owner's release reaches «Turno creado» and the «Crear otro turno» window after it
+  assert.match(src, /if \(S === estado \|\| \(S && \(S\.desde === estado \|\| S\.raiz === estado\)\)\) quitarModal\(true\);/);
   assert.doesNotMatch(solicitudes, /admin-create-appointment\.js/);
   assert.match(src, /export \{ abrir \}/);
   assert.doesNotMatch(src, /SanaCreateAppointment/);
@@ -272,15 +297,21 @@ test('el lector de teclado se engancha al campo de paciente', () => {
   // literal /dni-scan.mjs?v=N.
   assert.match(src, /importDep\("platform\/dni-scan\.mjs"/);
   assert.doesNotMatch(src, /dni-scan\.mjs\?v=/);
-  assert.match(src, /mod\.escucharLector\(input, usarDniLeido\)/);
-  assert.match(src, /function wireLector\(input\)/);
+  assert.match(src, /mod\.escucharLectorEnFormulario\(modal, usarDniLeido\)/);
+  assert.match(src, /function wireLector\(modal\)/);
 });
 
 test('la foto del documento usa el mismo módulo que el registro del paciente', () => {
   assert.match(src, /importDep\("platform\/dni-barcode\.mjs"/);
   assert.doesNotMatch(src, /dni-barcode\.mjs\?v=/);
-  assert.match(src, /mod\.readDni\(f\)/);
-  assert.match(src, /id="ct-scan-file"/);
+  // los dos botones son el control compartido de dni-scan.mjs (también en «Nuevo paciente»)
+  const scan = fs.readFileSync(new URL('../static/platform/dni-scan.mjs', import.meta.url), 'utf8');
+  assert.match(scan, /mod\.readDni\(file\)/);
+  assert.match(scan, /'-scan-file"/);
+  assert.match(src, /mod\.cablearBotonesDni\(slot,/);
+  const pat = fs.readFileSync(new URL('../static/platform/admin-patients.mjs', import.meta.url), 'utf8');
+  assert.match(pat, /mod\.cablearBotonesDni\(slot,/);
+  assert.doesNotMatch(pat, /Escanear el DNI/);
 });
 
 test('dni-scan/dni-barcode resolution fails closed through window.SANA_STATIC', () => {
@@ -299,17 +330,69 @@ test('lo leído busca la ficha, y si no existe abre el alta con todo lo que dice
   assert.match(fn, /sugerirPacientes\(patient\.dni\)/);
   assert.match(fn, /if \(ficha\) \{ S\.paciente = ficha; S\.nota = ""; render\(\); return; \}/);
   assert.match(fn, /S\.alta = \{ dni: patient\.dni, apellido: legible\(patient\.apellido\), nombre: legible\(patient\.nombres\),/);
-  assert.match(fn, /nacimiento: arg \|\| patient\.nacimiento \|\| "", sexo: patient\.sexo \|\| "" \}/);
+  assert.match(fn, /nacimiento: arg \|\| patient\.nacimiento \|\| "", sexo: patient\.sexo \|\| "", contacto: telefono \}/);
+  // A scan while saving or over «Turno creado» does not touch the window.
+  assert.match(fn, /if \(GUARDANDO \|\| !S \|\| S\.creado\) return Promise\.resolve\(\);/);
 });
 
 // El alta pide lo que HSI necesita para empadronar; anotar a mano sigue ahí.
 test('sin ficha se ofrece el alta con los datos que pide HSI, y la nota a mano queda', () => {
-  assert.match(src, /var altaLi = items\.length \? "" : '<li data-alta="1" class="on">/);
+  assert.match(src, /var altaLi = items\.length \? "" : '<li data-alta="1" class="on"'/);
   assert.match(src, /'<\/li>' \+ altaLi\) \+ notaLi;/);
   const crear = /function crearPaciente\(\)[\s\S]*?\n  \}/.exec(src)[0];
   assert.match(crear, /if \(!a\.nacimiento \|\| !a\.sexo\)/);
   assert.match(crear, /mod\.parseFlexibleDate\(a\.nacimiento\)/);
   assert.match(crear, /S\.paciente = r\.j\.item; S\.alta = null; S\.nota = "";/);
+});
+
+// 2026-11-26, usability round 1: the suggestions were bare <li> — no role, no
+// name for a screen reader, no arrow keys.
+test('the patient and service suggestions are a listbox the input controls, moved with the arrows', () => {
+  for (const id of ['ct-pac-sug', 'ct-svc-sug']) {
+    assert.ok(src.includes('sugInputAttrs("' + id + '")'), id + ': the input is its combobox');
+    assert.ok(src.includes('id="' + id + '" role="listbox" aria-label="'), id + ': a named listbox');
+  }
+  // Every row that can be chosen is an option with an id; the empty line is a disabled one.
+  const rows = src.match(/'<li [^\n]*/g) || [];
+  assert.ok(rows.length >= 6);
+  for (const row of rows) assert.match(row, /sugOpt\("ct-(pac|svc)-sug", |SUG_VACIO/, row.slice(0, 80));
+
+  // The helpers, run on a small list: the arrows move the one mark and wrap,
+  // skipping the empty line; the input names the marked option.
+  const body = sugHelpers();
+  const mkLi = (id, vacio) => {
+    const attrs = {}, cls = new Set();
+    return { id, vacio, attrs, cls,
+      classList: { contains: (c) => cls.has(c), toggle: (c, on) => { if (on) cls.add(c); else cls.delete(c); } },
+      setAttribute: (k, v) => { attrs[k] = v; } };
+  };
+  const lis = [mkLi('', true), mkLi('ct-svc-sug-0'), mkLi('ct-svc-sug-1'), mkLi('ct-svc-sug-2')];
+  lis[1].cls.add('on');
+  const ul = { id: 'ct-svc-sug',
+    querySelector: (s) => (s === 'li.on' ? lis.find((l) => l.cls.has('on')) || null : lis[0]),
+    querySelectorAll: () => lis.filter((l) => !l.vacio) };
+  const inputAttrs = { 'aria-controls': 'ct-svc-sug' };
+  const input = { getAttribute: (k) => inputAttrs[k], setAttribute: (k, v) => { inputAttrs[k] = v; },
+    removeAttribute: (k) => { delete inputAttrs[k]; } };
+  const doc = { getElementById: () => ul, querySelector: () => input };
+  const api = new Function('document', body + '\n return { sugMove: sugMove, sugSync: sugSync, sugOpt: sugOpt };')(doc);
+  assert.equal(api.sugOpt('ct-svc-sug', 0, true), ' role="option" id="ct-svc-sug-0" aria-selected="true"');
+  assert.equal(api.sugMove(input, 1), true);
+  assert.equal(inputAttrs['aria-activedescendant'], 'ct-svc-sug-1');
+  assert.deepEqual(lis.map((l) => l.cls.has('on')), [false, false, true, false]);
+  assert.equal(lis[2].attrs['aria-selected'], 'true');
+  assert.equal(lis[1].attrs['aria-selected'], 'false');
+  api.sugMove(input, 1); api.sugMove(input, 1);
+  assert.equal(inputAttrs['aria-activedescendant'], 'ct-svc-sug-0', 'wraps to the first');
+  api.sugMove(input, -1);
+  assert.equal(inputAttrs['aria-activedescendant'], 'ct-svc-sug-2', 'and back to the last');
+  assert.equal(inputAttrs['aria-expanded'], 'true');
+  // Enter takes the marked option, not always the first.
+  // Enter takes the marked option of the field's own list, not always the first.
+  assert.ok(src.includes('$("li.on:not([data-vacio])", lista) || $("li:not([data-vacio])", lista)'));
+  // The arrows wait for an input method and for the list of the text on screen.
+  assert.ok(src.includes('if (e.isComposing || inp.value.trim() !== ULTIMA_BUSQUEDA) return;'));
+  assert.ok(src.includes('if (sugMove(inp, e.key === "ArrowDown" ? 1 : -1)) e.preventDefault();'));
 });
 
 test('el parseo del payload vive una sola vez (dni-scan.mjs), no duplicado', () => {
@@ -384,4 +467,28 @@ test('the service list and the day view say which doctor', () => {
   assert.match(src, /'<span class="ct-svc-med">' \+ esc\(f\.medicos\.join\(", "\)\)/);
   assert.match(src, /html \+= horasPorMedico\(delDia, "l", libres\);/);
   assert.match(src, /\+ horasPorMedico\(sobreDia, "s", sobres\);/);
+});
+
+test('the redraw keeps the keyboard focus inside «Crear turno», and never puts it on «Crear turno»', () => {
+  const fn = src.slice(src.indexOf('  function render() {'), src.indexOf('  function errorMsg('));
+  assert.match(fn, /var tenia = claveFoco\(m\);/);
+  assert.match(fn, /else if \(!foco && !S\.alta && !m\.contains\(document\.activeElement\)\) \{/);
+  assert.match(fn, /var sigue = mismoFoco\(m, tenia\);/);
+  assert.match(fn, /sigue = \(tenia \|\| FOCO_HORARIO\) \? \$\("#ct-vermas"\) : null;\s+if \(sigue\) FOCO_HORARIO = false;/);
+  assert.match(fn, /sigue\.focus\(\{ preventScroll: true \}\)/);
+  // a redraw must never leave Enter or Space one press away from booking, nor open the doctor's list
+  assert.doesNotMatch(fn, /sigue = [^;]*ct-ok/);
+  assert.doesNotMatch(fn, /sigue = [^;]*ct-med-turno/);
+  const clave = src.slice(src.indexOf('  function claveFoco(m) {'), src.indexOf('  function render() {'));
+  assert.match(clave, /\["data-slot", "data-dia", "data-mes"\]/);
+  // a pool service draws one minute once per doctor: focus returns under the SAME doctor
+  assert.match(clave, /med: el\.getAttribute\("data-med"\) \|\| ""/);
+  assert.match(clave, /\(el\.getAttribute\("data-med"\) \|\| ""\) === k\.med/);
+  // a flag left armed by a service with no times does not survive to the next opening
+  assert.match(src, /function abrir\(pre, options\) \{\s+FOCO_HORARIO = false;/);
+  assert.doesNotMatch(clave, /ct-ok|ct-med-turno/);
+  // armed only by the choice of a service, dropped by «Cambiar»
+  assert.equal(src.split('FOCO_HORARIO = true;').length, 2);
+  assert.match(src, /FOCO_HORARIO = true;\s+cargarSlots\(\); return;/);
+  assert.match(src, /if \(cam\) \{\s+FOCO_HORARIO = false;/);
 });

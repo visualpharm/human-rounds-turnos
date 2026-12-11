@@ -110,13 +110,22 @@ const ROWS_ES = {
       centro_href: "/center/fit-caps", orden: true,
     },
     {
-      // «No hay turnos disponibles» + «Se habilitan desde el …»: held on
-      // one line it took the whole spare width (product owner, 2026-11-13).
+      // «Sin turnos» + the one dotted link «Cuándo hay» (2026-12-01; the
+      // date sentence held on one line took the whole spare width, 2026-11-13).
       nombre: "Control de salud integral",
       centro: "CAPS",
       proximo: { v: "", kind: "solicitud", habilita: { estado: "fecha", dia: nextWeek, hora: "08:00" }, sort: "2" },
       href: "/service/fit-5", turno_href: "/service/fit-5/book",
       centro_href: "/center/fit-caps", orden: false,
+    },
+    {
+      // A center's name is one unit on a phone: «CAPS Valeria del Mar» moves
+      // to the next line whole, never «CAPS / Valeria del Mar» (2026-11-16).
+      nombre: "Consultorio de psicopedagogía infantil",
+      centro: "CAPS Valeria del Mar Norte",
+      proximo: { v: "", kind: "solicitud", sort: "2" },
+      href: "/service/fit-6", turno_href: "/service/fit-6/book",
+      centro_href: "/center/fit-valeria", orden: true,
     },
   ],
   medicos: [
@@ -136,7 +145,11 @@ const ROWS_ES = {
       avatar_ini: "R", avatar_c: 4,
       especialidad: "Cardiología clínica y ecocardiografía de estrés",
       centro: "Centro de Atención Primaria y Especialidades Médicas Ambulatorias Riverside de las Sierras Grandes",
-      proximo: { v: "Por orden de llegada", kind: "walkin", sort: "1b" },
+      // The longest walk-in label: the desk that gives the appointment, named
+      // (2026-11-16). Beside the avatar on a phone it has to wrap, not run
+      // past the row.
+      proximo: { v: "Pedí el turno en persona en CAPS Valeria del Mar", kind: "walkin", sort: "1c", admision: true,
+                 admision_centro: "CAPS Valeria del Mar", admision_href: "/center/fit-valeria" },
       href: "/doctor/fit-2", turno_href: "/doctor/fit-2",
       info_href: "/doctor/fit-2", centro_href: "/center/fit-rincon", orden: false,
     },
@@ -245,6 +258,17 @@ async function injectFitMounts(page, lang) {
             options: { title: "Médicos y profesionales", rowHref: "href", searchGroup: "fit-cluster" } });
     }
   }, { lang });
+  await listingCssReady(page);
+}
+
+// The module appends `<link data-lst-css>` when the page has none (the home page
+// has none); the sheet arrives after the table is drawn, and a width, a gutter or a
+// focus ring measured before it is the browser's default, not the listing's.
+async function listingCssReady(page) {
+  await page.waitForFunction(() => {
+    const links = [...document.querySelectorAll("link[data-lst-css]")];
+    return links.length > 0 && links.every((l) => l.sheet);
+  }, null, { timeout: 15000 });
 }
 
 // The probe the page-only assertion cannot replace: every visible datum of
@@ -267,8 +291,8 @@ async function probeFit(page, lang) {
       });
       const cells = mount.querySelectorAll(
         ".lst-table th, .lst-table td, .lst-time, .lst-more, .lst-timecell, .lst-time-note, " +
-        ".lst-name, .lst-txt, .lst-open, .lst-open-note, .lst-when, .lst-orden, .lst-orden-sin, " +
-        ".lst-person-specialty, .lst-action, .lst-closed, .lst-closed-when");
+        ".lst-name, .lst-txt, .lst-open, .lst-open-note, .lst-when, .lst-orden, " +
+        ".lst-person-specialty, .lst-action, .lst-closed, .lst-closed-head, .lst-closed-next");
       // A cell whose content is taller than the cell paints over the next
       // row (the doctor grid's fixed 56px cell under «Más horarios», 2026-11-13).
       mount.querySelectorAll(".lst-table tbody td").forEach((td) => {
@@ -282,7 +306,12 @@ async function probeFit(page, lang) {
       mount.querySelectorAll(".lst-table tbody tr").forEach((tr) => {
         const cs = getComputedStyle(tr);
         if (cs.display !== "grid") return;
-        const tracks = cs.gridTemplateColumns.trim().split(/\s+/).length;
+        // a row on subgrid reads «subgrid [] [] …» (its lines, not tracks):
+        // its tracks are the table's (2026-11-18)
+        const tpl = cs.gridTemplateColumns.trim().startsWith("subgrid")
+          ? getComputedStyle(tr.closest(".lst-table")).gridTemplateColumns
+          : cs.gridTemplateColumns;
+        const tracks = tpl.trim().split(/\s+/).length;
         const shown = [...tr.children].filter((td) => getComputedStyle(td).display !== "none").length;
         if (tracks !== shown) {
           bad.push({ lang, mount: mount.id, cls: "lst-table tr",
@@ -383,6 +412,75 @@ for (const lang of ["es", "en"]) {
         await saveShot(testInfo, page.locator("#fit-medicos"),
           path.join(QA_DIR, `listing-fit-doctors-${lang}-${width}.png`));
       }
+      if (width <= 768) {
+        // The comma is MEASURED on every card of both mounts (usability round
+        // 26): a piece shows a comma before it exactly when it stands on the
+        // line of the piece before; no piece ends in a comma of its own, so no
+        // line ends in one and none begins with one.
+        const commas = await page.evaluate(() => {
+          const out = { shown: 0, opened: 0, wrong: [] };
+          for (const tr of document.querySelectorAll("#fit-servicios .lst-table tbody tr,#fit-medicos .lst-table tbody tr")) {
+            let before = null;
+            for (const td of tr.children) {
+              const boxes = [...td.getClientRects()].filter((b) => b.width > 0);
+              if (!boxes.length) continue;
+              if (before && td.matches("td.lst-td-sub,td.lst-col-orden")) {
+                const a = boxes[0];
+                const b = before.box;
+                const sameLine = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) >= 4 && b.right <= a.left + 1;
+                const mine = getComputedStyle(td, "::before").content.includes(",");
+                const theirs = getComputedStyle(before.td, "::after").content.includes(",");
+                if (mine) out.shown += 1;
+                if (!sameLine) out.opened += 1;
+                if (theirs || (mine && !sameLine)) {
+                  out.wrong.push((before.td.innerText + " | " + td.innerText).replace(/\s+/g, " ").slice(0, 90));
+                }
+              }
+              before = { td, box: boxes[boxes.length - 1] };
+            }
+          }
+          return out;
+        });
+        if (commas.wrong.length || !commas.shown || !commas.opened) {
+          failures.push(`width ${width}: a comma ends or opens a line, or the probe saw no wrapped piece (${JSON.stringify(commas)})`);
+        }
+      }
+      if (width <= 390 && lang === "es") {
+        // «Servicio, Centro, Con orden»: no separator mark (2026-12-01); the
+        // comma belongs to the piece after it and only on the line of the
+        // piece before (round 26), the center never splits, a wrapped piece
+        // starts at the card's edge.
+        const line = await page.evaluate(() => {
+          const tr = document.querySelector('#fit-servicios tr[data-href="/service/fit-6"]');
+          const edge = tr.getBoundingClientRect().left + parseFloat(getComputedStyle(tr).paddingLeft);
+          const nombre = tr.querySelector("td.lst-col-nombre");
+          const centro = tr.querySelector("td.lst-col-centro .lst-name");
+          const orden = tr.querySelector("td.lst-col-orden");
+          const nameLines = [...nombre.getClientRects()];
+          const c = centro.getBoundingClientRect();
+          const o = orden.getBoundingClientRect();
+          return {
+            centerLines: centro.getClientRects().length,
+            centerAtEdgeOrAfterName: Math.round(c.left - edge) === 0 ||
+              Math.abs(c.top - nameLines[nameLines.length - 1].top) < 8,
+            ordenAtEdgeOrAfterCenter: Math.round(o.left - edge) === 0 || o.left >= c.right,
+            nameAfter: getComputedStyle(nombre, "::after").content,
+            rowClips: getComputedStyle(tr).overflowX,
+            // the clip edge is the padding edge: 4px of room for the focus
+            // ring, taken back by the list box's margin so the text keeps
+            // the column's edge; a wider padding would show a wrapped
+            // piece's comma (its ink ends 6px left of the piece) at the
+            // start of its line before the line-fit pass marks it
+            rowPadLeft: parseFloat(getComputedStyle(tr).paddingLeft),
+            rowMarginLeft: parseFloat(getComputedStyle(tr.closest(".lst-scroll")).marginLeft),
+          };
+        });
+        if (line.centerLines !== 1 || !line.centerAtEdgeOrAfterName || !line.ordenAtEdgeOrAfterCenter ||
+            line.nameAfter !== "none" ||
+            line.rowClips !== "clip" || line.rowPadLeft !== 4 || line.rowMarginLeft !== -4) {
+          failures.push(`width ${width}: service line is not «Servicio, Centro, Con orden» from one edge (${JSON.stringify(line)})`);
+        }
+      }
       if (probe.pageHOverflow > 1) {
         failures.push(`width ${width}: page scrolls sideways by ${probe.pageHOverflow}px`);
       }
@@ -435,3 +533,312 @@ for (const lang of ["es", "en"]) {
       "long names must fit inside the listing at every width (nothing clipped, scrolled away or truncated)").toEqual([]);
   });
 }
+
+// The keyboard walk (the product owner's hub, 2026-11-16): Tab through the
+// rows of both tables; every stop shows the shared ring — 2px solid in the
+// accent, 2px off the control — whole: no ancestor that clips on an axis cuts
+// it, and the viewport doesn't either. A phone row clips sideways (the hanging
+// «·»), so its 4px of padding is the ring's room.
+async function focusRing(page) {
+  return page.evaluate(() => {
+    const el = document.activeElement;
+    if (!el || !el.closest(".lst-table")) return null;
+    const cs = getComputedStyle(el);
+    const probe = document.createElement("i");
+    probe.style.color = "var(--accent)";
+    document.body.appendChild(probe);
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
+    const out = parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset);
+    const r = el.getBoundingClientRect();
+    const ring = { left: r.left - out, right: r.right + out, top: r.top - out, bottom: r.bottom + out };
+    const cuts = [];
+    const vw = document.documentElement.clientWidth;
+    if (ring.left < -0.5 || ring.right > vw + 0.5) cuts.push(`viewport ${Math.round(ring.left)}..${Math.round(ring.right)} of ${vw}`);
+    for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      const b = a.getBoundingClientRect();
+      const box = {
+        left: b.left + parseFloat(s.borderLeftWidth), right: b.right - parseFloat(s.borderRightWidth),
+        top: b.top + parseFloat(s.borderTopWidth), bottom: b.bottom - parseFloat(s.borderBottomWidth),
+      };
+      const name = a.tagName.toLowerCase() + "." + String(a.className).split(" ")[0];
+      if (s.overflowX !== "visible" && (ring.left < box.left - 0.5 || ring.right > box.right + 0.5)) {
+        cuts.push(`${name} (${s.overflowX}) cuts it sideways by ${Math.round(Math.max(box.left - ring.left, ring.right - box.right) * 10) / 10}px`);
+      }
+      if (s.overflowY !== "visible" && (ring.top < box.top - 0.5 || ring.bottom > box.bottom + 0.5)) {
+        cuts.push(`${name} (${s.overflowY}) cuts it vertically by ${Math.round(Math.max(box.top - ring.top, ring.bottom - box.bottom) * 10) / 10}px`);
+      }
+    }
+    return {
+      what: el.tagName.toLowerCase() + "." + String(el.className).split(" ")[0] + " «" + (el.textContent || "").trim().slice(0, 30) + "»",
+      style: cs.outlineStyle + " " + cs.outlineWidth + " " + cs.outlineOffset,
+      accent: cs.outlineColor === accent,
+      cuts,
+    };
+  });
+}
+
+for (const width of [390, 1440]) {
+  test(`keyboard focus ring in the list rows is whole at ${width}px`, async ({ page }, testInfo) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+    await page.goto("/", { waitUntil: "load", timeout: 15000 });
+    await page.waitForFunction(() => window.SANA_STATIC &&
+      window.SANA_STATIC["platform/listing.mjs"], null, { timeout: 15000 });
+    await page.evaluate((rows) => {
+      window.__FIT_ROWS_ES = rows.es;
+      window.__FIT_ROWS_EN = rows.en;
+    }, { es: ROWS_ES, en: ROWS_EN });
+    await injectFitMounts(page, "es");
+    await expect(page.locator("#fit-medicos-estudio .lst-table tbody tr").first()).toBeVisible({ timeout: 10000 });
+    // start on the search box above the first table; Tab walks into the rows
+    await page.locator("#fit-servicios .lst-search").focus();
+    const stops = [];
+    const failures = [];
+    for (let i = 0; i < 60; i++) {
+      await page.keyboard.press("Tab");
+      const ring = await focusRing(page);
+      if (!ring) continue;
+      stops.push(ring.what);
+      if (ring.style !== "solid 2px 2px" || !ring.accent) {
+        failures.push(`${ring.what}: ring is «${ring.style}», accent ${ring.accent}`);
+      }
+      for (const cut of ring.cuts) failures.push(`${ring.what}: ${cut}`);
+      if (stops.length === 6) {
+        await saveShot(testInfo, page, path.join(QA_DIR, `listing-focus-${width}.png`));
+      }
+    }
+    expect(stops.length, "Tab reaches the rows' links").toBeGreaterThanOrEqual(8);
+    expect(failures, "the focus ring is drawn whole at every stop").toEqual([]);
+  });
+}
+
+// Desktop (the product owner's hub, 2026-11-16): with room to spare, a place
+// column is as wide as its longest name — «Área / y rehabilitación» must not
+// break in two while the table leaves space on the right. Where the names
+// cannot fit (the long-name rows above), the column wraps and nothing spills.
+test("desktop: a place column takes its longest name on one line when the table has room", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/", { waitUntil: "load", timeout: 15000 });
+  await page.waitForFunction(() => window.SANA_STATIC &&
+    window.SANA_STATIC["platform/listing.mjs"], null, { timeout: 15000 });
+  await page.evaluate(async ({ tomorrow }) => {
+    const mod = await import(window.SANA_STATIC["platform/listing.mjs"]);
+    const el = document.createElement("div");
+    el.className = "sec";
+    el.id = "fit-areas";
+    document.querySelector(".wrap").appendChild(el);
+    const row = (i, area, centro) => ({
+      nombre: "Servicio de prueba " + i, area, centro,
+      proximo: { v: "", kind: "turno", dia: tomorrow, hora: "09:30", sort: "0" + tomorrow + "09:30" },
+      href: "/service/fit-a" + i, turno_href: "/service/fit-a" + i + "/book",
+      slot_href: "/service/fit-a" + i + "/book?slot=" + tomorrow + "T09:30",
+      info_href: "/service/fit-a" + i + "/book?slots=1", centro_href: "/center/fit-a",
+    });
+    mod.render(el, {
+      cols: ["servicio", "area", "centro", "proximo"],
+      rows: [
+        row(1, "Fisioterapia y rehabilitación motora", "Hospital"),
+        row(2, "Clínica", "Centro de salud del barrio norte"),
+        row(3, "Odontología", "Hospital"),
+      ],
+      options: { rowHref: "href" },
+    });
+  }, { tomorrow });
+  await expect(page.locator("#fit-areas .lst-table tbody tr")).toHaveCount(3, { timeout: 10000 });
+  await listingCssReady(page);
+  await expect.poll(() => page.evaluate(() => {
+    // lines of a cell's text: distinct tops of its text fragments
+    const lines = (sel) => [...document.querySelectorAll(sel)].map((td) => {
+      const range = document.createRange();
+      range.selectNodeContents(td);
+      const tops = [...range.getClientRects()].filter((r) => r.width > 0)
+        .map((r) => r.top).sort((a, b) => a - b);
+      return tops.filter((t, i) => i === 0 || t - tops[i - 1] > 8).length;
+    });
+    const sc = document.querySelector("#fit-areas .lst-scroll");
+    const name = document.querySelector("#fit-areas tbody td.lst-col-nombre").getBoundingClientRect().width;
+    return {
+      area: lines("#fit-areas tbody td.lst-col-area").every((n) => n === 1),
+      centro: lines("#fit-areas tbody td.lst-col-centro").every((n) => n === 1),
+      fits: sc.scrollWidth <= sc.clientWidth + 1,
+      nameFloor: name >= 12 * parseFloat(getComputedStyle(document.querySelector("#fit-areas .lst-table")).fontSize) - 1,
+    };
+  })).toEqual({ area: true, centro: true, fits: true, nameFloor: true });
+});
+
+test("desktop: a place column never wins its line by wrapping a neighbour", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/", { waitUntil: "load", timeout: 15000 });
+  await page.waitForFunction(() => window.SANA_STATIC &&
+    window.SANA_STATIC["platform/listing.mjs"], null, { timeout: 15000 });
+  // long place names in a box narrowed step by step
+  await page.evaluate(async ({ tomorrow }) => {
+    const mod = await import(window.SANA_STATIC["platform/listing.mjs"]);
+    const el = document.createElement("div");
+    el.className = "sec";
+    el.id = "fit-squeeze";
+    el.style.width = "720px";
+    document.querySelector(".wrap").appendChild(el);
+    const row = (i, area, centro) => ({
+      nombre: "Servicio " + i, area, centro,
+      proximo: { v: "", kind: "turno", dia: tomorrow, hora: "09:30", sort: "0" + tomorrow + "09:30" },
+      href: "/service/fit-s" + i, turno_href: "/service/fit-s" + i + "/book",
+      slot_href: "/service/fit-s" + i + "/book?slot=" + tomorrow + "T09:30",
+      info_href: "/service/fit-s" + i + "/book?slots=1", centro_href: "/center/fit-s",
+    });
+    mod.render(el, {
+      cols: ["servicio", "area", "centro", "proximo"],
+      rows: [
+        row(1, "Fisioterapia y rehabilitación motora integral", "Centro de atención primaria del barrio norte"),
+        row(2, "Clínica", "Hospital"),
+      ],
+      options: { rowHref: "href" },
+    });
+  }, { tomorrow });
+  await expect(page.locator("#fit-squeeze .lst-table tbody tr")).toHaveCount(2, { timeout: 10000 });
+  await listingCssReady(page);
+  // at every box width, after the fit's frame: no other cell's text is
+  // taller with the classes the fit kept than with none of them, and the
+  // table fits its box
+  const bad = [];
+  // from 700: the booking button never wraps (ui review 2026-12-02), so its
+  // row (button + «Más horarios», 342px) plus the longest words of the two
+  // text columns needs about 670px; narrower boxes scroll, they never clip
+  for (const w of [720, 800, 850, 900, 960, 1040, 1120]) {
+    const r = await page.evaluate((w) => new Promise((done) => {
+      document.querySelector("#fit-squeeze").style.width = w + "px";
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const tbl = document.querySelector("#fit-squeeze .lst-table");
+        const cells = [...tbl.querySelectorAll("tbody td:not(.lst-col-area):not(.lst-col-centro):not(.lst-col-lugar)")];
+        const range = document.createRange();
+        const heights = () => cells.map((td) => { range.selectNodeContents(td); return range.getBoundingClientRect().height; });
+        const kept = ["area", "centro", "lugar"].filter((c) => tbl.classList.contains("lst-nw-" + c));
+        const withFit = heights();
+        kept.forEach((c) => tbl.classList.remove("lst-nw-" + c));
+        const without = heights();
+        kept.forEach((c) => tbl.classList.add("lst-nw-" + c));
+        const sc = tbl.parentNode;
+        done({ w, noneGrew: withFit.every((h, i) => h <= without[i] + 1), fits: sc.scrollWidth <= sc.clientWidth + 1 });
+      })));
+    }), w);
+    if (!r.noneGrew || !r.fits) bad.push(r);
+  }
+  expect(bad).toEqual([]);
+});
+
+// pinamar's CAPS Ostende at 1440 (2026-11-17): «Traumatología y
+// kinesiología» on one line lacked 8px with 13px gutters, so the área kept
+// two lines beside an almost empty Centro. Every table has the doctor
+// table's 10px gutters since the same evening — the table's own, not a class
+// measured after the first paint (that one moved the server's rows) — and
+// a place gets its line exactly while the table fits its box with them.
+test("desktop: every table has 10px gutters and a place gets its line exactly while it fits", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/", { waitUntil: "load", timeout: 15000 });
+  await page.waitForFunction(() => window.SANA_STATIC &&
+    window.SANA_STATIC["platform/listing.mjs"], null, { timeout: 15000 });
+  await page.evaluate(async () => {
+    const mod = await import(window.SANA_STATIC["platform/listing.mjs"]);
+    const el = document.createElement("div");
+    el.className = "sec";
+    el.id = "fit-gutters";
+    document.querySelector(".wrap").appendChild(el);
+    // one-word names: no other cell can wrap, only the place's gutters decide
+    mod.render(el, {
+      cols: ["servicio", "area"],
+      rows: [
+        { nombre: "Kinesiología", area: "Traumatología y kinesiología", href: "/service/fit-t1" },
+        // (one value in every row collapses the column)
+        { nombre: "Fonoaudiología", area: "Clínica", href: "/service/fit-t2" },
+      ],
+      options: { rowHref: "href" },
+    });
+  });
+  await expect(page.locator("#fit-gutters .lst-table tbody tr")).toHaveCount(2, { timeout: 10000 });
+  await listingCssReady(page);
+  // a web font landing after the measure would move every width below
+  await page.evaluate(() => document.fonts.ready);
+  // the gutters: 10px on the column headers and the cells, whatever the classes
+  const gutters = () => page.evaluate(() => {
+    const tbl = document.querySelector("#fit-gutters .lst-table");
+    return [...tbl.querySelectorAll("thead th, tbody td")].flatMap((c) => {
+      const s = getComputedStyle(c);
+      return [s.paddingLeft, s.paddingRight];
+    }).filter((p) => p !== "10px");
+  });
+  expect(await gutters()).toEqual([]);
+  // the table's narrowest width with the place on one line
+  const usual = await page.evaluate(() => {
+    const el = document.querySelector("#fit-gutters");
+    const tbl = el.querySelector(".lst-table");
+    const keep = tbl.className;
+    tbl.style.width = "min-content";
+    tbl.classList.add("lst-nw-area");
+    const w = tbl.getBoundingClientRect().width;
+    tbl.className = keep;
+    tbl.style.width = "";
+    return w;
+  });
+  // the box at that width (plus what lies between it and the table, none in
+  // this page), then a few pixels short of it
+  const box = (width) => page.evaluate((width) => {
+    const el = document.querySelector("#fit-gutters");
+    const tbl = el.querySelector(".lst-table");
+    el.style.width = Math.ceil(width + el.getBoundingClientRect().width - tbl.parentNode.clientWidth) + "px";
+  }, width);
+  const state = () => page.evaluate(() => {
+    const tbl = document.querySelector("#fit-gutters .lst-table");
+    const lines = [...tbl.querySelectorAll("tbody td.lst-col-area")].map((td) => {
+      const range = document.createRange();
+      range.selectNodeContents(td);
+      return new Set([...range.getClientRects()].filter((r) => r.width > 2).map((r) => Math.round(r.top))).size;
+    });
+    const sc = tbl.parentNode;
+    return { nw: tbl.classList.contains("lst-nw-area"), oneLine: lines.every((n) => n === 1),
+      fits: sc.scrollWidth <= sc.clientWidth + 1 };
+  });
+  await box(usual);
+  await expect.poll(state).toEqual({ nw: true, oneLine: true, fits: true });
+  // a few pixels short: the class goes and the table stays in its box (the
+  // browser may still set the place on one line once the name's floor goes)
+  await box(usual - 8);
+  await expect.poll(() => state().then(({ nw, fits }) => ({ nw, fits }))).toEqual({ nw: false, fits: true });
+  expect(await gutters()).toEqual([]);
+});
+
+// The defect (pk4, 2026-11-17): drawn before listing.css landed, the long-name tables
+// kept lst-nw-centro measured on the browser's default table and spilled 300–500px
+// past the box once styled; nothing measured again at the same width. A one-line
+// class never stays on a table wider than its box — not after the sheet lands, not
+// when something sets it later.
+test("desktop: a table wider than its box never keeps a place's one-line class", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/", { waitUntil: "load", timeout: 15000 });
+  await page.waitForFunction(() => window.SANA_STATIC &&
+    window.SANA_STATIC["platform/listing.mjs"], null, { timeout: 15000 });
+  await page.evaluate((rows) => {
+    window.__FIT_ROWS_ES = rows.es;
+    window.__FIT_ROWS_EN = rows.en;
+  }, { es: ROWS_ES, en: ROWS_EN });
+  await injectFitMounts(page, "es");
+  const spilling = () => page.evaluate(() =>
+    [...document.querySelectorAll(".sec[id^=fit] .lst-table")]
+      .filter((tbl) => /\blst-nw-/.test(tbl.className) &&
+        tbl.parentNode.scrollWidth > tbl.parentNode.clientWidth + 1)
+      .map((tbl) => tbl.closest(".sec").id + " " + tbl.parentNode.scrollWidth + "/" + tbl.parentNode.clientWidth));
+  await expect.poll(spilling, { timeout: 3000 }).toEqual([]);
+  // a class set on the styled table that pushes it out of its box comes off by itself
+  const forced = await page.evaluate(() => {
+    const tbl = document.querySelector("#fit-medicos .lst-table");
+    tbl.classList.add("lst-nw-centro");
+    return tbl.parentNode.scrollWidth - tbl.parentNode.clientWidth;
+  });
+  expect(forced, "the long centers spill on one line").toBeGreaterThan(1);
+  await expect.poll(spilling, { timeout: 3000 }).toEqual([]);
+});

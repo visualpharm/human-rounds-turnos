@@ -59,6 +59,8 @@ from app.core import db_accounts
 from app.core import db_booking
 from app.core import db_clinical
 from app.core import db_slots
+from app.core import i18n
+from app.core import site_identity
 from app.cuentas import accounts
 from app.admin_panel.native_json import ApiError
 from app.core import ids as _ids
@@ -66,6 +68,22 @@ from app.core import tz
 
 _DNI_RE = re.compile(r"^\d{7,9}$")
 _SEXOS = ("M", "F", "X")
+
+
+def zoo_scope(identity):
+    """("only"|"hide", zoonosis center ids) for the people lists, or None.
+
+    Zoonosis accounts see only the people of their program; hospital and CAPS
+    staff do not see the people who only ever dealt with Zoonosis; the owner
+    (env login) sees everyone (2026-11-26)."""
+    from app.auth import admin_auth
+    zoo = admin_auth.zoonosis_center_ids()
+    if not zoo:
+        return None
+    scope = admin_auth.centros_permitidos(identity)
+    if scope is None:
+        return None
+    return ("only" if scope and scope <= zoo else "hide", zoo)
 
 
 def _public(u):
@@ -106,7 +124,8 @@ def list_patients(identity, qs):
         # que acá alcanza con una sola página del padrón general y el total
         # es simplemente cuántos quedaron después de filtrar.
         offset, limit = 0, 200
-        rows, _total_padron = db_accounts.users_admin_list(q, limit=limit, offset=offset)
+        rows, _total_padron = db_accounts.users_admin_list(q, limit=limit, offset=offset,
+                                                           zoo=zoo_scope(identity))
         items = [_public(u) for u in rows]
         items = _scope_medico(identity, q, items)
         total = len(items)
@@ -116,7 +135,7 @@ def list_patients(identity, qs):
         # los pacientes de los médicos cuyo nombre contiene lo escrito (mismo
         # padrón que «Mis pacientes», db_clinical.patients_of_doctor), más los
         # que coinciden por DNI o nombre, en una sola lista alfabética.
-        items = _search_with_doctors(q, _doctors_named(q))
+        items = _search_with_doctors(q, _doctors_named(q), zoo_scope(identity))
         offset, limit = 0, len(items)
         total = len(items)
     else:
@@ -134,7 +153,8 @@ def list_patients(identity, qs):
         # completo por DNI o nombre, como siempre.
         offset = max(0, _int_qs(qs, "offset", 0))
         limit = _int_qs(qs, "limit", 200)
-        rows, total = db_accounts.users_admin_list(q, limit=limit, offset=offset, recientes=not q)
+        rows, total = db_accounts.users_admin_list(q, limit=limit, offset=offset, recientes=not q,
+                                                   zoo=zoo_scope(identity))
         items = [_public(u) for u in rows]
     # El ranking de asistencia sale en UNA consulta para toda la página: es la
     # columna que la mesa ordena para ver a quién conviene recordarle el
@@ -151,7 +171,10 @@ def list_patients(identity, qs):
     if items:
         access_log.record_many(identity, "ficha", [(i.get("dni"), "lista") for i in items])
     from app.modules.turnos import patient_ranking
-    rank = patient_ranking.by_dnis([i.get("dni") for i in items])
+    # «Pacientes» is the hospital's screen: the visits of the animal centers stay out of its score.
+    mundo = _hospital_world()
+    rank = (patient_ranking.by_dnis([i.get("dni") for i in items], mundo=mundo) if mundo
+            else patient_ranking.by_dnis([i.get("dni") for i in items]))
     # «Turnos»: los turnos que se le otorgaron (aprobados, pasados o por venir),
     # no los de la fórmula de asistencia — esos dejan afuera el que todavía no
     # llegó y la lista decía «—» de alguien con turno mañana. Best-effort.
@@ -161,6 +184,7 @@ def list_patients(identity, qs):
         otorgados = {}
     medicos = {} if rol_medico else _doctors_of(items)
     servicios = _main_services(items)
+    vistas = _main_service_views(items)
     for item in items:
         if str(item.get("dni") or "") in ajenos:
             item["servicio"] = ""
@@ -170,6 +194,8 @@ def list_patients(identity, qs):
             _summarize_coverage(item)
             continue
         item["servicio"] = servicios.get(str(item.get("dni") or ""), "")
+        if vistas.get(str(item.get("dni") or "")):
+            item["servicio_vista"] = vistas[str(item.get("dni") or "")]
         item["ranking"] = rank.get(str(item.get("dni") or ""),
                                    patient_ranking.neutral())
         item["medicos"] = medicos.get(str(item.get("dni") or ""), [])
@@ -275,6 +301,39 @@ def main_service_id(counts):
     return sid
 
 
+def _service_view(servicio_id):
+    """The service's name in the panel's language (`servicio_vista`), or None
+    when the panel reads the pack's own or the cache has nothing. The wire
+    `servicio` stays the pack's: filters and exports compare it."""
+    if not servicio_id:
+        return None
+    try:
+        from app.patient_web import catalog
+        from app.modules.turnos import doctor_appointments
+        svc = catalog.service_by_id(servicio_id)
+        return doctor_appointments._shown_name("servicios", servicio_id, svc and svc.get("nombre"))
+    except Exception:  # noqa: BLE001 — a display aid never breaks the screen
+        return None
+
+
+def _main_service_views(items):
+    """`{dni: nombre en el idioma del panel}` for the list's main-service column."""
+    from app.core import i18n, translate
+    if translate._primary(i18n.active()) == translate._primary(translate.pack_language()):
+        return {}  # the panel reads the pack's own language: nothing to show differently
+    try:
+        por_dni = db_booking.services_by_dnis([i.get("dni") for i in items])
+        out = {}
+        for dni, lista in por_dni.items():
+            sid = main_service_id(lista)
+            vista = _service_view(sid)
+            if vista:
+                out[str(dni)] = vista
+        return out
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _main_services(items):
     """`{dni: nombre}` del servicio principal de cada paciente de la página
     (columna «Servicio» de la lista). Una consulta; best-effort."""
@@ -311,10 +370,10 @@ def _doctors_named(q):
     return out
 
 
-def _search_with_doctors(q, medico_ids):
+def _search_with_doctors(q, medico_ids, zoo=None):
     """Los pacientes de esos médicos (mismo padrón que «Mis pacientes») unidos
     a las coincidencias normales por DNI o nombre, sin repetir a nadie."""
-    rows, _total = db_accounts.users_admin_list(q, limit=200, offset=0)
+    rows, _total = db_accounts.users_admin_list(q, limit=200, offset=0, zoo=zoo)
     by_dni = {str(u.get("dni") or ""): _public(u) for u in rows}
     dnis = set()
     for mid in medico_ids:
@@ -324,6 +383,8 @@ def _search_with_doctors(q, medico_ids):
             continue
         dnis |= {str(r.get("dni") or "") for r in propias if r.get("dni")}
     dnis -= set(by_dni)
+    if dnis and zoo:
+        dnis = db_accounts.dnis_in_zoo_scope(dnis, zoo)
     if dnis:
         for u in db_clinical.users_by_dnis(dnis).values():
             by_dni[str(u.get("dni") or "")] = _public(u)
@@ -370,7 +431,8 @@ def patient_detail(dni):
         "cobertura_principal": health_coverage.primary(u.get("cobertura")),
         # Qué tan probable es que venga, con el porqué al lado: el número solo
         # no sirve para atender a nadie (ver patient_ranking.py).
-        "ranking": patient_ranking.by_dni(dni),
+        "ranking": (patient_ranking.by_dni(dni, mundo=_hospital_world()) if _hospital_world()
+                    else patient_ranking.by_dni(dni)),
         "dependientes": deps,
         "a_cargo_de": [_public(a) for a in db_slots.adults_of_dependent(dni)],
     }
@@ -397,6 +459,11 @@ def patient_turnos(dni, identity):
             continue
         when = f.get("turno_dt") or f.get("requested_at")
         local = when.astimezone(tz.tzinfo()) if when else None
+        # El nombre guardado, o el del médico por su id (la cola lo lee igual).
+        medico = f.get("medico_asignado") or catalog.doctor_name(
+            f.get("medico_asignado_id") or f.get("slot_medico_id"))
+        cancelada = f.get("cancelada_en")
+        cancelada_local = cancelada.astimezone(tz.tzinfo()) if cancelada else None
         # «Restaurar» solo si vuelve tal cual (2026-11-05); si no, la ficha
         # ofrece «Reprogramar» y nada más. Lo tomado se lee una vez por ficha.
         restaurable = False
@@ -411,11 +478,14 @@ def patient_turnos(dni, identity):
         out.append({
             "id": f.get("id"), "estado": f.get("estado"),
             "servicio": catalog.service_name(f.get("servicio_id")) or f.get("servicio_id") or "",
+            "servicio_vista": _service_view(f.get("servicio_id")),
             # Para «Reprogramar»: el turno nuevo sale con el mismo servicio y médico.
             "servicio_id": f.get("servicio_id") or "",
             "restaurable": restaurable,
             "centro": catalog.center_name(f.get("centro_slug")),
-            "medico": f.get("medico_asignado") or "",
+            "medico": medico,
+            # Un turno de laboratorio no lleva médico; cualquier otro sin nombre lo dice la tarjeta.
+            "sin_medico": not medico and not booking_requests._is_lab(booking_requests._service_full(f.get("servicio_id"))),
             "dia": local.strftime("%Y-%m-%d") if local else None,
             "hora": local.strftime("%H:%M") if local else None,
             "pedido": not f.get("turno_dt"),
@@ -423,6 +493,11 @@ def patient_turnos(dni, identity):
             # que decide `_desk_cancel_core`).
             "futuro": bool(f.get("turno_dt") and f["turno_dt"] > ahora),
             "asistencia": f.get("asistencia") or "",
+            # «Cancelado en HSI · cuándo» (2026-11-25): only that cancellation is told apart.
+            "cancelada_por": "hsi" if f.get("estado") == "cancelada"
+            and booking_requests.cancelled_by(f.get("cancelled_actor")) == "hsi" else None,
+            "cancelada_dia": cancelada_local.strftime("%Y-%m-%d") if cancelada_local else None,
+            "cancelada_hora": cancelada_local.strftime("%H:%M") if cancelada_local else None,
         })
     return _orden_ficha(out)
 
@@ -449,6 +524,20 @@ def _telefono_valido(v):
     return not re.search(r"[^\W\d_]|@", s) and len(re.sub(r"\D", "", s)) >= 6
 
 
+def _phone_invalid():
+    """«Esto no es un teléfono» with the installation's own example number
+    (site_identity.phone_hint), or without an example where it has none —
+    never Pinamar's 2254 on another installation (usability round 55)."""
+    example = site_identity.phone_hint()
+    if not example:
+        return i18n.t_or("admin.queue.patient_form.phone_invalid_no_example",
+                         "Esto no es un teléfono. Escribí el número con el código de área.",
+                         i18n.active())
+    return i18n.t_or("admin.queue.patient_form.phone_invalid",
+                     "Esto no es un teléfono. Escribí el número, por ejemplo {example}.",
+                     i18n.active(), example=example)
+
+
 def _body_fields(body):
     """Normaliza los campos editables comunes de alta/edición. Devuelve
     (campos, error)."""
@@ -464,7 +553,7 @@ def _body_fields(body):
     # dato en silencio: se rechaza, igual que una fecha que no se entiende.
     if campos.get("contacto"):
         if not _telefono_valido(campos["contacto"]):
-            return None, "Esto no es un teléfono. Escribí el número, por ejemplo 2254 44-5566."
+            return None, _phone_invalid()
         campos["contacto"] = accounts._norm_phone(campos["contacto"])
     if "sexo" in body:
         sexo = (str(body.get("sexo") or "").strip().upper()) or None
@@ -544,9 +633,48 @@ def temp_password(dni):
     return {"ok": True, "password_temporal": generada}
 
 
+# ---- POST /api/admin/dni-photo -----------------------------------------
+
+def read_dni_photo(identity, body):
+    """The desk photographs the FRONT of a DNI: the printed fields (DNI,
+    surname, names, sex, birth date) come back for the form to fill — only
+    what was read; the desk keeps what it typed. Same reading as the
+    registration's `/api/ocr-dni` (`ocr_dni.leer_frente`, the one AI call
+    site `cuentas/ocr_dni.py:_leer`), without the patient-side Turnstile:
+    the caller is a signed-in desk account, limited per account. The photo is
+    read and dropped — kept nowhere, except in the file store for the minutes
+    the heavy-queue worker takes to read it where that worker runs
+    (`ocr_dni.leer`: then the answer is «leyendo» and the desk polls
+    `dni_photo_state`). It stays off wherever patients
+    enter through the portal (`patient_login_enabled`: no DNI photo goes to
+    the AI there, as the AI register says) and when the AI is not available:
+    `{"ok": False, "motivo": "ia_no_disponible"}`; the back's PDF417 is read
+    in the browser and never reaches the server."""
+    from app.ai import ai_health
+    from app.cuentas import ocr_dni, portal_identity
+    data_uri, mime = ocr_dni._parse_data_url(body.get("imageDataUrl"))
+    if not data_uri:
+        raise ApiError({"error": "imagen inválida"}, status=400)
+    if portal_identity.patient_login_enabled() or not ai_health.available():
+        return {"ok": False, "motivo": "ia_no_disponible"}
+    quien = "staff:" + str((identity or {}).get("usuario") or "")
+    if not ocr_dni._permitido(quien):
+        raise ApiError({"error": "demasiadas consultas, esperá un rato"}, status=429)
+    return ocr_dni.leer(data_uri, mime, "frente", quien, mesa=True)
+
+
+# ---- GET /api/admin/dni-photo/<lectura> --------------------------------
+
+def dni_photo_state(lectura):
+    """(status, body) of the desk's reading by the token its upload answered (the job `dni.read`)."""
+    from app.cuentas import ocr_dni
+    return ocr_dni.estado_lectura(lectura)
+
+
 # ---- PUT /api/admin/patients/<dni> -------------------------------------
 
-def edit_patient(dni, body):
+def edit_patient(dni, body, identity=None):
+    actor = str((identity or {}).get("usuario") or "") or None
     actual = db_accounts.get_user(dni)
     if not actual:
         raise ApiError({"error": "no encontrado"}, status=404)
@@ -566,15 +694,18 @@ def edit_patient(dni, body):
     if campos.get("activo") is False and actual.get("activo") is not False:
         del campos["activo"]
         out = archive_patient(dni)  # con turnos vivos: 409 antes de escribir nada
-        out["item"] = _public(db_accounts.user_admin_update(dni, campos))
+        out["item"] = _public(db_accounts.user_admin_update(dni, campos, actor=actor))
         return out
-    item = db_accounts.user_admin_update(dni, campos)
+    item = db_accounts.user_admin_update(dni, campos, actor=actor)
     return {"ok": True, "item": _public(item)}
 
 
 # ---- personas a cargo ---------------------------------------------------
 
-_RELATIONSHIPS = ("hijo", "hija", "tutelado", "tutelada", "otro")
+# What the desk can choose: the patient site's own list (`accounts.DEPENDENT_RELATIONSHIPS`)
+# plus the gendered words older rows carry.
+_RELATIONSHIPS = ("hijo", "hija", "madre", "padre", "abuelo", "nieto", "sobrino", "pareja",
+                  "tutoriado", "tutelado", "tutelada", "otro")
 
 
 def dependent_save(adulto_dni, body):
@@ -602,9 +733,15 @@ def dependent_save(adulto_dni, body):
         raise ApiError({"error": "Falta el sexo."}, status=400)
     if sexo not in _SEXOS:
         raise ApiError({"error": "sexo inválido (M, F o X)"}, status=400)
-    vinculo = (str(body.get("vinculo") or "").strip().lower()) or "hijo"
+    vinculo = str(body.get("vinculo") or "").strip().lower()
     if vinculo not in _RELATIONSHIPS:
-        vinculo = "otro"
+        # A correction of the name never rewrites the relationship on file: a value this list
+        # does not know (or none sent) keeps what is stored.
+        stored = str((db_slots.get_dependent(adulto_dni, dni) or {}).get("vinculo") or "").strip().lower()
+        if stored and vinculo in ("", stored):
+            vinculo = stored
+        else:
+            vinculo = "otro" if vinculo else "hijo"
 
     item = db_slots.save_dependent(adulto_dni, dni, nombre, apellido,
                                   nacimiento, sexo, vinculo)
@@ -665,6 +802,7 @@ def archive_patient(dni, identity=None, cancelar_turnos=False, request=None):
             turnos.append({
                 "id": f.get("id"), "estado": f.get("estado"),
                 "servicio": catalog.service_name(f.get("servicio_id")) or f.get("servicio_id") or "",
+                "servicio_vista": _service_view(f.get("servicio_id")),
                 "dia": local.strftime("%Y-%m-%d") if local else None,
                 "hora": local.strftime("%H:%M") if local else None,
             })
@@ -706,3 +844,9 @@ def save_clinical_history(dni, body, identity=None):
     except ValueError as e:
         raise ApiError({"error": str(e)}, status=400)
     return {"ok": True, "dni": dni, "source_system": source_system, "count": count}
+
+
+def _hospital_world():
+    """The hospital's side of the attendance split (None when the installation has no animal center)."""
+    from app.modules.turnos import booking_requests_store
+    return booking_requests_store.attendance_world(None)

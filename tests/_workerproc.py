@@ -104,7 +104,7 @@ class WorkerProc:
     # Directory with the test-only sitecustomize that registers that handler.
     _FH_SITE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_fh_site")
 
-    def __init__(self, env, diagnostic=False):
+    def __init__(self, env, diagnostic=False, args=()):
         self.diagnostic = diagnostic
         self._diagnostic_ready = threading.Event()
         # Every worker child registers faulthandler on SIGUSR2 (test-only, a
@@ -119,11 +119,12 @@ class WorkerProc:
         env = dict(env)
         env["PYTHONPATH"] = os.pathsep.join(
             [self._FH_SITE] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
-        command = [sys.executable, os.path.join(ROOT, "app", "worker.py")]
+        # `args`: the worker's own arguments (`--group heavy`, ...).
+        command = [sys.executable, os.path.join(ROOT, "app", "worker.py"), *args]
         if diagnostic:
             command = [sys.executable,
                        os.path.join(ROOT, "tests", "worker_diagnostics_bootstrap.py"),
-                       os.path.join(ROOT, "app", "worker.py")]
+                       os.path.join(ROOT, "app", "worker.py"), *args]
         self.proc = subprocess.Popen(
             command,
             cwd=ROOT, env=env,

@@ -1,8 +1,9 @@
 // scripts/smoke_listing_layout.mjs judges one appointment cell: «Más horarios»
-// under the button with its text inside its frame, button and date on one line.
+// beside the button or under it (never over it) with its text inside its
+// frame, the button (it carries the date) on one line.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { judge, WIDTHS } from "../scripts/smoke_listing_layout.mjs";
+import { judge, judgePage, WIDTHS } from "../scripts/smoke_listing_layout.mjs";
 
 const box = (top, bottom, left, right) => ({ top, bottom, left, right });
 
@@ -10,26 +11,39 @@ test("a cell laid out right passes", () => {
   assert.deepEqual(judge({
     time: box(100, 144, 72, 202), timeLines: 1,
     more: box(152, 196, 72, 197), moreScroll: 123, moreClient: 123,
-    notes: [{ lines: 1, text: "Mañana, 08:00" }],
+  }), []);
+});
+
+test("«Más horarios» in the button's row passes (the product owner, 2026-11-16)", () => {
+  assert.deepEqual(judge({
+    time: box(100, 144, 16, 146), timeLines: 1,
+    more: box(100, 144, 154, 277), moreScroll: 123, moreClient: 123,
   }), []);
 });
 
 test("the review's broken phone frame fails on all three counts", () => {
-  // demo /center/sampleton-hospital at 390 as ui-expert captured it: «Más
-  // horarios» beside the button, its text past its outline, the date on two lines.
+  // demo /center/sampleton-hospital at 390 as ui-expert captured it: the text
+  // of «Más horarios» past its outline and the date on two lines (the date is
+  // the button's own text now); here the link also lands over the button.
   const bad = judge({
-    time: box(354, 398, 72, 196), timeLines: 1,
+    time: box(354, 398, 72, 296), timeLines: 2,
     more: box(354, 398, 283, 373), moreScroll: 123, moreClient: 88,
-    notes: [{ lines: 2, text: "Mañana, 08:00" }],
   });
   assert.equal(bad.length, 3);
-  assert.match(bad.join(" "), /fecha/);
+  assert.match(bad.join(" "), /lineas/);
   assert.match(bad.join(" "), /se sale/);
-  assert.match(bad.join(" "), /al lado/);
+  assert.match(bad.join(" "), /pisa/);
 });
 
 test("a button that breaks its own label fails", () => {
-  assert.equal(judge({ time: box(0, 80, 0, 100), timeLines: 2, more: null, notes: [] }).length, 1);
+  assert.equal(judge({ time: box(0, 80, 0, 100), timeLines: 2, more: null }).length, 1);
+});
+
+test("a page with no appointment cell passes only when every row is «Sin turnos»", () => {
+  assert.deepEqual(judgePage({ cells: 0, rows: 3, closedRows: 3 }), []);
+  assert.equal(judgePage({ cells: 0, rows: 0, closedRows: 0 }).length, 1, "no rows at all");
+  assert.equal(judgePage({ cells: 0, rows: 3, closedRows: 1 }).length, 1, "rows that lost their cell");
+  assert.deepEqual(judgePage({ cells: 2, rows: 3, closedRows: 1 }), []);
 });
 
 test("it measures the phone and the wide screen", () => {

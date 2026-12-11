@@ -113,19 +113,18 @@ class TestDataMap(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.text)
 
-    def test_root_map_invents_no_institutional_approval(self):
-        # The map lives at the root for the public cut, but nobody has
-        # approved it: the record says so and carries no id or date.
+    def test_root_map_carries_the_recorded_approval(self):
+        # The map lives at the root for the public cut. Since f5b85765f the
+        # owner's approval is recorded in it (the id and date lines the public
+        # cut preflight reads); the "not approved yet" wording is gone and
+        # the record must keep exactly that shape, never invented prose.
         self.assertFalse(
             (ROOT / "docs" / "publication" / "drafts" / "DATA_MAP.md").exists())
         approval = self.text.split("## Approval record", 1)[1].split("\n## ", 1)[0]
-        for field in ("record", "date", "approval"):
-            with self.subTest(field=field):
-                self.assertNotRegex(approval, r"(?m)^\s*`?%s:" % field)
-        self.assertNotRegex(approval, r"\bhr-[0-9a-f]{16}\b")
-        self.assertIn(
-            "Institutional approval for this inventory has not been recorded yet",
-            " ".join(approval.split()))
+        self.assertRegex(approval, r"(?m)^record: approval:hr-[0-9a-f]{16}$")
+        self.assertRegex(approval, r"(?m)^date: \d{4}-\d{2}-\d{2}$")
+        self.assertNotIn("not approved yet", approval.lower())
+        self.assertNotIn("has not been recorded", approval.lower())
 
 
 if __name__ == "__main__":

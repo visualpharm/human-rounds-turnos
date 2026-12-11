@@ -373,7 +373,9 @@ class TestCenterPages(_Catalog):
         self.assertNotIn('href="tel:+5492254602222"', html)
         links = site_centers._center_call_links(CENTERS[1], "stz-link")
         self.assertEqual(len(links), 1)
-        self.assertIn("WhatsApp · ", links[0])
+        # one icon, the word and the number — no separator (2026-11-24)
+        self.assertIn("WhatsApp +54 2254 60-2222", links[0])
+        self.assertNotIn("·", links[0])
         self.assertIn("whatsapp-sf-regular.svg", links[0])
 
     def test_a_center_owned_by_an_informational_page_has_one_address(self):
@@ -394,6 +396,23 @@ class TestCenterPages(_Catalog):
         self.assertIn("mailto:zoo@example.org", html)
         self.assertIn("Boulevard 3", html)
         self.assertIn("/webdata/centro-photos/zoo.webp", html)
+        # No gallery in the pack: no empty grid; the photo alone still opens the viewer.
+        self.assertNotIn('class="gal-grid zoo-gal"', html)
+        self.assertIn('class="hero-photo zoo-photo"', html)
+        self.assertIn('data-photozoom-group="centro-zoo"', html)
+
+    def test_zoonosis_page_shows_the_center_gallery(self):
+        """/center/<zoonosis> redirects to /zoonosis, so the center's gallery (the animals it sees)
+        is shown there, with the same thumbnails and viewer as a center page."""
+        gal = {"zoo": [{"src": "/webdata/centro-photos/gallery/zoo-perro.jpg", "alt": "Consulta de un perro"},
+                       {"src": "/webdata/centro-photos/gallery/zoo-gato.jpg"}]}
+        with mock.patch.object(site_centers, "_centers_gallery", lambda: gal):
+            html = site_news._page_zoonosis().decode()
+        self.assertIn('class="gal-grid zoo-gal"', html)
+        self.assertEqual(html.count('class="gal-thumb"'), 2)
+        self.assertIn('alt="Consulta de un perro"', html)
+        self.assertIn('data-photozoom-group="centro-zoo"', html)
+        self.assertIn("photo-zoom", html)
 
 
 class TestHelpLine(_Catalog):
@@ -413,6 +432,26 @@ class TestHelpLine(_Catalog):
         self.assertIn('href="tel:', phone)
         self.assertIn("Escribile a CAPS A por WhatsApp", wa)
         self.assertEqual(nothing, "")
+
+    def test_the_number_is_in_full_ink_and_the_phrase_is_not(self):
+        with mock.patch.object(site_identity, "get", side_effect=_identity(help_whatsapp="")):
+            lines = [site_centers.help_contact_html(CENTERS[0], "el hospital"),
+                     site_centers.help_contact_html(CENTERS[1], "el centro")]
+        with mock.patch.object(site_identity, "get", side_effect=_identity(help_whatsapp="2254 60-2222")):
+            lines.append(site_centers.help_contact_html(CENTERS[0], "el hospital"))
+        for html in lines:
+            phrase, _, rest = html.partition('<span class="help-num"><a href="')
+            self.assertTrue(rest, html)
+            self.assertTrue(rest.endswith("</a></span>"), html)
+            self.assertIn("¿Te trabás", phrase)
+            self.assertNotIn("<a", phrase)
+        from app.patient_web import site_shell
+        import inspect
+        self.assertIn(".wizard-help .help-num{color:var(--text);}", inspect.getsource(site_shell))
+        svc = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "app", "modules", "turnos", "service.mjs")
+        with open(svc, encoding="utf-8") as fh:
+            self.assertIn(".wz-ayuda .help-num{color:var(--text);}", fh.read())
 
     def test_upload_order_page_uses_the_same_line(self):
         from app.modules.turnos import preparation

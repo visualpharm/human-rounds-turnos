@@ -469,8 +469,8 @@ class TestClinicalHistoryFanOut(TempAdapterConnectorsBase):
         self.assertEqual(self.logged, [])  # ProviderUnavailable is silent by contract
         # Generic labels for ids this file never heard of — no KeyError.
         partes = self.cs._fuentes_linea([], [], entradas, estados)
-        self.assertIn("Tmpconn A: 1 registros 2022–2022", partes)
-        self.assertIn("Tmpconn B: 1 registros 2020–2020", partes)
+        self.assertIn("Tmpconn A: 1 registro 2022", partes)
+        self.assertIn("Tmpconn B: 1 registro 2020", partes)
         self.assertIn("Tmpconn Down: no disponible", partes)
 
     def test_an_unexpected_failure_or_missing_adapter_is_logged_not_raised(self):
@@ -487,8 +487,8 @@ class TestClinicalHistoryFanOut(TempAdapterConnectorsBase):
         historia = [{"sistema": "alepo", "fecha": "2021-02-02"},
                     {"sistema": "custom_archive", "sistema_label": "Custom", "fecha": "2019-01-01"}]
         partes = self.cs._fuentes_linea([], [], historia, estados)
-        self.assertEqual(partes[:4], ["Alepo: 1 registros 2021–2021",
-                                      "Custom: 1 registros 2019–2019",
+        self.assertEqual(partes[:4], ["Alepo: 1 registro 2021",
+                                      "Custom: 1 registro 2019",
                                       "Archivo clínico: no disponible",
                                       "Marqui: no disponible"])
 

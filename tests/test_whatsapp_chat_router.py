@@ -23,6 +23,7 @@ if ROOT not in sys.path:
 
 import _env  # noqa: E402
 _env.process_defaults(DATABASE_URL="", TURNOS_FAKE_AI="1", TURNOS_SKIP_HSI="1")
+import _wa_seen  # noqa: E402
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -52,6 +53,7 @@ class TestNativeWhatsAppRouter(unittest.TestCase):
         _env.set_env(self, TURNOS_WA_WEBHOOK_SECRET="fixture-secret", META_WA_APP_SECRET=None,
                      ENABLED_MODULES="turnos,chat")
         config._reset_cache_para_tests()
+        _wa_seen.isolate(self)
 
         app = FastAPI()
         app.include_router(whatsapp_chat_router.router)
@@ -124,7 +126,7 @@ class TestNativeWhatsAppRouter(unittest.TestCase):
                     "object": "whatsapp_business_account",
                     "entry": [{"changes": [{"field": "messages", "value": {
                         "messages": [{
-                            "id": "fixture-event",
+                            "id": f"fixture-event-{kind}",
                             "from": "5492255000000",
                             "type": kind,
                             kind: info,
@@ -179,7 +181,7 @@ class TestNativeWhatsAppRouter(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 process.assert_not_called()
 
-    def test_replayed_delivery_preserves_one_process_attempt_per_request(self):
+    def test_a_replayed_delivery_is_answered_and_processed_once(self):
         body = _waha_message()
         headers = {"X-Webhook-Secret": "fixture-secret"}
         calls = []
@@ -188,7 +190,7 @@ class TestNativeWhatsAppRouter(unittest.TestCase):
             replay = self.client.post("/api/whatsapp/webhook", json=body, headers=headers)
         self.assertEqual(first.json(), {"ok": True})
         self.assertEqual(replay.json(), {"ok": True})
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)
 
     def test_disabled_module_and_missing_secret_are_404(self):
         with patch.object(app_modules, "is_enabled", return_value=False):

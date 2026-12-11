@@ -59,12 +59,16 @@ test("panel: on paper the menu and the controls go, the table head repeats, the 
 // past the sheet, a column empty in the whole table is not printed.
 test("panel: on paper a name is one line, no cell runs past its column, an empty column is not printed", async ({ page, app }) => {
   await loginAdmin(page, app.baseUrl);
-  const doctors = ["Agustina Conti", "Julieta Cáceres", "Milagros Greco", "Pablo Sánchez"].map((nombre, n) => ({ nombre, n: 4 - n }));
+  // Each person has her own four doctors (a window over six names): a column whose text is the same in
+  // every row is said once above the table and leaves the rows (admin-table.mjs), and then there would be
+  // no doctor name left in the rows to measure.
+  const pool = ["Agustina Conti", "Julieta Cáceres", "Milagros Greco", "Pablo Sánchez", "Rocío Benítez", "Tomás Villalba"];
+  const doctorsOf = (i) => pool.slice(i, i + 4).map((nombre, n) => ({ nombre, n: 4 - n }));
   const people = [["30003973", "Bustos", "Leandro"], ["30011645", "Domínguez", "Maximiliano"], ["30010412", "Abdala", "Laura"]]
     .map(([dni, apellido, nombre], i) => ({
       dni, apellido, nombre, nacimiento: "1987-10-2" + i, sexo: "F", contacto: "922544100" + i,
       email: nombre.toLowerCase() + "." + apellido.toLowerCase() + "@demo.humanrounds.org", localidad: "Pinamar",
-      activo: true, created: "2026-07-0" + (i + 1), cobertura_nombre: "PAMI", servicio: "", medicos: doctors, turnos: 2,
+      activo: true, created: "2026-07-0" + (i + 1), cobertura_nombre: "PAMI", servicio: "", medicos: doctorsOf(i), turnos: 2,
       ranking: { banda: "sin-historial", etiqueta: "Sin historial", nivel: "none", puntaje: 70, hechos: 0, sin_historial: true, motivos: [] },
     }));
   const reply = (route) => route.fulfill({ json: { items: people, total: people.length, offset: 0, limit: 200, modo: "recientes", medicos: [] } });

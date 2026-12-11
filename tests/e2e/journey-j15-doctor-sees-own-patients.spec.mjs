@@ -250,8 +250,8 @@ test("J15 — each doctor reaches only his own patients; the other's are not the
     await signInStaff(colega.page, COLEGA.usuario, COLEGA.password);
     await colega.page.goto(`/admin/my-patients?doctor=${B.id}`, { waitUntil: "load" });
     // The section says «Cargando…» first: wait until it has said what it has to say.
-    await expect(colega.page.locator("#sec-mis-pacientes .adm-empty, #sec-mis-pacientes table").first()).toBeVisible();
-    await expect(colega.page.locator("#sec-mis-pacientes .adm-empty")).toHaveText(/^\s*(?!Cargando)\S/);
+    await expect(colega.page.locator("#sec-mis-pacientes [data-empty-state], #sec-mis-pacientes table").first()).toBeVisible();
+    await expect(colega.page.locator("#sec-mis-pacientes [data-empty-state]")).toHaveText(/^\s*(?!Cargando)\S/);
     await expect(colega.page.locator("main"), "B's patient is not on the colleague's roster").not.toContainText(NAME_B, { useInnerText: true });
     await expect(colega.page.locator("#dp-medico"), "a colleague with no doctor is not offered a picker of every doctor").toHaveCount(0);
     const interview = await knock(colega.context, `/api/admin/intake/consult/${pb.interview_id}`);

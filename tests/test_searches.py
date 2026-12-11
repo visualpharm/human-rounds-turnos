@@ -15,6 +15,7 @@ import os
 import sys
 import json
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -31,6 +32,7 @@ from app.core import config  # noqa: E402
 turnstile.ENV_PATH = ""  # no leer el .env del dev (módulo compartido — no pisar _secret)
 config.ENV_PATH = ""  # idem: no leer el .env real del checkout de dev
 from app.modules.turnos import searches   # noqa: E402
+from app.cuentas import accounts   # noqa: E402
 from app import main as app_module  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -136,8 +138,10 @@ class TestApiBuscarLog(unittest.TestCase):
         self.assertEqual(self._post_log({"q": "a", "resultados": 0}, ip="2.2.2.2"), 400)
         self.assertEqual(db_analytics.top_searches(dias=1), [])
 
-    def test_q_largo_400(self):
-        self.assertEqual(self._post_log({"q": "x" * 81, "resultados": 0}, ip="2.2.2.3"), 400)
+    def test_q_largo_se_guarda_recortado(self):
+        # A whole sentence is the most telling miss: logged by its first 80 characters.
+        self.assertEqual(self._post_log({"q": "x" * 81, "resultados": 0}, ip="2.2.2.3"), 204)
+        self.assertEqual(db_analytics.top_searches(dias=1), [("x" * 80, 1, 0)])
 
     def test_falta_q_400(self):
         self.assertEqual(self._post_log({"resultados": 0}, ip="2.2.2.4"), 400)
@@ -160,6 +164,27 @@ class TestApiBuscarLog(unittest.TestCase):
                          204)  # el tope de analytics no avisa, pero no persiste
         rows = db_analytics.top_searches(dias=1)
         self.assertEqual(len(rows), 1)  # sólo la primera entró
+
+    def _post_as(self, patient, q):
+        """A signed-in patient; every TestClient call comes from one address,
+        as every salud patient comes from the portal gateway's."""
+        with mock.patch.object(accounts, "current_user", lambda request: {"dni": patient}):
+            return self._post_log({"q": q, "resultados": 1})
+
+    def test_patients_behind_one_address_each_have_their_cap(self):
+        # salud 2026-11-18: an IP cap dropped the whole town's searches after 300 a day
+        _env.set_env(self, TURNOS_SEARCHES_PER_DAY="1")
+        for n, q in enumerate(("pediatria", "cardiologia", "odontologia")):
+            self.assertEqual(self._post_as(f"3010000{n}", q), 204)
+        self.assertEqual(len(db_analytics.top_searches(dias=1)), 3)
+
+    def test_one_patient_meets_her_own_cap(self):
+        _env.set_env(self, TURNOS_SEARCHES_PER_DAY="1")
+        self._post_as("30100000", "pediatria")
+        self._post_as("30100000", "cardiologia")      # over her cap: not stored
+        self._post_as("30100001", "odontologia")      # another patient: stored
+        self.assertEqual(sorted(r[0] for r in db_analytics.top_searches(dias=1)),
+                         ["odontologia", "pediatria"])
 
     def test_metodo_o_ruta_no_matchea(self):
         # Native contract: only POST /api/search-log is registered. Anything

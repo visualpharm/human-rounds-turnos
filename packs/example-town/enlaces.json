@@ -39,6 +39,7 @@
       "nombre": "Zoonosis",
       "descripcion": "Castración, vacunación antirrábica y tenencia responsable de mascotas.",
       "href": "/zoonosis",
+      "centro": "sampleton-zoonosis",
       "accion_texto": "Coordiná por WhatsApp",
       "accion_href": "https://wa.me/5491140000006",
       "palabras": [
@@ -54,9 +55,7 @@
           "Consultas sobre tenencia responsable de mascotas"
         ],
         "castracion": [
-          "Castrar evita camadas no planificadas y reduce el abandono.",
-          "Si cuidás un animal de la calle y no podés trasladarlo con seguridad, consultá si pueden coordinar una jaula trampa.",
-          "Pedí por WhatsApp los requisitos, la preparación y el próximo turno disponible."
+          "Si cuidás un animal de la calle y no podés trasladarlo con seguridad, consultá si pueden coordinar una jaula trampa."
         ],
         "roedores": [
           "Guardá alimentos, agua y residuos en recipientes cerrados.",
@@ -64,10 +63,10 @@
           "No barras excrementos en seco: ventilá, humedecé con desinfectante y usá guantes."
         ],
         "mordedura": "Lavá la herida con abundante agua y jabón y consultá hoy mismo en un centro de salud.",
-        "nota": "Los turnos y la disponibilidad de jaulas trampa se coordinan directamente con Zoonosis, no por este portal.",
+        "nota": "Los turnos se piden en línea, a nombre del dueño.",
         "whatsapp": "(011) 15-4000-0006",
-        "telefono": "(011) 4000-0007",
-        "direccion": "Boulevard Municipal 120",
+        "telefono": "(011) 4000-0006",
+        "direccion": "Rural Rd. 45",
         "enlaces_oficiales": [
           {"texto": "Castración y esterilización", "href": "https://sampleton.example/castracionzoonosis/"},
           {"texto": "Vacunación antirrábica", "href": "https://sampleton.example/zoonosisantirrabica/"}

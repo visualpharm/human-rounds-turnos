@@ -58,9 +58,10 @@ async def _maybe_lang_switch(request: Request):
     )
 
 
-def _render(template_name: str) -> Response:
-    """Render through the canonical Jinja source."""
-    lang = i18n.active()
+def _render(template_name: str, lang: str) -> Response:
+    """Render through the canonical Jinja source. Synchronous and possibly slow
+    (the legal pages translate through the AI provider on a cold cache), so the
+    route runs it in the threadpool — never on the event loop."""
     result = site_identity.render_page(template_name, lang=lang)
     if result is None:  # The route inventory names only shipped templates.
         return Response(status_code=404)
@@ -77,7 +78,7 @@ def _make_endpoint(template_name):
         switch = await _maybe_lang_switch(request)
         if switch is not None:
             return switch
-        return _render(template_name)
+        return await run_in_threadpool(_render, template_name, i18n.active())
     return _endpoint
 
 

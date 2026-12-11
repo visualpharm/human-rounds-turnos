@@ -67,6 +67,12 @@ class TestAdminPeopleBodyContract(RouteTestCase):
                    "sexo": "F", "nacimiento": "1991-02-03", "activo": True},
                   docs=(p.PatientIn, p.ItemOut))
 
+    def test_dni_photo(self):
+        # the AI is off in this lane: the answer is the "not available" one, the body battery is the point
+        self._pin("/api/admin/dni-photo",
+                  {"imageDataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="},
+                  docs=(p.DniPhotoIn, p.DniPhotoOut))
+
     def test_patient_edit(self):
         self._pin(f"/api/admin/patients/{_DNI}",
                   {"nombre": "Ana", "apellido": "Paz", "contacto": "+542254000411",

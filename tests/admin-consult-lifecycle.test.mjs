@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mount } from "../app/modules/intake/admin-consult.mjs";
 import { API_ERROR_STUB } from "./fixtures/api-error-stub.mjs";
+import { readFileSync } from "node:fs";
+
+// The triage chip comes from the real format.mjs, which needs the data pack's phone rules.
+globalThis.SANA_COUNTRY_PHONE = JSON.parse(readFileSync(new URL("../packs/ar/country.json", import.meta.url), "utf8")).phone;
+const FORMAT_URL = new URL("../static/platform/format.mjs", import.meta.url).href;
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 async function settle(turns = 8) { while (turns--) await tick(); }
@@ -38,7 +43,7 @@ test('AI profile proposal needs a doctor action; unsaved edits cannot disappear 
   const page = fixture(t, { routes: [Promise.resolve(response(200, {...CONSULT,
     perfil: {alergias:['Confirmed allergy']}, perfil_propuesta: {alergias:['Proposed allergy']}}))] });
   const dispose = page.run(); await dispose.ready;
-  assert.match(page.host.innerHTML, /Propuesta de la IA, revisala/);
+  assert.match(page.host.innerHTML, /Perfil propuesto, revisalo/);
   assert.match(page.host.innerHTML, /cst-profile-apply/);
   assert.match(page.host.innerHTML, /textarea[^>]*data-profile-field="alergias"[^>]*>Confirmed allergy/);
   // Same control as «Indicaciones»: its padding keeps two rows above the 44px
@@ -87,7 +92,9 @@ function fixture(t, { routes = [], deps = null, interview = "A" } = {}) {
   const saved = Object.fromEntries(["window", "document", "fetch", "location", "AbortController", "__consultConfirm", "__consultTransition"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   const defaultManifest = {
     "platform/dates.mjs": dataUrl(DATES), "platform/i18n.mjs": dataUrl(I18N),
-    "platform/admin-patient-summary.mjs": dataUrl(SUMMARY), "platform/admin-session.mjs": dataUrl(SESSION)
+    "platform/admin-patient-summary.mjs": dataUrl(SUMMARY), "platform/admin-session.mjs": dataUrl(SESSION),
+    "platform/admin-filter-controls.mjs": new URL("../static/platform/admin-filter-controls.mjs", import.meta.url).href,
+    "platform/format.mjs": FORMAT_URL
   };
   const manifest = Object.assign({}, defaultManifest, deps || {});
   globalThis.__consultConfirm = []; globalThis.__consultTransition = false;
@@ -347,6 +354,13 @@ test("a confirmed consultation reopens read-only with its documents, never an em
   assert.match(page.host.innerHTML, /href="\/o\/vieja"/);
   assert.match(page.host.innerHTML, /Bronquitis aguda/);
   assert.match(page.host.innerHTML, /Paracetamol 500 mg — 1 comprimido/);
+  // the whole record, in the order of the open visit: the headline with its
+  // four lines, then diagnosis, studies, referrals and medication as they
+  // were issued, and beside them what the patient said
+  const html = page.host.innerHTML;
+  const order = ["cst-brief", 'id="cst-emitida"', "Estudios a solicitar", "Derivaciones", "Medicación", "Reposo.", "/r/vieja", "cst-side", "cst-transcript-scroll"].map((s) => html.indexOf(s));
+  assert.doesNotMatch(html, /Diagnóstico diferencial|cst-chips/, "the differential is not a row of pills");
+  assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), JSON.stringify(order));
   assert.doesNotMatch(page.host.innerHTML, /id="cst-review"/);
   assert.doesNotMatch(page.host.innerHTML, /id="cst-dx-search"/);
   assert.match(page.host.innerHTML, /id="cst-reemplazar"/);
@@ -453,4 +467,73 @@ test("an English page shows ICD-10 on the picker, chip and review; what is sent 
   assert.equal(payload.diagnosticos[0].sistema, "CIE-10");
   assert.deepEqual(payload.choices_reviewed.diagnosticos, ["Bronquitis aguda (CIE-10 J20.9)"]);
   owner();
+});
+
+// Decision 2026-11-28: the visit reads as SOAP, the alarm opens it with the
+// patient's own words, and referrals and exam findings travel only when filled.
+test("an alarm opens the visit with the complaint; referrals and findings are sent only when filled", async (t) => {
+  const mounted = [];
+  globalThis.__summaryMounts = mounted;
+  t.after(() => { delete globalThis.__summaryMounts; });
+  const summary = "export const mount=(host,opts)=>{globalThis.__summaryMounts.push(opts);return Promise.resolve()}";
+  const red = { ...CONSULT, triage: "ROJO", edad: 62,
+    red_flags: [{ code: "dolor_pecho_opresivo", label: "Dolor torácico opresivo", because: "otra evidencia" }],
+    mensajes: [{ role: "assistant", content: "¿Qué te trae?" }, { role: "user", content: "Me aprieta el pecho" }],
+    catalogos: { ...CONSULT.catalogos, derivaciones: [{ id: "guardia", label: "Guardia" }] } };
+  const ok = () => Promise.resolve(response(200, { ok: true, receta_url: "/r/a", orden_url: "/o/a" }));
+  const page = fixture(t, { deps: { "platform/admin-patient-summary.mjs": dataUrl(summary) },
+    routes: [Promise.resolve(response(200, red)), ok()] });
+  const owner = page.run(); await owner.ready;
+  const html = page.host.innerHTML;
+  assert.match(html, /<blockquote class="cst-quote">Me aprieta el pecho<\/blockquote><div class="cst-alert cst-alert--rojo" role="alert">/);
+  // «Name, 62», as the day's list reads; no medication yet is the button alone.
+  assert.match(html, /<h2>Ana, 62<\/h2>/);
+  assert.match(html, /<table class="cst-med-table" hidden>/);
+  assert.match(html, /<tbody id="cst-med-body"><\/tbody><\/table><button type="button" class="btn btn-quiet" data-add-med>/);
+  const order = ["cst-brief", 'title="Subjetivo">S<', 'title="Objetivo">O<', 'id="cst-findings"', 'title="Evaluación">A<', 'title="Plan">P<', 'id="cst-resumen"', '<h3 class="cst-card-title">Diagnóstico<', ">Estudios a solicitar<", ">Derivaciones<", ">Medicación<", 'id="cst-actions"', "cst-side", "cst-alert", "cst-transcript-scroll"].map((mark) => html.indexOf(mark));
+  assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), "headline with S, O, A, P, earlier results, diagnosis, studies, referrals, medication, the button; beside them symptoms and the interview: " + order);
+  assert.equal(mounted[0].alerted, true, "the summary card is told an alarm is shown");
+  page.host.emit("change", target({ "data-dx": "dx", checked: true }));
+  page.host.emit("change", target({ "data-ref": "guardia", checked: true }));
+  page.host.emit("input", target({ id: "cst-findings" }, " TA 150/95 "));
+  page.host.emit("click", target({ id: "cst-review" }));
+  assert.match(page.host.innerHTML, /Derivaciones[\s\S]*Guardia/);
+  page.host.emit("click", target({ id: "cst-confirmar" })); await settle();
+  const payload = JSON.parse(page.calls[1].options.body);
+  assert.deepEqual(payload.derivaciones, [{ id: "guardia", label: "Guardia", custom: false }]);
+  assert.equal(payload.examen, "TA 150/95");
+  assert.deepEqual(payload.choices_reviewed.derivaciones, ["Guardia"]);
+  assert.equal(payload.choices_reviewed.examen, "TA 150/95");
+  owner();
+
+  const plain = fixture(t, { routes: [Promise.resolve(response(200, CONSULT)), ok()] });
+  const second = plain.run(); await second.ready;
+  assert.doesNotMatch(plain.host.innerHTML, /cst-alert/);
+  plain.host.emit("change", target({ "data-dx": "dx", checked: true }));
+  plain.host.emit("click", target({ id: "cst-review" })); plain.host.emit("click", target({ id: "cst-confirmar" })); await settle();
+  const bare = JSON.parse(plain.calls[1].options.body);
+  assert.deepEqual(Object.keys(bare.choices_reviewed).sort(), ["diagnosticos", "estudios", "medicacion", "notas"]);
+  assert.equal("derivaciones" in bare, false); assert.equal("examen" in bare, false);
+  second();
+});
+
+// Demo 28/11: the three suggested diagnoses sat at rows 10-12 of a box that
+// shows six, and the suggested ECG below the fold of the studies.
+test("what the reading suggested leads the diagnosis and study lists", async (t) => {
+  const data = { ...CONSULT, catalogos: { ...CONSULT.catalogos,
+    diagnosticos: [{ id: "a", label: "Alpha dx" }, { id: "b", label: "Beta dx" }, { id: "c", label: "Gamma dx" }],
+    estudios: [{ id: "e1", label: "Lab one", categoria: "Lab" }, { id: "e2", label: "Lab two", categoria: "Lab" },
+      { id: "e3", label: "Heart trace", categoria: "Cardio" }] },
+    differential: [{ id: "c", prob: .7 }], suggested_exams: ["e3"] };
+  const page = fixture(t, { routes: [Promise.resolve(response(200, data))] });
+  const dispose = page.run(); await dispose.ready;
+  const html = page.host.innerHTML;
+  const at = (text) => { const i = html.indexOf(text); assert.notEqual(i, -1, text); return i; };
+  assert.ok(at("Gamma dx") < at("Alpha dx") && at("Alpha dx") < at("Beta dx"));
+  assert.ok(at("Heart trace") < at("Lab one") && at("Lab one") < at("Lab two"));
+  assert.equal(html.split('data-exam="e3"').length, 2, "each study once");
+  // No group heading: the category rides in the row, as a diagnosis's code.
+  assert.doesNotMatch(html, /cst-group-title/);
+  assert.match(html, /Heart trace <span class="cst-pick-sug">[^<]*<\/span><\/span><span class="cst-pick-code">Cardio<\/span>/);
+  dispose();
 });

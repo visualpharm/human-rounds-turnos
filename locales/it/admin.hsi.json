@@ -41,6 +41,7 @@
   "admin.hsi.sync_dni_copiado": "Abbiamo copiato il DNI {dni}: incollalo in HSI.",
   "admin.hsi.sync_dni": "DNI {dni}: caricalo in HSI.",
   "admin.hsi.sync_instalar": "Installa HSI Humanizador per caricarlo con un tocco",
+  "admin.hsi.sync_activar": "L'hai già installata? Clicca sulla sua icona in Chrome e scegli «Activar en {sitio}» (solo una volta).",
   "admin.hsi.sync_recientes": "Appena approvate",
   "admin.hsi.sync_aprobada": "Approvata",
   "admin.hsi.instalar_tienda": "Installa HSI Humanizador su Chrome",
@@ -54,5 +55,6 @@
   "admin.hsi.col_center": "Centro",
   "admin.hsi.col_institution": "Istituzione in HSI",
   "admin.hsi.no_number": "Senza numero",
-  "admin.hsi.centers_heading": "Istituzioni in HSI"
+  "admin.hsi.centers_heading": "Istituzioni in HSI",
+  "admin.hsi.add_number": "Aggiungi numero"
 }

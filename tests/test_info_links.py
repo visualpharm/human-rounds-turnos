@@ -32,6 +32,9 @@ _PACK = {
 }
 
 
+_HOME_Q_HIDE = re.compile(r"[^{};]*\.home-q \.info-links\{display:none;\}")
+
+
 def _shell(path):
     return site_shell._shell("t", "", "<p>x</p>", desc="Descripción de prueba", canonical=path).decode("utf-8")
 
@@ -61,8 +64,11 @@ class TestInfoLinks(unittest.TestCase):
         # «Centros de salud»; no underline rule of its own (eval 8).
         self.assertIn(".info-links h2{margin:0 0 var(--home-gap-s);font-size:var(--section-h-size);", home)
         tokens = (Path(paths.root_web_asset("tokens.css"))).read_text(encoding="utf-8")
-        self.assertIn("--section-h-size:18px;", tokens)
-        self.assertNotIn("text-decoration", home[home.index(".info-links{"):home.index(".campaign-list{")])
+        self.assertIn("--section-h-size:var(--fs-block);", tokens)
+        # The block's own rule, not the home-q rule at the top of the sheet that only hides it
+        # while a search is typed (no-flash, 2026-11-19).
+        rule = re.search(r"^\s*\.info-links\{", home, re.M).start()
+        self.assertNotIn("text-decoration", home[rule:home.index(".campaign-list{", rule)])
         self.assertIn('<a href="/vacunacion">Calendario de vacunación</a>', block)
         self.assertIn("A &amp; B &lt;i&gt;&#34;x&#34;&lt;/i&gt;", block)
         self.assertNotIn("elsewhere.example", home)
@@ -120,7 +126,7 @@ class TestReviewOfPr55(unittest.TestCase):
     def test_related_heading_uses_the_navigation_typography(self):
         with mock.patch.object(site_identity, "_load", return_value=_PACK):
             page = _shell("/d/gineco")
-        self.assertIn(".info-related h2{margin:0 0 12px;font-size:18px;line-height:1.3;font-weight:650;", page)
+        self.assertIn(".info-related h2{margin:0 0 12px;font-size:var(--fs-block);line-height:1.3;font-weight:650;", page)
         self.assertNotIn("13.5px", page[page.index(".info-related{"):page.index("</style>", page.index(".info-related{"))])
 
 
@@ -130,6 +136,9 @@ class TestWithoutTheKeys(unittest.TestCase):
             home = site_identity.render_page("index.html")[0].decode("utf-8")
             page = _shell("/d/gineco")
         for html in (home, page):
+            # The only trace allowed is the rule that hides the block while a search is typed
+            # (`.home-q ... .info-links{display:none;}`): it styles nothing that is rendered.
+            html = _HOME_Q_HIDE.sub("", html)
             self.assertNotIn("info-links", html)
             self.assertNotIn("info-list", html)
             self.assertNotIn("info-related", html)

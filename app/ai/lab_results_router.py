@@ -7,6 +7,7 @@ functions (`lab_results.informes_de`, `lab_results._clinico_href`).
 "turnos"))` gates the router, same as every sibling in this family.
 
   GET /api/account/lab-results
+  GET /api/account/lab-results/status   is a reading still under way (the heavy worker's jobs)
   GET /account/lab-results/open   302 to the provider's signed lab page
                                   (`lab_link.py`; 404 when no key is set)
 
@@ -56,7 +57,25 @@ async def account_lab_results(request: Request, user: dict | None = Depends(acco
         "fuentes_estado": estados,
         "clinico_href": clinico_href,
         "laboratorio_href": lab_link.OPEN_PATH if lab_link.enabled() else None,
+        # The heavy worker reads the lab files (core/jobs): the view polls `/status` instead of one retry.
+        "cola": await run_in_threadpool(_queued),
     })
+
+
+def _queued():
+    from app.core import jobs
+    return jobs.queued_mode()
+
+
+@router.get("/api/account/lab-results/status",
+            openapi_extra=api_body.docs(get=(None, api_models.LabReadingStateOut)))
+async def account_lab_results_status(request: Request, user: dict | None = Depends(account_deps.optional_account)):
+    """What the lab view polls every 3 s, for up to 3 min, while a reading is under way: a cheap answer
+    (two lookups in `job_results`), never the whole list with its sources."""
+    if not user:
+        return _json_response({"error": "auth_requerida"}, status=401)
+    state = await run_in_threadpool(lab_results.reading_state, user.get("dni"))
+    return _json_response({"ok": True, **state})
 
 
 @router.get("/account/lab-results/open")

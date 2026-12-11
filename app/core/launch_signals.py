@@ -72,7 +72,6 @@ FAILURE_CODES = (
     "interview_reminder_failed",      # the day-before pre-consult interview invitation, the same
     "booking_referral_failed",        # a new request's referral file was not stored or not linked to it
     "booking_ai_save_failed",         # a new request's referral reading was not saved on it
-    "booking_hold_link_failed",       # a new request's slot hold was not tied to it
     "db_unavailable",                 # a request got the 503 «database unavailable» (at most one per 15 min)
 )
 

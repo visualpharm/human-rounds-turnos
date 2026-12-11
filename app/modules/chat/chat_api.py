@@ -46,9 +46,9 @@ always transfers HISTORY; if this session is logged in (`clave` is
 "dni:<dni>...") redeeming it on WhatsApp also authorizes booking from that
 phone for a while — never for an anonymous ("ip:<ip>") session. See
 db_chat.user_by_handoff_phone / whatsapp_chat.py (the product owner, 2026-08-02).
-Since 2026-08-02 the control is ALWAYS on screen: the widget asks
-`GET /api/chat/whatsapp` when the panel opens and shows the code-less link
-(`_handoff_abierto`), which the first answer's `whatsapp` then upgrades to the
+Since 2026-08-02 the control is ALWAYS on screen: the widget reads the
+code-less link from `GET /api/ai-status` (`whatsapp`, the same link as
+`_handoff_abierto`; usability round 31, J13) when the panel opens, which the first answer's `whatsapp` then upgrades to the
 code-bearing one.  Nothing to hand over until there is history to hand over.
 
 Own per-IP rate limit (TURNOS_CHAT_PER_HOUR, default 20) — in-memory sliding
@@ -87,6 +87,7 @@ from urllib.parse import quote
 from app.core import config
 from app.core import rate_window
 from app.core import ids as _ids
+from app.core import wa_link
 
 _HITS = {}
 _HOUR = 3600
@@ -122,16 +123,22 @@ def _ip_ceiling_per_hour():
         return 200
 
 
-def _within_limits(ip, headers):
+def _within_limits(ip, headers, dni=None):
     """The hourly chat limit, counted per BROWSER (`ip|X-Turnos-Client`, see
     abuse_guard.identity) so the people behind one hospital gateway do not use
     up each other's messages; a generous ceiling per IP is what stops a script
-    that rotates ids. A request with no id keeps the strict per-IP bucket."""
+    that rotates ids. A request with no id keeps the strict per-IP bucket.
+    A signed-in patient (`dni`) counts on her own; where accounts come from a
+    portal she never meets the IP ceiling either (behind the gateway the IP is
+    everybody, 2026-11-18) — where anyone opens one with a DNI photo the
+    ceiling stays over accounts too (`portal_identity.accounts_from_portal`).
+    Only the site's chat counts here: WhatsApp and MCP have their own doors."""
     from app.ai import abuse_guard
-    key = abuse_guard.identity(ip, headers)
+    from app.cuentas import portal_identity
+    key = abuse_guard.identity(ip, headers, patient=dni)
     if not _allowed(key):
         return False
-    if key == ip:
+    if key == ip or (dni and portal_identity.accounts_from_portal()):
         return True
     ceiling = _ip_ceiling_per_hour()
     if ceiling <= 0:  # 0 = no ceiling, like the other limits
@@ -148,6 +155,47 @@ class ChatTurnInput:
     body: dict | None = None
     json_error: str | None = None
     headers: object = None
+
+
+def _carry_order(salida, resultado):
+    """The order read in this turn travels to the wizard (round 4 J59).
+
+    Every booking link of the reply gets `order=<token>`, the same handoff
+    «Subí tu orden» makes, and `orden` lets the widget leave the token where
+    the wizard looks for it — so the person is not asked for the photo again.
+    Only when every booking link leads to ONE service: an order is read for a
+    service, and two services in one reply cannot both be its destination."""
+    token = str((resultado or {}).get("orden_token") or "")
+    if not (resultado or {}).get("ok") or not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", token):
+        return
+
+    def es_reserva(href):
+        href = str(href or "")
+        return href.startswith("/service/") and "/book" in href.split("?", 1)[0]
+
+    hrefs = [f.get("href") for f in salida.get("turnos") or [] if isinstance(f, dict)]
+    hrefs.append(salida.get("mas_horarios_href"))
+    servicios = {str(h).split("?", 1)[0].split("/")[2] for h in hrefs if es_reserva(h)}
+    if len(servicios) != 1:
+        return
+
+    def con_orden(href):
+        href = str(href or "")
+        if not es_reserva(href) or "order=" in href:
+            return href
+        return href + ("&" if "?" in href else "?") + "order=" + quote(token)
+
+    for fila in salida.get("turnos") or []:
+        if isinstance(fila, dict):
+            fila["href"] = con_orden(fila.get("href"))
+    if salida.get("mas_horarios_href"):
+        salida["mas_horarios_href"] = con_orden(salida["mas_horarios_href"])
+    salida["orden"] = {
+        "token": token,
+        "ai": {"campos": resultado.get("campos"), "verdict": resultado.get("veredicto"),
+               "resumen": resultado.get("resumen"), "documento": resultado.get("documento"),
+               "preparacion": resultado.get("preparacion")},
+    }
 
 
 def _handoff(clave):
@@ -177,12 +225,7 @@ def _handoff_abierto():
     carry.  Issuing one on every open would also write a row per idle
     visitor.  As soon as there IS history, `_handoff` upgrades this link with
     the code in the response to POST /api/chat and the widget swaps it in."""
-    numero = _env("TURNOS_WA_NUMERO")
-    if not numero:
-        return None
-    texto_wa = "Hola, vengo del chat de la web."
-    return {"numero": numero,
-            "link": f"https://wa.me/{numero}?text={quote(texto_wa)}"}
+    return wa_link.open_link(_env("TURNOS_WA_NUMERO"))
 
 
 def _valid_attachment(body):
@@ -205,7 +248,7 @@ def compute_output(turn: ChatTurnInput):
     """
     usuario = turn.usuario
     ip = turn.ip
-    if not _within_limits(ip, turn.headers):
+    if not _within_limits(ip, turn.headers, _ids.dni((usuario or {}).get("dni"))):
         from app.core import i18n
         from app.modules.chat import chat_agent
         # «Esperá un rato» is never the whole answer to an emergency, and
@@ -261,7 +304,8 @@ def compute_output(turn: ChatTurnInput):
         if len(orden_bytes) > _MAX_ATTACHMENT_BYTES:
             return 400, {"error": "el archivo es muy pesado"}
         from app.modules.chat import chat_tools
-        resultado = chat_tools.analizar_orden_para(clave, orden_bytes, orden_mime, orden_filename)
+        resultado = chat_tools.analizar_orden_para(clave, orden_bytes, orden_mime, orden_filename,
+                                                   dni=(usuario or {}).get("dni"))
         if resultado.get("error") == "enfriamiento":
             return None, {"respuesta": resultado.get("mensaje"), "autenticado": bool(usuario)}
         subir_otra_orden = resultado.get("veredicto") == "documento_equivocado"
@@ -291,8 +335,13 @@ def compute_output(turn: ChatTurnInput):
                 salida["whatsapp"] = handoff
             return None, salida
 
-    from app.modules.chat import chat_agent
-    resultado_chat = chat_agent.chat_full(usuario, texto or "(mensaje vacío)", clave=clave, canal="web")
+    from app.modules.chat import chat_agent, chat_page
+    # the service page the widget is open on is the subject of this message
+    # when it differs from the conversation's (usability round 39, D1)
+    pagina = chat_page.from_body(body)
+    extra = {"pagina": pagina} if pagina else {}
+    resultado_chat = chat_agent.chat_full(usuario, texto or "(mensaje vacío)", clave=clave, canal="web",
+                                          **extra)
 
     salida = {"respuesta": resultado_chat["texto"], "autenticado": bool(usuario)}
     if session_id:
@@ -315,8 +364,22 @@ def compute_output(turn: ChatTurnInput):
         salida["titulo"] = resultado_chat["titulo"]
     if resultado_chat.get("turnos"):
         salida["turnos"] = resultado_chat["turnos"]
+        if resultado_chat.get("turnos_textos"):
+            salida["turnos_textos"] = resultado_chat["turnos_textos"]
+        if "turnos_otros_nombres" in resultado_chat:
+            # null stays null: the widget then reads only the answer's last line
+            salida["turnos_otros_nombres"] = resultado_chat["turnos_otros_nombres"]
     if resultado_chat.get("mas_horarios_href"):
         salida["mas_horarios_href"] = resultado_chat["mas_horarios_href"]
+    # A turn that booked, cancelled or changed a turno: the widget tells the
+    # account page open beside it to read its list again (review of round 31,
+    # finding 7 — `recibo_href` never reached the widget before).
+    if resultado_chat.get("turnos_cambiados"):
+        salida["turnos_cambiados"] = True
+    if str(resultado_chat.get("recibo_href") or "").startswith("/request/"):
+        salida["recibo_href"] = resultado_chat["recibo_href"]
+    if adjunto and not subir_otra_orden:
+        _carry_order(salida, resultado)
     # A model marker can be stale or mistaken.  An authenticated visitor must
     # never be offered "Iniciar sesión" again.
     if resultado_chat.get("login") and not usuario:

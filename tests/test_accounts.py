@@ -32,6 +32,7 @@ from app.core import db_accounts  # noqa: E402
 from app.cuentas import accounts   # noqa: E402
 from app.cuentas import accounts_router  # noqa: E402
 from app.core import i18n  # noqa: E402
+from app.core import i18n_middleware  # noqa: E402
 from app.core import proxy_trust  # noqa: E402
 
 # Turnstile no depende de si el .env local del dev tiene o no un secret real
@@ -49,6 +50,8 @@ import _dbtest  # noqa: E402
 _db = _dbtest.PerModuleDb("sana_turnos_test_cuentas", seed=lambda: db_accounts.get_user("__forzar_esquema__"))
 
 _APP = FastAPI()
+# The page renders in the language the middleware bound for the request.
+_APP.add_middleware(i18n_middleware.I18nMiddleware)
 _APP.include_router(accounts_router.router)
 _CLIENT = TestClient(
     _APP,
@@ -204,11 +207,17 @@ class TestRoutes(unittest.TestCase):
         """TASK-51 (26.10, persona Norma): el «2254» que el formulario traía
         escrito más el número completo daba 22542254000000, y se guardaba.
         Un teléfono incompleto o duplicado no se acepta; el rechazo dice qué
-        escribir, con un ejemplo."""
-        for malo in ("22542254000000", "2254", "550000"):
-            h = self._registro(dni="27111222", contacto=malo)
-            self.assertEqual(h.status_code, 400, malo)
-            self.assertIn("2254 550000", h.json()["error"], malo)
+        escribir, con un ejemplo — el de la instalación (site_identity.phone_hint;
+        ronda 55: era el 2254 de Pinamar en todas)."""
+        # A fixed example, so the expected sentence never depends on whether
+        # the pack the tests run with has one (review of round 55, R3); the
+        # sentence without an example is test_usability_round55_phone_hint's.
+        from app.core import site_identity
+        with mock.patch.object(site_identity, "phone_hint", return_value="2254 550000"):
+            for malo in ("22542254000000", "2254", "550000"):
+                h = self._registro(dni="27111222", contacto=malo)
+                self.assertEqual(h.status_code, 400, malo)
+                self.assertIn("por ejemplo 2254 550000.", h.json()["error"], malo)
         # Sin teléfono y con email sigue valiendo: el teléfono no es obligatorio.
         h = self._registro(dni="27111223", contacto="", email="norma@example.invalid")
         self.assertEqual(h.status_code, 200, h.text)
@@ -413,7 +422,9 @@ class TestRoutes(unittest.TestCase):
         # /account/reset eran las dos superficies públicas que faltaban
         # (responsable del producto, plan de demo 2026-07-30).
         with _env.patched_env({"TURNOS_DEMO_MODE": "1"}, clear=False):
-            h = _CLIENT.get("/account")
+            # The bare address opens the demo patient (2026-11-29); the
+            # sign-in form the demo still draws is `?password=1`.
+            h = _CLIENT.get("/account?password=1")
         self.assertEqual(h.status_code, 200)
         body = h.text
         self.assertIn("demo-installation", body)
@@ -464,6 +475,31 @@ class TestRoutes(unittest.TestCase):
         ha = _CLIENT.post("/api/account/dependents", json=adult, headers=headers)
         self.assertEqual(ha.status_code, 200)
 
+    def test_dependiente_acepta_madre_padre_abuelo_y_pareja(self):
+        # A patient who books for a parent finds the parent in the list; the
+        # form's select and the server validate against the same tuple.
+        self.assertEqual(
+            accounts.DEPENDENT_RELATIONSHIPS,
+            ("hijo", "madre", "padre", "abuelo", "nieto", "sobrino", "pareja", "tutoriado", "otro"))
+        with open(os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "static", "platform", "dependents.mjs"), encoding="utf-8") as fh:
+            mjs = fh.read()
+        self.assertIn(
+            'var VINCULOS = ["hijo", "nieto", "sobrino", "madre", "padre", "abuelo", "pareja", "tutoriado", "otro"];', mjs)
+        h = self._registro(dni="35222444")
+        headers = _cookie_header(_token_from_cookie(h.headers.get("set-cookie")))
+        for i, vinculo in enumerate(("madre", "padre", "abuelo", "nieto", "sobrino", "pareja")):
+            body = {"dni": "1012345%d" % i, "nombre": "Elena", "apellido": "Gómez",
+                    "nacimiento": "12/03/1950", "sexo": "F", "vinculo": vinculo,
+                    "declaracion_jurada": True}
+            ha = _CLIENT.post("/api/account/dependents", json=body, headers=headers)
+            self.assertEqual(ha.status_code, 200, ha.text)
+            self.assertEqual(ha.json()["dependiente"]["vinculo"], vinculo)
+        bad = dict(body, dni="10123459", vinculo="vecino")
+        hb = _CLIENT.post("/api/account/dependents", json=bad, headers=headers)
+        self.assertEqual(hb.status_code, 400)
+
 
 # ---- OTP (WhatsApp gating de registro + recuperación) — con base ----------
 #
@@ -486,6 +522,9 @@ class TestOtp(unittest.TestCase):
 
         accounts._send_otp_whatsapp = _fake_enviar
         self._orig_gate = accounts._otp_registration_required
+        # per-address brake on codes sent (in memory): every test starts and ends clean
+        accounts._OTP_SEND_IP.clear()
+        self.addCleanup(accounts._OTP_SEND_IP.clear)
 
     def tearDown(self):
         accounts._send_otp_whatsapp = self._orig_enviar
@@ -516,6 +555,44 @@ class TestOtp(unittest.TestCase):
         h2 = self._enviar("2254551112", "registro")
         self.assertEqual(h2.status_code, 429)
         self.assertEqual(len(self._sent), 1)  # el segundo no mandó nada nuevo
+
+    def test_enviar_frena_por_direccion(self):
+        # 2026-11-16: every code is a paid WhatsApp message, and the 45 s
+        # cooldown is per number — one script could walk a thousand numbers.
+        # Counts codes that go out from one address; a repeat answered by the
+        # cooldown spends nothing; another address keeps its own allowance.
+        with mock.patch.object(accounts, "_OTP_SEND_IP_MAX", 3):
+            for i in range(3):
+                h = self._enviar("22545522%02d" % i, "registro")
+                self.assertEqual(h.status_code, 200, h.text)
+            repeat = self._enviar("2254552200", "registro")
+            self.assertEqual(repeat.json()["error"], "espera_unos_segundos")
+            h = self._enviar("2254552210", "registro")
+            self.assertEqual(h.status_code, 429)
+            self.assertEqual(h.json()["error"], "demasiados_intentos")
+            self.assertEqual(len(self._sent), 3, "the fourth code must not go out")
+            otra = accounts._otp_send_core({"contacto": "2254552211", "proposito": "registro"}, "203.0.113.9")
+            self.assertEqual(otra.status, 200)
+            self.assertEqual(len(self._sent), 4)
+
+    def test_el_freno_cuenta_ipv6_por_su_64_y_sin_direccion_en_un_balde(self):
+        clave = accounts._otp_ip_key
+        self.assertEqual(clave("2800:2b0:8cca:1::5"), clave("2800:2b0:8cca:1:ffff::9"))
+        self.assertNotEqual(clave("2800:2b0:8cca:1::5"), clave("2800:2b0:8cca:2::5"))
+        self.assertEqual(clave("::ffff:203.0.113.9"), "203.0.113.9")
+        self.assertEqual(clave("203.0.113.9"), "203.0.113.9")
+        self.assertEqual(clave(""), "?")
+        with mock.patch.object(accounts, "_OTP_SEND_IP_MAX", 1):
+            sin = accounts._otp_send_core({"contacto": "2254552230", "proposito": "registro"}, "")
+            self.assertEqual(sin.status, 200)
+            otra = accounts._otp_send_core({"contacto": "2254552231", "proposito": "registro"}, "")
+            self.assertEqual(otra.status, 429, "an unknown address is never unlimited")
+
+    def test_enviar_dato_invalido_no_gasta_cupo(self):
+        with mock.patch.object(accounts, "_OTP_SEND_IP_MAX", 1):
+            for _ in range(3):
+                self.assertEqual(self._enviar("12", "registro").status_code, 400)
+            self.assertEqual(self._enviar("2254552220", "registro").status_code, 200)
 
     def test_verificar_codigo_correcto_e_incorrecto(self):
         self._enviar("2254551113", "registro")

@@ -113,8 +113,32 @@ class TestAiAnswers(_AiCase):
         self._answer("post", "/api/admin/patient-summary", headers=admin_cookie(),
                      body={"dni": _DNI, "medico": _MEDICO_ID})
 
+    @answers(("get", "/api/admin/patient-summary/estado/{lectura}"))
+    def test_patient_summary_as_a_job(self):
+        from unittest.mock import patch
+        from app.core import jobs
+        self._patient()
+        _env.set_env(self, TURNOS_QUEUE_WORKER="1", TURNOS_WORKER_GROUPS=None)
+        deferred = []
+        real = jobs.submit
+        self.enterContext(patch.object(jobs, "submit", lambda *a, **k: real(
+            *a, defer=lambda job_result_id, conn, lock=None: deferred.append(job_result_id), **k)))
+        asked = self._answer("get", "/api/admin/patient-summary",
+                             f"/api/admin/patient-summary?dni={_DNI}&medico={_MEDICO_ID}", headers=admin_cookie())
+        self.assertEqual(asked["estado"], "generando")
+        path = f"/api/admin/patient-summary/estado/{asked['lectura']}"
+        self.assertEqual(self._answer("get", "/api/admin/patient-summary/estado/{lectura}", path,
+                                      headers=admin_cookie()), {"estado": "generando"})
+        jobs.run(deferred[0])
+        self.assertEqual(self._answer("get", "/api/admin/patient-summary/estado/{lectura}", path,
+                                      headers=admin_cookie()), {"estado": "listo"})
+        ready = self._answer("get", "/api/admin/patient-summary",
+                             f"/api/admin/patient-summary?dni={_DNI}&medico={_MEDICO_ID}", headers=admin_cookie())
+        self.assertEqual(ready["estado"], "listo")
+        self.assertIsNotNone(ready["generado"])
+
     @answers(("get", "/api/account/lab-results"), ("post", "/api/account/lab-results/upload"),
-             ("delete", "/api/account/lab-results/upload/{upload_id}"))
+             ("delete", "/api/account/lab-results/upload/{upload_id}"), ("get", "/api/account/lab-results/status"))
     def test_lab_results(self):
         cookie = self._patient()
         data, boundary = _multipart("archivo", "hemograma.png", "image/png", _png())
@@ -122,6 +146,7 @@ class TestAiAnswers(_AiCase):
             cookie, **{"Content-Type": f"multipart/form-data; boundary={boundary}"}))
         listed = self._answer("get", "/api/account/lab-results", headers=cookie)
         self.assertTrue(any(r.get("upload_id") == up["id"] for r in listed["informes"]), listed)
+        self.assertTrue(self._answer("get", "/api/account/lab-results/status", headers=cookie)["ok"])
         self._answer("delete", "/api/account/lab-results/upload/{upload_id}",
                      f"/api/account/lab-results/upload/{up['id']}", headers=cookie)
 

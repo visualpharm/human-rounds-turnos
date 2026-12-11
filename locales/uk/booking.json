@@ -1,0 +1,12 @@
+{
+  "booking.error.animal_required": "Обери свою тварину або додай її у свій профіль, щоб записатися на цей прийом.",
+  "booking.error.animal_required_action": "Додати мою тварину",
+  "booking.error.animal_neutered": "{nombre} вже кастрований.",
+  "booking.error.animal_has_booking": "{nombre} вже має запис на цю послугу. Щоб змінити його, скасуй старий запис у розділі «Мої записи» та створи новий.",
+  "booking.error.question_unanswered": "Потрібно відповісти: {pregunta}",
+  "booking.error.question_unanswered_action": "Повернутися до запитань",
+  "booking.error.animal_neutered_f": "{nombre} вже стерилізована.",
+  "booking.error.animal_wrong_species": "{servicio} не підходить для {nombre}.",
+  "booking.error.animal_wrong_species_action": "Записатися на {servicio}",
+  "booking.error.animal_choose_other_action": "Вибрати іншу тварину"
+}

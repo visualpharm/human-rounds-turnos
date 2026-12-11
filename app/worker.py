@@ -49,7 +49,14 @@ and asgi_main.py for the supervisor):
 
 - `TURNOS_QUEUE_WORKER=1` — asgi_main.py spawns and supervises THIS file as
   a child process in the same container (restart with backoff if it dies,
-  SIGTERM forwarded on shutdown). Single-container topology: what the
+  SIGTERM forwarded on shutdown), once per process group of
+  TURNOS_WORKER_GROUPS (`--group`, `--concurrency`; default
+  `periodic:1,heavy:2,bulk:1`): `periodic` consumes the sweep queues and the
+  maintenance queue, `heavy` only the on-demand jobs of core/jobs.py, so a
+  minute of OCR never holds back a reminder, and `bulk` only the long staff
+  jobs (jobs.BULK_KINDS), so an hour-long import never holds back a patient's. Both listen for Postgres
+  NOTIFY; the periodic process's janitor and stalled-job recovery also
+  sweep the queue `heavy`. Single-container topology: what the
   pinamar.humanrounds.org and demo containers run (checked on the host,
   2026-10-28), and the smallest production-legible shape Coolify can host
   without a second app.
@@ -235,10 +242,10 @@ def _guard_heartbeat_update_cancellation(worker):
 # chart_summary, translate_warmup) stay lazy inside the registry's callables
 # below, so importing THIS module (tests, tooling) costs nothing beyond the
 # queue/task-name constants.
-from app.ai import chart_summary_queue  # noqa: E402
-from app.modules.turnos import referrals_queue, waitlist_queue, hsi_journal_queue  # noqa: E402
+from app.ai import ai_health_queue, chart_summary_queue  # noqa: E402
+from app.modules.turnos import referrals_queue, waitlist_queue, hsi_journal_queue, analytics_queue  # noqa: E402
 from app.notifications import reminders_queue  # noqa: E402
-from app.ops import data_backups_queue, housekeeping_queue, translate_warmup_queue  # noqa: E402
+from app.ops import data_backups_queue, housekeeping_queue, translate_warmup_queue, demo_refresh_queue  # noqa: E402
 
 _STATE = {"fase": "arrancando"}  # arrancando | corriendo | apagando | error
 
@@ -374,6 +381,7 @@ def _start_health_server():
                 # of the liveness story, so an operator hitting /health
                 # sees WHAT the worker owns, not only that it is up.
                 code, body = 200, {"ok": True, "fase": _STATE["fase"],
+                                   "group": _STATE.get("group", "periodic"),
                                    "queues": _STATE.get("queues", [])}
             elif self.path == "/ready":
                 listo = _STATE["fase"] == "corriendo" and _db_ok()
@@ -391,8 +399,10 @@ def _start_health_server():
         def log_message(self, *a):  # noqa: ANN002 — silencio: cada probe no es una línea de log
             pass
 
+    from app.core import queue_infra
     host = "127.0.0.1"
-    port = settings.ProcessSettings.current().worker_health_port
+    # One port per process group: TURNOS_WORKER_HEALTH_PORT + the group's index (periodic 7710, heavy 7711).
+    port = queue_infra.group_health_port(_STATE.get("group", "periodic"))
     try:
         httpd = _HealthServer((host, port), _Salud)
     except OSError as e:
@@ -417,12 +427,16 @@ _MAINT_TASKS = ("worker.maintenance.remove_old_jobs",
 # Registered only while TURNOS_SENTRY_SIGNALS lists a feature AND a DSN is set (a default worker has exactly
 # the maintenance tasks above, no extra job rows).
 _SIGNALS_TASK = "worker.maintenance.launch_signals"
+# Registered only while a heavy process is configured: the ceiling of the on-demand jobs (core/jobs.py).
+_HEAVY_CEILING_TASK = "worker.maintenance.heavy_ceiling"
 
 
 def _maint_tasks():
-    """The maintenance tasks THIS worker registers: the fixed ones, plus the launch-signals heartbeat when on."""
+    """The maintenance tasks THIS worker registers: the fixed ones, the ceiling of the heavy jobs while a heavy
+    process is configured, and the launch-signals heartbeat when on."""
     from app.core import launch_signals
-    return _MAINT_TASKS + ((_SIGNALS_TASK,) if launch_signals.any_active() else ())
+    return (_MAINT_TASKS + ((_HEAVY_CEILING_TASK,) if _heavy_enabled() else ())
+            + ((_SIGNALS_TASK,) if launch_signals.any_active() else ()))
 
 # Re-run contract of the maintenance queue itself (its four tasks are
 # registered unconditionally below, outside the business registry):
@@ -436,7 +450,9 @@ _MAINT_RERUN = ("delete_old_jobs and the stalled-job recovery are idempotent "
                 "launch-signals task (registered only when TURNOS_SENTRY_SIGNALS "
                 "is on) is a heartbeat check-in plus a once-a-day claim: a re-run "
                 "repeats the check-in and finds the day already claimed or sends "
-                "nothing twice.")
+                "nothing twice. The heavy ceiling (registered only while a heavy "
+                "process is configured) fails overdue rows by compare-and-set; a "
+                "re-run finds them failed already.")
 
 
 class _JobSpec(NamedTuple):
@@ -495,6 +511,14 @@ class _JobSpec(NamedTuple):
     # is applied at registration); the two-worker proofs in
     # TestAiCacheExecutionLock keep this field honest.
     exclusive: bool = False
+    # "periodic": a sweep of the `periodic` process, deferred by its cron. "on_demand": the job a request
+    # asks for (core/jobs.py), run by its own group's process (`_GROUP_OF_KIND`) as soon as it is asked;
+    # "bulk": the long staff jobs among them (core/jobs.BULK_KINDS), run by the `bulk` process.
+    kind: str = "periodic"
+
+
+# Which worker process runs a job of each kind (TURNOS_WORKER_GROUPS, core/queue_infra.py).
+_GROUP_OF_KIND = {"periodic": "periodic", "on_demand": "heavy", "bulk": "bulk"}
 
 
 def _waitlist_enabled():
@@ -632,6 +656,23 @@ def _register_translate_warmup(app):
     translate_warmup_queue.register(app, translate_warmup._interval_min())
 
 
+def _ai_health_enabled():
+    """ONE truth for 'does this worker own the AI backlog pass': the thread
+    twin's own OFF resolution (ai_health._off())."""
+    from app.ai import ai_health
+    return not ai_health._off()
+
+
+def _ai_health_cadence():
+    from app.ai import ai_health
+    return f"every {ai_health._interval_min()} min"
+
+
+def _register_ai_health(app):
+    from app.ai import ai_health
+    ai_health_queue.register(app, ai_health._interval_min())
+
+
 def _hsi_sync_enabled():
     """ONE truth for 'does this worker own the durable HSI journal sweep'
     — delegates to the thread twin's own OFF resolution
@@ -657,6 +698,38 @@ def _register_hsi_sync(app):
     hsi_journal_queue.register(app, hsi_journal._interval_min())
 
 
+def _demo_refresh_enabled():
+    """ONE truth for 'does this worker own the demo's regeneration': the thread twin's own guard
+    (demo_refresh._demo_enabled — the demo installation, TURNOS_DEMO_REFRESH_OFF)."""
+    from app.ops import demo_refresh
+    return demo_refresh._demo_enabled()
+
+
+def _demo_refresh_minutes():
+    from app.ops import demo_refresh
+    return max(1, int(demo_refresh.INTERVALO_S // 60))
+
+
+def _register_demo_refresh(app):
+    demo_refresh_queue.register(app, _demo_refresh_minutes())
+
+
+def _analytics_enabled():
+    """ONE truth for 'does this worker own the analytics stream's daily pass': the thread twin's own
+    switch (analytics_export.enabled — TURNOS_ANALYTICS)."""
+    from app.modules.turnos import analytics_export
+    return analytics_export.enabled()
+
+
+def _analytics_minutes():
+    from app.modules.turnos import analytics_export
+    return max(1, int(analytics_export._TICK // 60))
+
+
+def _register_analytics(app):
+    analytics_queue.register(app, _analytics_minutes())
+
+
 # THE registry. Order = registration order = the consumed-queues order the
 # composition tests pin. Cadence/OFF-flag resolution stays with each thread
 # twin's own helpers (never re-parsed here), so flipping topology never
@@ -677,6 +750,24 @@ def _register_backup_full(app):
 def _backup_full_enabled():
     from app.core import backup_settings
     return backup_settings.configured()
+
+
+def _heavy_enabled():
+    from app.core import queue_infra
+    return queue_infra.heavy_group() > 0
+
+
+def _bulk_enabled():
+    """A bulk process takes the long staff jobs only where the heavy queue is used at all (core/jobs.queued_mode
+    needs a heavy process); otherwise they run in the request, as every job does."""
+    from app.core import queue_infra
+    return queue_infra.heavy_group() > 0 and queue_infra.bulk_group() > 0
+
+
+def _register_heavy(app):
+    from app.core import jobs
+    jobs.load_bodies()
+    jobs.register(app)
 
 
 _JOBS = (
@@ -735,7 +826,7 @@ _JOBS = (
         off_reason="disabled (TURNOS_HOUSEKEEPING_OFF=1)",
         cadence=_housekeeping_cadence, register=_register_housekeeping,
         filesystem=False, outbound=False,
-        rerun=("purges-only since round 8: five DELETEs of already-old "
+        rerun=("purges-only since round 8: DELETEs (and blanking UPDATEs) of already-old "
                "rows; a re-run deletes nothing new (run-twice proven in "
                "TestRerunContractsRunTwice). No filesystem, no outbound "
                "(the disk check with its advisory mail runs web-side "
@@ -881,25 +972,113 @@ _JOBS = (
                "happens first - narrow, one-time per crash, not a "
                "steady-state cost."),
     ),
+    _JobSpec(
+        id="ai_health", label="AI referral backlog",
+        queue=ai_health_queue._QUEUE, task_name=ai_health_queue._TASK_NAME,
+        enabled=_ai_health_enabled,
+        off_reason="disabled (TURNOS_AI_HEALTH_OFF=1)",
+        cadence=_ai_health_cadence, register=_register_ai_health,
+        filesystem=True, outbound=True, exclusive=True,
+        rerun=("a pass takes only requests still `pendiente_ia` "
+               "(db_booking.booking_requests_pending_ai) and saves each "
+               "verdict as it goes, so a re-run does not read again what a "
+               "killed pass already saved (run-twice proven in "
+               "TestRerunContractsRunTwice). The cost of a death between the "
+               "provider calls and the save is paying that one referral's "
+               "three reads again; no message goes out. The exclusive lock "
+               "keeps two passes from reading the same backlog at once. A "
+               "worker stop (core.worker_stop) ends the pass before the next "
+               "referral; the rest stays `pendiente_ia` for the next pass."),
+    ),
+    _JobSpec(
+        id="demo_refresh", label="demo regeneration",
+        queue=demo_refresh_queue._QUEUE, task_name=demo_refresh_queue._TASK_NAME,
+        enabled=_demo_refresh_enabled,
+        off_reason="not the demo installation, or TURNOS_DEMO_REFRESH_OFF=1",
+        cadence=lambda: f"every {_demo_refresh_minutes()} min",
+        register=_register_demo_refresh, filesystem=True, outbound=False,
+        startup=True, exclusive=True,
+        rerun=("the pass takes the demo refresh's Postgres session advisory lock "
+               "(demo_refresh_store): a second run waits or answers busy. The reseed "
+               "is a marker-scoped delete-then-recreate of the demo's own fictional "
+               "rows and the asset copy is idempotent, so a re-run after a kill "
+               "regenerates the same day; the completion ledger records partial or "
+               "failed, never a false success."),
+    ),
+    _JobSpec(
+        id="analytics", label="analytics stream daily pass",
+        queue=analytics_queue._QUEUE, task_name=analytics_queue._TASK_NAME,
+        enabled=_analytics_enabled,
+        off_reason="analytics stream off (TURNOS_ANALYTICS not set)",
+        cadence=lambda: f"every {_analytics_minutes()} min",
+        register=_register_analytics, filesystem=False, outbound=False,
+        startup=True, exclusive=True,
+        rerun=("the day's public-schedule snapshot is replaced whole "
+               "(db_stream.replace_schedule) and skipped once the day has one "
+               "(has_snapshot); the pruning deletes rows already past the retention: "
+               "a re-run writes the same snapshot or nothing."),
+    ),
+    _JobSpec(
+        # The names are core/jobs.py's QUEUE and TASK (a test pins them): the worker module stays light.
+        id="heavy", label="on-demand heavy jobs (an order read or masked, a lab file read, a lab analysis)",
+        queue="heavy", task_name="jobs.run", kind="on_demand",
+        enabled=_heavy_enabled,
+        off_reason="no heavy process in TURNOS_WORKER_GROUPS",
+        cadence=lambda: "on demand: a request asks, the heavy process runs it (LISTEN/NOTIFY)",
+        register=_register_heavy, filesystem=True, outbound=True,
+        rerun=("each job is one job_results row: jobs.run claims it by "
+               "compare-and-set and writes the result only while the row is "
+               "still running, so a re-run after a dead worker reads again and "
+               "writes once, and a job failed `timeout` meanwhile is never "
+               "overwritten. The bodies write to their own row (the order's "
+               "reading, the lab upload's text, the masked copy under its "
+               "fingerprint): a second run repeats the paid AI call at worst, "
+               "never a second record or message."),
+    ),
+    _JobSpec(
+        # The same task on core/jobs.py's BULK_QUEUE: the long staff jobs, kept off the heavy slots.
+        id="bulk", label="long staff jobs (a translation, a group move, invitations, an import, the HSI resolver, a zip)",
+        queue="bulk", task_name="jobs.run", kind="bulk",
+        enabled=_bulk_enabled,
+        off_reason="no bulk process in TURNOS_WORKER_GROUPS (the long staff jobs go to the heavy process)",
+        cadence=lambda: "on demand: a staff action asks, the bulk process runs it (LISTEN/NOTIFY)",
+        register=_register_heavy, filesystem=True, outbound=True,
+        rerun=("the same jobs.run as the heavy process: one job_results row per job, "
+               "claimed by compare-and-set, a result written only while still running. "
+               "A staff body re-run after a dead worker repeats its own work (a group "
+               "move, an invitation) under its own guards; the answer is written once."),
+    ),
 )
 
 
 def _register_jobs(app):
-    """Composes every enabled `_JOBS` entry onto the ONE shared app, in
-    registry order, then the maintenance tasks (janitor + stalled-job
-    recovery, always on). Returns the queue names to consume — the
-    maintenance queue makes the list structurally non-empty."""
+    """Composes every enabled `_JOBS` entry of this process's group onto the
+    ONE shared app, in registry order. The `periodic` process then adds the
+    maintenance tasks (janitor + stalled-job recovery, always on, and the
+    ceiling of the heavy jobs while a heavy process is configured); its
+    janitor and recovery also sweep the queues of the other groups, whose
+    processes only consume. Returns the queue names to consume — for
+    `periodic` the maintenance queue makes the list structurally non-empty."""
+    group = _STATE.get("group", "periodic")
     colas = []
     for spec in _JOBS:
+        if _GROUP_OF_KIND[spec.kind] != group:
+            continue
         if not spec.enabled():
             _log(f"{spec.label}: {spec.off_reason}")
             continue
         spec.register(app)
         colas.append(spec.queue)
         _log(f"{spec.label}: {spec.cadence()}")
+    if group != "periodic":
+        return colas
     colas.append(_MAINT_QUEUE)
-    _register_janitor(app, colas)
-    _register_recovery(app, colas)
+    barridas = colas + [spec.queue for spec in _JOBS
+                        if _GROUP_OF_KIND[spec.kind] != "periodic" and spec.enabled()]
+    _register_janitor(app, barridas)
+    _register_recovery(app, barridas)
+    if _heavy_enabled():
+        _register_heavy_ceiling(app)
     # No EMR connector means no journal task, startup kick *or watchdog*.
     # Registering the periodic task only to make it no-op would still create
     # an EMR lifecycle surface in an unconfigured Core installation.
@@ -1574,7 +1753,9 @@ async def _run_opened_pool(app, colas, nombre, graceful, signal_state, running):
                  "recuperación al arrancar)")
             return
         try:
-            arrancados = await _defer_startup_jobs(app)
+            # The startup sweeps are the periodic process's; another group only consumes its queue.
+            arrancados = (await _defer_startup_jobs(app)
+                          if _STATE.get("group", "periodic") == "periodic" else 0)
             if arrancados:
                 _log(f"startup: {arrancados} barrido(s) inmediato(s) "
                      "encolado(s)")
@@ -1588,8 +1769,11 @@ async def _run_opened_pool(app, colas, nombre, graceful, signal_state, running):
         # flip, and `worker.run()` below are one synchronous
         # unit with no yield point between them (see docstring).
         app.perform_import_paths()  # matches run_worker_async's public contract
+        # listen_notify: a deferred job wakes the worker at once (Postgres NOTIFY); the 5 s
+        # polling stays as the safety net.
         running["worker"] = app._worker(
-            queues=colas, name=nombre, listen_notify=False,
+            queues=colas, name=nombre, listen_notify=True,
+            concurrency=_STATE.get("concurrency", 1),
             install_signal_handlers=False,
             shutdown_graceful_timeout=graceful)
         worker = running["worker"]
@@ -1857,7 +2041,37 @@ def _register_launch_signals(app):
     return _signals
 
 
-def main():
+def _register_heavy_ceiling(app):
+    """Every minute: the on-demand jobs running past their ceiling are failed `timeout` (core/jobs.py
+    `expire_overdue`) and their procrastinate jobs asked to abort. The abort is cooperative: the slot of the
+    heavy process frees when the body ends, bounded by its own timeouts (the OCR page, the model call).
+    The same minute asks again the patient's notices due again (notifications/outbox.py `relay`: after a
+    provider failure, or held behind an earlier notice of their request)."""
+
+    @app.periodic(cron="* * * * *")
+    @app.task(queue=_MAINT_QUEUE, name=_HEAVY_CEILING_TASK, retry=False)
+    async def _heavy_ceiling(timestamp):  # noqa: ANN001 — periodic tasks receive the unix ts
+        import asyncio
+        from app.core import jobs
+        from app.notifications import outbox
+        vencidos = await asyncio.to_thread(jobs.expire_overdue)
+        for job_id in vencidos:
+            try:
+                await app.job_manager.cancel_job_by_id_async(job_id, abort=True)
+            except Exception as e:  # noqa: BLE001 — the row is failed already; the job ends on its own
+                _log(f"techo heavy: job {job_id} no abortado ({log_pii.exc(e)})")
+        try:
+            avisos = await asyncio.to_thread(outbox.relay)
+        except Exception as e:  # noqa: BLE001 — the next minute asks again
+            _log(f"avisos pendientes no reencolados ({log_pii.exc(e)})")
+            avisos = 0
+        return {"vencidos": len(vencidos), "avisos": avisos}
+
+    return _heavy_ceiling
+
+
+def main(argv=None):
+    # `argv`: the process's arguments after the file name (`--group`, `--concurrency`).
     # Plain, synchronous SIGTERM/SIGINT handler, installed before ANY of
     # the bootstrap WITHIN THIS FUNCTION — including the `from core
     # import ...` line further down (independent-review finding: an
@@ -1974,7 +2188,7 @@ def main():
         # failure must restore the caller's original dispositions.
         from app.core import db, outbound_guard, queue_infra
         return _main_body(db, outbound_guard, queue_infra, signal_state,
-                          _handle_early_signal)
+                          _handle_early_signal, argv=argv)
     except KeyboardInterrupt:
         # Defense-in-depth, not the primary mechanism: with the counter +
         # _force_exit() fix above, no signal handler installed by THIS
@@ -2049,10 +2263,11 @@ def _step_validate_config(queue_infra, signal_state):
     # (a typo, a missing env line) exits 2: `python3 worker.py` being
     # directly runnable is not stronger than fail-closed data safety — a
     # manual one-shot run must state its mode explicitly.
-    if queue_infra.worker_mode() != "1":
+    if queue_infra.worker_mode() not in ("1", "service"):
         _log(f"TURNOS_QUEUE_WORKER={settings.ProcessSettings.current().queue_worker!r} "
              "no es un modo válido — el worker sólo corre con '1' "
-             "(supervisado por asgi_main); configuración inválida (exit 2)")
+             "(supervisado por asgi_main) o 'service' (supervisado por "
+             "app.worker_service); configuración inválida (exit 2)")
         return EXIT_CONFIG
 
     # Error tracking inside the worker (TURNOS_SENTRY_SIGNALS + TURNOS_SENTRY_DSN, both needed): the failure
@@ -2142,7 +2357,10 @@ def _step_prepare_queue(db, queue_infra, signal_state):
 
     if signal_state.stop_requested:
         return _stop_before("building the queue app"), None, None
-    app = queue_infra.build_app()
+    # Each slot fetches and acknowledges its jobs; one more for the LISTEN, one for the heartbeat
+    # (the default pool of 3 is that for one slot).
+    pool = _STATE.get("concurrency", 1) + 2
+    app = queue_infra.build_app() if pool <= 3 else queue_infra.build_app(max_pool_size=pool)
     _await_settings_db(signal_state)
     if signal_state.stop_requested:
         return _stop_before("registering queue jobs"), None, None
@@ -2155,6 +2373,41 @@ def _step_prepare_queue(db, queue_infra, signal_state):
     if colas == [_MAINT_QUEUE]:
         _log("ningún job de negocio habilitado — sólo mantenimiento")
     return None, app, colas
+
+
+def _step_group(argv, queue_infra, signal_state):
+    """Ladder step 3: which process this is — `--group` (default `periodic`, the
+    worker as it always ran) and `--concurrency` (default: the group's number in
+    TURNOS_WORKER_GROUPS). An argument that does not parse, or a group the
+    installation does not configure, is a configuration error (exit 2): the
+    supervisor only starts the configured groups."""
+    _STATE["group"], _STATE["concurrency"] = "periodic", 1
+    if signal_state.stop_requested:
+        return _stop_before("reading the process group")
+    args, group, concurrency = list(argv or ()), "periodic", None
+    try:
+        while args:
+            flag = args.pop(0)
+            if flag == "--group":
+                group = args.pop(0)
+            elif flag == "--concurrency":
+                concurrency = int(args.pop(0))
+            else:
+                raise ValueError(flag)
+    except (IndexError, ValueError):
+        _log("argumentos inválidos (sólo --group <grupo> y --concurrency <n>) — salida permanente (exit 2)")
+        return EXIT_CONFIG
+    configured = dict(queue_infra.worker_groups())
+    if group not in configured:
+        _log(f"el grupo {group!r} no está en TURNOS_WORKER_GROUPS — salida permanente (exit 2)")
+        return EXIT_CONFIG
+    concurrency = configured[group] if concurrency is None else concurrency
+    if not 1 <= concurrency <= queue_infra.MAX_GROUP_CONCURRENCY:
+        _log(f"concurrencia {concurrency} fuera de 1..{queue_infra.MAX_GROUP_CONCURRENCY} — "
+             "salida permanente (exit 2)")
+        return EXIT_CONFIG
+    _STATE["group"], _STATE["concurrency"] = group, concurrency
+    return None
 
 
 def _step_run_worker(app, colas, signal_state, early_signal_handler):
@@ -2173,7 +2426,9 @@ def _step_run_worker(app, colas, signal_state, early_signal_handler):
             httpd.shutdown()
         return _stop_before("entering the async worker")
 
-    nombre = f"turnos-{socket.gethostname()}-{os.getpid()}"
+    group = _STATE.get("group", "periodic")
+    nombre = (f"turnos-{socket.gethostname()}-{os.getpid()}" if group == "periodic"
+              else f"turnos-{group}-{socket.gethostname()}-{os.getpid()}")
     _STATE["queues"] = list(colas)
     _log(f"worker '{nombre}' arrancando (colas: {', '.join(colas) or '—'})")
     if signal_state.stop_requested:
@@ -2224,7 +2479,7 @@ def _step_run_worker(app, colas, signal_state, early_signal_handler):
 
 
 def _main_body(db, outbound_guard, queue_infra, signal_state=None,
-               early_signal_handler=None):
+               early_signal_handler=None, argv=None):
     """The original body of main() — split out so the early-signal-handler
     install/restore above can wrap it in a single try/finally without
     re-indenting the whole function. Not called directly by anything else;
@@ -2233,14 +2488,18 @@ def _main_body(db, outbound_guard, queue_infra, signal_state=None,
     early_installed) by accident.
 
     A short ladder of steps, each returning an exit code to stop with or
-    None to go on: kill switch, configuration gates, DATABASE_URL + schema
-    + queue app + jobs, then the health server and the worker loop. Every
-    step checks for a pending signal at its own bounded boundaries."""
+    None to go on: kill switch, configuration gates, the process group,
+    DATABASE_URL + schema + queue app + jobs, then the health server and the
+    worker loop. Every step checks for a pending signal at its own bounded
+    boundaries."""
     signal_state = signal_state or _SignalState()
     code = _step_outbound_guard(outbound_guard, signal_state)
     if code is not None:
         return code
     code = _step_validate_config(queue_infra, signal_state)
+    if code is not None:
+        return code
+    code = _step_group(argv, queue_infra, signal_state)
     if code is not None:
         return code
     code, app, colas = _step_prepare_queue(db, queue_infra, signal_state)
@@ -2267,4 +2526,4 @@ if __name__ == "__main__":
     # Every log record and uncaught exception of this process loses its
     # message: a failed job's error echoes what it was given (core/log_pii).
     log_pii.install()
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

@@ -56,12 +56,14 @@ def _known_ids(tipo):
 def _stored(ent):
     """(ids with a photo on disk, number of names ignored) for entity `ent`."""
     folder = doctor_photos._dir(ent)
-    ids, ignored = set(), 0
+    ids, ignored = set(doctor_photos.stored_ids(ent)), 0  # core/file_store: `<id>/<version>…`
     if not os.path.isdir(folder):
         return ids, ignored
     for name in os.listdir(folder):
         if name.startswith("."):
             continue  # .originals is read below; temporary and hidden files are not photos
+        if name in ids:
+            continue  # the store's folder of an id (local backend)
         stem, _dot, ext = name.rpartition(".")
         if (ext in doctor_photos._EXTS and doctor_photos._SAFE_ID_RE.fullmatch(stem)
                 and not os.path.isdir(os.path.join(folder, name))):

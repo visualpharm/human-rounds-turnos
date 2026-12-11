@@ -17,6 +17,11 @@ value would resolve to nothing.
 
 - Create a new application and PostgreSQL database. Do not reuse the Pinamar
   production database or its persistent volume.
+- Give the app its own persistent storage on `/app/data` (Coolify:
+  `<app uuid>-turnos-app-data`, never the Pinamar one). Without it a deploy
+  loses the orders and lab files visitors uploaded while their rows stay in
+  the database. A stale `/app/data/turnos.env` on it never outranks the
+  Coolify environment or the demo's safety locks.
 - Set `TURNOS_DEMO_MODE=1`.
 - Set `TURNOS_WEBDATA_DIR=/app/packs/example-town`.
 - Set `TURNOS_PUBLIC_ORIGIN` to the public demo origin.
@@ -38,10 +43,20 @@ override settings saved through the demo admin:
 - Conversational chat uses the real model through its dedicated capped key.
 - Referral/OCR and visitor intake AI use deterministic fake providers;
   uploaded documents and anything a public visitor types are not sent to the
-  chat provider. The one exception is the versioned, fully fictional Sofía
-  Herrera questionnaire: the daily seed sends that transcript through the
-  real intake-analysis pipeline so the doctor console demonstrates an actual
-  AI-generated brief and records the model that produced it.
+  chat provider. The visitor's interview still routes an explicit alarm sign
+  («chest pain and cannot breathe», «me duele el pecho y no puedo respirar»)
+  to the emergency answer: that is the rule scanner (`redflags.py` through
+  `dialogue.urgent_now`), which runs before any model and knows Spanish and
+  English; the scripted questions follow the language of the conversation.
+  The one exception is six versioned, fully fictional questionnaires — Sofía
+  Herrera's and the five of `PACIENTES_TRIAJE`, who fill the demo doctor's day
+  from «go to the emergency room» to a planned control: the seed sends each
+  transcript through the real intake-analysis pipeline so the doctor console
+  demonstrates actual AI-generated briefs and records the model that produced
+  them. The model is asked once per version of a questionnaire: a reseed
+  reads the stored analysis before deleting it and writes it back when the
+  transcript is word for word the same (`_recordar_analisis`); an edited
+  transcript, a fallback analysis or a full reset asks again.
 - Catalogue translation uses the real model (`TURNOS_FAKE_TRANSLATE=0`).
   It only ever sends the installation's own published service names, center
   descriptions and specialty labels — no visitor data — and a faked
@@ -59,6 +74,19 @@ links to the patient account, doctor console and management panel, and exposes
 the enabled ES/EN selector. `Gestión` opens `/admin/demo-access`, creates a signed
 sandbox session and redirects to the real `/admin` interface. This route does
 not exist unless demo mode is enabled.
+
+The bar's fourth link, `Zoonosis`, opens `/admin/demo-zoonosis-access`: a
+session of the animals center's own administrator (operator `zoonosis`, role
+`zoonosis_admin`, held to the `sampleton-zoonosis` center), landing on
+`/admin/solicitudes`. It sees the castration requests and the animals of that
+center and nothing of the hospital; the hospital's demo administrator sees no
+animal and no request of the center. The center's veterinarian has an entry
+too, by address only — `/admin/demo-vet-access` (operator `veterinaria`, role
+`medico`, linked to the center's doctor), landing on «Hoy». Both addresses are
+named in `/api/demo` as `zoonosis_url` and `vet_url`. Every demo session is
+read-only and asks for no second factor; either entry answers 503
+(`demo_zoonosis_not_seeded`, `demo_vet_not_seeded`) until its account is
+seeded. On a phone the panel's bar lays its four links out in two rows of two.
 
 The admin notice links back to the patient site and explains that changes may
 be reset. Public visitors never receive or enter a shared password.
@@ -92,6 +120,18 @@ and a read-back of the current demo day. Missing, partial, failed, stale or
 unreadable records are visibly non-green. This status exposes no demo records,
 configuration or credentials, and it does not exist outside demo mode.
 
+The featured doctor's own today follows the clock, so the day view reads as a
+working day at any hour (2026-11-29): from noon to the evening its rows hold
+the agenda's hours; before noon the day starts four hours before "now" (never
+before midnight), and in the evening it slides so two patients are always
+still to come, inside today's date. The tick that keeps arrivals alive
+(`_asegurar_llegadas_demo`) re-times the rows; the number of rows already
+started grows with the clock (an hour another row of the doctor holds is
+skipped, so it may step back by one when such an hour passes).
+Those rows may therefore sit outside the agenda's hours; every other doctor
+and every other day stays on real agenda slots. Right after midnight only the
+first one to three rows have started.
+
 The day itself is generated from the doctors' own agendas for that date, not
 from fixed hours: every appointment lands on a slot that actually exists,
 roughly one slot in seven stays free (there has to be something to give away
@@ -109,13 +149,27 @@ page, the booking slots, the day queue and the printed day sheet show the
 same hours. Services without an agenda (laboratory, X-ray) get appointments
 only on the days their hours name: Monday to Friday.
 
+The requests list reads as today's work: a pending demo request is seeded
+minutes to about 30 hours old, each at its own minute, and the same tick
+(`seed_demo_all._asegurar_pendientes_frescos`) brings one that outlived its
+ceiling back to a few minutes ago — pending rows never pile up between
+reseeds; decided rows keep their place in the 90-day history. Most history
+rows carry a sample order from `packs/example-town/ordenes-demo/` that fits
+their service; general medicine gets handwritten referrals, one doubtful note
+and two different non-referrals (a pharmacy receipt, a laboratory report).
+
 Besides the day rollover, every tick of the same daemon (five minutes) runs
 the **showcase keep-alive** (`seed_demo_all._asegurar_catalogo_demo` +
 `_asegurar_turno_destacado`, wired in `demo_refresh._mantener_escenarios`).
 It re-asserts the demo's own catalog overlay — the walkthrough service
 (`medicina-general-riverside-clinic`) open every day 8–20, symptom capture on
-for its doctor (`entrevista_habilitada`) — and keeps Sofía Herrera's
-walkthrough alive at any hour: her same-day appointment with the demo doctor
+for its doctor (`entrevista_habilitada`) — and keeps the showcase patients
+(`_DNIS_VITRINA`: Sofía Herrera and the five of `PACIENTES_TRIAJE`) on his
+day at any hour. The five triage patients hold the day's FIRST free slots
+(`_turno_de_triaje`), whatever hour the seed runs at, so they open the day
+list — it is ordered by hour — in the morning and after an evening reseed
+alike; each keeps that slot (a cancelled one comes back in place; a lapsed
+one stays where it is, so the six never take each other's slots). For Sofía Herrera's walkthrough: her same-day appointment with the demo doctor
 stays approved and, while his agenda has a slot left, ahead of the clock (a
 lapsed slot moves to the next free one of the same day; after the day's last
 slot it stays where it was, on today's list — never tomorrow's, never a slot
@@ -133,6 +187,37 @@ patients is that patient — one person, one account. The overlay's `horario`
 is a parsed string and names the days the way the pack does («Lunes a
 domingo de 8 a 20 h»).
 
+### The animals center (Zoonosis)
+
+The seed gives the pack's animals center a world of its own, apart from the
+hospital's queue, history and agendas:
+
+- **A veterinarian** (`mendez-laura`, specialty «Veterinaria», Monday to
+  Friday 9–13) as a catalog overlay row; the pack is not edited. The
+  keep-alive re-asserts her with the rest of the overlay. Her windows name no
+  service and she has no cluster, so she joins no service's pool: castrations
+  are asked for the service, as the pack alone offers them. «Veterinaria» is
+  not in the pack's closed specialty list, so the panel asks for a listed
+  specialty if the installation owner edits her card.
+- **Two operators**, `zoonosis` and `veterinaria`, asserted on every seed
+  (before the «day is covered» check). Each gets a random password once and
+  keeps it across reseeds — nobody signs in with it, and a reseed must not end
+  a visitor's session; a role or center somebody changed is put back.
+- **Seven animals**: the walkthrough patient holds a neutered cat (the «already
+  neutered» refusal is hers to show) and a dog she can still book for; five
+  more accounts hold one animal each.
+- **Six castration requests**, each with the animal's snapshot and the answers
+  to the pre-surgery questions: two pending, three approved on the coming
+  weekdays (assigned to the veterinarian, so her «Hoy» has work on a weekday)
+  and one attended three weeks ago, which is what marked the cat neutered.
+
+A castration never counts towards «the day is covered»
+(`seed_demo_all.cola_del_dia` leaves rows with an animal out), and the
+hospital's agendas and doctor accounts skip the doctors of an animals center.
+When a deploy finds the day already covered, the animals and their requests
+are seeded on their own if they are missing. A marked delete and the reset
+take `patient_animals` before the accounts that own them.
+
 ## Verification
 
 Before publishing, verify:
@@ -143,8 +228,8 @@ Before publishing, verify:
 3. `/admin/demo-access` redirects to `/admin` and `/api/admin/whoami` identifies
    the user as `demo` with the `admin` role.
 4. The application has no HSI, email or WhatsApp credentials. Its dedicated,
-   capped AI key handles the conversational assistant and the single fictional
-   seeded questionnaire; referral/OCR and visitor intake remain deterministic.
+   capped AI key handles the conversational assistant and the six fictional
+   seeded questionnaires; referral/OCR and visitor intake remain deterministic.
 5. `/app` redirects to `/`, while `POST /api/login`, `/api/book` and
    `/api/cancel` return `404 no_disponible_en_demo`.
 6. The public and admin pages have no horizontal overflow at 360, 390, 768,
@@ -157,7 +242,9 @@ Before publishing, verify:
 9. `/admin/demo-doctor-access` lands on `/admin/cola` («Hoy»), and Sofía
    Herrera's card there shows the «Síntomas» block and an «Iniciar consulta»
    that opens `/admin/consult` — at any hour of the day, not only before her
-   slot.
+   slot. The same list holds the five patients of `PACIENTES_TRIAJE`, each
+   with a triage chip in «Síntomas» (the first one Rojo, the second at least
+   Naranja: the rule floor) and a brief in the card.
 10. From `/account/demo-access` the walkthrough appointment offers
    «Cancelar turno» and «Al calendario»; after cancelling it, it is back
    within five minutes (the keep-alive tick).
@@ -165,3 +252,10 @@ Before publishing, verify:
    the name in the reading's `paciente` field matches the picture, and an
    image that prints no DNI closes on the name («el nombre del paciente
    coincide»), never a wrong DNI.
+12. `/admin/demo-zoonosis-access` lands on `/admin/solicitudes` as `zoonosis`
+   (`zoonosis_admin`): the list holds castration requests only, each naming
+   its animal, and «Animales» lists the seeded animals. `/admin/demo-access`
+   shows none of them.
+13. `/admin/demo-vet-access` lands on «Hoy» as `veterinaria`; on a weekday her
+   day holds approved castrations. A write from either session answers
+   `403 demo_solo_lectura`.

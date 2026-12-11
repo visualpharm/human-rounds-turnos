@@ -19,7 +19,121 @@ test('the patient picker shows the holder by name, with "Me" only as a last reso
   // personName(p) for every option; "Me" stays only as the fallback when the
   // session carries no name (personName returns "", never a dash — a
   // dependent without one is shown by DNI).
-  assert.match(src, /var nom = personName\(p\);\s*\n\s*if \(!nom\) nom = i === 0 \? T\("service\.patient\.myself", null, "Yo"\) : "DNI " \+ formatDni\(p\.dni\);\s*\n\s*return '<button type="button" class="wz-center-choice" data-i="' \+ i \+ '">' \+ esc\(nom\)/);
+  // The holder is told by identity (p === u), not by place: the list holds only
+  // who the service attends, so its first row may be a dependent (round 26, J3).
+  assert.match(src, /var nom = personName\(p\);\s*\n\s*if \(!nom\) nom = p === u \? T\("service\.patient\.myself", null, "Yo"\) : "DNI " \+ formatDni\(p\.dni\);\s*\n[\s\S]{0,200}?return '<button type="button" class="wz-center-choice" data-i="' \+ i \+ '">' \+ esc\(nom\)/);
+});
+
+/* Usability round 5, #32: a dependent in the picker and in «Para …» carries
+   the relationship the patient chose («Rosa Prueba · Madre»), from the ONE
+   label dependents.mjs owns (vinculoMeta: empty for «otro»), never a second
+   mapping in the wizard. */
+test('the patient picker and the Confirmá sentence name the relationship of a dependent', () => {
+  assert.match(deps, /function vinculoMeta\(v\)/);
+  assert.match(deps, /export \{[^}]*vinculoMeta[^}]*\}/);
+  assert.match(src, /function vinculoDe\(p\) \{[\s\S]{0,300}?Dependents\.vinculoMeta\(p\.vinculo\)/);
+  // the holder never gets one; a dependent's goes after the name
+  assert.match(src, /var rel = p === u \? "" : vinculoDe\(p\);/);
+  assert.match(src, /esc\(nom\) \+ \(rel \? ", " \+ esc\(rel\) : ""\) \+ "<\/button>"/);
+  assert.match(src, /var relHtml = paraHtml && paciente !== wiz\.usuario \? vinculoDe\(paciente\) : "";/);
+  // the picker waits for the module that owns the label when a dependent is listed
+  // (and, since round 26, when the service has an age limit: the same module owns who fits)
+  assert.match(src, /if \(Dependents \|\| \(!\(deps \|\| \[\]\)\.length && !conLimiteDeEdad\(\)\)\) \{ paintPicker\(picker\); return; \}/);
+  // no second relationship mapping in the wizard
+  assert.doesNotMatch(src, /"Madre"/);
+});
+
+/* BEHAVIORAL (review of round 5): «Cambiar paciente» waits for dependents.mjs
+   before it paints the picker. While that import is in flight the person can
+   leave Confirmá or the step can re-render: the late answer must not paint
+   over a step that is gone (the guard stepAgregarPaciente / stepElegirPaciente
+   use), and a failed import paints the picker — names only — instead of
+   throwing. The real click handler is pulled out of service.mjs and driven
+   with stubs. */
+function changeHandler() {
+  const m = src.match(/change\.addEventListener\("click", function \(\) \{\n([\s\S]*?)\n      \}\);\n      function paintPicker\(picker\) \{/);
+  assert.ok(m, 'could not find the «Cambiar paciente» click handler in service.mjs');
+  return m[1];
+}
+
+function runChange({ deps, loaded, settle, ageLimit = false }) {
+  const picker = { id: 'picker' };
+  const world = {
+    painted: [], attached: true, current: picker, pending: null,
+    currentStep: 'confirm',
+    Dependents: loaded ? {} : null,
+    deps,
+    conLimiteDeEdad: () => ageLimit,
+    host: { contains: (n) => world.attached && n === picker },
+    $: () => world.current,
+    paintPicker: (p) => { world.painted.push(p); },
+    loadDependents: () => {
+      world.pending = new Promise((resolve, reject) => { world.settle = settle === 'reject' ? reject : resolve; });
+      return world.pending;
+    },
+  };
+  vm.runInNewContext('click = function () {\n' + changeHandler() + '\n};', world);
+  world.click();
+  return { world, picker };
+}
+const settled = () => new Promise((r) => setImmediate(r));
+
+test('«Cambiar paciente» paints at once when no dependent is listed or the module is loaded', () => {
+  let { world, picker } = runChange({ deps: [], loaded: false });
+  assert.deepEqual(world.painted, [picker]);
+  assert.equal(world.pending, null, 'no dependent to label: the module is not fetched');
+  ({ world, picker } = runChange({ deps: [{ dni: '1' }], loaded: true }));
+  assert.deepEqual(world.painted, [picker]);
+});
+
+test('«Cambiar paciente» of a service with an age limit waits for the module that owns who fits', async () => {
+  const { world, picker } = runChange({ deps: [], loaded: false, ageLimit: true });
+  assert.deepEqual(world.painted, [], 'nobody is listed before the age rule is there');
+  world.settle({});
+  await settled();
+  assert.deepEqual(world.painted, [picker]);
+});
+
+test('«Cambiar paciente» paints after the module arrives, with the picker it found', async () => {
+  const { world, picker } = runChange({ deps: [{ dni: '1' }], loaded: false });
+  assert.deepEqual(world.painted, [], 'waits for the module that owns the label');
+  world.settle({});
+  await settled();
+  assert.deepEqual(world.painted, [picker]);
+});
+
+test('a late module never paints the picker over a step that is gone', async () => {
+  for (const leave of [
+    (w) => { w.currentStep = 'horario'; },          // went back to another step
+    (w) => { w.attached = false; },                 // the step was replaced
+    (w) => { w.current = { id: 'another' }; },      // Confirmá was painted again
+  ]) {
+    const { world } = runChange({ deps: [{ dni: '1' }], loaded: false });
+    leave(world);
+    world.settle({});
+    await settled();
+    assert.deepEqual(world.painted, []);
+  }
+});
+
+test('a failed import paints the picker without labels, and a stale one stays quiet', async () => {
+  let { world, picker } = runChange({ deps: [{ dni: '1' }], loaded: false, settle: 'reject' });
+  world.settle(new Error('import failed'));
+  await settled();
+  assert.deepEqual(world.painted, [picker]);
+  ({ world, picker } = runChange({ deps: [{ dni: '1' }], loaded: false, settle: 'reject' }));
+  world.currentStep = 'horario';
+  world.settle(new Error('import failed'));
+  await settled();
+  assert.deepEqual(world.painted, []);
+});
+
+test('the picker paints names only while the relationship module is missing', () => {
+  // vinculoDe is what the picker asks for the label: no module, no label, no throw.
+  const m = src.match(/function vinculoDe\(p\) \{[\s\S]*?\n    \}/);
+  assert.ok(m);
+  const vinculoDe = vm.runInNewContext('var Dependents = null; (' + m[0] + ')', {});
+  assert.equal(vinculoDe({ vinculo: 'madre' }), '');
 });
 
 test('"Ingresá con otra cuenta" sits in the picker, before Cancel', () => {

@@ -1,0 +1,705 @@
+{
+ "hoy": "2026-11-15",
+ "cases": [
+  {
+   "lang": "es",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "17:00",
+   "out": "Mar 24 nov, 17:00"
+  },
+  {
+   "lang": "es",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "Mar 24 nov"
+  },
+  {
+   "lang": "es",
+   "kind": "corta",
+   "dia": "2027-01-05",
+   "hora": "10:00",
+   "out": "Mar 5 ene 2027, 10:00"
+  },
+  {
+   "lang": "es",
+   "kind": "corta",
+   "dia": "2026-11-15",
+   "hora": "08:00",
+   "out": "Hoy, 08:00"
+  },
+  {
+   "lang": "es",
+   "kind": "corta",
+   "dia": "2026-11-16",
+   "hora": "08:00",
+   "out": "Mañana, 08:00"
+  },
+  {
+   "lang": "es",
+   "kind": "semana",
+   "dia": "2026-11-18",
+   "hora": "08:00",
+   "out": "Mié 18, 08:00"
+  },
+  {
+   "lang": "es",
+   "kind": "semana",
+   "dia": "2026-11-21",
+   "hora": "",
+   "out": "Sáb 21"
+  },
+  {
+   "lang": "es",
+   "kind": "semana",
+   "dia": "2026-11-22",
+   "hora": "08:00",
+   "out": "Dom 22 nov, 08:00"
+  },
+  {
+   "lang": "es",
+   "kind": "fija",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "Mar 24 nov"
+  },
+  {
+   "lang": "es",
+   "kind": "fija",
+   "dia": "2027-01-05",
+   "hora": "",
+   "out": "Mar 5 ene 2027"
+  },
+  {
+   "lang": "en",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "17:00",
+   "out": "Tue 24 Nov, 17:00"
+  },
+  {
+   "lang": "en",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "Tue 24 Nov"
+  },
+  {
+   "lang": "en",
+   "kind": "corta",
+   "dia": "2027-01-05",
+   "hora": "10:00",
+   "out": "Tue 5 Jan 2027, 10:00"
+  },
+  {
+   "lang": "en",
+   "kind": "corta",
+   "dia": "2026-11-15",
+   "hora": "08:00",
+   "out": "Today, 08:00"
+  },
+  {
+   "lang": "en",
+   "kind": "corta",
+   "dia": "2026-11-16",
+   "hora": "08:00",
+   "out": "Tomorrow, 08:00"
+  },
+  {
+   "lang": "en",
+   "kind": "semana",
+   "dia": "2026-11-18",
+   "hora": "08:00",
+   "out": "Wed 18, 08:00"
+  },
+  {
+   "lang": "en",
+   "kind": "semana",
+   "dia": "2026-11-21",
+   "hora": "",
+   "out": "Sat 21"
+  },
+  {
+   "lang": "en",
+   "kind": "semana",
+   "dia": "2026-11-22",
+   "hora": "08:00",
+   "out": "Sun 22 Nov, 08:00"
+  },
+  {
+   "lang": "en",
+   "kind": "fija",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "Tue 24 Nov"
+  },
+  {
+   "lang": "en",
+   "kind": "fija",
+   "dia": "2027-01-05",
+   "hora": "",
+   "out": "Tue 5 Jan 2027"
+  },
+  {
+   "lang": "pt",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "17:00",
+   "out": "Ter 24 nov, 17:00"
+  },
+  {
+   "lang": "pt",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "Ter 24 nov"
+  },
+  {
+   "lang": "pt",
+   "kind": "corta",
+   "dia": "2027-01-05",
+   "hora": "10:00",
+   "out": "Ter 5 jan 2027, 10:00"
+  },
+  {
+   "lang": "pt",
+   "kind": "corta",
+   "dia": "2026-11-15",
+   "hora": "08:00",
+   "out": "Hoje, 08:00"
+  },
+  {
+   "lang": "pt",
+   "kind": "corta",
+   "dia": "2026-11-16",
+   "hora": "08:00",
+   "out": "Amanhã, 08:00"
+  },
+  {
+   "lang": "pt",
+   "kind": "semana",
+   "dia": "2026-11-18",
+   "hora": "08:00",
+   "out": "Qua 18, 08:00"
+  },
+  {
+   "lang": "pt",
+   "kind": "semana",
+   "dia": "2026-11-21",
+   "hora": "",
+   "out": "Sáb 21"
+  },
+  {
+   "lang": "pt",
+   "kind": "semana",
+   "dia": "2026-11-22",
+   "hora": "08:00",
+   "out": "Dom 22 nov, 08:00"
+  },
+  {
+   "lang": "pt",
+   "kind": "fija",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "Ter 24 nov"
+  },
+  {
+   "lang": "pt",
+   "kind": "fija",
+   "dia": "2027-01-05",
+   "hora": "",
+   "out": "Ter 5 jan 2027"
+  },
+  {
+   "lang": "fr",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "17:00",
+   "out": "Mar 24 nov., 17:00"
+  },
+  {
+   "lang": "fr",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "Mar 24 nov."
+  },
+  {
+   "lang": "fr",
+   "kind": "corta",
+   "dia": "2027-01-05",
+   "hora": "10:00",
+   "out": "Mar 5 janv. 2027, 10:00"
+  },
+  {
+   "lang": "fr",
+   "kind": "corta",
+   "dia": "2026-11-15",
+   "hora": "08:00",
+   "out": "Aujourd'hui, 08:00"
+  },
+  {
+   "lang": "fr",
+   "kind": "corta",
+   "dia": "2026-11-16",
+   "hora": "08:00",
+   "out": "Demain, 08:00"
+  },
+  {
+   "lang": "fr",
+   "kind": "semana",
+   "dia": "2026-11-18",
+   "hora": "08:00",
+   "out": "Mer 18, 08:00"
+  },
+  {
+   "lang": "fr",
+   "kind": "semana",
+   "dia": "2026-11-21",
+   "hora": "",
+   "out": "Sam 21"
+  },
+  {
+   "lang": "fr",
+   "kind": "semana",
+   "dia": "2026-11-22",
+   "hora": "08:00",
+   "out": "Dim 22 nov., 08:00"
+  },
+  {
+   "lang": "fr",
+   "kind": "fija",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "Mar 24 nov."
+  },
+  {
+   "lang": "fr",
+   "kind": "fija",
+   "dia": "2027-01-05",
+   "hora": "",
+   "out": "Mar 5 janv. 2027"
+  },
+  {
+   "lang": "it",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "17:00",
+   "out": "Mar 24 nov, 17:00"
+  },
+  {
+   "lang": "it",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "Mar 24 nov"
+  },
+  {
+   "lang": "it",
+   "kind": "corta",
+   "dia": "2027-01-05",
+   "hora": "10:00",
+   "out": "Mar 5 gen 2027, 10:00"
+  },
+  {
+   "lang": "it",
+   "kind": "corta",
+   "dia": "2026-11-15",
+   "hora": "08:00",
+   "out": "Oggi, 08:00"
+  },
+  {
+   "lang": "it",
+   "kind": "corta",
+   "dia": "2026-11-16",
+   "hora": "08:00",
+   "out": "Domani, 08:00"
+  },
+  {
+   "lang": "it",
+   "kind": "semana",
+   "dia": "2026-11-18",
+   "hora": "08:00",
+   "out": "Mer 18, 08:00"
+  },
+  {
+   "lang": "it",
+   "kind": "semana",
+   "dia": "2026-11-21",
+   "hora": "",
+   "out": "Sab 21"
+  },
+  {
+   "lang": "it",
+   "kind": "semana",
+   "dia": "2026-11-22",
+   "hora": "08:00",
+   "out": "Dom 22 nov, 08:00"
+  },
+  {
+   "lang": "it",
+   "kind": "fija",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "Mar 24 nov"
+  },
+  {
+   "lang": "it",
+   "kind": "fija",
+   "dia": "2027-01-05",
+   "hora": "",
+   "out": "Mar 5 gen 2027"
+  },
+  {
+   "lang": "de",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "17:00",
+   "out": "Di. 24 Nov., 17:00"
+  },
+  {
+   "lang": "de",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "Di. 24 Nov."
+  },
+  {
+   "lang": "de",
+   "kind": "corta",
+   "dia": "2027-01-05",
+   "hora": "10:00",
+   "out": "Di. 5 Jan. 2027, 10:00"
+  },
+  {
+   "lang": "de",
+   "kind": "corta",
+   "dia": "2026-11-15",
+   "hora": "08:00",
+   "out": "Heute, 08:00"
+  },
+  {
+   "lang": "de",
+   "kind": "corta",
+   "dia": "2026-11-16",
+   "hora": "08:00",
+   "out": "Morgen, 08:00"
+  },
+  {
+   "lang": "de",
+   "kind": "semana",
+   "dia": "2026-11-18",
+   "hora": "08:00",
+   "out": "Mi. 18, 08:00"
+  },
+  {
+   "lang": "de",
+   "kind": "semana",
+   "dia": "2026-11-21",
+   "hora": "",
+   "out": "Sa. 21"
+  },
+  {
+   "lang": "de",
+   "kind": "semana",
+   "dia": "2026-11-22",
+   "hora": "08:00",
+   "out": "So. 22 Nov., 08:00"
+  },
+  {
+   "lang": "de",
+   "kind": "fija",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "Di. 24 Nov."
+  },
+  {
+   "lang": "de",
+   "kind": "fija",
+   "dia": "2027-01-05",
+   "hora": "",
+   "out": "Di. 5 Jan. 2027"
+  },
+  {
+   "lang": "ru",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "17:00",
+   "out": "\u0412\u0442 24 \u043d\u043e\u044f\u0431., 17:00"
+  },
+  {
+   "lang": "ru",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "\u0412\u0442 24 \u043d\u043e\u044f\u0431."
+  },
+  {
+   "lang": "ru",
+   "kind": "corta",
+   "dia": "2027-01-05",
+   "hora": "10:00",
+   "out": "\u0412\u0442 5 \u044f\u043d\u0432. 2027, 10:00"
+  },
+  {
+   "lang": "ru",
+   "kind": "corta",
+   "dia": "2026-11-15",
+   "hora": "08:00",
+   "out": "\u0421\u0435\u0433\u043e\u0434\u043d\u044f, 08:00"
+  },
+  {
+   "lang": "ru",
+   "kind": "corta",
+   "dia": "2026-11-16",
+   "hora": "08:00",
+   "out": "\u0417\u0430\u0432\u0442\u0440\u0430, 08:00"
+  },
+  {
+   "lang": "ru",
+   "kind": "semana",
+   "dia": "2026-11-18",
+   "hora": "08:00",
+   "out": "\u0421\u0440 18, 08:00"
+  },
+  {
+   "lang": "ru",
+   "kind": "semana",
+   "dia": "2026-11-21",
+   "hora": "",
+   "out": "\u0421\u0431 21"
+  },
+  {
+   "lang": "ru",
+   "kind": "semana",
+   "dia": "2026-11-22",
+   "hora": "08:00",
+   "out": "\u0412\u0441 22 \u043d\u043e\u044f\u0431., 08:00"
+  },
+  {
+   "lang": "ru",
+   "kind": "fija",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "\u0412\u0442 24 \u043d\u043e\u044f\u0431."
+  },
+  {
+   "lang": "ru",
+   "kind": "fija",
+   "dia": "2027-01-05",
+   "hora": "",
+   "out": "\u0412\u0442 5 \u044f\u043d\u0432. 2027"
+  },
+  {
+   "lang": "uk",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "17:00",
+   "out": "\u0412\u0442 24 \u043b\u0438\u0441\u0442, 17:00"
+  },
+  {
+   "lang": "uk",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "\u0412\u0442 24 \u043b\u0438\u0441\u0442"
+  },
+  {
+   "lang": "uk",
+   "kind": "corta",
+   "dia": "2027-01-05",
+   "hora": "10:00",
+   "out": "\u0412\u0442 5 \u0441\u0456\u0447 2027, 10:00"
+  },
+  {
+   "lang": "uk",
+   "kind": "corta",
+   "dia": "2026-11-15",
+   "hora": "08:00",
+   "out": "\u0421\u044c\u043e\u0433\u043e\u0434\u043d\u0456, 08:00"
+  },
+  {
+   "lang": "uk",
+   "kind": "corta",
+   "dia": "2026-11-16",
+   "hora": "08:00",
+   "out": "\u0417\u0430\u0432\u0442\u0440\u0430, 08:00"
+  },
+  {
+   "lang": "uk",
+   "kind": "semana",
+   "dia": "2026-11-18",
+   "hora": "08:00",
+   "out": "\u0421\u0440 18, 08:00"
+  },
+  {
+   "lang": "uk",
+   "kind": "semana",
+   "dia": "2026-11-21",
+   "hora": "",
+   "out": "\u0421\u0431 21"
+  },
+  {
+   "lang": "uk",
+   "kind": "semana",
+   "dia": "2026-11-22",
+   "hora": "08:00",
+   "out": "\u041d\u0434 22 \u043b\u0438\u0441\u0442, 08:00"
+  },
+  {
+   "lang": "uk",
+   "kind": "fija",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "\u0412\u0442 24 \u043b\u0438\u0441\u0442"
+  },
+  {
+   "lang": "uk",
+   "kind": "fija",
+   "dia": "2027-01-05",
+   "hora": "",
+   "out": "\u0412\u0442 5 \u0441\u0456\u0447 2027"
+  },
+  {
+   "lang": "ja",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "17:00",
+   "out": "11月24日(火) 17:00"
+  },
+  {
+   "lang": "ja",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "11月24日(火)"
+  },
+  {
+   "lang": "ja",
+   "kind": "corta",
+   "dia": "2027-01-05",
+   "hora": "10:00",
+   "out": "2027年1月5日(火) 10:00"
+  },
+  {
+   "lang": "ja",
+   "kind": "corta",
+   "dia": "2026-11-15",
+   "hora": "08:00",
+   "out": "今日 08:00"
+  },
+  {
+   "lang": "ja",
+   "kind": "corta",
+   "dia": "2026-11-16",
+   "hora": "08:00",
+   "out": "明日 08:00"
+  },
+  {
+   "lang": "ja",
+   "kind": "semana",
+   "dia": "2026-11-18",
+   "hora": "08:00",
+   "out": "18日(水) 08:00"
+  },
+  {
+   "lang": "ja",
+   "kind": "semana",
+   "dia": "2026-11-21",
+   "hora": "",
+   "out": "21日(土)"
+  },
+  {
+   "lang": "ja",
+   "kind": "semana",
+   "dia": "2026-11-22",
+   "hora": "08:00",
+   "out": "11月22日(日) 08:00"
+  },
+  {
+   "lang": "ja",
+   "kind": "fija",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "11月24日(火)"
+  },
+  {
+   "lang": "ja",
+   "kind": "fija",
+   "dia": "2027-01-05",
+   "hora": "",
+   "out": "2027年1月5日(火)"
+  },
+  {
+   "lang": "zh",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "17:00",
+   "out": "11月24日周二 17:00"
+  },
+  {
+   "lang": "zh",
+   "kind": "corta",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "11月24日周二"
+  },
+  {
+   "lang": "zh",
+   "kind": "corta",
+   "dia": "2027-01-05",
+   "hora": "10:00",
+   "out": "2027年1月5日周二 10:00"
+  },
+  {
+   "lang": "zh",
+   "kind": "corta",
+   "dia": "2026-11-15",
+   "hora": "08:00",
+   "out": "今天 08:00"
+  },
+  {
+   "lang": "zh",
+   "kind": "corta",
+   "dia": "2026-11-16",
+   "hora": "08:00",
+   "out": "明天 08:00"
+  },
+  {
+   "lang": "zh",
+   "kind": "semana",
+   "dia": "2026-11-18",
+   "hora": "08:00",
+   "out": "18日周三 08:00"
+  },
+  {
+   "lang": "zh",
+   "kind": "semana",
+   "dia": "2026-11-21",
+   "hora": "",
+   "out": "21日周六"
+  },
+  {
+   "lang": "zh",
+   "kind": "semana",
+   "dia": "2026-11-22",
+   "hora": "08:00",
+   "out": "11月22日周日 08:00"
+  },
+  {
+   "lang": "zh",
+   "kind": "fija",
+   "dia": "2026-11-24",
+   "hora": "",
+   "out": "11月24日周二"
+  },
+  {
+   "lang": "zh",
+   "kind": "fija",
+   "dia": "2027-01-05",
+   "hora": "",
+   "out": "2027年1月5日周二"
+  }
+ ]
+}

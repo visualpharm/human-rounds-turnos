@@ -48,7 +48,15 @@
   /* Título de sección de las páginas del paciente (responsable del producto 05.11: «Centros de
      salud» a 13,5px se perdía): uno solo para «Centros de salud», los grupos
      del directorio y «Guías y trámites». */
-  --section-h-size:18px; --section-h-weight:650;
+  --section-h-size:var(--fs-block); --section-h-weight:650;
+  /* Escala de letra del sitio público y de la cuenta del paciente (responsable del producto
+     29.11: «hay que reducir la cantidad de tamaños distintos»; había 30). Cuatro tamaños y
+     ninguno más: texto (todo el texto corrido, etiquetas, botones, tablas), bloque (título
+     de bloque, párrafo guía y acción principal de un paso del paciente), título de página,
+     número grande. No hay letra chica. Un componente NO escribe un font-size literal: toma
+     uno de estos (tests/type-scale.test.mjs). El título y el número grande bajan en el
+     teléfono acá mismo, no en cada componente. */
+  --fs-body:16px; --fs-block:20px; --fs-title:28px; --fs-display:36px;
   --maxw:1180px; /* ancho del contenedor de las páginas de navegación (home/directorio/app/panel) */
   --shadow-card:0 8px 30px -22px rgba(20,24,20,.5);
   --shadow-pop:0 14px 44px -32px rgba(20,24,20,.55);
@@ -57,10 +65,10 @@
   --selection:color-mix(in oklch, var(--accent) 26%, transparent);
   /* Alto real de la barra de nav, medido por nav.js#layout() en cada mount y
      resize (the reference-deployment counterpart pidió que el botón de chat quede alcanzable mientras
-     se scrollea — 2026-08-05). El 69px es el mismo número que ya usaba la
-     reserva de layout de #stznav:empty (patient_web/site_*.py) antes de que nav.js
-     pinte, así que cualquier página que consulte esta var antes del primer
-     layout() ya tiene el valor correcto. */
+     se scrollea — 2026-08-05). El 69px es sólo un respaldo: nav.js lo
+     reemplaza al montar, y quien lo lee (listing.mjs al enfocar la búsqueda)
+     lo hace después. La portada, que lo usa en su primera pintura, fija el
+     alto real de la barra (93px, 73px en el teléfono) en templates/index.html. */
   --stznav-h:69px;
   /* ===== HOVER (the product owner, 2026-09-15) ===================================
      "They should not change dramatically from beige to blue or blue to
@@ -203,8 +211,8 @@
      chica»): 17px para links, botones, Mi cuenta e idioma, todos a la vez. */
   --nav-size:17px;
   /* Avatares de iniciales: 6 slots (hash del nombre % 6) + placeholder de foto.
-     Consumidores: .lst-av--N (listado.js), .mp-av--N/.avx--N (hospital.py),
-     .cnt-foto-av--N (admin-contenido.js) — TODOS leen estos tokens, la paleta
+     Consumidor de los slots: .cnt-foto-av--N (panel, admin-contenido.js); el
+     sitio de pacientes pinta a todo médico sin foto con --av-ph (P37). La paleta
      es parte del tema, no de cada componente. --av-hero-* es el avatar grande
      del riel de Mi cuenta (gradiente + sombra tintada). */
   --av0-bg:#eaf4ec; --av0-fg:#0d7e49; --av1-bg:#e9f0fb; --av1-fg:#2b5cad;
@@ -223,6 +231,8 @@
 /* Entre 1024 y 1199px la barra a 17px no entra entera y layout() la mandaba
    al burger: un punto menos ahí mantiene el menú a la vista (medido). */
 @media(max-width:1199px){:root, :root[data-theme="pinamar"]{--nav-size:16px;}}
+/* Escala de letra en el teléfono: solo bajan el título de página y el número grande. */
+@media(max-width:640px){:root{--fs-title:24px; --fs-display:28px;}}
 /* Tema "humanrounds" = la marca pública REAL, la misma que sirve
    humanrounds.org. RECOLOR 2026-08-05 (design-loop, mockup aprobado por
    The product owner: proyecto Claude Design "Human Rounds", archivos "… - Paleta.dc.html"
@@ -250,10 +260,12 @@
   --nav-mark-filter:initial; --nav-icon-filter:initial;
   --nav-btn-bg:initial; --nav-btn-ink:initial; --nav-btn-bd:initial;
   --nav-btn-hover:initial; --nav-btn-hover-bd:initial; --nav-btn-hover-ink:initial; --nav-btn-on:initial;
-  --nav-weight:initial; --nav-size:initial;
+  --nav-weight:initial; --nav-size:var(--fs-body);
   --panel:#fffdf8; /* papel de tarjeta más cálido que pinamar (#fff) — sólo humanrounds lo necesitaba distinto, por eso --panel pasó de :root pelado a por-tema */
   --bg:#f4f1ea; --bg-2:#e9e5da; --row-hover:#efebe1;
   --border:#ddd7ca; --border-soft:#e9e4d8; --border-strong:#cbc4b4;
+  /* Lines between list rows: neutral grey, a step darker than --border-soft (owner, 2026-11-29). */
+  --row-line:#dad7d0;
   --text:#1a1714;
   /* Numeración de bloques: la escala de tinta transparente (--text-4 = 38%) queda en ~2,9:1 sobre --bg; un índice de 13px necesita AA, así que lleva su propio tono (5,2:1 sobre --bg, 4,7:1 sobre --bg-2). */
   --index-ink:#6a6459;

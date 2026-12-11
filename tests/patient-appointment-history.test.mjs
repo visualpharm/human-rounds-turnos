@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {runtime} from './lineage/runtime.mjs';
+import {card} from './lineage/appointment-card.mjs';
 
-const file = 'static/platform/account-requests.mjs';
+// The real card (static/platform/appointment-card.mjs) decides what is history.
 function context() {
-  return runtime(file, ['turnoDt', 'esPasado', 'esActivo', 'fechaConcreta']);
+  return card({dates: null, esc: String, serviceName: () => 'Servicio sintético'});
 }
 
 test('pending visits with a past date are history, without changing their status', () => {
@@ -13,6 +13,7 @@ test('pending visits with a past date are history, without changing their status
   assert.equal(c.esPasado(row), true);
   assert.equal(c.esActivo(row), false);
   assert.equal(c.fechaConcreta(row), false);
+  assert.equal(c.state(row), 'previous');
   assert.equal(row.estado, 'pendiente');
 });
 
@@ -28,14 +29,10 @@ test('future/missing date and cancelled rows retain distinct behavior', () => {
 });
 
 test('rendered historical pending card shows its date and unresolved status, not ongoing review or actions', () => {
-  const c = runtime(file, ['turnoDt', 'mutedCardHtml'], {
-    nombreServicio: () => 'Servicio sintético', centroInfo: {}, esc: String,
-    turnoTexto: t => typeof t === 'object' ? `${t.fecha} ${t.hora}` : t,
-    mutedAvatarHtml: () => '', MTC_ICO_REPRO: '', pedidaTexto: () => '',
-  });
-  const html = c.mutedCardHtml({estado: 'pendiente', hold: {dia: '2001-01-01', hora: '09:00'}}, 0);
+  const html = context().cardHtml({estado: 'pendiente', turno_pasado: true, hold: {dia: '2001-01-01', hora: '09:00'}}, {idx: 0});
   assert.match(html, /req-muted/);
+  assert.match(html, /data-state="previous"/);
   assert.match(html, /2001-01-01 09:00/);
-  assert.match(html, /El hospital no llegó a confirmarla/);
-  assert.doesNotMatch(html, /El hospital la revisa|data-cancel|\.ics|Aprobada/);
+  assert.match(html, /No llegó a confirmarse/);
+  assert.doesNotMatch(html, /La estamos revisando|data-cancel|\.ics|Aprobada/);
 });

@@ -213,97 +213,111 @@
     ],
     "99000002": [
       {
-        "fecha": "1996-07-22",
+        "fecha": "1996-05-14",
         "tipo": "evolucion",
-        "servicio": "Neumonología",
-        "profesional": "Dra. L. Suárez (M.P. 58033)",
-        "texto": "Pte pediátrico, 10 años.\nCrisis de broncoespasmo, sibilancias bilaterales.\nSat O2 94%.\nSe nebuliza con salbutamol, buena rta.\nDx: Crisis asmática.\nAlta con indicación de salbutamol SOS.",
-        "fuente": "legajo 3390, fs. 2",
-        "calidad_ocr": "media"
-      },
-      {
-        "fecha": "1996-07-22",
-        "tipo": "receta",
-        "servicio": "Neumonología",
-        "profesional": "Dra. L. Suárez (M.P. 58033)",
-        "texto": "Rp/ Salbutamol aerosol SOS.\nIndicación: Asma.",
-        "medicamentos": [
-          {
-            "nombre": "Salbutamol",
-            "dosis": "2 puff SOS",
-            "indicacion": "asma"
-          }
-        ],
-        "fuente": "legajo 3390, fs. 2",
-        "calidad_ocr": "alta"
-      },
-      {
-        "fecha": "2002-04-11",
-        "tipo": "evolucion",
-        "servicio": "Neumonología",
-        "profesional": "Dra. L. Suárez (M.P. 58033)",
-        "texto": "Pte de 16 años. Nueva crisis de broncoespasmo.\nSibilancias espiratorias difusas.\n[ilegible] nebulizaciones seriadas.\nBuena rta, alta con plan de crisis.",
-        "fuente": "legajo 3390, fs. 5",
-        "calidad_ocr": "baja"
-      },
-      {
-        "fecha": "2006-09-05",
-        "tipo": "evolucion",
-        "servicio": "Clínica Médica",
-        "profesional": "Dra. M. Aramburu (M.P. 55123)",
-        "texto": "Pte de 20 años.\nRefiere tabaquismo activo, inicio reciente.\nSe aconseja cesación tabáquica.\nBEG. CsPs.",
-        "fuente": "legajo 3390, fs. 7",
-        "calidad_ocr": "alta"
-      },
-      {
-        "fecha": "2013-03-18",
-        "tipo": "epicrisis",
-        "servicio": "Clínica Médica",
-        "profesional": "Dra. M. Aramburu (M.P. 55123)",
-        "texto": "EPICRISIS\nPte masculino, 27 años, tabaquista.\nMotivo de consulta: fiebre, tos productiva y puntada de costado de 4 días.\nRx tórax: opacidad en base derecha.\nDx: Neumonía adquirida en la comunidad.\nSe trata en forma ambulatoria con ATB.\nEvolución favorable.\nCto en 10 días con Rx control.",
-        "fuente": "legajo 3390, fs. 11",
-        "calidad_ocr": "media"
-      },
-      {
-        "fecha": "2013-03-25",
-        "tipo": "receta",
-        "servicio": "Clínica Médica",
-        "profesional": "Dra. M. Aramburu (M.P. 55123)",
-        "texto": "Rp/ Amoxicilina-clavulánico 875/125 mg c/12 hs x 7 días.\nIndicación: NAC.",
-        "medicamentos": [
-          {
-            "nombre": "Amoxicilina-clavulánico",
-            "dosis": "875/125 mg c/12hs x 7 días",
-            "indicacion": "neumonía"
-          }
-        ],
-        "fuente": "legajo 3390, fs. 11",
-        "calidad_ocr": "alta"
-      },
-      {
-        "fecha": "2016-02-14",
-        "tipo": "evolucion",
-        "servicio": "Clínica Médica",
-        "profesional": "Dra. M. Aramburu (M.P. 55123)",
-        "texto": "Control.\nTabaquismo activo, 1 paq/día.\nTos matinal crónica.\nTA 128/82.\nSe reitera consejo de cesación tabáquica.\nCto SOS.",
+        "servicio": "Internal Medicine",
+        "profesional": "Dr. M. Aramburu (M.P. 55123)",
+        "texto": "32-year-old man. Pre-employment check.\nSmoker, 20 cigarettes/day since age 20.\nBP 126/80. Heart and lungs normal.\nAdvised to stop smoking.",
         "valores": {
-          "ta_sistolica": 128,
-          "ta_diastolica": 82
+          "ta_sistolica": 126,
+          "ta_diastolica": 80
         },
-        "fuente": "legajo 3390, fs. 15",
+        "fuente": "file 5107, p. 2",
         "calidad_ocr": "alta"
+      },
+      {
+        "fecha": "2004-09-02",
+        "tipo": "evolucion",
+        "servicio": "Internal Medicine",
+        "profesional": "Dr. M. Aramburu (M.P. 55123)",
+        "texto": "Routine check. Still smoking a pack a day.\nBP 138/88. Weight 84 kg.\nFather had a myocardial infarction at 58.\nRoutine labs requested.",
+        "valores": {
+          "ta_sistolica": 138,
+          "ta_diastolica": 88,
+          "peso_kg": 84
+        },
+        "fuente": "file 5107, p. 4",
+        "calidad_ocr": "alta"
+      },
+      {
+        "fecha": "2004-09-10",
+        "tipo": "laboratorio",
+        "servicio": "Central Laboratory",
+        "profesional": "Biochem. S. Roldán (M.P. Bioq. 3312)",
+        "texto": "Glucose 96 mg/dL. Total cholesterol 228 mg/dL. LDL 152 mg/dL. HDL 38 mg/dL.",
+        "valores": {
+          "glucemia_mg_dl": 96,
+          "colesterol_total_mg_dl": 228,
+          "ldl_mg_dl": 152,
+          "hdl_mg_dl": 38
+        },
+        "fuente": "file 5107, p. 5",
+        "calidad_ocr": "alta"
+      },
+      {
+        "fecha": "2011-03-21",
+        "tipo": "evolucion",
+        "servicio": "Internal Medicine",
+        "profesional": "Dr. M. Aramburu (M.P. 55123)",
+        "texto": "Occipital headache for a week.\nBP 158/98, confirmed on a second visit (154/96).\nDx: essential hypertension.\nStarts enalapril (see prescription). Low-salt diet. Stop smoking.",
+        "valores": {
+          "ta_sistolica": 158,
+          "ta_diastolica": 98
+        },
+        "fuente": "file 5107, p. 7",
+        "calidad_ocr": "alta"
+      },
+      {
+        "fecha": "2011-03-21",
+        "tipo": "receta",
+        "servicio": "Internal Medicine",
+        "profesional": "Dr. M. Aramburu (M.P. 55123)",
+        "texto": "Rx: Enalapril 10 mg/day.\nIndication: hypertension.",
+        "medicamentos": [
+          {
+            "nombre": "Enalapril",
+            "dosis": "10 mg/day",
+            "indicacion": "Hypertension"
+          }
+        ],
+        "fuente": "file 5107, p. 7",
+        "calidad_ocr": "alta"
+      },
+      {
+        "fecha": "2011-06-20",
+        "tipo": "evolucion",
+        "servicio": "Internal Medicine",
+        "profesional": "Dr. M. Aramburu (M.P. 55123)",
+        "texto": "Follow-up on enalapril. Good tolerance, no cough.\nBP 142/88.\nContinues the same dose. Follow-up in 6 months.",
+        "valores": {
+          "ta_sistolica": 142,
+          "ta_diastolica": 88
+        },
+        "fuente": "file 5107, p. 8",
+        "calidad_ocr": "media"
+      },
+      {
+        "fecha": "2014-10-08",
+        "tipo": "imagen",
+        "servicio": "Cardiology",
+        "profesional": "Dr. R. Villalba (M.P. 48211)",
+        "texto": "RESTING ECG\nSinus rhythm, 76 bpm. Normal axis.\nNo ST-segment or T-wave changes.\nWithin normal limits.",
+        "fuente": "file 5107, p. 10",
+        "calidad_ocr": "media"
       }
     ],
     "99000003": [
       {
         "fecha": "2015-12-10",
         "tipo": "evolucion",
-        "servicio": "Pediatría",
+        "servicio": "Clínica Médica",
         "profesional": "Dra. P. Insúa (M.P. 61120)",
-        "texto": "Control niño sano, 13 meses.\nPeso 9.8 kg, talla 76 cm.\nBuena curva pondoestatural.\nVacunas al día.\nCto a los 18 meses.",
+        "texto": "Control de salud, 23 años.\nPeso 60 kg, talla 164 cm. TA 110/70.\nSin antecedentes patológicos. Alergia a penicilina (rash).\nCto anual.",
         "valores": {
-          "peso_kg": 9.8,
-          "talla_cm": 76
+          "peso_kg": 60,
+          "talla_cm": 164,
+          "ta_sistolica": 110,
+          "ta_diastolica": 70
         },
         "fuente": "legajo 9982, fs. 1",
         "calidad_ocr": "alta"
@@ -311,12 +325,14 @@
       {
         "fecha": "2016-11-08",
         "tipo": "evolucion",
-        "servicio": "Pediatría",
+        "servicio": "Clínica Médica",
         "profesional": "Dra. P. Insúa (M.P. 61120)",
-        "texto": "Control niño sano, 2 años.\nPeso 12.1 kg, talla 86 cm.\nDesarrollo madurativo acorde a edad.\nVacunas al día.\nCto anual.",
+        "texto": "Control de salud, 24 años.\nPeso 61 kg, talla 164 cm. TA 112/72.\nExamen físico normal.\nVacunas al día.\nCto anual.",
         "valores": {
-          "peso_kg": 12.1,
-          "talla_cm": 86
+          "peso_kg": 61,
+          "talla_cm": 164,
+          "ta_sistolica": 112,
+          "ta_diastolica": 72
         },
         "fuente": "legajo 9982, fs. 2",
         "calidad_ocr": "alta"
@@ -439,6 +455,7 @@
       }
     ]
   },
+  "plantillas_nacido": {"menor": [2000, 2001]},
   "plantillas": {
     "adulto_f": [
       {

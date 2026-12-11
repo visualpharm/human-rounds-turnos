@@ -11,12 +11,21 @@
    "combos tipeables"); this module owns behavior, not design.
 
    Boundary (named ES-module exports — the complete, stable surface):
-     html(cls, items, value, display, placeholder, title) -> string
+     html(cls, items, value, display, placeholder, title, id?, label?) -> string
          The control. `cls` is the class of the hidden <input> that carries
          the canonical value (consumers read it: .svc-sel, .med-sel,
          .fr-svc-sel, .pat-medico-sel) and fires a real 'change' on pick.
          items = [{v, t, s?, k?}] — value, visible text, subtitle, hidden
-         search keywords.
+         search keywords. `id` names the text field so a consumer's
+         <label for> reaches it; with no label on screen `label` becomes its
+         aria-label, else the placeholder names it (`title` is a tooltip).
+         The field is an ARIA combobox over a listbox (WAI-ARIA 1.2 pattern):
+         aria-expanded follows the list, ↑/↓ (PageUp/PageDown: ten) move
+         aria-activedescendant, Enter, a pointer or a screen reader's click
+         picks, Escape closes the open list and stops there — the dialog or
+         panel around it keeps its own Escape for the next press. The
+         listbox has the field's name and a polite status says how many
+         options the list holds after each open or keystroke.
      register(cls, policy)
          Per-hidden-class behavior. policy.freeText: typed text that matches
          no item is accepted as the value (the queue's "Médico"); default is
@@ -81,8 +90,20 @@
   // keys plus Enter select an item. The canonical value lives in a hidden
   // input that preserves the consumer's class (.svc-sel/.med-sel) and emits a
   // real change event after a selection.
-  export function html(cls, items, value, display, placeholder, title){
+  // Every list needs an id the field can point at (aria-controls) and its
+  // options a stable prefix (aria-activedescendant); one counter per page
+  // (the module loads once, from its fingerprinted URL).
+  let SEQ = 0;
+  export function html(cls, items, value, display, placeholder, title, id, label){
     const data = esc(JSON.stringify(items));
+    const listId = (id || 'cmb-' + (++SEQ)) + '-list';
+    // The field's name: a consumer's <label for=id>, else `label`, else the
+    // placeholder («Servicio», «Médico: a asignar») — never `title`, a
+    // tooltip sentence.
+    const name = label ? ` aria-label="${esc(label)}"` : '';
+    // The listbox carries the same name: a screen reader that lands in the
+    // list (browse mode) says what it is choosing, not a bare «list».
+    const listName = (label || placeholder) ? ` aria-label="${esc(label || placeholder)}"` : '';
     // Size from real content (2026-07-20): the selected value and a typical
     // long item must fit in full. Use the 90th percentile rather than the
     // maximum so one outlier does not widen every control. Measure only text
@@ -96,8 +117,9 @@
     const w = Math.min(48, Math.max(15, largo + 6));
     return `<span class="cmb" data-items="${data}" data-disp="${esc(display||'')}" title="${esc(title||'')}">
     <input type="hidden" class="${cls}" value="${esc(value||'')}">
-    <input type="text" class="cmb-in" style="width:${w}ch" value="${esc(display||'')}" placeholder="${esc(placeholder||'')}" autocomplete="off" spellcheck="false">
-    <div class="cmb-list" hidden></div>
+    <input type="text" class="cmb-in"${id ? ` id="${esc(id)}"` : ''} style="width:${w}ch" value="${esc(display||'')}" placeholder="${esc(placeholder||'')}" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${esc(listId)}"${name}>
+    <div class="cmb-list" id="${esc(listId)}" role="listbox"${listName} hidden></div>
+    <span class="cmb-count sr-only" role="status" aria-live="polite"></span>
   </span>`;
   }
 
@@ -124,13 +146,48 @@
     return items.filter(it=>_norm(`${it.t} ${it.s||''} ${it.k||''}`).includes(nq));
   }
   export function open(box, q){
-    const {list, items} = parts(box);
+    const {inp, list, items} = parts(box);
     const nq = _norm(q||'');
     const match = filter(items, q);
+    const lid = esc(list.id || '');
+    // An empty result is one disabled option the field points at, so a
+    // screen reader reads «Sin resultados» or the policy's guidance.
     list.innerHTML = match.slice(0,200).map((it,i)=>
-      `<div class="cmb-it${i===0&&nq?' sel':''}" data-v="${esc(it.v)}" data-t="${esc(it.t)}" data-s="${esc(it.s||'')}">${esc(it.t)}${it.s?` <span class="cmb-sub">${esc(it.s)}</span>`:''}</div>`
-    ).join('') || cmbVacio(box, q);
-    list.hidden = false;
+      `<div class="cmb-it${i===0&&nq?' sel':''}"${lid?` id="${lid}-${i}"`:''} role="option" aria-selected="${i===0&&nq?'true':'false'}" data-v="${esc(it.v)}" data-t="${esc(it.t)}" data-s="${esc(it.s||'')}">${esc(it.t)}${it.s?` <span class="cmb-sub">${esc(it.s)}</span>`:''}</div>`
+    ).join('') || `<div class="cmb-empty"${lid?` id="${lid}-none"`:''} role="option" aria-disabled="true" aria-selected="false">${cmbVacio(box, q)}</div>`;
+    shown(inp, list, true);
+    const sel = list.querySelector('.sel') || (match.length ? null : list.querySelector('.cmb-empty'));
+    if(sel && sel.id) inp.setAttribute('aria-activedescendant', sel.id);
+    say(box, Math.min(match.length, 200));
+  }
+
+  // How many options the open list holds, said once per open or filter
+  // through the combo's own polite status: typing «cardio» answers
+  // «3 resultados», so a screen reader user knows the arrows have something
+  // to walk (hospital administrator using a screen reader, 2026-11-18).
+  function say(box, n){
+    const out = box.querySelector('.cmb-count');
+    if(!out) return;
+    out.textContent = n
+      ? I18n.tn("admin.queue.solicitudes.n_resultados", n, { n: n }, "{n} resultado", "{n} resultados")
+      : T("admin.queue.solicitudes.sin_resultados", null, "Sin resultados");
+  }
+
+  // The list's visibility and what the field announces always move together.
+  function shown(inp, list, on){
+    list.hidden = !on;
+    if(!inp) return;
+    inp.setAttribute('aria-expanded', on ? 'true' : 'false');
+    inp.removeAttribute('aria-activedescendant');
+  }
+  // The keyboard's active option: `.sel` paints it, aria-selected and the
+  // field's aria-activedescendant say it.
+  function activate(inp, its, j){
+    its.forEach((x,k)=>{
+      x.classList.toggle('sel', k===j);
+      x.setAttribute('aria-selected', k===j ? 'true' : 'false');
+    });
+    if(its[j] && its[j].id) inp.setAttribute('aria-activedescendant', its[j].id);
   }
 
   // A consumer policy may replace the generic empty result with useful domain
@@ -146,7 +203,7 @@
   }
   export function pick(box, el){
     const {hid, inp, list} = parts(box);
-    // A service's centre subtitle ("· Hospital de Pinamar") disambiguates two
+    // A service's centre subtitle ("Hospital de Pinamar") disambiguates two
     // services with the same name, so it stays in the closed control. A
     // doctor's availability tail ("— libre …") only orients the open list: the
     // closed control shows the name alone (same rule html() sizes by).
@@ -154,15 +211,15 @@
     const disp = el.dataset.t + (sub && !/^—/.test(sub) ? ' '+sub : '');
     inp.value = disp;
     box.dataset.disp = disp;
-    list.hidden = true;
+    shown(inp, list, false);
     if(hid.value !== el.dataset.v){
       hid.value = el.dataset.v;
       hid.dispatchEvent(new Event('change', {bubbles:true}));
     }
   }
   export function close(box){
-    const {hid, inp} = parts(box);
-    box.querySelector('.cmb-list').hidden = true;
+    const {hid, inp, list} = parts(box);
+    shown(inp, list, false);
     const txt = inp.value.trim();
     const disp = box.dataset.disp || '';
     if(txt === disp) return;
@@ -176,10 +233,25 @@
     }
   }
   function install(doc){
+    // Escape on an open list closes the list and ends there. Capture phase:
+    // it runs before a document-level Escape of the dialog around the combo
+    // («Crear turno» closes on Escape), which then never sees it; with the
+    // list already closed the key travels on and closes the dialog. An
+    // Escape that cancels an IME composition is the input method's.
+    doc.addEventListener('keydown', e=>{
+      if(e.key!=='Escape' || e.isComposing || !(e.target.classList && e.target.classList.contains('cmb-in'))) return;
+      const list = e.target.closest('.cmb').querySelector('.cmb-list');
+      if(list.hidden) return;
+      e.preventDefault();
+      e.stopPropagation();
+      shown(e.target, list, false);
+    }, true);
     doc.addEventListener('focusin', e=>{
       if(e.target.classList && e.target.classList.contains('cmb-in')){
+        const box = e.target.closest('.cmb');
+        if(box.dataset && box.dataset.quiet) return;
         e.target.select();
-        open(e.target.closest('.cmb'), '');
+        open(box, '');
       }
     });
     doc.addEventListener('input', e=>{
@@ -189,15 +261,28 @@
     doc.addEventListener('keydown', e=>{
       if(!(e.target.classList && e.target.classList.contains('cmb-in'))) return;
       const box = e.target.closest('.cmb'), list = box.querySelector('.cmb-list');
-      if(e.key==='Escape'){ list.hidden = true; return; }
+      const arrow = e.key==='ArrowDown' || e.key==='ArrowUp';
+      // A closed list reopens on an arrow: with the text still typed (after
+      // Escape) it reopens filtered by it, with the chosen value the full list.
+      if(arrow && list.hidden){
+        e.preventDefault();
+        const txt = e.target.value.trim();
+        open(box, txt && txt !== (box.dataset.disp || '') ? e.target.value : '');
+        return;
+      }
       const its = [...list.querySelectorAll('.cmb-it')];
       if(!its.length) return;
-      if(e.key==='ArrowDown' || e.key==='ArrowUp'){
+      // PageDown/PageUp jump ten options: a 120-service list walked one
+      // arrow at a time is two minutes of listening.
+      const page = (e.key==='PageDown' || e.key==='PageUp') && !list.hidden;
+      if(arrow || page){
         e.preventDefault();
-        if(list.hidden){ open(box, ''); return; }
         const i = its.findIndex(x=>x.classList.contains('sel'));
-        const j = e.key==='ArrowDown' ? Math.min(i+1, its.length-1) : Math.max(i-1, 0);
-        its.forEach((x,k)=>x.classList.toggle('sel', k===j));
+        // Nothing active yet (the full list after focus): any key starts on the first option.
+        const step = page ? 10 : 1;
+        const j = i < 0 ? 0 : (e.key==='ArrowDown' || e.key==='PageDown')
+          ? Math.min(i+step, its.length-1) : Math.max(i-step, 0);
+        activate(e.target, its, j);
         its[j].scrollIntoView({block:'nearest'});
       }else if(e.key==='Enter'){
         const sel = its.find(x=>x.classList.contains('sel')) || (its.length===1 && its[0]);
@@ -207,6 +292,27 @@
     doc.addEventListener('pointerdown', e=>{
       const it = e.target.closest('.cmb-it');
       if(it){ e.preventDefault(); pick(it.closest('.cmb'), it); return; }
+    });
+    // A screen reader in browse mode activates an option with a bare `click`
+    // (no pointerdown): without this the list closed on focusout and the
+    // choice was lost. After a pointer pick the list is already closed, so
+    // the click that follows picks nothing twice.
+    doc.addEventListener('click', e=>{
+      const it = e.target && e.target.closest ? e.target.closest('.cmb-it') : null;
+      if(!it) return;
+      const box = it.closest('.cmb'), list = box && box.querySelector('.cmb-list');
+      if(!list || list.hidden) return;
+      e.preventDefault();
+      pick(box, it);
+      // Back to the field unless the consumer's change handler already moved
+      // focus on purpose (Derivar hides the field and returns to its button).
+      // The focusin of that return must not reopen the list just closed.
+      const inp = box.querySelector('.cmb-in');
+      if(inp && inp.focus && (!doc.activeElement || doc.activeElement === doc.body)){
+        box.dataset.quiet = '1';
+        inp.focus();
+        delete box.dataset.quiet;
+      }
     });
     doc.addEventListener('focusout', e=>{
       if(e.target.classList && e.target.classList.contains('cmb-in')){

@@ -192,8 +192,13 @@ def _loop():
 
 
 def start():
-    """Starts the daily thread once per process when the stream is on. Safe to call twice."""
+    """Starts the daily thread once per process when the stream is on. Safe to call twice. Where the queue
+    worker runs (TURNOS_QUEUE_WORKER) it owns the pass as its periodic task (analytics_queue.py; the owner,
+    2026-11-30: heavy work never in the web process) and no thread starts."""
     if not enabled():
+        return False
+    from app.core import queue_infra
+    if queue_infra.worker_mode():
         return False
     with _LOCK:
         if _STATE["thread"] is not None and _STATE["thread"].is_alive():

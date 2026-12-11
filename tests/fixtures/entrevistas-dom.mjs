@@ -1,4 +1,6 @@
 // Compact DOM for executing modules/intake/admin-entrevistas.mjs in node.
+import { sanaEmptyState, sanaLoadRetry } from "../helpers/shell-empty-state.mjs";
+
 export function seed(names = ["Ana Alvarez", "Beatriz Benitez", "Carla Campos"]) {
   return {
     enabled_system: true,
@@ -148,6 +150,8 @@ export function installDom({ pathname = "/admin/entrevistas", search = "", fetch
     getComputedStyle: globalThis.getComputedStyle,
     SANA_ADMIN_SCREEN: globalThis.SANA_ADMIN_SCREEN,
     SANA_COUNTRY_PHONE: globalThis.SANA_COUNTRY_PHONE,
+    sanaEmptyState: globalThis.sanaEmptyState,
+    sanaLoadRetry: globalThis.sanaLoadRetry,
   };
   const byId = new Map();
   const documentRef = { _byId: byId, active: null };
@@ -179,6 +183,9 @@ export function installDom({ pathname = "/admin/entrevistas", search = "", fetch
   globalThis.window.location = location;
   globalThis.window.CSS = globalThis.CSS;
   globalThis.window.requestAnimationFrame = globalThis.requestAnimationFrame;
+  // the admin shell (admin-shell.js) is on every panel page
+  globalThis.sanaEmptyState = sanaEmptyState;
+  globalThis.sanaLoadRetry = sanaLoadRetry;
   if (typeof globalThis.addEventListener !== "function") {
     globalThis.addEventListener = () => {};
   }
@@ -214,6 +221,8 @@ export function installDom({ pathname = "/admin/entrevistas", search = "", fetch
       globalThis.getComputedStyle = previous.getComputedStyle;
       globalThis.SANA_ADMIN_SCREEN = previous.SANA_ADMIN_SCREEN;
       globalThis.SANA_COUNTRY_PHONE = previous.SANA_COUNTRY_PHONE;
+      globalThis.sanaEmptyState = previous.sanaEmptyState;
+      globalThis.sanaLoadRetry = previous.sanaLoadRetry;
     },
   };
 }

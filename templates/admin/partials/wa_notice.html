@@ -1,0 +1,7 @@
+{# One line where the panel promises a patient a message (closing wizard, «Pendientes»,
+   move and cancel dialogs, archiving with cancellation) while this installation's WhatsApp
+   notices do not reach patients (system_status.whatsapp_notices_on, 2026-11-26). The admin
+   gets the link to the WhatsApp fields of Settings; every other role only the request.
+   Rendered inside <template id="sana-wa-notice">; screens take its markup with
+   window.sanaWaNotice() (base.html). Nothing at all when WhatsApp works. #}
+{% if not whatsapp_notices_on() %}<p class="adm-wa-notice" role="note">{{ t('admin.shell.wa_notice.text', 'Los avisos por WhatsApp no funcionan: el administrador tiene que conectar un número de WhatsApp.') }}{% if screen_rol() == 'admin' %} <a href="/admin/settings?field=META_WA_TOKEN">{{ t('admin.shell.wa_notice.link', 'Conectar WhatsApp') }}</a>{% endif %}</p>{% endif %}

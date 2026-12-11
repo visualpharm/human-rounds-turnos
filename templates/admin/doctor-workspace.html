@@ -1,4 +1,5 @@
 {% extends 'admin/base.html' %}
+{% from "admin/partials/group.html" import group %}
 {% block title %}{{ t('admin.doctor.setup' if onboarding else 'admin.doctor.schedules', 'Tu perfil' if onboarding else 'Mis agendas') }}{% endblock %}
 {% block screen_title %}{{ t('admin.doctor.setup' if onboarding else 'admin.doctor.schedules', 'Tu perfil' if onboarding else 'Mis agendas') }}{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ static('platform/doctor-workspace.css') }}">{% endblock %}
@@ -19,11 +20,11 @@
 {% set doctor = data.doctors[0] %}
 {% if onboarding %}
 <form data-profile class="dw-section dw-card">
-  <h2><span class="dw-step" aria-hidden="true">1</span> {{ t('admin.doctor.review', 'Revisá tus datos') }}</h2>
+  {% set head %}<span class="dw-step" aria-hidden="true">1</span> {{ t('admin.doctor.review', 'Revisá tus datos') }}{% endset %}{{ group(html=head) }}
   <div class="dw-fields">
     <label>{{ t('admin.content.catalog.common.field_firstname', 'Nombre') }}<input name="nombre_pila" autocomplete="given-name" value="{{ doctor.nombre_pila or data.first_name }}" required></label>
     <label>{{ t('admin.content.catalog.common.field_lastname', 'Apellido') }}<input name="apellido" autocomplete="family-name" value="{{ doctor.apellido or data.last_name }}" required></label>
-    <label>{{ t('admin.doctor.specialty', 'Especialidad') }}<select name="especialidad" required>
+    <label>{{ t('admin.doctor.specialty', 'Especialidad') }}<select class="adm-sel" name="especialidad" required>
       {% if not doctor.especialidad %}<option value="" selected>{{ t('admin.doctor.pick_specialty', 'Elegí tu especialidad') }}</option>{% endif %}
       {% for specialty in data.specialties %}<option value="{{ specialty.nombre }}"{% if specialty.nombre == doctor.especialidad %} selected{% endif %}>{{ specialty.nombre }}</option>{% endfor %}
     </select></label>
@@ -33,7 +34,7 @@
   <p role="status" aria-live="polite"></p>
 </form>
 <section data-photo class="dw-section dw-card" tabindex="0" aria-describedby="dw-photo-help">
-  <h2><span class="dw-step" aria-hidden="true">2</span> {{ t('admin.doctor.photo', 'Tu foto') }}</h2>
+  {% set head %}<span class="dw-step" aria-hidden="true">2</span> {{ t('admin.doctor.photo', 'Tu foto') }}{% endset %}{{ group(html=head) }}
   <p id="dw-photo-help">{{ t('admin.doctor.photo_input_help', 'Elegí una foto, arrastrala o pegala acá con ⌘V / Ctrl+V.') }}</p>
   <div class="dw-photo-row"><div data-photo-preview class="dw-portrait" role="img" aria-label="{{ t('admin.doctor.portrait', 'Foto institucional') }}"{% if data.photo and data.photo.style %} style="{{ data.photo.style }}"{% endif %}></div>
     <div><input id="dw-upload" class="dw-upload-input" data-upload type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" aria-label="{{ t('admin.doctor.replace_photo', 'Reemplazar foto') }}">
@@ -45,12 +46,12 @@
 </section>
 {% endif %}
 <form data-schedule class="dw-section{% if onboarding %} dw-card{% endif %}">
-{% if onboarding %}<h2><span class="dw-step" aria-hidden="true">3</span> {{ t('admin.doctor.agenda', 'Tu agenda') }}</h2>{% endif %}
+{% if onboarding %}{% set head %}<span class="dw-step" aria-hidden="true">3</span> {{ t('admin.doctor.agenda', 'Tu agenda') }}{% endset %}{{ group(html=head) }}{% endif %}
 {% set managed_rows = data.schedules|rejectattr('editable')|list %}
 {% if managed_rows and onboarding %}<p>{{ managed_rows[0].message }}</p>{% endif %}
 {# What repeats goes outside the brackets (the product owner, 02.11): the length most
    bands share is said once, and a doctor's next consultorio at the same
-   center continues the same card instead of repeating «doctor · center». #}
+   center continues the same card instead of repeating «doctor, center». #}
 {% if not onboarding and data.common_minutes %}<p class="dw-common">{{ t('admin.doctor.common_length', 'Turnos de {minutes} min', minutes=data.common_minutes) }}</p>{% endif %}
 {# The admin sees every doctor's agendas: one list, one row per agenda, no
    framed cards (critical review 08.11, D1; the product owner R33 «way less bounding
@@ -59,14 +60,19 @@
 {% set admin_list = not onboarding and rol == 'admin' and data.doctors|length > 1 %}
 {% if admin_list %}
 {% if managed_rows %}<p class="dw-list-note">{{ managed_rows[0].message }}</p>{% endif %}
+{% from "admin/partials/table_head.html" import head %}
 <table class="dw-list" data-agenda-list>
-<thead><tr><th scope="col">{{ t('admin.content.catalog.doctors.col_doctor', 'Médico') }}</th><th scope="col">{{ t('admin.content.catalog.columns.center', 'Centro') }}</th><th scope="col">{{ t('admin.content.catalog.columns.schedule', 'Horario') }}</th></tr></thead>
+<thead><tr>{{ head([{'label': t('admin.content.catalog.doctors.col_doctor', 'Médico')}, {'label': t('admin.content.catalog.columns.center', 'Centro')}, {'label': t('admin.content.catalog.columns.schedule', 'Horario')}]) }}</tr></thead>
 <tbody>
 {% for row in data.schedules %}
 {% set same_doc = not loop.first and loop.previtem.doctor_id == row.doctor_id %}
+{# The doctor's next agenda at the same center names only its consultorio:
+   the center is said once per run of rows, like the doctor (critical
+   review 08.11, D2). A screen reader still hears it on every row. #}
+{% set same_center = same_doc and loop.previtem.centro == row.centro %}
 <tr{% if same_doc %} class="dw-same"{% endif %} data-center="{{ row.centro }}">
 <th scope="row" class="dw-l-doc">{% if same_doc %}<span class="sr-only">{{ row.doctor_name }}</span>{% else %}<a href="/admin/doctors?item={{ row.doctor_id|urlencode }}">{{ row.doctor_name }}</a>{% endif %}</th>
-<td class="dw-l-center">{{ row.center }}{% if row.consultorio %}<span class="dw-l-room">{{ row.consultorio }}</span>{% endif %}</td>
+<td class="dw-l-center{% if same_center %} dw-l-again{% endif %}">{% if same_center %}<span class="sr-only">{{ row.center }}</span>{% else %}{{ row.center }}{% endif %}{% if row.consultorio %}<span class="dw-l-room">{{ row.consultorio }}</span>{% endif %}</td>
 <td class="dw-l-hours">{% for band in row.franjas or [] %}<span class="dw-l-band">{{ schedule_band(band, common=data.common_minutes) }}</span>{% endfor %}{% if not row.franjas and row.editable %}<a class="btn" href="/admin/doctors?item={{ row.doctor_id|urlencode }}">{{ t('admin.doctor.add_hours_first', 'Cargar horarios') }}</a>{% endif %}{% for closure in row.closures or [] %}<span class="dw-l-band dw-closure">{{ closure }}</span>{% endfor %}</td>
 </tr>
 {% endfor %}
@@ -74,11 +80,16 @@
 </table>
 {% else %}
 {% if not onboarding %}<div class="dw-agendas">{% endif %}
+{# A doctor with no centre yet has no agenda to show: the page says where the
+   centre and the hours are entered instead of staying blank (staff usability
+   round 3, 2026-11-27). #}
+{% if not onboarding and rol == 'medico' and not data.schedules %}<div data-no-agenda><p>{{ t('admin.doctor.no_agenda_yet', 'Todavía no tenés un centro ni horarios cargados. Completá tu perfil: ahí elegís dónde atendés y cargás tus días y horas.') }}</p>
+<div class="dw-edit-actions"><a class="btn btn-accent" href="/admin/onboarding">{{ t('admin.doctor.complete_profile', 'Completar mi perfil') }}</a></div></div>{% endif %}
 {% for row in data.schedules %}
 {% set same_prev = not onboarding and not loop.first and loop.previtem.doctor_id == row.doctor_id and loop.previtem.centro == row.centro %}
 {% set same_next = not onboarding and not loop.last and loop.nextitem.doctor_id == row.doctor_id and loop.nextitem.centro == row.centro %}
 <section class="dw-center{% if not onboarding %} dw-card{% endif %}{% if same_prev %} dw-cont{% endif %}{% if same_next %} dw-has-cont{% endif %}" data-center="{{ row.centro }}"{% if onboarding and row.editable %} data-editable data-services='{{ (row.servicios or [])|tojson }}'{% endif %}>
-  {% if not same_prev %}<h3>{% if not onboarding and rol == 'admin' %}{{ row.doctor_name }} · {% endif %}{{ row.center }}</h3>{% endif %}
+  {% if not same_prev %}{{ group(level=3, text=(row.doctor_name ~ ', ' if not onboarding and rol == 'admin' else '') ~ row.center) }}{% endif %}
   {% if row.consultorio %}<p>{{ row.consultorio }}</p>{% endif %}
   {% if row.franjas and (not onboarding or not row.editable) %}
     {# The sentence already names the days: no second, button-looking row of
@@ -88,6 +99,7 @@
   {% elif not onboarding and row.editable %}
     <p data-no-hours>{{ t('admin.doctor.no_hours_yet', 'Todavía no cargaste tus horarios. Cuando los cargues, acá vas a ver tus días y horas de atención, y los pacientes van a poder sacar turno.') }}</p>
   {% endif %}
+  {% if not onboarding %}{% for line in row.changes or [] %}<p class="dw-summary" data-schedule-change>{{ line }}</p>{% endfor %}{% endif %}
   {% if not onboarding and managed_rows and row is sameas managed_rows[0] %}<p>{{ row.message }}</p>{% endif %}
   {% if row.editable and onboarding %}
   {% if not row.franjas %}<p>{{ t('admin.doctor.enter_schedule', 'Ahora ingresá tu agenda: marcá los días y horarios.') }}</p>{% endif %}
@@ -114,9 +126,9 @@
           <label>{{ t('admin.doctor.from', 'Desde') }}<input class="dw-time" type="text" inputmode="numeric" autocomplete="off" maxlength="5" pattern="([01]\d|2[0-3]):[0-5]\d" placeholder="08:00" data-time="desde" value="{{ band.desde or '08:00' }}" required title="{{ t('admin.doctor.time_hint', 'Escribí la hora en formato 24 horas, por ejemplo 08:30.') }}"></label>
           <label>{{ t('admin.doctor.to', 'Hasta') }}<input class="dw-time" type="text" inputmode="numeric" autocomplete="off" maxlength="5" pattern="([01]\d|2[0-3]):[0-5]\d" placeholder="12:00" data-time="hasta" value="{{ band.hasta or '12:00' }}" required title="{{ t('admin.doctor.time_hint', 'Escribí la hora en formato 24 horas, por ejemplo 08:30.') }}"></label>
           <label>{{ t('admin.doctor.interval', 'Cada (minutos)') }}<span class="hor-stepper"><button type="button" data-step="-1" aria-label="{{ t('admin.content.limits.decrease', 'Reducir {label}', label=t('admin.doctor.interval', 'Cada (minutos)')) }}">−</button><input class="hor-in hor-in--num" type="number" min="1" max="240" step="1" data-time="cada_min" aria-label="{{ t('admin.doctor.interval', 'Cada (minutos)') }}" value="{{ band.cada_min or 20 }}" required><button type="button" data-step="1" aria-label="{{ t('admin.content.limits.increase', 'Aumentar {label}', label=t('admin.doctor.interval', 'Cada (minutos)')) }}">+</button></span></label>
-          <label>{{ t('admin.content.hours.col.service', 'Servicio') }}<select data-service>
+          <label>{{ t('admin.content.hours.col.service', 'Servicio') }}<select class="adm-sel" data-service>
             <option value="">{{ t('admin.content.hours.service.none', 'Sin especificar') }}</option>
-            {% for svc in row.servicios or [] %}<option value="{{ svc.id }}"{% if band.servicio == svc.id %} selected{% endif %}>{{ svc.nombre }}{% if svc.consultorio %} · {{ svc.consultorio }}{% endif %}</option>{% endfor %}
+            {% for svc in row.servicios or [] %}<option value="{{ svc.id }}"{% if band.servicio == svc.id %} selected{% endif %}>{{ svc.nombre }}{% if svc.consultorio %}, {{ svc.consultorio }}{% endif %}</option>{% endfor %}
           </select></label>
           <button type="button" class="dw-x hr-x" data-remove-slot title="{{ t('admin.content.hours.remove_slot', 'Quitar horario') }}" aria-label="{{ t('admin.content.hours.remove_slot', 'Quitar horario') }}"></button>
         </div>
@@ -135,13 +147,13 @@
 {# The screen's main action is its one filled button, right under the
    schedule it edits (the product owner, 2026-10-27: «the most important action, yet it is
    a link»), the site holidays after it (on-site tester, 2026-10-21). #}
-{% if not onboarding and data.editable %}{% for doc in data.doctors %}{% if rol == 'medico' or data.doctors|length == 1 %}<div class="dw-edit-actions"><a class="btn btn-accent" href="/admin/doctors?item={{ doc.id|urlencode }}">{{ t('admin.doctor.edit_hours', 'Editar horarios') if data.schedules|selectattr('franjas')|list else t('admin.doctor.add_hours_first', 'Cargar horarios') }}</a></div>{% endif %}{% endfor %}{% endif %}
+{% if not onboarding and (data.editable or data.closures_editable) %}{% for doc in data.doctors %}{% if rol == 'medico' or data.doctors|length == 1 %}<div class="dw-edit-actions"><a class="btn btn-accent" href="/admin/doctors?item={{ doc.id|urlencode }}">{{ t('admin.doctor.add_days_off', 'Cargar días sin atención') if data.closures_editable else (t('admin.doctor.edit_hours', 'Editar horarios') if data.schedules|selectattr('franjas')|list else t('admin.doctor.add_hours_first', 'Cargar horarios')) }}</a></div>{% endif %}{% endfor %}{% endif %}
 {% if not onboarding %}</div>{% endif %}
 {% endif %}
 {% if onboarding and data.needs_center %}
 {# Invited without a center: where they see patients, then their hours there. #}
 <section class="dw-center" data-center="" data-center-new data-editable data-services="[]">
-  <div class="dw-fields"><label>{{ t('admin.doctor.center', 'Centro') }}<select name="centro" data-center-select required>
+  <div class="dw-fields"><label>{{ t('admin.doctor.center', 'Centro') }}<select class="adm-sel" name="centro" data-center-select required>
     <option value="" selected>{{ t('admin.doctor.pick_center', 'Elegí dónde atendés') }}</option>
     {% for center in data.center_options %}<option value="{{ center.slug }}">{{ center.name }}</option>{% endfor %}
   </select></label></div>
@@ -154,7 +166,7 @@
 {% endif %}
 {% if onboarding and not data.needs_center and data.other_centers %}
 <section class="dw-center" data-other-centers>
-  <h3>{{ t('admin.doctor.other_centers', 'Otros centros de la red') }}</h3>
+  {{ group(level=3, text=t('admin.doctor.other_centers', 'Otros centros de la red')) }}
   {# The admin step is said once, not after every center (the product owner, 02.11: what
      repeats on every row goes outside the brackets). #}
   <ul class="dw-other">

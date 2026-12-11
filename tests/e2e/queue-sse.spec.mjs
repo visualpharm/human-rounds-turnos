@@ -27,7 +27,7 @@
 import { test, expect, loginAdmin, ADMIN_USER, ADMIN_PASS } from "./lib/fixtures.mjs";
 import { observeQueueStream } from "./lib/queue-stream-observer.mjs";
 
-test.use({ appOptions: { dbName: "sana_turnos_test_e2e_queue_sse", queue: true } });
+test.use({ appOptions: { dbName: "sana_turnos_test_e2e_queue_sse", queue: true, queueLater: true } });
 
 async function openUnassignedQueue(page, pendingName, stream) {
   await page.goto("/admin/cola", { waitUntil: "load", timeout: 15_000 });
@@ -81,9 +81,75 @@ test("attendance in browser A updates browser B without a reload", async ({ admi
   }
 });
 
+// The card open in browser B follows the change made in browser A (the desk,
+// 2026-11-20): before, B kept showing «No vino» until the card was reopened.
+test("a card open in browser B shows the correction made in browser A", async ({ adminPage: a, newContext, app }) => {
+  const b = await (await newContext()).newPage();
+  await loginAdmin(b, app.baseUrl, ADMIN_USER, ADMIN_PASS, "/admin/account");
+  let streamA; let streamB;
+  try {
+    const name = app.fixture.queue_ausente;
+    streamA = await observeQueueStream(a);
+    streamB = await observeQueueStream(b);
+    await openUnassignedQueue(a, name, streamA);
+    await openUnassignedQueue(b, name, streamB);
+    await b.locator("tr.cnt-tr", { hasText: name }).first().locator(".queue-pat-link").click();
+    const cardB = b.locator(".queue-card");
+    await expect(cardB.locator(".queue-attendance-marked")).toContainText(/No vino/i, { timeout: 10_000 });
+
+    const day = await b.locator("#queue-initial-data").textContent().then((text) => JSON.parse(text).dia);
+    const after = streamB.checkpoint();
+    await a.locator("tr.cnt-tr", { hasText: name }).first().locator(".queue-pat-link").click();
+    await a.locator(".queue-card [data-corregir]").click();
+    await a.locator('.queue-card [data-asis][data-valor="presente"]').click();
+    await streamB.queueUpdate({ after, day });
+
+    // Same card, never closed: the mark arrives with the reread of the day.
+    await expect(cardB.locator(".queue-attendance-marked")).toContainText(/Atendi[oó]/i, { timeout: 10_000 });
+    await expect(cardB).toHaveCount(1);
+  } finally {
+    await streamB?.close();
+    await streamA?.close();
+  }
+});
+
+// A cancel in browser A reaches browser B through the same feed (2026-11-20): before, only an
+// attendance mark was announced, and B kept showing the cancelled appointment until its next read.
+test("a cancel in browser A removes the appointment from browser B without a reload", async ({ adminPage: a, newContext, app }) => {
+  const b = await (await newContext()).newPage();
+  await loginAdmin(b, app.baseUrl, ADMIN_USER, ADMIN_PASS, "/admin/account");
+  let streamA; let streamB;
+  try {
+    const name = app.fixture.queue_later;
+    streamA = await observeQueueStream(a);
+    streamB = await observeQueueStream(b);
+    await openUnassignedQueue(a, name, streamA);
+    await openUnassignedQueue(b, name, streamB);
+    let navigations = 0;
+    b.on("framenavigated", (frame) => {
+      if (frame === b.mainFrame()) navigations += 1;
+    });
+
+    const day = await b.locator("#queue-initial-data").textContent().then((text) => JSON.parse(text).dia);
+    const after = streamB.checkpoint();
+    await a.locator("tr.cnt-tr", { hasText: name }).first().locator("[data-cola-abrir]").first().click();
+    await a.locator("[data-cola-cancel]").click();
+    await a.locator("[data-cola-cancel-yes]").click();
+
+    const update = await streamB.queueUpdate({ after, day });
+    expect(update.day, "the cancel announces the appointment's own day").toBe(day);
+    await expect(b.locator("#sec-cola")).not.toContainText(name, { timeout: 10_000 });
+    await expect(b.locator("#sec-cola")).toContainText(app.fixture.queue_pendiente);
+    expect(navigations, "browser B must not navigate to receive an SSE update").toBe(0);
+  } finally {
+    await streamB?.close();
+    await streamA?.close();
+  }
+});
+
 test("queue fits from a 360px phone through 1280px after hydration", async ({ adminPage: page }) => {
   await page.goto("/admin/cola", { waitUntil: "load", timeout: 15_000 });
-  await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout: 10_000 });
   for (const width of [360, 390, 768, 1024, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     const overflow = await page.evaluate(

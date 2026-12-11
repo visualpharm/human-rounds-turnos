@@ -87,6 +87,9 @@ test("without the extension a click copies the DNI and offers the install link",
   assert.deepEqual(copied, ["30111222"]);
   assert.equal(aviso.hidden, false);
   assert.match(aviso.innerHTML, /^Copiamos el DNI 30\.111\.222: pegalo en HSI\. <a href="https:\/\/chromewebstore\.google\.com\/detail\/x" target="_blank" rel="noopener">Instalá HSI Humanizador/);
+  // Installed but not allowed on this site yet looks the same from the page:
+  // the hint says what to press (hsi-bulk, the desk saw «only copies»).
+  assert.match(aviso.innerHTML, /¿Ya la tenés instalada\? Tocá su ícono en Chrome y elegí «Activar en [^»]+» \(una sola vez\)\.$/);
 });
 
 test("a clipboard that refuses still shows the DNI to type, and no store means no link", async (t) => {
@@ -166,4 +169,11 @@ test("one look for the panel's control and the extension's row button", () => {
   HsiSync.ensureCss(doc);
   assert.equal(added.length, 1);
   assert.equal(added[0].id, "hsi-sync-css");
+});
+
+test("«No está en HSI» is dark text like «En HSI», never the light gray", () => {
+  const regla = HsiSync.css.match(/span\.hsi-sync-btn\[data-estado="no"\]\{([^}]*)\}/);
+  assert.ok(regla, "the rule for the «no» state exists");
+  assert.match(regla[1], /color:var\(--text,/);
+  assert.doesNotMatch(regla[1], /--text-[234]/);
 });

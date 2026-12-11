@@ -1,7 +1,7 @@
 """Shared runtime model resolution; never a second inventory-only default."""
 from app.core import config
 
-DEFAULT_MODEL = 'google/gemini-3-flash-preview'
+DEFAULT_MODEL = 'z-ai/glm-5.3-flash'
 DEFAULT_FALLBACK_MODEL = 'google/gemma-4-31b-it:free'
 DEFAULT_VOICE_MODEL = 'fal-ai/wizper'
 VOICE_QUEUE_URL = 'https://queue.fal.run/'
@@ -20,7 +20,11 @@ def model(function_id=None):
 
 def fallback_model():
     value = str(config.get('TURNOS_AI_MODEL_FALLBACK', DEFAULT_FALLBACK_MODEL) or '').strip()
-    return '' if value.lower() in ('none', 'off', '0') else value
+    if value.lower() in ('none', 'off', '0'):
+        return ''
+    # Under the provider pin a ":free" model has no endpoint (404): no fallback rather than a wasted call.
+    from app.ai import ai_client
+    return value if ai_client.model_served_under_pin(value) else ''
 
 
 def disabled():

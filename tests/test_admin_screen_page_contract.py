@@ -27,6 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+import _clock  # noqa: E402
 import _env  # noqa: E402
 
 _env.process_defaults(DATABASE_URL="", TURNOS_FAKE_AI="1", TURNOS_SKIP_HSI="1",
@@ -38,7 +39,7 @@ config.ENV_PATH = ""
 from app import main as app_module  # noqa: E402
 from app.auth import admin_auth  # noqa: E402
 from app.admin_panel import doctor_workspace  # noqa: E402
-from app.core import ai_register, db, i18n, jinja_env, permissions, screen_nav, theme  # noqa: E402
+from app.core import ai_register, clock as core_clock, db, i18n, jinja_env, permissions, screen_nav, theme  # noqa: E402
 from app.core import db_chat  # noqa: E402
 from app.modules.turnos import doctor_appointments  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -56,6 +57,7 @@ PATHS = [
 ]
 ROLES = ("admin", "medico", "admisionista", "reportes")
 USER = "screen-page-contract"
+RECORDED_AT = "2026-11-16T15:00:00Z"  # the day the file was written (Monday 16 nov in Buenos Aires)
 
 
 def _summary(value):
@@ -143,17 +145,20 @@ def _one(client, path, role, theme_name, hsi_section=False):
     }
 
 
-def _record():
+def _record(at=RECORDED_AT):
+    # the queue screen falls back to the clock's day (its «date_label»): recorded and checked on one frozen
+    # instant, so the file is not red on every day but the one it was written on (`at` moves it in a test)
     config._reset_cache_para_tests()
     client = TestClient(app_module.app)
     out = {}
-    for path in PATHS:
-        for role in ROLES:
-            for theme_name in ("default", "pinamar"):
-                out["%s|%s|%s" % (path, role, theme_name)] = _one(client, path, role, theme_name)
-                if path == "/admin/hsi":
-                    out["%s|%s|%s|section-visible" % (path, role, theme_name)] = _one(
-                        client, path, role, theme_name, hsi_section=True)
+    with mock.patch.object(core_clock, "_source", _clock.FrozenClock(_clock._instant(at))):
+        for path in PATHS:
+            for role in ROLES:
+                for theme_name in ("default", "pinamar"):
+                    out["%s|%s|%s" % (path, role, theme_name)] = _one(client, path, role, theme_name)
+                    if path == "/admin/hsi":
+                        out["%s|%s|%s|section-visible" % (path, role, theme_name)] = _one(
+                            client, path, role, theme_name, hsi_section=True)
     config._reset_cache_para_tests()
     return json.loads(json.dumps(out, sort_keys=True))
 

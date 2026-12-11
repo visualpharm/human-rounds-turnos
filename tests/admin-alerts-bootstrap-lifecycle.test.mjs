@@ -293,6 +293,14 @@ function bootstrapPage(t, { role = "admin", controllerUrl, message = "No se pudi
       await import(moduleUrl(script + "\n// alerts bootstrap run: " + (++urlCounter)));
       await settle(turns);
     },
+    // The real module is loaded from disk by the bootstrap's dynamic import,
+    // so how many setImmediate turns it needs depends on machine load, not
+    // on the code. Wait for an observable outcome with a real deadline.
+    async waitFor(predicate, maxMs = 8000) {
+      const started = Date.now();
+      while (!predicate() && Date.now() - started < maxMs) await tick();
+      return predicate();
+    },
     fireTimeout(delay = 8000) {
       const entry = [...timeouts.entries()].find(([, timer]) => timer.delay === delay);
       assert.ok(entry, "an active " + delay + "ms lifecycle timeout exists");
@@ -342,7 +350,8 @@ test("the server-verified role reaches mountAlerts for admin and medico", async 
 test("the real module mounts through the real bootstrap: bell, badge, poll, watchdog cleared", async t => {
   const page = bootstrapPage(t, { role: "admin", controllerUrl: realModuleUrl });
   page.enqueue(response(200, { count: 3 }));
-  await page.execute(30); // Increased from default 24 ticks for catalog expansion (2026-09-10 calendar mobile layout fix adds date.day_two_letter.* keys)
+  await page.execute();
+  await page.waitFor(() => page.bell() && page.badge()?.textContent === "3" && page.timeouts.size === 0);
   const bell = page.bell();
   const badge = page.badge();
   assert.ok(bell, "the real bell landed in .adm-h1row");

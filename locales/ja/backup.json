@@ -51,5 +51,9 @@
   "backup.probe_ok_kept": "接続を確認しました。テスト用オブジェクトはバケットに残ります：このインストールではアプリケーションは削除しません。",
   "backup.rotation_ignored.label": "バックアップのローテーション",
   "backup.rotation_ignored.value": "このインストールでは無視されます",
-  "backup.rotation_ignored.detail": "このインストールでは TURNOS_BACKUP_RETENTION_APPLY=1 は無視されます：アプリケーションはバックアップを削除も上書きもしません（ローテーションは自治体が独自に行います）。0 に設定してください。"
+  "backup.rotation_ignored.detail": "このインストールでは TURNOS_BACKUP_RETENTION_APPLY=1 は無視されます：アプリケーションはバックアップを削除も上書きもしません（ローテーションは自治体が独自に行います）。0 に設定してください。",
+  "backup.key_copy.label": "鍵の2番目のコピー",
+  "backup.key_copy.never": "未確認",
+  "backup.key_copy.days": "{n}日前に確認済み",
+  "backup.key_copy.detail": "鍵はサーバーの外に保管し、python3 -m app.manage backup key-check で確認してください（90日ごと、および鍵の更新のたびに）。"
 }

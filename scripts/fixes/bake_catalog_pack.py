@@ -56,7 +56,6 @@ from app.patient_web import catalog, doctor_photos  # noqa: E402
 BAKED = ("centros", "servicios", "medicos", "preparaciones", "enlaces")
 # Fields that never go into a pack, per type.
 STRIP = {"medicos": ("email",)}
-PHOTO_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 REPORT = "bake-report.json"
 
 
@@ -105,26 +104,21 @@ def _bake_type(tipo, skip):
     return document, cfg["file"], stats, {str(d.get(key)) for d in out}
 
 
-def _photos(directory, ids):
-    """[(path, name)] of the uploaded photos in `directory` whose stem is a live id.
+_EXT_BY_MIME = {"image/webp": ".webp", "image/jpeg": ".jpg", "image/png": ".png"}
 
-    A processed doctor portrait is published as `<id>.webp`, a symlink into
-    its private bundle under `.originals/` (doctor_photos._save_portrait): it
-    travels as a plain file holding the portrait — the private original and
-    its history stay on the source. A link that leads outside `directory`
-    never travels."""
-    if not os.path.isdir(directory):
-        return []
-    root = os.path.realpath(directory)
+
+def _photos(ent, ids):
+    """[(name, bytes)] of the shown photos of the live ids (`doctor_photos.photo_bytes`: core/file_store,
+    or a photo from before on the data volume). A doctor's portrait travels as `<id>.webp` — the private
+    original and its history stay on the source; a symlink that leads out of the photo folder never
+    travels (doctor_photos refuses it)."""
     found = []
-    for name in sorted(os.listdir(directory)):
-        stem, ext = os.path.splitext(name)
-        path = os.path.join(directory, name)
-        if ext.lower() not in PHOTO_EXTS or stem not in ids:
+    for mid in sorted(ids):
+        try:
+            data, mime = doctor_photos.photo_bytes(mid, ent)
+        except doctor_photos.DoctorPhotoError:
             continue
-        target = os.path.realpath(path)
-        if os.path.commonpath([target, root]) == root and os.path.isfile(target):
-            found.append((target, name))
+        found.append((mid + _EXT_BY_MIME.get(mime, ".jpg"), data))
     return found
 
 
@@ -216,12 +210,13 @@ def run(out, pack_dir=None, skip_ids=(), force=False, emit=print):
         for fname, document in sorted(files.items()):
             _dump(os.path.join(stage_pack, fname), document)
         data_packs.write_inventory(stage_pack)
-        for tipo, directory in photo_dirs.items():
-            found = _photos(directory, live.get(tipo, set()))
+        for tipo in photo_dirs:
+            found = _photos("doctors" if tipo == "medicos" else "centers", live.get(tipo, set()))
             if found:
                 os.makedirs(staged[photo_outs[tipo]], exist_ok=True)
-            for path, name in found:
-                shutil.copyfile(path, os.path.join(staged[photo_outs[tipo]], name))
+            for name, data in found:
+                with open(os.path.join(staged[photo_outs[tipo]], name), "wb") as fh:
+                    fh.write(data)
                 report["fotos"] += 1
         _dump(staged[os.path.join(out, REPORT)], report)
         for path in written:

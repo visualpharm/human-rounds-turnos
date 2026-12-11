@@ -146,7 +146,7 @@ class TestCentersPage(unittest.TestCase):
     def test_cards_keep_their_own_height_and_dark_text(self):
         tiles = (ROOT / "static" / "platform" / "tiles.mjs").read_text(encoding="utf-8")
         self.assertIn("minmax(300px,1fr));gap:16px;margin-top:14px;align-items:start;}", tiles)
-        self.assertIn(".tile-lede{font-size:15px;color:var(--text);", tiles)
+        self.assertIn(".tile-lede{font-size:var(--fs-body);color:var(--text);", tiles)
         self.assertNotIn("tile--stretch", tiles)
         self.assertNotIn("tile-addr--map", tiles)
 
@@ -164,17 +164,17 @@ class TestFooterIsReadable(unittest.TestCase):
 
     def test_links_and_notices_are_15px_dark(self):
         links = self._rule("body footer.site a,body footer.about-footer a,")
-        self.assertIn("font-size:15px", links)
+        self.assertIn("font-size:var(--fs-body)", links)
         self.assertIn("color:var(--text)", links)
         notice = self._rule("body footer .fnotice{")
-        self.assertIn("font-size:15px", notice)
+        self.assertIn("font-size:var(--fs-body)", notice)
         self.assertIn("color:var(--text)", notice)
         self.assertNotIn("font-size:13px", self._rule("body footer.site .fmision{"))
 
     def test_emergency_line_is_not_smaller_than_the_rest(self):
         urg = self._rule("body footer .fnotice.furg{")
-        size = int(re.search(r"font-size:(\d+)px", urg).group(1))
-        self.assertGreaterEqual(size, 15)
+        # the body size of the scale, the same token as the rest of the footer
+        self.assertIn("font-size:var(--fs-body)", urg)
 
     def test_no_empty_band_under_the_footer_on_a_phone(self):
         # 76px were kept under the last line for the floating chat button; it

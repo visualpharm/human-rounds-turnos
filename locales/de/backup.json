@@ -51,5 +51,9 @@
   "backup.probe_ok_kept": "Verbindung geprüft. Das Testobjekt bleibt im Bucket: In dieser Installation löscht die Anwendung nichts.",
   "backup.rotation_ignored.label": "Rotation der Sicherungen",
   "backup.rotation_ignored.value": "In dieser Installation ignoriert",
-  "backup.rotation_ignored.detail": "TURNOS_BACKUP_RETENTION_APPLY=1 wird in dieser Installation ignoriert: Die Anwendung löscht und überschreibt keine Sicherungen (die Rotation übernimmt die Gemeinde selbst). Auf 0 setzen."
+  "backup.rotation_ignored.detail": "TURNOS_BACKUP_RETENTION_APPLY=1 wird in dieser Installation ignoriert: Die Anwendung löscht und überschreibt keine Sicherungen (die Rotation übernimmt die Gemeinde selbst). Auf 0 setzen.",
+  "backup.key_copy.label": "Zweite Kopie des Schlüssels",
+  "backup.key_copy.never": "Nicht geprüft",
+  "backup.key_copy.days": "Vor {n} Tagen geprüft",
+  "backup.key_copy.detail": "Bewahre den Schlüssel außerhalb des Servers auf und prüfe ihn mit python3 -m app.manage backup key-check (alle 90 Tage und nach jeder Rotation)."
 }

@@ -37,6 +37,10 @@ def user_claim_portal(portal_user_id, dni, email=None, nombre=None, apellido=Non
                                          nombre=nombre, apellido=apellido)
 
 
+def user_release_portal(dni, portal_user_id):
+    return db_accounts.user_release_portal(dni=dni, portal_user_id=portal_user_id)
+
+
 def mcp_token_revoke(dni, only_if_set=False):
     return db_accounts.mcp_token_revoke(dni=dni, only_if_set=only_if_set)
 

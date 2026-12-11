@@ -10,6 +10,7 @@ points back up (`tests/test_patient_site_domain_modules.py`).
 
 import re
 
+from app.core import format as fmt
 from app.core import i18n
 
 from app.patient_web import site_base
@@ -34,7 +35,7 @@ def _days_text(dias):
     free-text `horario`, this one builds the doctor table's day column from
     structured day numbers."""
     lang = i18n.active()
-    lowers_midphrase = bool(i18n.t_or("date.article", "", lang))
+    lowers_midphrase = lowers_weekdays(lang)
     to_word = i18n.t_or("date.to", "a ", lang).strip()
     and_word = i18n.t_or("date.and", "y ", lang).strip()
     pos = sorted({(int(d) + 6) % 7 for d in (dias or []) if str(d).lstrip("-").isdigit()})
@@ -72,17 +73,18 @@ def _to_min(hhmm):
         return None
 
 
-def _fmt_min(v):
-    # «8:00», the hour as platform/week.mjs and hours.mjs print it: a doctor's
-    # strip said «07:00» next to a service's «8:00» (hr-patient review #22).
-    return f"{v // 60}:{v % 60:02d}"
-
-
 def _day_hours_text(tramos):
     """One day's hours as shown in a block: overlapping or contained windows
     collapse into their union (a doctor loaded "08:00-14:00" AND "10:00-12:00"
     for the same Wednesday must read once, "08:00 – 14:00"); separate windows
     join with a comma, never a dash."""
+    return ", ".join(t for t, _ in _day_hours(tramos))
+
+
+def _day_hours(tramos):
+    """The pieces of `_day_hours_text`, in the order of the clock:
+    `(text, is_window)` — False for an hour that opens and names no closing
+    time."""
     rangos, puntuales = [], set()
     for desde, hasta in tramos:
         a, b = _to_min(desde), _to_min(hasta)
@@ -99,58 +101,90 @@ def _day_hours_text(tramos):
             unidos[-1][1] = max(unidos[-1][1], b)
         else:
             unidos.append([a, b])
-    partes = [(a, f"{_fmt_min(a)} – {_fmt_min(b)}") for a, b in unidos]
-    partes += [(a, _fmt_min(a)) for a in puntuales
+    # The hour as every client grid prints it, «09:00» (format.hour_text, twin
+    # of hours.mjs `hora`): the strip said «9:00 – 12:00» (demo, 2026-11-16).
+    partes = [(a, fmt.hour_window(a, b), True) for a, b in unidos]
+    partes += [(a, fmt.hour_text(a), False) for a in puntuales
                if not any(x <= a < y for x, y in unidos)]
-    return ", ".join(t for _, t in sorted(partes))
+    return [(t, ventana) for _, t, ventana in sorted(partes)]
 
 
-def _week_blocks(filas, hoy_pos):
-    """The week Monday→Sunday as blocks: consecutive days with the SAME hours
-    (closed days included) merge into one block whose width is its day count
-    — the Brila / platform/week.mjs pattern (the product owner, 2026-10-06)."""
+def _one_start(tramos):
+    """True when a day's hours are ONE hour that opens with no closing time:
+    the line that reads «Martes, a las 13:00» (`_line_phrase`)."""
+    partes = _day_hours(tramos)
+    return len(partes) == 1 and not partes[0][1]
+
+
+def _line_phrase(li, day=None, hours=None):
+    """One line of `_week_lines` as a phrase: «Lunes a viernes, de 8 a 12», and
+    for one hour with no closing time the catalog's whole phrase `date.day_at`
+    («Martes, a las 13:00») — the key the weekly card of a service reads too
+    (platform/week.mjs `render`), never a translated word glued to an hour.
+    `day` / `hours`: what stands for the label and the hours when the caller
+    wraps them in markup."""
+    day = li["label"] if day is None else day
+    hours = li["horas"] if hours is None else hours
+    if li.get("solo"):
+        return i18n.t_or("date.day_at", "{day}, a las {time}", i18n.active(), day=day, time=hours)
+    return f"{day}, {hours}"
+
+
+def _week_lines(filas, hoy_pos, under_week=False):
+    """The days the doctor works, one line per set of hours: days with the
+    SAME hours share a line whether they follow each other or not
+    («Lunes y miércoles»), lines in the order of their first day. A day off
+    has no line at all — a day not listed is a day without patients (the
+    product owner, 2026-11-16: «when he does not see patients, show nothing»). `hoy` is
+    «Hoy» on the line that holds today, else ''."""
     por_dia = [[] for _ in range(7)]
+    por_fecha = {}
     for f in filas:
+        if f.get("fecha"):
+            # a one-off later day is named by its date, after the week
+            por_fecha.setdefault(f["fecha"], []).append((f["desde"], f["hasta"]))
+            continue
         for d in f["dias"]:
             por_dia[(d + 6) % 7].append((f["desde"], f["hasta"]))
-    textos = [_day_hours_text(t) for t in por_dia]
-    bloques = []
-    for pos, txt in enumerate(textos):
-        if bloques and bloques[-1]["horas"] == txt:
-            bloques[-1]["pos"].append(pos)
-        else:
-            bloques.append({"horas": txt, "pos": [pos]})
-    lang = i18n.active()
-    hoy_word = i18n.t_or("date.today", "Hoy", lang)
-    lowers = bool(i18n.t_or("date.article", "", lang))
-    for b in bloques:
-        b["label"] = _days_text([(p + 1) % 7 for p in b["pos"]])
-        b["hoy"] = ""
-        if hoy_pos in b["pos"]:
-            if len(b["pos"]) == 1:
-                b["hoy"] = hoy_word
-            else:
-                dia = _day_name(hoy_pos)
-                b["hoy"] = f"{hoy_word}, {dia.lower() if lowers else dia}"
-    return bloques
+    por_horas = {}
+    for pos, tramos in enumerate(por_dia):
+        txt = _day_hours_text(tramos)
+        if txt:
+            por_horas.setdefault((txt, _one_start(tramos)), []).append(pos)
+    hoy_word = i18n.t_or("date.today", "Hoy", i18n.active())
+    lineas = [{"label": _days_text([(p + 1) % 7 for p in pos]), "horas": txt, "pos": pos,
+               "hoy": hoy_word if hoy_pos in pos else "", "solo": solo}
+              for (txt, solo), pos in por_horas.items()]
+    # `under_week`: the caller prints these dates under a weekly grid of its
+    # own (the service page's «Cuándo se atiende», round 21 J7)
+    semana = bool(lineas) or under_week
+    for fecha in sorted(por_fecha):
+        txt = _day_hours_text(por_fecha[fecha])
+        if txt:
+            # under the week a one-off date says it is an extra day (usability
+            # round 20, J5): «Además, el miércoles 9 de diciembre»
+            label = (i18n.t_or("doctor.agenda_also_on", "Además, {when}", i18n.active(),
+                               when=_friendly_date_with_article(fecha)) if semana else _friendly_date(fecha))
+            lineas.append({"label": label, "horas": txt, "pos": [], "hoy": "",
+                           "fecha": fecha, "solo": _one_start(por_fecha[fecha])})
+    return lineas
 
 
-def _week_strip_html(filas, hoy_pos):
-    bloques = _week_blocks(filas, hoy_pos)
-    cerrado = i18n.t_or("date.closed", "No atiende", i18n.active())
-    cols = " ".join(f"{len(b['pos'])}fr" for b in bloques)
-    celdas = []
-    for b in bloques:
-        # «Hoy» marks a day the doctor attends; on a «No atiende» block it
-        # was a black chip repeated on every strip (hr-patient review #23).
-        hoy = (f' <span class="mp-ag-hoy">{site_base._esc(b["hoy"])}</span>'
-               if b["hoy"] and b["horas"] else "")
-        clase = "mp-ag-b mp-ag-b--on" if b["horas"] else "mp-ag-b"
-        celdas.append(
-            f'<div class="{clase}"><div class="mp-ag-d">{site_base._esc(b["label"])}{hoy}</div>'
-            f'<div class="mp-ag-h">{site_base._esc(b["horas"] or cerrado)}</div></div>')
-    return (f'<div class="mp-ag-week" style="grid-template-columns:{cols}">'
-            + "".join(celdas) + "</div>")
+def _week_lines_html(filas, hoy_pos, under_week=False):
+    """«Lunes a viernes, 14:00 – 18:00, Hoy», one line each. The comma sticks
+    to the text before it, so a wrapped phone line never opens with a sign."""
+    lineas = []
+    for li in _week_lines(filas, hoy_pos, under_week):
+        hoy = (f'; <span class="mp-ag-hoy">{site_base._esc(li["hoy"])}</span>'
+               if li["hoy"] else "")
+        # the phrase is the catalog's: its own text is escaped, then the two
+        # pieces take their markup
+        dia_html = f'<span class="mp-ag-d">{site_base._esc(li["label"])}</span>'
+        horas_html = f'<span class="mp-ag-h">{site_base._esc(li["horas"])}</span>'
+        frase = site_base._esc(_line_phrase(li, "\x00", "\x01"))
+        frase = frase.replace("\x00", dia_html).replace("\x01", horas_html)
+        lineas.append(f'<div class="mp-ag-l">{frase}{hoy}</div>')
+    return '<div class="mp-ag-week">' + "".join(lineas) + "</div>"
 
 
 _DAYS_ABBR = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
@@ -180,6 +214,35 @@ def _day_name(index):
                      i18n.active())
 
 
+def lowers_weekdays(lang=None):
+    """True when the language writes a weekday in lower case inside a
+    sentence («Lunes a viernes», «lundi et mardi»), False when it keeps the
+    capital («Monday to Friday», «Montag, Mittwoch und Freitag»). The
+    catalog says it — `date.day_in_sentence` is a weekday as written mid-
+    sentence — never the presence of an article: German has «am» and still
+    capitalises its weekdays, and the hours said «Montag, mittwoch und
+    freitag» (usability round 32, J7). Mirrored by week.mjs `lowersWeekdays`."""
+    muestra = i18n.t_or("date.day_in_sentence", "lunes", lang or i18n.active())
+    return muestra[:1].islower()
+
+
+_H24 =r"(?:las\s+)?24\s*(?:horas|hs|h)\b\.?"
+_TODOS = r"todos\s+los\s+d[ií]as"
+# the whole string, in either order: «24 hs», «Las 24 horas, todos los días»,
+# «Todos los días, las 24 horas»
+_ALL_DAY_EVERY_DAY = re.compile(
+    rf"\s*(?:{_H24}(?:\s*,?\s*{_TODOS})?|{_TODOS}\s*,?\s*{_H24})\s*\.?\s*", re.I)
+
+
+def round_the_clock(horario):
+    """True when a pack `horario` says open 24 hours every day and nothing
+    else («Las 24 horas, todos los días», the reverse order, or «24 hs»
+    alone). The pack's value is the wire datum, read whole: «Todos los días de
+    8 a 24 h», hours of some days only, a second sentence with other hours or
+    prose that mentions 24 hours are not it and are printed as written."""
+    return bool(_ALL_DAY_EVERY_DAY.fullmatch(str(horario or "")))
+
+
 def _horario_display(texto):
     """A pack `horario` ("Miércoles de 13 a 14 h") shown to a visitor.
 
@@ -193,6 +256,10 @@ def _horario_display(texto):
     if not texto or i18n.active() == i18n.CANONICAL_LANG:
         return texto
     lang = i18n.active()
+    if round_the_clock(texto):
+        # The one schedule that is a phrase, not days and hours (the guardia):
+        # a whole entry of the catalog, one key for every way a pack writes it.
+        return i18n.t_or("date.round_the_clock", "Las 24 horas, todos los días", lang)
     out = texto
     # Castellano baja el SEGUNDO día de un rango a minúscula mid-frase ("Lunes
     # a viernes"); inglés capitaliza los dos siempre ("Monday to Friday") —
@@ -200,7 +267,7 @@ def _horario_display(texto):
     # segundo día heredaba la minúscula del castellano de origen ("viernes"
     # -> "friday" en vez de "Friday"): gramática prestada, no la del idioma
     # de salida (bug real, demo, 2026-08-05).
-    lowers_midphrase = bool(i18n.t_or("date.article", "", lang))
+    lowers_midphrase = lowers_weekdays(lang)
     # El conector entre DOS NOMBRES DE DÍA — "a" para un RANGO ("Lunes a
     # viernes") e "y" para una LISTA ("Martes y jueves", "Lunes, martes y
     # miércoles de…", ambos reales en el pack) — se traduce ANTES de
@@ -218,15 +285,23 @@ def _horario_display(texto):
         defecto = "a " if clave == "date.to" else "y "
         return m.group(1) + m.group(2) + i18n.t_or(clave, defecto, lang).strip() + m.group(4)
     out = re.sub(
-        rf"\b((?:{day_alt}))\b(\s+)(a|y)(\s+)(?=(?:{day_alt})\b)",
+        rf"\b((?:{day_alt})s?)\b(\s+)(a|y)(\s+)(?=(?:{day_alt})s?\b)",
         _conector, out, flags=re.IGNORECASE)
+    # «… 8 a 12 h y domingos de 9 a 12 h»: an «y» right before a day name is
+    # always the list connector, whatever stands before it
+    out = re.sub(
+        rf"(\s)y(\s+)(?=(?:{day_alt})s?\b)",
+        lambda m: m.group(1) + i18n.t_or("date.and", "y ", lang).strip() + m.group(2),
+        out, flags=re.IGNORECASE)
     for n, day in enumerate(_DAYS_FULL):
         translated = _day_name(n)
         if translated == day:
             continue
         low_translated = translated.lower() if lowers_midphrase else translated
-        out = re.sub(rf"\b{day}\b", translated, out)
-        out = re.sub(rf"\b{re.escape(day.lower())}\b", low_translated, out)
+        # the pack also writes weekends in the plural («Sábados y domingos»,
+        # as hours.mjs reads them): the plural prints as the day's name
+        out = re.sub(rf"\b{day}s?\b", translated, out)
+        out = re.sub(rf"\b{re.escape(day.lower())}s?\b", low_translated, out)
     # "de 13 a 14" / "a las 10:30": el campo horario nunca es prosa libre
     # (siempre `Servicio.horario`, pack_l10n.py regla 4), así que un walk-in
     # SIN día ("14:00 a 18:00") es tan legítimo como uno con día — una guarda
@@ -257,11 +332,23 @@ _MONTH_FULL = ["enero", "febrero", "marzo", "abril", "mayo", "junio",
              "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 
 
-def _friendly_date(dia, hora=None, hoy=None):
+def _friendly_date(dia, hora=None, hoy=None, week=False, year=False):
     """Date/time IN TEXT the way a person would say it (wizard-design,
     2026-07-10): 'Hoy, 14:40' / 'Mañana, miércoles 11, 14:40' / 'Martes 14 de julio, 14:40'
     (year only if not the current one). Twin of dates.mjs — same contract. ''
-    if the day doesn't parse."""
+    if the day doesn't parse.
+
+    `week=True` (a button's label, ui review 2026-11-16): a day of the next six
+    drops its month like tomorrow does — 'Viernes 20, 15:20' — so «Sacar el
+    viernes 20, 15:20» fits a phone's button; the weekday and the number
+    already name the day without doubt. One month rule on the whole public
+    site: twin of dates.mjs diaSemana()/amigableSemana(); the short form is
+    `_short_date(week=True)` / `Dates.cortaSemana`.
+
+    `year=True` writes the year of a day that is not today or tomorrow even
+    in the current year — the same `date.long_year` form another year gets;
+    the chat's list of a patient's past appointments (code review of
+    usability round 29)."""
     import datetime
     try:
         d = datetime.date.fromisoformat(str(dia)[:10])
@@ -278,6 +365,11 @@ def _friendly_date(dia, hora=None, hoy=None):
         day = _day_name(d.weekday())
         base = i18n.t_or("date.tomorrow_dated", "Mañana, {day_lower} {n}", lang,
                          day=day, day_lower=day[:1].lower() + day[1:], n=d.day)
+    elif week and hoy < d <= hoy + datetime.timedelta(days=6) and d.month == hoy.month:
+        # a day of next month keeps its month: on 29 Nov «Martes 1» read as
+        # a day of November (usability round 16, J4; twin of enSemana)
+        base = i18n.t_or("date.weekday_n", "{day} {n}", lang,
+                         day=_day_name(d.weekday()), n=d.day)
     else:
         # The whole shape is one catalog string, not day + " de " + month
         # (+ " de " + year): a language that puts the month first, or has no
@@ -288,7 +380,7 @@ def _friendly_date(dia, hora=None, hoy=None):
         day = _day_name(d.weekday())
         month = i18n.t_or(f"date.month_full.{d.month}",
                           _MONTH_FULL[d.month - 1], lang)
-        if d.year != hoy.year:
+        if d.year != hoy.year or year:
             base = i18n.t_or("date.long_year", "{day} {n} de {month} de {year}",
                               lang, day=day, n=d.day, month=month, year=d.year)
         else:
@@ -298,15 +390,122 @@ def _friendly_date(dia, hora=None, hoy=None):
     return f"{base}, {h}" if h else base
 
 
-_DAYS_SHORT = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+def long_date(dia, hora=None, hoy=None):
+    """ALWAYS absolute — 'Viernes 4 de diciembre, 08:00', never 'Mañana' —
+    for a text that is stored and read days later (a request's
+    `preferencia_horario`). Twin of dates.mjs larga(): the wizard and the
+    chat store the same words, so the card says the same of both (usability
+    round 32, J5). '' if the day doesn't parse."""
+    import datetime
+    try:
+        d = datetime.date.fromisoformat(str(dia)[:10])
+    except Exception:
+        return ""
+    hoy = hoy or site_base._today_art()
+    lang = i18n.active()
+    day = _day_name(d.weekday())
+    month = i18n.t_or(f"date.month_full.{d.month}", _MONTH_FULL[d.month - 1], lang)
+    if d.year != hoy.year:
+        base = i18n.t_or("date.long_year", "{day} {n} de {month} de {year}",
+                         lang, day=day, n=d.day, month=month, year=d.year)
+    else:
+        base = i18n.t_or("date.long", "{day} {n} de {month}", lang, day=day, n=d.day, month=month)
+    h = str(hora or "").strip()
+    return f"{base}, {h}" if h else base
+
+
+def _friendly_date_in_phrase(dia, hora=None, hoy=None, week=False, year=False):
+    """`_friendly_date` placed inside a sentence, after a colon: 'hoy, 17:00' /
+    'mañana, martes 17, 09:00' / 'lunes 16 de noviembre, 17:00' in Spanish,
+    'today, 17:00' / 'Monday 16 November, 17:00' in English. Today is the
+    catalog's `date.today_lower`, tomorrow lowercase in every language; a
+    weekday only where the language writes it lowercase mid-phrase — the
+    catalog already says so in `date.tomorrow_dated` («{day_lower}» in es, fr,
+    it, pt, ru, uk; «{day}» in en, de). `week` as in `_friendly_date`. '' if
+    the day doesn't parse."""
+    import datetime
+    label = _friendly_date(dia, hora, hoy, week=week, year=year)
+    if not label:
+        return ""
+    lang = i18n.active()
+    d = datetime.date.fromisoformat(str(dia)[:10])
+    hoy = hoy or site_base._today_art()
+    h = str(hora or "").strip()
+    if d == hoy:
+        today = i18n.t_or("date.today_lower", "hoy", lang)
+        return f"{today}, {h}" if h else today
+    if d == hoy + datetime.timedelta(days=1) or \
+            "{day_lower}" in i18n.t_or("date.tomorrow_dated", "Mañana, {day_lower} {n}", lang):
+        return label[:1].lower() + label[1:]
+    return label
+
+
+def _friendly_date_with_article(dia, hora=None, hoy=None):
+    """`_friendly_date_in_phrase` after a verb: 'el martes 1 de diciembre,
+    08:00' / 'mañana, martes 1, 08:00' / 'hoy, 08:00' in Spanish ('Tuesday 1
+    December, 08:00' in English) — the language's article before a weekday,
+    none before today or tomorrow. The raw day when it does not parse
+    (usability round 14, J6)."""
+    import datetime
+    when = _friendly_date_in_phrase(dia, hora, hoy)
+    if not when:
+        return str(dia or "")
+    lang = i18n.active()
+    hoy = hoy or site_base._today_art()
+    d = datetime.date.fromisoformat(str(dia)[:10])
+    if d in (hoy, hoy + datetime.timedelta(days=1)) or not i18n.t_or("date.article", "el", lang):
+        return when
+    return i18n.t_or("date.weekday_with_article", "el {day}", lang, day=when)
+
+
+_DAYS_SHORT =["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 _MONTH_SHORT = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 
 
-def _short_date(dia, hora=None, hoy=None):
+# Japanese and Chinese write a short date month first and the weekday last,
+# as Intl.DateTimeFormat gives it (ja «11月24日(火)», zh «11月24日周二»);
+# every other language keeps «Mar 24 nov». Code, not a catalog key: the ja/zh
+# catalogs are generated, and a new shape key would be re-translated for every
+# language. The hour follows a space, not ', ' (Intl: «11月24日(火) 17:00»).
+# Twin: dates.mjs FORMAS_CORTAS.
+_SHORT_SHAPES = {
+    "ja": {"month": "{month}{n}日({day})", "year": "{year}年{month}{n}日({day})", "week": "{n}日({day})",
+           "hour": " "},
+    "zh": {"month": "{month}{n}日{day}", "year": "{year}年{month}{n}日{day}", "week": "{n}日{day}",
+           "hour": " "},
+}
+
+
+def _shape_of(lang):
+    """The short-date shape of `lang` (None: the western order)."""
+    return _SHORT_SHAPES.get(str(lang or "").split("-")[0])
+
+
+def _short_shape(d, with_month=True, with_year=False):
+    """'Mar 24 nov' / 'Mar 24 nov 2027' / 'Mar 24' (`with_month=False`) — the
+    short date's pieces in the active language's order; twin of dates.mjs
+    formaCorta(). Used by `_short_date` and the panel's day row."""
+    lang = i18n.active()
+    wd = d.weekday()
+    day = i18n.t_or(f"date.day_short.{_DAY_KEYS[wd]}", _DAYS_SHORT[wd], lang)
+    month = i18n.t_or(f"date.month.{d.month}", _MONTH_SHORT[d.month - 1], lang)
+    shape = _shape_of(lang)
+    if shape:
+        key = "week" if not with_month else "year" if with_year else "month"
+        return shape[key].format(day=day, n=d.day, month=month, year=d.year)
+    if not with_month:
+        return f"{day} {d.day}"
+    return f"{day} {d.day} {month}" + (f" {d.year}" if with_year else "")
+
+
+def _short_date(dia, hora=None, hoy=None, week=False):
     """The availability column's ONE date shape (review 2026-11-15, P21):
     'Hoy, 08:00' / 'Mañana, 08:00' / 'Mié 18 nov, 08:00' (year only if not
     the current one). Twin of dates.mjs corta() — same catalog keys
-    (date.day_short.*, date.month.*). '' if the day doesn't parse."""
+    (date.day_short.*, date.month.*). `week=True` — what the public site
+    offers (ui review 2026-11-16): a day of the next six without its month,
+    'Vie 20, 08:00'; twin of dates.mjs cortaSemana(). '' if the day doesn't
+    parse."""
     import datetime
     try:
         d = datetime.date.fromisoformat(str(dia)[:10])
@@ -318,35 +517,46 @@ def _short_date(dia, hora=None, hoy=None):
         base = i18n.t_or("date.today", "Hoy", lang)
     elif d == hoy + datetime.timedelta(days=1):
         base = i18n.t_or("date.tomorrow", "Mañana", lang)
+    elif week and hoy < d <= hoy + datetime.timedelta(days=6) and d.month == hoy.month:
+        # a day of next month keeps its month: on 29 Nov «Martes 1» read as
+        # a day of November (usability round 16, J4; twin of enSemana)
+        # built like the month form below (corta()'s shape), not date.weekday_n:
+        # that one is for the full weekday («Freitag, 20.»), «Fr., 20.» is not
+        base = _short_shape(d, with_month=False)
     else:
-        wd = d.weekday()
-        base = (f'{i18n.t_or(f"date.day_short.{_DAY_KEYS[wd]}", _DAYS_SHORT[wd], lang)} {d.day} '
-                f'{i18n.t_or(f"date.month.{d.month}", _MONTH_SHORT[d.month - 1], lang)}')
-        if d.year != hoy.year:
-            base += f" {d.year}"
+        base = _short_shape(d, with_year=d.year != hoy.year)
     h = str(hora or "").strip()
-    return f"{base}, {h}" if h else base
+    sep = (_shape_of(lang) or {}).get("hour", ", ")
+    return f"{base}{sep}{h}" if h else base
 
 
-def _short_date_in_phrase(dia, hora=None, hoy=None):
+def _short_date_in_phrase(dia, hora=None, hoy=None, article=True):
     """`_short_date` placed inside a sentence: 'mañana, 08:00' /
-    'el mié 18 nov, 08:00' in Spanish, 'Wed 18 Nov, 08:00' in English (no
-    article, case kept). Twin of listing.mjs fechaEnFrase(). '' if the day
-    doesn't parse."""
+    'el vie 20, 08:00' / 'el mié 2 dic, 08:00' in Spanish, 'Fri 20, 08:00'
+    in English (no article, case kept), 'am Fr. 20, 08:00' in German (the
+    weekday lowered only where the catalog writes it lowercase mid-phrase,
+    `date.tomorrow_dated`, as `_friendly_date_in_phrase`). Public only, so
+    always the week form. `article=False`: no article, for a phrase whose
+    own preposition comes before the date ('vie 25 dic', 'Fr. 25 Dez.').
+    Twin of listing.mjs fechaEnFrase(). '' if the day doesn't parse."""
     import datetime
-    label = _short_date(dia, hora, hoy)
+    hoy = hoy or site_base._today_art()   # ONE today for the label and the branch
+    label = _short_date(dia, hora, hoy, week=True)
     if not label:
         return ""
     lang = i18n.active()
+    low = label[:1].lower() + label[1:]
+    d = datetime.date.fromisoformat(str(dia)[:10])
+    # today and tomorrow go lower in every language ('tomorrow, 08:00')
+    if d in (hoy, hoy + datetime.timedelta(days=1)):
+        return low
     if not i18n.t_or("date.article", "el", lang):
         return label
-    low = label[:1].lower() + label[1:]
-    try:
-        d = datetime.date.fromisoformat(str(dia)[:10])
-    except Exception:
-        return low
-    hoy = hoy or site_base._today_art()
-    if d in (hoy, hoy + datetime.timedelta(days=1)):
+    if "{day_lower}" not in i18n.t_or("date.tomorrow_dated", "Mañana, {day_lower} {n}", lang):
+        low = label
+    # after a preposition of the phrase's own («hasta», «bis», «jusqu'au»)
+    # the date goes bare: 'vie 25 dic' (code review of round 50, R2)
+    if not article:
         return low
     return i18n.t_or("date.weekday_with_article", "el {day}", lang, day=low)
 
@@ -391,10 +601,17 @@ def _schedule_hours(agenda):
     if not isinstance(agenda, dict):
         return 0.0
     if "franjas" in agenda:
-        return sum(_window_hours(fr) for fr in (agenda.get("franjas") or []))
+        return sum(_window_hours(fr) for fr in _current(agenda.get("franjas")))
     if agenda.get("dias"):
         return _window_hours(agenda)
     return 0.0
+
+
+def _current(bands):
+    """The bands that hold today (`schedule_policy.current`): a week's hours never add the hours
+    that already ended to the ones that start later."""
+    from app.modules.turnos import schedule_policy
+    return schedule_policy.current(bands)
 
 
 def _week_hours_doctor(m):
@@ -405,5 +622,141 @@ def _week_hours_doctor(m):
         return h
     total = 0.0
     for c in (m.get("centros") or []):
-        total += sum(_window_hours(fr) for fr in (c.get("franjas") or []))
+        total += sum(_window_hours(fr) for fr in _current(c.get("franjas")))
     return total
+
+
+# ---------------------------------------------------------------- weekly hours as text
+_DIAS_ES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+
+def _hora_es(hhmm):
+    """«07:00» → «7», «08:30» → «8.30»: the way a pack's `horario` writes it."""
+    h, _, m = str(hhmm).partition(":")
+    return str(int(h)) + ("" if m in ("", "00") else "." + m)
+
+
+def weekly_hours_text(fuentes, hoy):
+    """The regular windows of `fuentes` (agendas, or `{"franjas": [...]}`)
+    written as a pack's Spanish `horario` («Lunes a viernes de 7 a 11 h»), the
+    one text `hours_parse` / hours.mjs read: every window with its closing
+    time. '' with no window. A week of regular bands from `hoy` on, so a band
+    that ended earlier this week is not shown; closures and one-off days are
+    not its business. Overlapping windows of two professionals read as one
+    span."""
+    import datetime as _dt
+    from app.modules.turnos import doctor_windows, schedule_policy
+    por_dia = [()] * 7
+    for i in range(7):
+        d = hoy + _dt.timedelta(days=i)
+        tramos = set()
+        for src in fuentes:
+            # `_bands` also reads the older flat agenda (top-level dias/desde/hasta)
+            for v in schedule_policy.bands_for_day(doctor_windows._bands(src), d) or []:
+                a, b = doctor_windows.hhmm(v.get("desde")), doctor_windows.hhmm(v.get("hasta"))
+                if a and b and a < b:
+                    tramos.add((a, b))
+        unidos = []
+        for a, b in sorted(tramos):
+            if unidos and a <= unidos[-1][1]:
+                unidos[-1] = (unidos[-1][0], max(b, unidos[-1][1]))
+            else:
+                unidos.append((a, b))
+        por_dia[d.weekday()] = tuple(unidos)
+    grupos = {}
+    for i, t in enumerate(por_dia):
+        if t:
+            grupos.setdefault(t, []).append(i)
+    partes = []
+    for tramos, dias in grupos.items():
+        if len(dias) > 2 and dias == list(range(dias[0], dias[-1] + 1)):
+            nombre = f"{_DIAS_ES[dias[0]]} a {_DIAS_ES[dias[-1]]}"
+        elif len(dias) > 1:
+            nombre = ", ".join(_DIAS_ES[d] for d in dias[:-1]) + " y " + _DIAS_ES[dias[-1]]
+        else:
+            nombre = _DIAS_ES[dias[0]]
+        horas = " y ".join(f"de {_hora_es(a)} a {_hora_es(b)}" for a, b in tramos)
+        partes.append(f"{nombre} {horas} h")
+    texto = " y ".join(partes)
+    return texto[:1].upper() + texto[1:]
+
+
+_SOLO_HORARIO_RE = re.compile(
+    r"\b(?:lunes|martes|miércoles|miercoles|jueves|viernes|sábados?|sabados?|domingos?|de|a|las|y|e|h|hs|horas?)\b"
+    # «16Hs», «8h»: the hour and its unit written together
+    r"|\d{1,2}(?:[.:]\d{2})?(?:hs?\b)?|[\s,;.\-–]")
+
+
+def solo_horario(texto):
+    """True when a pack `horario` is only days and hours: a note a person wrote
+    in it («por orden de llegada», «retiro de resultados») must not be
+    overwritten by the text built from the agenda."""
+    return not _SOLO_HORARIO_RE.sub("", str(texto or "").lower()).strip()
+
+
+# a figure and the word right after it («18 años», «11:00 horas», «16Hs»)
+_FIGURE_WORD = re.compile(r"\d(?:[.:]\d{2})?\s*([^\W\d_]+)")
+
+
+def _week_card_rows(texto, only_hours=True):
+    """The weekly card's rows of a text that is only days and hours
+    (`solo_horario`), one per day and opening — `{"dias", "desde", "hasta"}`
+    with the hours in the shared formatter — or [] for a note, a monthly rule,
+    round the clock or an unreadable text. `only_hours=False` reads the
+    opening of a sentence that says more than its hours («El servicio recibe
+    donantes de lunes a viernes de 8:00 a 11:00 horas») — the caller picked
+    that sentence because it states one (usability round 50, J2). There a
+    figure followed by a word an hours text does not use is a measure, not
+    an hour: «los martes de 16 a 18 años» is an age range (code review of
+    round 50, R3)."""
+    from app.core import hours_parse
+    texto = str(texto or "").strip()
+    if not texto or (only_hours and not solo_horario(texto)) or round_the_clock(texto):
+        return []
+    if not only_hours and any(not solo_horario(w) for w in _FIGURE_WORD.findall(texto)):
+        return []
+    week = hours_parse.parse(texto) or {}
+    ops = [op for dia in week.values() for op in dia]
+    if not ops or any(op.get("nota") for op in ops):
+        return []
+    return [{"dias": [dia], "desde": fmt.hour_text(op["start"]),
+             "hasta": fmt.hour_text(op["end"]) if op.get("end") is not None else None}
+            for dia, del_dia in week.items() for op in del_dia]
+
+
+def week_phrases(texto, only_hours=True):
+    """The weekly card of a text of hours as its lines, every day of it, in
+    the visitor's language: «Lunes, de 16 a 17», «Jueves, de 16 a 19:40»
+    (`_week_lines` grouped, each `_line_phrase`, the hours in the shared
+    formatter — never the pack's «19.40»). [] for any text the card does not
+    draw (`_week_card_rows`). The chat prints these lines itself when a
+    patient asks when a service attends (usability round 30, J1/J11).
+    `only_hours` as in `_week_card_rows`."""
+    filas = _week_card_rows(texto, only_hours)
+    return [_line_phrase(li) for li in _week_lines(filas, None)] if filas else []
+
+
+def week_card_text(texto):
+    """A pack `horario` with an hour that opens and gives no closing time
+    («Martes de 13Hs», «Lunes 8Hs y Miércoles 8Hs», «Martes de 8 a 12 h y
+    jueves 14Hs») as the weekly card of the service page prints it
+    (platform/week.mjs `bloques` + `render`): «Martes, a las 13:00», one line
+    per set of hours joined with «; », in the visitor's language. The lines
+    are `_week_lines`' — the grouping the doctor's card is drawn from — and
+    each is `_line_phrase`, so the day and its one hour are the catalog's
+    whole phrase `date.day_at`. '' for any other text (every hour with its
+    closing time, a note, a monthly rule, round the clock): the caller keeps
+    what it had. Whoever says the hours outside the page says this — the chat
+    told the pack's «Martes de 13Hs» beside a card that read «Martes, a las
+    13:00» (usability round 27, J9)."""
+    filas = _week_card_rows(texto)
+    if not filas or not any(f["hasta"] is None for f in filas):
+        return ""
+    lowers_midphrase = lowers_weekdays()
+    lineas = []
+    for li in _week_lines(filas, None):
+        label = li["label"]
+        if lineas and lowers_midphrase:
+            label = label[:1].lower() + label[1:]
+        lineas.append(_line_phrase(li, day=label))
+    return "; ".join(lineas)

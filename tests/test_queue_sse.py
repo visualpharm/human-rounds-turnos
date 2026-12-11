@@ -284,27 +284,30 @@ class QueueSseDatabaseTest(unittest.TestCase):
 
     def test_attendance_commits_a_non_phi_replay_row_and_post_commit_notify(self):
         sid = _approved_request()
+        before = db_slots.day_queue_event_high_water()
         async def exercise():
             listener = await queue_events._Listener.open()
             try:
-                self.assertEqual(db_slots.day_queue_event_high_water(), 0)
                 row = await asyncio.to_thread(
                     db_booking.mark_attendance, sid, "presente", "operador-prueba",
                 )
-                event = db_slots.day_queue_events_after(0)[0]
+                events = db_slots.day_queue_events_after(before)
                 notification = await listener.wait(2)
-                return row, event, notification
+                return row, events, notification
             finally:
                 await listener.close()
 
-        row, event, notification = asyncio.run(exercise())
+        row, events, notification = asyncio.run(exercise())
 
         self.assertEqual(row["id"], sid)
+        self.assertEqual(len(events), 1)      # the mark changes neither time, center nor doctor
+        event = events[0]
         self.assertEqual(event["center_slug"], "centro-a")
         self.assertEqual(event["assigned_doctor_id"], "med-1")
         self.assertEqual(event["assigned_doctor"], "Ana Medica")
         self.assertEqual(notification.channel, "turnos_day_queue")
-        self.assertEqual(int(notification.payload), event["id"])
+        # One empty payload for every write: Postgres folds a transaction's notifications.
+        self.assertEqual(notification.payload, "")
         self.assertNotIn("dni", event)
         self.assertNotIn("attendance", event)
         self.assertNotIn("operator", event)
@@ -324,10 +327,12 @@ class QueueSseDatabaseTest(unittest.TestCase):
             [sys.executable, "-c", script], cwd=ROOT, env=env,
             capture_output=True, text=True, timeout=20, check=True)
         replayed = json.loads(result.stdout)
-        self.assertEqual(replayed, [{
-            "id": db_slots.day_queue_event_high_water(),
-            "center_slug": "centro-b", "assigned_doctor_id": "med-2",
-        }])
+        # The approval and the mark: both committed rows, as this process reads them.
+        self.assertEqual(replayed, [
+            {"id": event["id"], "center_slug": "centro-b", "assigned_doctor_id": "med-2"}
+            for event in db_slots.day_queue_events_after(0)])
+        self.assertEqual(len(replayed), 2)
+        self.assertEqual(replayed[-1]["id"], db_slots.day_queue_event_high_water())
 
     def test_queue_migration_downgrades_and_upgrades_its_owned_table(self):
         from alembic import command

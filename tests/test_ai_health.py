@@ -39,6 +39,7 @@ PNG_1x1 = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCA"
 
 def _reset_state():
     ai_health._STATE.update({"disponible": True, "desde": None, "motivo": None})
+    ai_health._STREAK["n"] = 0
 
 
 def _no_forced_state(case):
@@ -89,11 +90,40 @@ class EstadoTestCase(unittest.TestCase):
     def test_arranca_disponible(self):
         self.assertTrue(ai_health.available())
 
-    def test_error_de_servicio_baja_el_estado(self):
+    def test_un_429_aislado_no_baja_el_estado(self):
+        # el menú (Chat, Subí tu orden) sigue; /api/ai-status no parpadea
         with self_http(429) as err:
             svc = ai_health.report(err)
         self.assertTrue(svc)
+        self.assertTrue(ai_health.available())
+        self.assertTrue(ai_health.public_status()["disponible"])
+
+    def test_429_seguidos_bajan_el_estado_y_un_exito_corta_la_racha(self):
+        for _ in range(ai_health._DOWN_AFTER - 1):
+            with self_http(429) as err:
+                ai_health.report(err)
+        ai_health.report(None)
+        with self_http(503) as err:
+            ai_health.report(err)
+        self.assertTrue(ai_health.available())
+        for _ in range(ai_health._DOWN_AFTER - 1):
+            with self_http(429) as err:
+                ai_health.report(err)
         self.assertFalse(ai_health.available())
+
+    def test_fallos_muy_separados_no_se_suman(self):
+        for _ in range(ai_health._DOWN_AFTER + 1):
+            with self_http(429) as err:
+                ai_health.report(err)
+            ai_health._STREAK["at"] -= ai_health._STREAK_WINDOW + 1
+        self.assertTrue(ai_health.available())
+
+    def test_pago_cuota_y_auth_bajan_de_inmediato(self):
+        for code in (401, 402, 403):
+            _reset_state()
+            with self_http(code) as err:
+                ai_health.report(err)
+            self.assertFalse(ai_health.available(), code)
 
     def test_error_nuestro_no_baja(self):
         with self_http(400) as err:
@@ -144,13 +174,28 @@ class EndpointTestCase(unittest.TestCase):
     def test_estado_disponible(self):
         r = self.client.get("/api/ai-status")
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json(), {"disponible": True})
+        self.assertEqual(r.json(), {"disponible": True, "lectura_ordenes": True})
 
     def test_estado_caido(self):
         ai_health.mark_down("cuota")
         r = self.client.get("/api/ai-status")
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json(), {"disponible": False})
+        self.assertEqual(r.json(), {"disponible": False, "lectura_ordenes": False})
+
+    def test_lectura_de_ordenes_apagada(self):
+        # TURNOS_AI_REFERRAL_READING=0 con la IA arriba: el chat y el DNI siguen, «Subí tu orden» no.
+        _env.set_env(self, TURNOS_AI_REFERRAL_READING="0")
+        r = self.client.get("/api/ai-status")
+        self.assertEqual(r.json(), {"disponible": True, "lectura_ordenes": False})
+
+    def test_whatsapp_solo_donde_hay_numero_y_la_ia_anda(self):
+        # the header button's link rides on this answer: no number, no key (and no 404 request on every page)
+        _env.set_env(self, TURNOS_WA_NUMERO="5492254000000")
+        r = self.client.get("/api/ai-status")
+        self.assertEqual(r.json()["whatsapp"],
+                         "https://wa.me/5492254000000?text=Hola%2C%20vengo%20del%20chat%20de%20la%20web.")
+        ai_health.mark_down("cuota")
+        self.assertNotIn("whatsapp", self.client.get("/api/ai-status").json())
 
     def test_no_matchea_otras_rutas(self):
         # El router nativo sólo declara /api/ai-status: cualquier otra ruta

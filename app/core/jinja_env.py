@@ -36,6 +36,7 @@ from app.auth import admin_auth
 from app.core import format as display_format
 from app.core import paths
 from app.core import i18n
+from app.core import doctor_booking
 from app.patient_web import legal
 from app.core import site_identity
 from app.core import static_fingerprint
@@ -175,6 +176,30 @@ def _brand_is_page_title():
 
 
 ENV.globals["brand_is_page_title"] = _brand_is_page_title
+
+
+def _nav_brand():
+    """`<header id="stznav">{{ nav_brand() }}</header>` — the bar's brand in
+    the HTML, so the first paint shows it before platform/nav.mjs mounts.
+    Markup: the theme builds and escapes it (theme.nav_brand_html)."""
+    from app.core import theme
+    return Markup(theme.nav_brand_html())
+
+
+ENV.globals["nav_brand"] = _nav_brand
+
+
+def _closed_days():
+    """`<html …{{ closed_days() }}>` — the upcoming site holidays, the same
+    attribute every shell page prints (site_shell._closed_days_attr), so the
+    home page's listing redrawn by hours.mjs closes a walk-in sign on them
+    too: without it the search said «Lun 7» on a holiday that the centre
+    page skipped (usability round 34, J4). Markup: dates the function builds."""
+    from app.patient_web import site_shell
+    return Markup(site_shell._closed_days_attr())
+
+
+ENV.globals["closed_days"] = _closed_days
 ENV.globals["static"] = static_fingerprint.url
 ENV.globals["module_static"] = static_fingerprint.module_url
 # `{{ static_manifest() }}` — Tier 4 slice 6, batch 3 (the client manifest):
@@ -194,6 +219,9 @@ ENV.globals["static_manifest"] = lambda: Markup(static_fingerprint.manifest_scri
 # static_manifest: JSON crudo para adentro de <script>, Markup para que
 # autoescape no lo toque.
 ENV.globals["country_phone_json"] = lambda: Markup(display_format.country_phone_json())
+# The installation's example phone number (site_identity.phone_hint) for the
+# panel's «Esto no es un teléfono» — '' where it has none (usability round 55).
+ENV.globals["phone_hint_json"] = lambda: Markup(site_identity.phone_hint_json())
 # `{{ screen_rol() }}` — the verified session role deps.require_admin bound
 # for THIS request (admin_auth.bind_role/active_role, the same request-scoped
 # ContextVar pattern as i18n.bind). templates/admin/base.html initializes the
@@ -214,6 +242,113 @@ ENV.globals["screen_permisos"] = admin_auth.active_permissions
 # del {fecha}" banner from it on every direct screen; the Account screen is
 # excluded there because it carries its own notice.
 ENV.globals["screen_2fa"] = admin_auth.active_2fa
+# `{{ doctors_may_book() }}` — the «Los médicos pueden dar turnos» site switch
+# (core/doctor_booking.py): cola and solicitudes seed it so the doctor's
+# «Crear turno» button and free-hour button show only when the server accepts them.
+ENV.globals["doctors_may_book"] = doctor_booking.enabled
+
+
+def _support_chat_on():
+    """`{% if support_chat_on() %}` — the staff's «Ayuda» button
+    (admin_panel/support_chat.py): False when this installation has no
+    Chatwoot settings or is the municipal one. Imported late: core does not
+    import admin_panel at module load."""
+    from app.admin_panel import support_chat
+    return support_chat.enabled()
+
+
+ENV.globals["support_chat_on"] = _support_chat_on
+
+
+def _help_tips():
+    """`{% for tip in help_tips() %}` — the «Consejos de uso» that the
+    panel's «Ayuda» window shows first (auth/panel_login.tips), in the
+    request's language and for the session's role. Imported late, like
+    `_support_chat_on`."""
+    from app.auth import panel_login
+    return panel_login.tips(i18n.active(), admin_auth.active_role())
+
+
+ENV.globals["help_tips"] = _help_tips
+
+
+def _staff_news_unread():
+    """`{{ staff_news_unread() }}` — how many «Novedades» of the panel the signed-in account has not read
+    (the badge of the menu entry; 0 hides it). Imported late, like `_support_chat_on`."""
+    from app.admin_panel import staff_news
+    count = admin_auth._NEWS_UNREAD.get()
+    if count is None:  # the menu asks twice (phone summary + the entry): one count per render
+        count = staff_news.unread_count(admin_auth.active_identity())
+        admin_auth._NEWS_UNREAD.set(count)
+    return count
+
+
+ENV.globals["staff_news_unread"] = _staff_news_unread
+
+
+def _admin_brand():
+    """`{{ admin_brand() }}` — the name in the panel's header: one short line (site_identity.brand_short)."""
+    return site_identity.brand_short()
+
+
+ENV.globals["admin_brand"] = _admin_brand
+
+
+def _staff_photo_style():
+    """`{{ staff_photo_style() }}` — the signed-in doctor's own portrait as the
+    inline style of a small round avatar (the same atlas as the public site,
+    site_doctors._photo_style), for «Account» at the foot of the sidebar
+    (the product owner, 2026-11-29). '' when the account is not a doctor's,
+    has no portrait or anything fails: the menu then shows the person icon.
+    Imported late, like `_support_chat_on`."""
+    ident = admin_auth.active_identity()
+    if ident.get("rol") != "medico" or not ident.get("usuario"):
+        return ""
+    try:
+        from app.core import db_operators
+        from app.patient_web import site_doctors
+        mid = db_operators.operator_doctor_id(ident["usuario"])
+        return site_doctors._photo_style(mid, chico=True) if mid else ""
+    except Exception:
+        return ""
+
+
+ENV.globals["staff_photo_style"] = _staff_photo_style
+
+
+def _staff_name():
+    """`{{ staff_name() }}` — the signed-in person's name beside the avatar of
+    «Account» at the foot of the side column (the product owner, 2026-11-29):
+    a doctor's catalog name (format.person_name, the one name formatter),
+    otherwise the login. '' when no gate ran or anything fails: the template
+    then prints the entry's own label. Imported late, like `_support_chat_on`."""
+    ident = admin_auth.active_identity()
+    usuario = ident.get("usuario") or ""
+    if not usuario:
+        return ""
+    if ident.get("rol") == "medico":
+        try:
+            from app.core import db_operators
+            from app.patient_web import catalog
+            doctor = catalog.doctor_by_id(db_operators.operator_doctor_id(usuario))
+            if doctor and doctor.get("nombre"):
+                return display_format.person_name(doctor["nombre"])
+        except Exception:
+            pass
+    return usuario
+
+
+ENV.globals["staff_name"] = _staff_name
+
+
+def _whatsapp_notices_on():
+    """`{% if not whatsapp_notices_on() %}` — base.html's «WhatsApp notices do not work» line
+    (admin_panel/system_status.whatsapp_notices_on). Imported late, like `_support_chat_on`."""
+    from app.admin_panel import system_status
+    return system_status.whatsapp_notices_on()
+
+
+ENV.globals["whatsapp_notices_on"] = _whatsapp_notices_on
 
 
 def render(template_name, **context):

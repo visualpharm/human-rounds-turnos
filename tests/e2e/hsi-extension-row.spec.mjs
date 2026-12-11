@@ -10,7 +10,14 @@
 // 132px of padding in it for an absolutely positioned button, so the name was
 // clipped to nothing. Whatever the width, the desk must read who the row is.
 //
-// Port of tests/e2e/hsi-extension-row.e2e.mjs (4 tests, one per width, same titles and order).
+// 2026-11-29: the row has no button any more. Its hook (`.queue-hsi-hook`, the same
+// `data-hr-hsi`) is drawn by the panel, hidden while there is nothing to say, and the press is
+// the group action's («Cargar en HSI» for the ticked rows, after the calendar). The extension
+// adds no box of its own to such a row: it paints this computer's state onto the hook, which
+// then shows as plain words after the name. The subject stays the same at both moments — at
+// rest and with the longest wording on every row — the desk reads who the row is.
+//
+// Port of tests/e2e/hsi-extension-row.e2e.mjs (4 tests, one per width, same order).
 //
 // Differences from the node:test original:
 // - The app comes from the worker-scoped `app` fixture (test.use({ appOptions }) with the same
@@ -27,11 +34,11 @@
 //   100 ms apart, then two frames; it gives up after 5 s and measures anyway, like the sleep
 //   always did. All geometry is still computed in the page by the same functions.
 // - Waits are web-first with the original timeouts (12 s for the queue controls, group and
-//   first row, 5 s for the extension button). The geometry assertions are plain expects on
-//   the in-page measurements, with the same messages.
+//   first row, 5 s for the extension's state on the hook). The geometry assertions are plain
+//   expects on the in-page measurements.
 // - Locators left as CSS: the queue's own classes / data attributes (#sec-cola, tr[data-cola-row],
 //   td[data-col="paciente"], .queue-pat-link, .queue-controls, button.queue-doctor-link) and the
-//   extension's [data-hr-hsi] / .hr-hsi button - geometry and overlap are the subject.
+//   row's [data-hr-hsi] hook - geometry and overlap are the subject.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -61,7 +68,8 @@ async function installExtension(page) {
   await page.evaluate(() => {
     const noop = () => {};
     window.chrome = {
-      runtime: { id: "stub", sendMessage: () => Promise.resolve({ ok: true }), onMessage: { addListener: noop } },
+      // The listener is kept: the test plays the service worker's answers through it.
+      runtime: { id: "stub", sendMessage: () => Promise.resolve({ ok: true }), onMessage: { addListener: (fn) => { window.__hrListen = fn; } } },
       storage: { local: { get: () => Promise.resolve({ turnosCargados: {}, modo: "boton" }), set: noop },
                  onChanged: { addListener: noop } },
     };
@@ -75,8 +83,8 @@ async function installExtension(page) {
 function rowsGeometry(page) {
   return page.evaluate(() => [...document.querySelectorAll("#sec-cola tr[data-cola-row]")].map((row) => {
     const cell = row.querySelector('td[data-col="paciente"]');
-    const box = cell && cell.querySelector(".hr-hsi");
-    const button = box && box.querySelector("[data-hr-hsi]");
+    // The panel's own hook, closing the patient's line; never the extension's box.
+    const button = cell && cell.querySelector(".queue-pat-line > button.queue-hsi-hook[data-hr-hsi]");
     const link = cell && cell.querySelector(".queue-pat-link");
     if (!cell || !button || !link) return { id: row.getAttribute("data-cola-row"), decorated: !!button, link: !!link };
     const range = document.createRange();
@@ -90,6 +98,10 @@ function rowsGeometry(page) {
     const overlaps = text.right > b.left + 1 && text.left < b.right - 1 && text.bottom > b.top + 1 && text.top < b.bottom - 1;
     return { id: row.getAttribute("data-cola-row"), decorated: true, link: true, name: link.textContent.trim(),
       textWidth: text.width, overlaps,
+      // the extension's own box (it draws one only on a row that has no hook)
+      boxed: !!row.querySelector(".hr-hsi"),
+      // the hook takes room only while it has something to say
+      shown: b.width > 0 && b.height > 0, says: button.textContent.trim(), state: button.getAttribute("data-estado") || "",
       // the whole name inside what the cell shows (its content box, or at
       // least its clip edge when it lets content run into the padding)
       cut: text.right > Math.min(contentRight, clipRight) + 1 || link.scrollWidth > link.clientWidth + 1,
@@ -153,13 +165,13 @@ async function settle(page) {
 }
 
 for (const width of WIDTHS) {
-  test(`«Cargar en HSI» never hides the patient's name at ${width}px`, async ({ page, app }, testInfo) => {
+  test(`the row's HSI state never hides the patient's name at ${width}px`, async ({ page, app }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     const errors = [];
     page.on("pageerror", (error) => errors.push(String(error)));
     await loginAdmin(page, app.baseUrl);
     await page.goto("/admin/cola", { waitUntil: "load", timeout: 15000 });
-    await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 12000 });
+    await expect(page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout: 12000 });
     // One list (2026-11-08): the unassigned rows are there, nothing to open
     // (a click would save the narrowed list in the account's preferences).
     await expect(page.locator('#sec-cola button.queue-doctor-link[data-cola-doctor="_sin_medico"]').first()).toBeVisible({ timeout: 12000 });
@@ -170,7 +182,12 @@ for (const width of WIDTHS) {
     await scrollToFirstRow(page);
     await saveShot(testInfo, page, join(evidence, `cola-${width}-sin-extension.png`));
     await installExtension(page);
-    await expect(page.locator("#sec-cola [data-hr-hsi]").first()).toBeVisible({ timeout: 5000 });
+    // At rest: the extension has seen the hook (its wording is on it), and the row shows none of it.
+    const hooks = page.locator("#sec-cola tr[data-cola-row] [data-hr-hsi]");
+    await expect(hooks.first()).toHaveAttribute("data-estado", "reposo", { timeout: 5000 });
+    await expect(hooks.first()).toHaveText("Cargar en HSI");
+    await expect(hooks.first()).toBeHidden();
+    await expect(page.locator("#sec-cola .hr-hsi")).toHaveCount(0);
     await settle(page);
     const rows = await rowsGeometry(page);
     const after = await overflow(page);
@@ -178,16 +195,40 @@ for (const width of WIDTHS) {
     await saveShot(testInfo, page, join(evidence, `cola-${width}.png`));
     expect(rows.length, "the unassigned group shows its patients: " + JSON.stringify(rows)).toBeGreaterThanOrEqual(3);
     for (const row of rows) {
-      expect(row.decorated, "every row gets the button: " + JSON.stringify(row)).toBe(true);
+      expect(row.decorated, "every row carries the hook: " + JSON.stringify(row)).toBe(true);
+      expect(row.boxed, "the extension adds no box of its own: " + JSON.stringify(row)).toBe(false);
+      expect(row.shown, "a row with nothing to say shows no HSI control: " + JSON.stringify(row)).toBe(false);
       expect(row.name, "the row has a name to show: " + JSON.stringify(row)).toBeTruthy();
       expect(row.textWidth, "the name is laid out: " + JSON.stringify(row)).toBeGreaterThan(0);
-      expect(row.overlaps, "the button never covers the name: " + JSON.stringify(row)).toBe(false);
+      // With the hook hidden the extension changes nothing of the row: what was whole is whole.
       if (whole[row.id]) expect(row.cut, "a name the panel shows whole stays whole: " + JSON.stringify(row)).toBe(false);
     }
     const geo = JSON.stringify({ before, after });
     expect(after.table, "the row does not run past the table's edge: " + geo).toBeLessThanOrEqual(before.table + 1);
     expect(after.page, "the page gets no sideways scroll: " + geo).toBeLessThanOrEqual(before.page + 1);
-    expect(after.button, "the button is whole inside its cell: " + geo).toBe(0);
+
+    // The longest wording a row shows, on every row at once (what the service worker answers).
+    await page.evaluate((ids) => {
+      for (const id of ids) window.__hrListen({ tipo: "estado", id, estado: "alta", detalle: "HSI no tiene a este paciente: terminá el alta y sigue solo." });
+    }, rows.map((row) => row.id));
+    await expect(hooks.first()).toBeVisible({ timeout: 5000 });
+    await settle(page);
+    const saying = await rowsGeometry(page);
+    const during = await overflow(page);
+    await scrollToFirstRow(page);
+    await saveShot(testInfo, page, join(evidence, `cola-${width}-con-estado.png`));
+    expect(saying.length, "the same rows").toBe(rows.length);
+    for (const row of saying) {
+      expect([row.state, row.says, row.shown], "the row says where its load is: " + JSON.stringify(row))
+        .toEqual(["alta", "Terminá el alta en HSI", true]);
+      expect(row.boxed, "still no box of the extension's: " + JSON.stringify(row)).toBe(false);
+      expect(row.textWidth, "the name is laid out: " + JSON.stringify(row)).toBeGreaterThan(0);
+      expect(row.overlaps, "the state never covers the name: " + JSON.stringify(row)).toBe(false);
+    }
+    const geoSaying = JSON.stringify({ before, during });
+    expect(during.table, "the row does not run past the table's edge: " + geoSaying).toBeLessThanOrEqual(before.table + 1);
+    expect(during.page, "the page gets no sideways scroll: " + geoSaying).toBeLessThanOrEqual(before.page + 1);
+    expect(during.button, "the state is whole inside its cell: " + geoSaying).toBe(0);
     expect(errors).toEqual([]);
   });
 }

@@ -162,6 +162,8 @@ on every request should still resolve once and cache the mtime the way the
 existing three already do, they just need to fix their cache KEY.
 """
 
+import contextlib
+import contextvars
 import hashlib
 import json
 import os
@@ -182,6 +184,12 @@ _MERGE_CACHE = {}      # (resolved chain tuple, fname) -> (mtimes tuple, list)
 _PRIVATE_READY_CACHE = {}  # private pack dir -> (whole-tree stat stamp, ready)
 _VERIFIED_REQUIRED_PACKS = set()  # (pack id, exact selected directory)
 
+# One read-only request resolves the chain and each pack's directory once: a
+# listing page asks hundreds of times (612 chains and 3431 pack directories for
+# /d/clinica on an installation with a private pack, each one re-reading the
+# settings and re-parsing pack.json), and the answer cannot change mid-request.
+_RESOLUTION_MEMO = contextvars.ContextVar("data_packs_resolution_memo", default=None)
+
 _INVENTORY_NAME = "INVENTORY.json"
 _BINARY_SAMPLE_SIZE = 8
 
@@ -193,6 +201,28 @@ class RequiredPackError(RuntimeError):
     filesystem value, asset path, or checksum.  Those values can be clinical
     data in a private pack and are not useful in an operator-facing boot log.
     """
+
+
+@contextlib.contextmanager
+def resolution_scope():
+    """Within the block, `active_chain()`, `_pack_dir()` and `resolve_path()`
+    answer each distinct question once. Bound by `i18n_middleware` around a
+    GET/HEAD request only: a write may change a pack mid-request, and outside a
+    request (workers, scripts, tests) every call resolves afresh as before."""
+    token = _RESOLUTION_MEMO.set({})
+    try:
+        yield
+    finally:
+        _RESOLUTION_MEMO.reset(token)
+
+
+def _memo(key, compute):
+    memo = _RESOLUTION_MEMO.get()
+    if memo is None:
+        return compute()
+    if key not in memo:
+        memo[key] = compute()
+    return memo[key]
 
 
 def _boot_settings():
@@ -371,10 +401,8 @@ def _private_tree_stamp(directory):
 
 
 def _pack_dir(pack_id):
-    private = _private_pack_dir(pack_id)
-    if private:
-        return private
-    return os.path.join(_PACKS_DIR, pack_id)
+    return _memo(("pack_dir", pack_id), lambda: _private_pack_dir(pack_id)
+                 or os.path.join(_PACKS_DIR, pack_id))
 
 
 def pack_dir(pack_id):
@@ -656,6 +684,10 @@ def active_chain(center=None):
     without `center` (degrade, never crash — see module docstring, "Center
     packs (L5)"). `center=None` (the default) never touches the chain, so
     every existing caller of `active_chain()` is unaffected."""
+    return _memo(("chain", center), lambda: _active_chain(center))
+
+
+def _active_chain(center):
     if settings.ProcessSettings.current().webdata_dir:
         return None
     if not packs_root_exists():
@@ -687,6 +719,10 @@ def resolve_path(fname, center=None):
     pack's own copy of `fname` (if any) outranks every other pack in the
     chain. `TURNOS_WEBDATA_DIR`'s single-dir override mode ignores `center`
     entirely (there's no chain to extend)."""
+    return _memo(("path", fname, center), lambda: _resolve_path(fname, center))
+
+
+def _resolve_path(fname, center):
     override = settings.ProcessSettings.current().webdata_dir
     if override:
         return os.path.join(os.path.abspath(override), fname)
@@ -739,6 +775,34 @@ def _read_json(path):
         return None, None
 
 
+def _chain_files(cache_key, chain, fname):
+    """(cached result or None, the files' mtimes, their parsed contents) for
+    `fname` in each pack of `chain`. The mtimes are compared first: an
+    unchanged chain is a stat per pack, not a JSON parse per pack. The stamp
+    is the stat taken before the read, so a file that exists but does not
+    parse still hits the cache, and a write between stat and read only costs
+    one more parse next time."""
+    paths = [os.path.join(_pack_dir(pack_id), fname) for pack_id in chain]
+    mtimes = []
+    for p in paths:
+        try:
+            mtimes.append(os.path.getmtime(p))
+        except OSError:
+            mtimes.append(None)
+    mtimes = tuple(mtimes)
+    cached = _MERGE_CACHE.get(cache_key)
+    if cached and cached[0] == mtimes:
+        return cached[1], mtimes, None
+    per_pack = []
+    for p, mtime in zip(paths, mtimes):
+        if mtime is None:
+            continue
+        _, data = _read_json(p)
+        if data is not None:
+            per_pack.append(data)
+    return None, mtimes, per_pack
+
+
 def merged(fname, list_key, id_key="id"):
     """The id-keyed MERGE of `fname` across the active chain (see module
     docstring) — returns the merged list (not the `{list_key: [...]}`
@@ -755,18 +819,9 @@ def merged(fname, list_key, id_key="id"):
         return list((data or {}).get(list_key) or [])
 
     cache_key = (chain, fname)
-    mtimes = []
-    per_pack = []
-    for pack_id in chain:
-        p = os.path.join(_pack_dir(pack_id), fname)
-        mtime, data = _read_json(p)
-        mtimes.append(mtime)
-        if data is not None:
-            per_pack.append(data)
-    mtimes = tuple(mtimes)
-    cached = _MERGE_CACHE.get(cache_key)
-    if cached and cached[0] == mtimes:
-        return list(cached[1])
+    cached, mtimes, per_pack = _chain_files(cache_key, chain, fname)
+    if cached is not None:
+        return list(cached)
 
     out = []
     index = {}
@@ -836,18 +891,9 @@ def compose(fname, center=None):
             break
 
     cache_key = (effective_chain, fname, "__compose__")
-    mtimes = []
-    per_pack = []
-    for pack_id in effective_chain:
-        p = os.path.join(_pack_dir(pack_id), fname)
-        mtime, data = _read_json(p)
-        mtimes.append(mtime)
-        if data is not None:
-            per_pack.append(data)
-    mtimes = tuple(mtimes)
-    cached = _MERGE_CACHE.get(cache_key)
-    if cached and cached[0] == mtimes:
-        return list(cached[1])
+    cached, mtimes, per_pack = _chain_files(cache_key, chain=effective_chain, fname=fname)
+    if cached is not None:
+        return list(cached)
 
     items = {}   # id -> item, insertion order = first-seen position
     for data in per_pack:
@@ -860,14 +906,19 @@ def compose(fname, center=None):
     out = list(items.values())
 
     _MERGE_CACHE[cache_key] = (mtimes, out)
-    return out
+    return list(out)
 
 
 def invalidate():
     """Discards this module's own caches (manifests + merge results). Tests
     that flip TURNOS_WEBDATA_DIR/PACK_CHAIN mid-run call this alongside
     clearing catalog._JSON_CACHE/patient_site._CACHE/site_identity._CACHE —
-    same pattern as catalog.invalidate()."""
+    same pattern as catalog.invalidate(). Inside a `resolution_scope()` the
+    request's own memo is dropped too, so the rest of the request sees the
+    change."""
+    memo = _RESOLUTION_MEMO.get()
+    if memo is not None:
+        memo.clear()
     _MANIFEST_CACHE.clear()
     _MERGE_CACHE.clear()
     _PRIVATE_READY_CACHE.clear()

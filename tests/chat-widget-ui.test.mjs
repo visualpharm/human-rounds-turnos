@@ -144,8 +144,11 @@ test("los nombres del mensaje son los links internos, sin lista duplicada", () =
   assert.match(src, /function textoConEnlaces\(texto, enlaces\)/);
   assert.ok(src.includes('href.charAt(0) !== "/"'));
   assert.match(src, /renderMini\(texto, enlaces\)/);
-  assert.match(src, /respuesta \|\| T\("chat\.default_answer", null, "Estos son los primeros turnos disponibles:"\),\s*\n\s*\{ enlaces: cuerpo\.enlaces \}/);
-  assert.match(src, /addTurnosEnRespuesta\(turnos, cuerpo\.mas_horarios_href\)/);
+  assert.match(src, /\(partes \? partes\[0\] : respuesta\) \|\| T\("chat\.default_answer", null, "Estos son los primeros turnos disponibles:"\),\s*\n\s*\{ enlaces: cuerpo\.enlaces \}/);
+  // round 30: the cards' words in the conversation's language, and the text
+  // above them (the service name is not printed twice)
+  // and the longer catalog names that contain the service's (code review of round 30, 9)
+  assert.match(src, /addTurnosEnRespuesta\(turnos, cuerpo\.mas_horarios_href, cuerpo\.turnos_textos,\s*\n\s*partes \? partes\[0\] : respuesta, cuerpo\.turnos_otros_nombres\)/);
   assert.doesNotMatch(src, /function addLinks\(/);
   assert.doesNotMatch(src, /Páginas relacionadas/);
 });
@@ -182,15 +185,19 @@ test("las opciones del modelo vuelven a pintarse como botones tocables (ronda 20
 });
 
 test("los turnos reales aparecen agrupados servicio → día → centro, con horas enlazadas", () => {
-  assert.match(widgetSrc, /function addTurnosEnRespuesta\(turnos, masHref\)/);
-  // El nombre del servicio se pinta SIEMPRE, arriba del árbol de días — es
-  // lo que aclara a qué especialidad pertenecen los horarios (responsable del producto, 2026-08-06).
+  assert.match(widgetSrc, /function addTurnosEnRespuesta\(turnos, masHref, textos, encima, otros\)/);
+  // El nombre del servicio se pinta arriba del árbol de días — es lo que
+  // aclara a qué especialidad pertenecen los horarios (responsable del
+  // producto, 2026-08-06); desde la ronda 30 (J17) se omite sólo cuando hay
+  // uno solo y el texto de arriba ya lo nombra.
   assert.match(widgetSrc, /nombreEl\.textContent = srv\.nombre/);
   // El día se pinta UNA sola vez por día (no una vez por centro): el centro
   // baja a un sub-ítem propio, indentado, con sus propias horas enlazadas.
   assert.match(widgetSrc, /fecha\.textContent = diaGrupo\.fecha/);
   assert.match(widgetSrc, /linea\.className = "stzc-slot-center"/);
-  assert.match(widgetSrc, /T\("chat\.slot_center_times",\s*\n\s*\{ centro: centroGrupo\.centro \}, "\{centro\} a las \{horas\}"\)/);
+  // las palabras de las tarjetas vienen en el idioma de la conversación
+  // (`turnos_textos`, ronda 30 J8), el catálogo de la página si no llegan
+  assert.match(widgetSrc, /textoDeTurnos\(textos, "centro_horas", "chat\.slot_center_times",\s*\n\s*\{ centro: centroGrupo\.centro \}, "\{centro\} a las \{horas\}"\)/);
   assert.match(widgetSrc, /partes = plantilla\.split\("\{horas\}"\)/);
   // La clave vieja ("{fecha} en {centro}") ya no hace falta: el centro nunca
   // vuelve a mezclarse con la fecha en un solo renglón.
@@ -203,7 +210,7 @@ test("los turnos reales aparecen agrupados servicio → día → centro, con hor
   assert.doesNotMatch(widgetSrc, /textoAntesDeTurnos/);
   assert.match(widgetSrc, /var respuesta = cuerpo\.respuesta \|\| "…";/);
   assert.match(widgetSrc, /if \(!turnos\.length && cuerpo\.opciones/);
-  assert.match(widgetSrc, /mas\.textContent = T\("chat\.more_times", null, "Otros horarios"\)/);
+  assert.match(widgetSrc, /mas\.textContent = textoDeTurnos\(textos, "mas", "chat\.more_times", null, "Otros horarios"\)/);
 });
 
 // ---- addTurnosEnRespuesta driven for real, with a minimal DOM shim -------
@@ -233,7 +240,8 @@ function textoDe(nodo) {
 }
 
 function cargarAddTurnosEnRespuesta() {
-  const inicio = widgetSrc.indexOf("function addTurnosEnRespuesta");
+  // from its helpers (ronda 30: the card words and the one-service check)
+  const inicio = widgetSrc.indexOf("function textoDeTurnos");
   const fin = widgetSrc.indexOf("\n  function addStarterChips", inicio);
   const fnSrc = widgetSrc.slice(inicio, fin);
   const window = { document: { documentElement: { getAttribute: () => "es" } } };
@@ -478,15 +486,18 @@ test("el pase a WhatsApp está junto al compositor y Nuevo chat/Historial quedan
   assert.match(uiSrc, /'<a class="' \+ escHtml\(secondaryAction\.className/);
   assert.match(uiSrc, /secondaryActionMarkup \+/);
   assert.doesNotMatch(widgetSrc, /<a class="stzc-action stzc-wa"/);
-  assert.match(widgetSrc, /\.stzc-compose-action\{[^}]*font:400 13px var\(--font\)/);
+  assert.match(widgetSrc, /\.stzc-compose-action\{[^}]*font:400 var\(--fs-body\) var\(--font\)/);
   assert.match(widgetSrc, /\.stzc-compose-action\{[^}]*text-decoration:none/);
   assert.doesNotMatch(widgetSrc, /\.stzc-compose-action\{[^}]*text-decoration:underline/);
   assert.match(widgetSrc, /var chatTitleEl = panel\.querySelector\("\.stzc-title h2"\)/);
   assert.match(widgetSrc, /chatTitleEl\.hidden = hayHistorial/);
-  assert.match(widgetSrc, /\.stzc-action\{[^}]*font:400 13\.5px var\(--font\)/);
+  assert.match(widgetSrc, /\.stzc-action\{[^}]*font:400 var\(--fs-body\) var\(--font\)/);
   // Se pide apenas se abre el panel, no después de la primera respuesta.
   assert.match(widgetSrc, /function pedirEnlaceWhatsapp\(\)/);
-  assert.match(widgetSrc, /fetch\("\/api\/chat\/whatsapp"/);
+  // Ronda 31 (J13): el enlace sin código viene de /api/ai-status; /api/chat/whatsapp
+  // respondía 404 en cada apertura.
+  assert.match(widgetSrc, /fetch\("\/api\/ai-status"/);
+  assert.doesNotMatch(widgetSrc, /fetch\("\/api\/chat\/whatsapp"/);
   assert.match(widgetSrc, /separarTrasPausa\(\);\s*\n\s*pedirEnlaceWhatsapp\(\);/);
   // Y la respuesta lo actualiza al enlace CON código de traspaso.
   assert.match(widgetSrc, /cuerpo\.whatsapp\.link\) ponerWhatsapp\(cuerpo\.whatsapp\.link\)/);

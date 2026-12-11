@@ -28,13 +28,17 @@
 {% block screen_title %}{{ t('admin.queue.titulo', 'Pacientes de hoy') }}{% endblock %}
 
 {% block title_band %}
-<button type="button" class="btn btn-accent adm-title-action" id="adm-crear-turno">{{ t('admin.queue.create_appt.crear_turno', 'Crear turno') }}</button>
+{# The demo's stamp (the product owner, 2026-11-28): the doctor's day there is
+   invented. A sibling of the title, never inside it — the controller rewrites
+   the title's text. #}
+{% if queue_view and queue_view.demo %}<span class="queue-demo-stamp"><span>{{ t('admin.queue.demo.stamp', 'Contenido demo') }}</span></span>{% endif %}
+<button type="button" class="btn btn-accent adm-title-action" id="adm-crear-turno" data-hold-click="sec-cola">{{ t('admin.queue.create_appt.crear_turno', 'Crear turno') }}</button>
 {% endblock %}
 
 {% block content %}
 <div class="adm-content-wrap">
 <div id="queue-load-status" role="status" aria-live="polite"></div>
-<div id="sec-cola">{% include "admin/partials/day_queue_initial.html" %}</div>
+<div id="sec-cola" data-hold-inside="[data-cola-abrir],[data-cola-doctor],[data-cola-settings]">{% include "admin/partials/day_queue_initial.html" %}</div>
 </div>
 <script id="queue-initial-data" type="application/json">{{ queue_data | tojson }}</script>
 {% endblock %}
@@ -43,15 +47,30 @@
 {# Filter collapse on the phone: plants the icon toggle on .queue-controls
    and keeps every .adm-sel measured to its chosen option. Desktop is inert. #}
 <script type="module" src="{{ static('platform/admin-control-fit.mjs') }}"></script>
+<script type="module" src="{{ static('platform/photo-zoom.mjs') }}"></script>
 <script>
   // The server supplies the authorized role before the native controller
   // mounts; it governs appointment creation and interview banners.
   window.CURRENT_ROLE = "{{ rol }}";
+  window.DOCTORS_MAY_BOOK = {{ 'true' if doctors_may_book() else 'false' }};
 </script>
 <template id="queue-load-recovery">
   <p role="alert">{{ t('admin.system.common.load_error', "Couldn't load this section.") }}</p>
   <button type="button" class="btn" data-retry>{{ t('admin.content.common.reload', 'Reload') }}</button>
 </template>
+{# The server's table gets the controller's column widths and the HSI line
+   its look before the controller arrives, so nothing moves when it mounts
+   (2026-11-16, admin-queue-table.mjs). #}
+<script type="module">
+  import * as Table from "{{ static('platform/admin-table.mjs') }}";
+  import { bootFit } from "{{ static('platform/admin-queue-table.mjs') }}";
+  bootFit(Table);
+</script>
+<script type="module">
+  {# Its own script: an HSI module that fails to load must not take the table's fit with it. #}
+  import { ensureCss } from "{{ static('platform/hsi-sync.mjs') }}";
+  ensureCss(document);
+</script>
 <script type="module">
   import { bootScreen } from "{{ static('platform/screen-boot.mjs') }}";
   const host = document.getElementById("sec-cola");

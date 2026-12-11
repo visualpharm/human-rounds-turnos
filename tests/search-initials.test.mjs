@@ -77,10 +77,13 @@ test("el match de iniciales es el tier MÁS BAJO (5): exacto/prefijo/substring s
   // Query de iniciales "ib" (cirílico): tier 5 — peor que cualquier match preexistente.
   assert.equal(score(filas, "\u0438\u0431", "\u0418\u043b\u044c\u044f \u0411\u0435\u043b\u043e\u0432"), 5);
   assert.ok(score(filas, "\u0438\u043b\u044c\u044f \u0431\u0435\u043b\u043e\u0432", "\u0418\u043b\u044c\u044f \u0411\u0435\u043b\u043e\u0432") < score(filas, "\u0438\u0431", "\u0418\u043b\u044c\u044f \u0411\u0435\u043b\u043e\u0432"));
-  // Un substring del nombre (tier 2) outrankea las iniciales del otro.
-  const conSubstring = filas.concat([{ nombre: "Cribado cardiovascular", horas: 1, palabras: [] }]);
-  const out = nombres(conSubstring, "ib");
-  assert.deepEqual(out, ["Cribado cardiovascular", "Ilya Belov"]); // "ib" ⊂ "cribado"
+  // Un arranque de palabra del nombre (tier 1) outrankea las iniciales del
+  // otro. (Antes «ib» ⊂ «cribado»: desde 2026-11-27 una palabra de menos de
+  // cuatro letras sólo matchea arranques de palabra, «tos» ≠ «adultos».)
+  const conPrefijo = filas.concat([{ nombre: "Cardiología Ibarra", horas: 1, palabras: [] },
+                                   { nombre: "Cribado cardiovascular", horas: 1, palabras: [] }]);
+  const out = nombres(conPrefijo, "ib");
+  assert.deepEqual(out, ["Cardiología Ibarra", "Ilya Belov"]);
 });
 
 test("dentro del tier de iniciales manda la popularidad (horas)", () => {

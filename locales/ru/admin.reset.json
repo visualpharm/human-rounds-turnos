@@ -15,5 +15,12 @@
   "admin.reset.db_unavailable": "База данных недоступна.",
   "admin.reset.expired": "Срок действия ссылки истёк или она уже использована. Запроси новую.",
   "admin.reset.invalid_json": "Некорректный JSON.",
-  "admin.reset.username": "Твоё имя пользователя"
+  "admin.reset.username": "Твоё имя пользователя",
+  "admin.reset.register_title": "Создай свой доступ",
+  "admin.reset.register_save": "Войти",
+  "admin.reset.email": "Твой email",
+  "admin.reset.password_choose": "Выбери пароль (минимум 8 символов)",
+  "admin.reset.email_taken": "Этот email уже используется. Используй другой.",
+  "admin.reset.show": "Показать",
+  "admin.reset.hide": "Скрыть"
 }

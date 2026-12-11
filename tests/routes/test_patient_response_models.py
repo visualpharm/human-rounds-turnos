@@ -170,6 +170,63 @@ class TestPatientSiteAnswers(_AreaCase):
         self.assertEqual(held["token"], "hold-611")
         self._answer("delete", "/api/slot-hold/{token}", "/api/slot-hold/hold-611")
 
+    @answers(("post", "/api/order-pairing"), ("post", "/api/order-pairing/{code}/order"),
+             ("post", "/api/order-pairing/{code}/status"))
+    def test_order_pairing(self):
+        from app.modules.turnos import booking_requests as bkr
+        referrals = tempfile.mkdtemp(prefix="response-models-pairing-")
+        self.addCleanup(shutil.rmtree, referrals, True)
+        stored = patch.object(bkr, "REFERRALS_DIR", referrals)
+        stored.start()
+        self.addCleanup(stored.stop)
+        os.makedirs(os.path.join(referrals, "pending"))
+        with open(os.path.join(referrals, "pending", "tok-pair-611.json"), "w", encoding="utf-8") as fh:
+            json.dump({"ai": None, "orden_filename": "orden.jpg", "servicio_id": _SERVICIO}, fh)
+        pair = self._answer("post", "/api/order-pairing", body={"servicio_id": _SERVICIO})
+        self.assertIn("/photo/" + pair["code"], pair["link"])
+        status = "/api/order-pairing/{code}/status"
+        self.assertEqual(self._answer("post", status, f"/api/order-pairing/{pair['code']}/status",
+                                      body={"desk": pair["desk"]})["state"], "waiting")
+        self._answer("post", "/api/order-pairing/{code}/order", f"/api/order-pairing/{pair['code']}/order",
+                     body={"token": "tok-pair-611"})
+        ready = self._answer("post", status, f"/api/order-pairing/{pair['code']}/status",
+                             body={"desk": pair["desk"]})
+        self.assertEqual((ready["state"], ready["token"]), ("ready", "tok-pair-611"))
+
+    @answers(("get", "/api/analyze-order/{token}"))
+    def test_order_reading(self):
+        from app.modules.turnos import booking_requests as bkr
+        referrals = tempfile.mkdtemp(prefix="response-models-reading-")
+        self.addCleanup(shutil.rmtree, referrals, True)
+        stored = patch.object(bkr, "REFERRALS_DIR", referrals)
+        stored.start()
+        self.addCleanup(stored.stop)
+        os.makedirs(os.path.join(referrals, "pending"))
+        with open(os.path.join(referrals, "pending", "tok-read-611.json"), "w", encoding="utf-8") as fh:
+            json.dump({"ai": {"verdict": "parece_correcta"}, "orden_filename": "orden.jpg",
+                       "servicio_id": _SERVICIO}, fh)
+        read = self._answer("get", "/api/analyze-order/{token}", "/api/analyze-order/tok-read-611")
+        self.assertEqual((read["estado"], read["ai"]["verdict"]), ("listo", "parece_correcta"))
+
+    @answers(("get", "/api/ocr-dni/{lectura}"))
+    def test_dni_photo_reading(self):
+        from app.core import jobs
+        from app.cuentas import ocr_dni
+        _env.set_env(self, TURNOS_FAKE_AI="1", TURNOS_QUEUE_WORKER="1", TURNOS_WORKER_GROUPS=None)
+        photos = tempfile.mkdtemp(prefix="response-models-dni-")
+        self.addCleanup(shutil.rmtree, photos, True)
+        self.enterContext(patch.object(ocr_dni, "DNI_DIR", photos))
+        deferred = []
+        real = jobs.submit
+        self.enterContext(patch.object(jobs, "submit", lambda *a, **k: real(
+            *a, defer=lambda job_result_id, conn: deferred.append(job_result_id), **k)))
+        asked = ocr_dni.leer("data:image/png;base64,iVBORw0KGgo=", "image/png", "dorso", "203.0.113.9")
+        path = f"/api/ocr-dni/{asked['lectura']}"
+        self.assertEqual(self._answer("get", "/api/ocr-dni/{lectura}", path)["estado"], "leyendo")
+        jobs.run(deferred[0])
+        read = self._answer("get", "/api/ocr-dni/{lectura}", path)
+        self.assertEqual((read["estado"], read["domicilio"]["localidad"]), ("listo", "PINAMAR"))
+
     @answers(("get", "/api/mi/foto"), ("post", "/api/mi/foto"), ("delete", "/api/mi/foto"))
     def test_a_doctors_own_portrait(self):
         from app.patient_web import doctor_photos
@@ -281,6 +338,19 @@ class TestPatientAccountAnswers(_AreaCase):
         code = db_accounts.create_otp(db_accounts.get_user(_DNI)["contacto"], "recuperar")
         self._answer("post", "/api/account/reset_otp", body={
             "dni": _DNI, "code": code, "password": "clave-nueva-612"})
+
+    @answers(("get", "/api/account/animals"), ("post", "/api/account/animals"),
+             ("post", "/api/account/animals/delete"))
+    def test_the_accounts_animals(self):
+        cookie = self._patient()
+        self.assertEqual(self._answer("get", "/api/account/animals", headers=cookie)["animales"], [])
+        saved = self._answer("post", "/api/account/animals", headers=cookie, body={
+            "especie": "perro", "nombre": "Luna", "raza": "mestiza", "sexo": "hembra",
+            "edad_anios": 3, "peso_kg": 12.5})
+        animal_id = saved["animal"]["id"]
+        self.assertEqual(len(self._answer("get", "/api/account/animals", headers=cookie)["animales"]), 1)
+        self._answer("post", "/api/account/animals/delete", headers=cookie, body={"id": animal_id})
+        self.assertEqual(self._answer("get", "/api/account/animals", headers=cookie)["animales"], [])
 
     @answers(("get", "/api/calendar/feed"), ("post", "/api/calendar/feed/regenerate"))
     def test_calendar_feed(self):

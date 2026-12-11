@@ -7,6 +7,13 @@ incomplete-upload listing. Only hr-full-* uploads are eligible for cleanup.
 On the municipal installation every request first passes `core.backup_lock`:
 no DELETE (an abandoned multipart upload and the probe's test object stay),
 and a new object only under a name that is not taken yet.
+
+One transport, two policies (`Policy`). `BACKUP`, the default, is everything
+above: HTTPS only, the kill switch, the municipal lock. The patient-file store
+(`core.file_store`, 2026-11-30) talks to a server inside the installation and
+passes its own policy: plain HTTP on internal names only, and neither the
+kill switch (the worker arms it itself; the store is not outbound) nor the
+backup lock (retention and erasure must delete) applies to it.
 """
 import datetime as dt
 import hashlib
@@ -21,6 +28,7 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Callable, NamedTuple
 
 from app.core import backup_lock, outbound_guard, queue_infra
 from app.core.status_error import RemoteError
@@ -28,6 +36,14 @@ from app.core.status_error import RemoteError
 SINGLE_LIMIT = 100 * 1024 * 1024
 PART_SIZE = 16 * 1024 * 1024
 MAX_XML = 8 * 1024 * 1024
+
+
+class Policy(NamedTuple):
+    """What a client of this transport enforces before any byte leaves."""
+    validate: Callable  # endpoint -> endpoint, raises ValueError
+    outbound_guard: bool  # TURNOS_OUTBOUND_KILL stops it
+    backup_lock: bool  # core.backup_lock decides every request
+    test_seam: bool  # TURNOS_TEST_BACKUP_S3_ENDPOINT may redirect it
 
 
 class S3Error(RemoteError, RuntimeError):
@@ -47,6 +63,9 @@ def validate_endpoint(endpoint, *, test=False):
     except ValueError:
         raise ValueError("Invalid S3 endpoint port") from None
     return endpoint.rstrip("/")
+
+
+BACKUP = Policy(validate=validate_endpoint, outbound_guard=True, backup_lock=True, test_seam=True)
 
 
 def signing_key(secret, date, region, service="s3"):
@@ -93,9 +112,11 @@ def _xml(raw):
 
 
 class S3:
-    def __init__(self, endpoint, bucket, access, secret, region="auto", *, sleep=time.sleep):
-        validate_endpoint(endpoint)
-        seam = os.environ.get("TURNOS_TEST_BACKUP_S3_ENDPOINT") if queue_infra.test_seams_enabled() else ""
+    def __init__(self, endpoint, bucket, access, secret, region="auto", *, sleep=time.sleep, policy=None):
+        self.policy = policy = policy or BACKUP
+        endpoint = policy.validate(endpoint)
+        seam = (os.environ.get("TURNOS_TEST_BACKUP_S3_ENDPOINT")
+                if policy.test_seam and queue_infra.test_seams_enabled() else "")
         self.endpoint = validate_endpoint(seam, test=True) if seam else endpoint.rstrip("/")
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,62}", bucket or ""):
             raise ValueError("Invalid S3 bucket name")
@@ -105,9 +126,8 @@ class S3:
         self.sleep = sleep
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
-    @staticmethod
-    def preflight():
-        if outbound_guard.requested():
+    def preflight(self):
+        if self.policy.outbound_guard and outbound_guard.requested():
             raise S3Error("TURNOS_OUTBOUND_KILL=1 forbids backup transport")
 
     def _url(self, key="", query=None):
@@ -133,7 +153,8 @@ class S3:
             # Before every attempt and outside the try below (a refusal is an
             # OSError and must not turn into a retry): a retried PUT whose
             # first answer got lost finds its name taken and stops.
-            backup_lock.check_s3_request(method, query, extra, exists=lambda: self._taken(key))
+            if self.policy.backup_lock:
+                backup_lock.check_s3_request(method, query, extra, exists=lambda: self._taken(key))
             handle = path.open("rb") if path else None
             try:
                 headers = signed_headers(method, url, digest, self.access, self.secret, self.region, extra=extra)
@@ -247,7 +268,8 @@ class S3:
                 query["continuation-token"] = token
             root = _xml(self.request("GET", query=query)[0])
             for obj in root.findall("Contents"):
-                yield {"key": obj.findtext("Key"), "size": int(obj.findtext("Size") or 0)}
+                yield {"key": obj.findtext("Key"), "size": int(obj.findtext("Size") or 0),
+                       "modified": obj.findtext("LastModified") or ""}
             if root.findtext("IsTruncated") != "true":
                 return
             token = root.findtext("NextContinuationToken")

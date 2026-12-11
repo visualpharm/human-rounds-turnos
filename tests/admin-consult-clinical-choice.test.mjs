@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mount } from "../app/modules/intake/admin-consult.mjs";
+import { readFileSync } from "node:fs";
+
+// The triage chip comes from the real format.mjs, which needs the data pack's phone rules.
+globalThis.SANA_COUNTRY_PHONE = JSON.parse(readFileSync(new URL("../packs/ar/country.json", import.meta.url), "utf8")).phone;
+const FORMAT_URL = new URL("../static/platform/format.mjs", import.meta.url).href;
 
 // Elección clínica explícita (2026-10-21): nada viene preseleccionado, cada
 // estudio de la orden es una elección del clínico (un diagnóstico nunca marca
@@ -55,7 +60,9 @@ function fixture(t, { routes = [], deps = null, interview = "A" } = {}) {
   const saved = Object.fromEntries(["window", "document", "fetch", "location", "AbortController", "__consultConfirm", "__consultTransition"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   const defaultManifest = {
     "platform/dates.mjs": dataUrl(DATES), "platform/i18n.mjs": dataUrl(I18N),
-    "platform/admin-patient-summary.mjs": dataUrl(SUMMARY), "platform/admin-session.mjs": dataUrl(SESSION)
+    "platform/admin-patient-summary.mjs": dataUrl(SUMMARY), "platform/admin-session.mjs": dataUrl(SESSION),
+    "platform/admin-filter-controls.mjs": new URL("../static/platform/admin-filter-controls.mjs", import.meta.url).href,
+    "platform/format.mjs": FORMAT_URL
   };
   const manifest = Object.assign({}, defaultManifest, deps || {});
   globalThis.__consultConfirm = []; globalThis.__consultTransition = false;
@@ -75,9 +82,9 @@ test("nada viene preseleccionado: la IA sugiere, el aviso aclara y el clínico e
   assert.doesNotMatch(page.host.innerHTML, /data-exam="exam" checked/, "el estudio sugerido no se marca solo");
   assert.doesNotMatch(page.host.innerHTML, /\b(?:80|0)%|Probabilidad estimada/, "raw model probabilities are not clinical estimates");
   assert.equal(page.host.innerHTML.split("data-ai-notice-inline=").length - 1, 1, "un solo aviso de IA, el del registro");
-  assert.match(page.host.innerHTML, /data-ai-notice-inline="clinical">[^<]*no son un diagnóstico ni una recomendación de prescripción/, "el aviso único dice que no es un diagnóstico");
+  assert.match(page.host.innerHTML, /id="cst-ai-text" hidden>[^<]*no son un diagnóstico ni una recomendación de prescripción/, "el aviso único dice que no es un diagnóstico");
   assert.doesNotMatch(page.host.innerHTML, /cst-aviso/, "sin segundo aviso bajo el diferencial");
-  assert.match(page.host.innerHTML, /cst-pick-code">Sugerido</, "el estudio lleva la etiqueta Sugerido");
+  assert.match(page.host.innerHTML, /cst-pick-sug">Sugerido</, "el estudio lleva la etiqueta Sugerido");
   dispose();
 });
 
@@ -88,7 +95,7 @@ test("un diagnóstico nunca marca sus estudios_sugeridos: la orden sale sólo co
   page.host.emit("click", target({ id: "cst-review" }));
   const card = page.host.regions.get("#cst-review-card");
   assert.match(card.innerHTML, /Diagnóstico/, "el diagnóstico elegido queda en la revisión");
-  assert.match(card.innerHTML, /Estudios a solicitar:<\/b> Ninguno/, "el estudio sugerido NO se marcó solo");
+  assert.match(card.innerHTML, /<dt>Estudios a solicitar<\/dt><dd>Ninguno/, "el estudio sugerido NO se marcó solo");
   page.host.emit("click", target({ id: "cst-confirmar" })); await settle();
   const payload = JSON.parse(posts(page)[0].options.body);
   assert.equal(payload.diagnosticos.length, 1);
@@ -206,9 +213,9 @@ test("direct confirmation cannot bypass review and changing exams refreshes the 
   assert.equal(posts(page).length, 0);
   page.host.emit("click", target({ id: "cst-review" }));
   page.host.emit("change", target({ "data-exam": "exam", checked: true }));
-  assert.match(page.host.regions.get("#cst-review-card").innerHTML, /Estudios a solicitar:<\/b> Estudio/);
+  assert.match(page.host.regions.get("#cst-review-card").innerHTML, /<dt>Estudios a solicitar<\/dt><dd>Estudio/);
   page.host.emit("change", target({ "data-exam": "exam", checked: false }));
-  assert.match(page.host.regions.get("#cst-review-card").innerHTML, /Estudios a solicitar:<\/b> Ninguno/);
+  assert.match(page.host.regions.get("#cst-review-card").innerHTML, /<dt>Estudios a solicitar<\/dt><dd>Ninguno/);
   dispose();
 });
 

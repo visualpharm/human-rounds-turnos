@@ -46,9 +46,14 @@ test('filter controls do not expose icon-font fallback words', () => {
 });
 
 test('request filters stay in normal flow when their readable controls need another line', () => {
-  assert.match(SOLICITUDES, /"#sec-solicitudes \.adm-band\{gap:8px;padding:6px 16px;min-height:40px;box-sizing:border-box;flex:0 0 auto;/);
-  assert.match(SOLICITUDES, /"flex-wrap:wrap;border-bottom:1px solid var\(--border\);margin:0;\}" \+/);
-  assert.doesNotMatch(SOLICITUDES, /#sec-solicitudes \.adm-band\{[^}]*height:40px;flex:0 0 40px/);
+  // The row is the shared Toolbar; the screen only places it in its column.
+  assert.match(SOLICITUDES, /"#sec-solicitudes \.cnt-toolbar\{gap:8px;padding:6px 16px;min-height:40px;box-sizing:border-box;flex:0 0 auto;/);
+  assert.match(SOLICITUDES, /"border-bottom:1px solid var\(--border\);margin:0;\}" \+/);
+  // Six filters do not fit one line: they wrap inside their own part, by the ONE
+  // shared search-row rule of admin-direct.css, no copy here (2026-11-30).
+  assert.doesNotMatch(SOLICITUDES, /#sec-solicitudes \.cnt-toolbar-filters\{/);
+  assert.doesNotMatch(SOLICITUDES, /#sec-solicitudes \.(?:cnt-toolbar|adm-band)\{[^}]*height:40px;flex:0 0 40px/);
+  assert.doesNotMatch(SOLICITUDES, /#sec-solicitudes \.adm-band/);
   // The gear is the shared bare 44px header icon, never a 29px one.
   assert.doesNotMatch(SOLICITUDES, /\.cnt-gear-btn\{width:29px/);
 });
@@ -154,7 +159,7 @@ test('no EMR sync and no desk extension removes every HSI request-table affordan
   // link in the list response), never otherwise (2026-10-27, d1122568).
   assert.match(APP, /function hsiActivo\(\)\{ return !!HsiSync && \(EMR_SYNC_ACTIVE \|\| !!HSI_EXTENSION\); \}/);
   assert.match(APP, /HSI_EXTENSION = EMR_SYNC_ACTIVE \? null : \(data\.hsi_extension \|\| null\);/);
-  assert.match(APP, /if\(!hsiActivo\(\) \|\| !s\) return '';/);
+  assert.match(APP, /if\(!hsiActivo\(\) \|\| !s \|\| s\.hsi_off\) return '';/);
   assert.match(APP, /\.concat\(hsiActivo\(\) \? \['hsi'\] : \[\]\)/);
   assert.match(APP, /hsiHtml: \(hsiActivo\(\) && !pend && s\.estado==='aprobada'\) \? hsiChip/);
   assert.match(APP, /const msg = !EMR_SYNC_ACTIVE \? T\("admin\.queue\.solicitudes\.aprobada"/);
@@ -165,7 +170,7 @@ test('no EMR sync and no desk extension removes every HSI request-table affordan
 
 test('solicitudes.html restores the legacy header/content wrappers', () => {
   assertSharedShellContract(assert, TPL, [
-    'platform/photo-zoom.mjs', 'platform/admin-control-fit.mjs',
+    'platform/photo-zoom.mjs', 'platform/admin-control-fit.mjs', 'platform/admin-pendientes.mjs',
     'admin-app.js',
   ]);
   assert.match(BASE, /<header class="adm-topbar">/);
@@ -189,6 +194,19 @@ test('solicitudes.html restores the hidden #adm-sub subtitle node (Terra finding
   // reaches #adm-sub (routeHsi hides it). The direct template restores it for
   // DOM parity, kept hidden exactly as the legacy page ships it.
   assert.match(TPL, /<p class="adm-sub" id="adm-sub" style="display:none;">/);
+});
+
+test('on a phone the Solicitudes title says the menu word, so the title row keeps one line (review 2026-11-08 A1)', () => {
+  // The whole phrase stays the h1's text (print header, e2e); the short word is CSS-drawn.
+  assert.ok(TPL.includes(`<span class="adm-h1-t" data-short="{{ t('admin.shell.nav.solicitudes', 'Solicitudes') }}"><span class="adm-h1-long">{{ t('admin.queue.titulo_solicitudes', 'Solicitudes') }}</span></span>`));
+  const css = readFileSync(join(ROOT, 'static', 'root', 'admin-direct.css'), 'utf8');
+  const at = css.indexOf('@media(max-width:720px)');
+  assert.ok(at > 0);
+  const phone = css.slice(at);
+  assert.ok(phone.includes('.adm-h1-t[data-short]:not([data-short=""])>.adm-h1-long{display:none;}'));
+  assert.ok(phone.includes('.adm-h1-t[data-short]:not([data-short=""])::before{content:attr(data-short);}'));
+  // Desktop keeps the whole phrase: no short-title rule outside a phone query.
+  assert.ok(!css.slice(0, at).includes('adm-h1-long{display:none'));
 });
 
 test('the create-appointment hook sits in the legacy adm-h1row header', () => {
@@ -295,8 +313,10 @@ test('today queue summary aligns its combined appointment and availability count
 
 // ---- the row is read at 1440px: no truncated service/date, no light gray ----
 
-test('service takes the spare width and the date column fits «Dom 20 sep, 11:00» at 16px', () => {
-  assert.match(SOLICITUDES, /servicio: "minmax\(160px,1\.2fr\)"/);
+test('service is as wide as its longest name and the date column fits «Dom 20 sep, 11:00» at 16px', () => {
+  // A10 (critical review 2026-11-08): the track is the longest service shown
+  // (--sol-w-servicio, set by queueHtml), the spare width goes to Paciente.
+  assert.match(SOLICITUDES, /servicio: "minmax\(160px,var\(--sol-w-servicio,1\.2fr\)\)"/);
   assert.match(SOLICITUDES, /cuando: "140px"/);
   assert.match(SOLICITUDES, /minmax\(160px,1\.2fr\) 140px !important/);
 });

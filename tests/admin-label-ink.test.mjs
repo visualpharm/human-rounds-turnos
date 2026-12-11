@@ -36,9 +36,8 @@ function rules(src) {
 // column name on a phone card, whatever its selector.
 const LABEL_TARGET = /(^|[\s>+~])(label|th(?![\w-])|\.k(?![\w-])|[\w.#-]*(-lbl|-label|-lab|-ctl|-k|-dow|-legend)(?![\w-])|[\w.#-]*\[data-label\]::before)[^\s>+~]*$/;
 const TRANSLUCENT = /(^|;)\s*color:var\(--text-[23]\b/;
-// Deliberately faint: the «Libre» word of an empty slot row in «Pacientes de
-// hoy» belongs to the row that is dimmed as a whole (hour and text alike).
-const DIMMED_ON_PURPOSE = new Set(['.queue-free-k']);
+// Nothing is faint on purpose any more: «Libre» beside «Dar este turno» was removed (2026-11-26).
+const DIMMED_ON_PURPOSE = new Set();
 
 test('panel labels never use the translucent --text-2/--text-3 scale as their colour', () => {
   const offenders = [];
@@ -63,7 +62,9 @@ const PINNED = [
   ['static/root/admin-direct.css', '.overturn-ctl'],
   ['static/root/admin-direct.css', '.usr-totp-lbl'],
   ['static/root/admin-direct.css', '.pat-rank-lbl'],
-  ['static/root/admin-direct.css', '#sec-usuarios .cnt-table td[data-label]::before'],
+  // 2026-11-30: the panel's one phone card names a «label» cell's column for
+  // every table (Usuarios, Pacientes, Mis pacientes had a rule each).
+  ['static/root/admin-direct.css', 'table.cnt-table.tbl-cards td[data-card=label]::before'],
   ['static/root/admin-direct.css', '.cnt-row>label'],
   ['static/root/admin-direct.css', '.cnt-cupos label'],
   ['static/root/admin-direct.css', '.cnt-centro-pair>label,.cnt-franja-svc label'],
@@ -71,7 +72,6 @@ const PINNED = [
   // on a free hour of that list is the label left on the screen.
   ['static/platform/admin-queue.css', '.queue-free-who'],
   ['static/root/admin-direct.css', '.solmod-label'],
-  ['static/platform/admin-patients.mjs', '#sec-pacientes .pat-table td[data-label]::before'],
   ['static/platform/admin-solicitudes.mjs', '.sol-lbl'],
   ['static/platform/admin-solicitudes.mjs', '.sol-res .overturn-ctl'],
   ['static/platform/admin-settings.mjs', '.set-row>label'],
@@ -88,7 +88,7 @@ const PINNED = [
   ['static/platform/admin-knowledge.mjs', '.kn-row>span'],
   ['static/platform/admin-create-appointment.mjs', '.ct-cal-dow'],
   ['static/platform/admin-charts.mjs', '.sana-legend'],
-  ['static/root/admin-direct.css', '.cnt-table th.cnt-th'],
+  ['static/root/admin-direct.css', 'th.cnt-th'],
   ['static/root/admin-direct.css', '.campos .k'],
   // 2026-11-08: the login form's field labels («Usuario o email», «Contraseña»).
   ['static/root/admin-gate.css', '.gate-row>label'],
@@ -107,13 +107,11 @@ test('report tile captions, filter labels and panel field labels are dark (--hin
   }
 });
 
-// The panel menu (sidebar, the phone «Menú» disclosure, a doctor's row of
-// tabs, «Cerrar sesión» under it) is navigation, not small print: every item
-// and group title is opaque and dark. The current screen keeps --text.
+// The panel's side column (desktop column and the phone drawer, the same
+// component for every role) is navigation, not small print: every item and
+// group title is opaque and dark. The current screen keeps --text.
 const MENU = [
   '.adm5-nav a',
-  '.adm5-side--tabs .adm5-nav a',
-  '.adm5-side .adm-logout',
 ];
 
 test('panel menu items are dark (--hint-ink), never the translucent scale', () => {
@@ -129,7 +127,7 @@ test('panel menu items are dark (--hint-ink), never the translucent scale', () =
   const titles = all.filter((r) => r.sel === '.adm5-nav-group-title' && /(^|;)\s*color:/.test(r.body));
   assert.ok(titles.length, '.adm5-nav-group-title colour not found');
   for (const r of titles) assert.match(r.body, /(^|;)\s*color:var\(--(text|hint-ink)[,)]/);
-  for (const sel of ['.adm5-nav a.on', '.adm5-side--tabs .adm5-nav a.on']) {
+  for (const sel of ['.adm5-nav a.on']) {
     const on = all.filter((r) => r.sel === sel);
     assert.ok(on.some((r) => /(^|;)\s*color:var\(--text\)/.test(r.body)), sel + ' stays --text');
   }

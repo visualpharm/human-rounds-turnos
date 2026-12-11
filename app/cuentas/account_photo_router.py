@@ -37,10 +37,13 @@ async def _photo_endpoint(
         request: Request, identity: tuple = Depends(_photo_identity),
         body: api_body.Body = Depends(api_body.body(api_models.BODY, api_models.PhotoIn, methods={"POST"})),
         # One route object serves the three methods: `query_docs` below documents `probe` on GET alone.
-        probe: str | None = Query(None, include_in_schema=False)):
+        probe: str | None = Query(None, include_in_schema=False),
+        lectura: str | None = Query(None, include_in_schema=False)):
     dni, email = identity
     if request.method == "GET":
-        if probe:
+        if lectura is not None:
+            result = await run_in_threadpool(account_photo.upload_state_core, dni, lectura)
+        elif probe:
             result = await run_in_threadpool(account_photo._probe_core, dni, email)
         else:
             result = await run_in_threadpool(account_photo._serve_core, dni, email)
@@ -57,7 +60,9 @@ async def _photo_endpoint(
 
 router.add_api_route(
     "/api/account/photo", _photo_endpoint, methods=["GET", "POST", "DELETE"],
-    openapi_extra=api_body.docs(post=(api_models.PhotoIn, api_models.OkOut),
+    openapi_extra=api_body.docs(post=(api_models.PhotoIn, api_models.PhotoUploadOut),
                                 delete=(None, api_models.OkOut)) | api_body.query_docs(get={
         "probe": "Any value: where the avatar comes from (`upload`, `gravatar`, `none`) as JSON, instead of "
-                 "the image"}) | deps.PATIENT_SESSION_DOCS)
+                 "the image",
+        "lectura": "The token a POST answered with «procesando»: the upload's state as JSON — «procesando», "
+                   "then what the POST answered before it was a job"}) | deps.PATIENT_SESSION_DOCS)

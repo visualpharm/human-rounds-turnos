@@ -6,6 +6,7 @@
 // the DOM, fetch and the session dependency are faked.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { installEmptyState } from "./helpers/shell-empty-state.mjs";
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function drain(turns = 24) { for (let i = 0; i < turns; i += 1) await tick(); }
@@ -55,14 +56,14 @@ async function fixture(t, { search = "", routes, confirmed = false }) {
   };
   globalThis.location = { pathname: "/admin/legal", search };
   globalThis.history = { replaceState() {}, pushState() {} };
-  globalThis.window = {
+  globalThis.window = installEmptyState({
     SANA_STATIC: {
       "platform/admin-session.mjs": "data:text/javascript," + encodeURIComponent(SESSION_SRC),
       "platform/i18n.mjs": "data:text/javascript," + encodeURIComponent(I18N_SRC),
       "platform/format.mjs": "data:text/javascript," + encodeURIComponent(FORMAT_SRC),
     },
     addEventListener() {}, removeEventListener() {}, confirm: () => true,
-  };
+  });
   globalThis.fetch = (url, options = {}) => {
     const method = options.method || "GET";
     requests.push({ url, method });

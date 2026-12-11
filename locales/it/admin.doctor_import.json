@@ -14,6 +14,7 @@
   "admin.doctor_import.row_email": "Email non valida.",
   "admin.doctor_import.row_center": "Centro sconosciuto o duplicato.",
   "admin.doctor_import.row_specialty": "Specializzazione sconosciuta.",
+  "admin.doctor_import.row_name_person": "Inserisci nome e cognome del professionista.",
   "admin.doctor_import.row_email_taken": "Questa email appartiene già a un altro medico.",
   "admin.doctor_import.row_portal_email": "In questa installazione l'email è obbligatoria: è l'account del portale.",
   "admin.doctor_import.row_duplicate": "È ripetuto nella lista.",

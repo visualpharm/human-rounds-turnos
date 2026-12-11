@@ -194,6 +194,14 @@ def cmd_setup(args):
         _fail(f"Postgres no accesible: {e}")
 
     _env.process_set(DATABASE_URL=test_url)
+    if args.clock_at:
+        # The same pinned instant the app is started with (lib/run_app_at.py): what is seeded "today"
+        # is today for the app.
+        from datetime import datetime, timezone
+        from app.core import clock
+        pinned = datetime.fromisoformat(args.clock_at)
+        began = datetime.now(timezone.utc)
+        clock._source = lambda: pinned + (datetime.now(timezone.utc) - began)
     from app.core import db
     from app.core import db_booking
     from app.core import db_accounts
@@ -284,10 +292,10 @@ def cmd_setup(args):
                                  servicio_id, centro_slug, later)
 
         if args.queue:
-            from app.core import tz
-            from datetime import datetime
+            from app.core import clock
             servicio_id, centro_slug = "electrocardiograma-hospital", "sampleton-hospital"
-            hoy = datetime.now(tz.tzinfo())
+            # "Today" of the day queue is the app's day: the pinned one under --clock-at.
+            hoy = clock.now()
 
             def _seed_cola(dni, apellido, hora, marca, medico=None, medico_id=None):
                 sid = db_booking.create_booking_request(
@@ -373,7 +381,9 @@ def cmd_setup(args):
             from app.patient_web import site_availability, site_catalog
             servicio_id, centro_slug = "odontopediatria-maternity", "maternity-center"
             servicio = site_catalog._service_by_id(servicio_id)
-            slots = site_availability._agenda_slots((servicio or {}).get("agenda") or {})
+            # `all_days`: the public grid cuts at six days WITH a free hour (3050c2e4f), so
+            # filling only the first six days would leave the next ones on offer.
+            slots = site_availability._agenda_slots((servicio or {}).get("agenda") or {}, all_days=True)
             if not servicio or not slots:
                 raise RuntimeError("booking-first-paint fixture requires populated synthetic odontopediatria agenda")
             for index, slot in enumerate(slots):
@@ -697,6 +707,7 @@ def main():
     s.add_argument("--booking-first-paint", action="store_true")
     # A genuinely unconfigured installation: no operator, so the first-run wizard (/setup) is open.
     s.add_argument("--fresh", action="store_true")
+    s.add_argument("--clock-at", default="")
     s.set_defaults(func=cmd_setup)
 
     t = sub.add_parser("teardown")

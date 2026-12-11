@@ -56,9 +56,12 @@ test("the direct template reuses the shared shell, legacy anchors and only its o
   // below pins ownership + the child's own cohort).
   assert.doesNotMatch(TEMPLATE, /<h1\b/);
   assert.match(TEMPLATE, /<p class="adm-2fa-note" id="adm-2fa-note" hidden><\/p>/);
-  assert.match(TEMPLATE, /<button class="adm-logout btn btn-quiet" id="adm-logout" type="button"(?:\{% if portal_logout %\} data-portal-logout="\{\{ portal_logout \}\}"\{% endif %\})? aria-label="\{\{ t\('admin\.shell\.logout'/);
+  // Sign-out is the page header's quiet action (the shared .adm-title-action
+  // pattern), in the title band left of the triage bell — never a side-column row.
+  assert.match(TEMPLATE, /\{% block title_band %\}\s*\{% if portal_logout is none or portal_logout %\}\s*<button class="btn adm-title-action adm-logout" id="adm-logout" type="button"\{% if portal_logout %\} data-portal-logout="\{\{ portal_logout \}\}"\{% endif %\}>\{\{ t\('admin\.shell\.logout', 'Sign out'\) \}\}<\/button>/);
   assert.doesNotMatch(TEMPLATE, /<span class="adm-icon" aria-hidden="true">logout<\/span>/);
-  // the menu item look lives once in admin-direct.css, never inline here
+  assert.doesNotMatch(TEMPLATE, /nav_footer|adm-account-more/);
+  // the button's look is the shared .btn, never inline here
   assert.doesNotMatch(TEMPLATE, /#adm-logout\{/);
   assert.match(TEMPLATE, /id="sec-cuenta"/);
   assert.match(TEMPLATE, /current_user \| tojson/);
@@ -80,16 +83,17 @@ test("the direct template reuses the shared shell, legacy anchors and only its o
 
 test("the shared shell hides non-repair links for an expired-2FA session and keeps Account and Sign out", () => {
   const CSS = readFileSync(join(ROOT, "static", "root", "admin-direct.css"), "utf8");
-  assert.match(BASE, /\{% block nav_footer %\}\{% endblock %\}/);
-  assert.match(CSS, /body\.adm-2fa-required \.adm5-nav-group:not\(\.adm5-nav-group--standalone\)\{display:none;\}/);
+  // The whole list goes, and in the foot only Account stays.
+  assert.doesNotMatch(BASE, /nav_footer|adm-nav-footer|adm-logout/);
+  assert.match(CSS, /body\.adm-2fa-required \.adm5-list\{display:none;\}/);
   assert.match(CSS, /body\.adm-2fa-required \.adm5-nav a:not\(\[data-nav=cuenta\]\)\{display:none;\}/);
-  // the sign-out button lives outside .adm5-nav, so the rule never reaches it
-  assert.ok(BASE.indexOf("{% block nav_footer %}") > BASE.indexOf("</nav>"));
-  // «Cerrar sesión» reads as one more menu item: same size and padding as
-  // .adm5-nav a, a 44px target on touch and in the compact header
-  assert.match(CSS, /\.adm5-side \.adm-logout\{display:flex;align-items:center;justify-content:flex-start;width:100%;min-height:44px;\s*padding:6px 10px;border:0;border-radius:8px;background:transparent;color:var\(--hint-ink,var\(--text-2\)\);\s*font:400 14px\/1\.4 var\(--font\)/);
-  assert.match(CSS, /\.adm5-nav a\{display:block;padding:6px 10px;border-radius:8px;text-decoration:none;\s*color:var\(--hint-ink,var\(--text-2\)\);font-size:14px;\}/);
-  assert.match(CSS, /\.adm5-side \.adm-logout\{width:auto;min-height:44px;\}/);
+  // the menu button never counts news the locked menu cannot open
+  assert.match(CSS, /body\.adm-2fa-required \.adm5-menu>summary \.adm5-badge\{display:none;\}/);
+  // the sign-out button lives in the Account page header, outside .adm5-nav,
+  // so the lock never reaches it; and it keeps the header's 44px target
+  assert.match(TEMPLATE, /\{% block title_band %\}[\s\S]*id="adm-logout"/);
+  assert.match(CSS, /\.adm5-main \.adm-h1row>\.btn\.adm-title-action\{min-height:44px/);
+  assert.doesNotMatch(CSS, /\.adm5-side \.adm-logout|\.adm-account-more/);
 });
 
 test("every Account action has a 44px touch target on both shells", () => {

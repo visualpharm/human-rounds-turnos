@@ -111,7 +111,8 @@ async def _read_json_lenient_or_400(request: Request, entity="doctors"):
             return None, _json_response({"error": f"La foto supera los {limit // (1024 * 1024)} MB. Elegí una más liviana."}, status=413)
         raw.extend(chunk)
     try:
-        return (json.loads(raw.decode("utf-8")) if raw else {}), None
+        # Up to ~27 MB of JSON: parsed in the threadpool, never on the event loop (heavy-jobs plan, D2).
+        return (await run_in_threadpool(json.loads, raw.decode("utf-8")) if raw else {}), None
     except Exception as e:  # noqa: BLE001
         return None, _json_response({"error": f"JSON inválido: {e}"}, status=400)
 
@@ -183,10 +184,11 @@ async def _admin_photo_item(eid: str, request: Request,
     if error is not None:
         return error
     api_body.watch(request, body, api_models.PhotoUploadIn)
-    result, error = await _run_guarded(doctor_photos.upload_payload, eid, body, entity)
+    result, error = await _run_guarded(doctor_photos.upload_request, eid, body, entity, identity)
     if error is not None:
         return error
-    return _json_response(result)
+    status, out = result
+    return _json_response(out, status=status)
 
 
 # Registration order matches the pre-migration router exactly
@@ -235,10 +237,11 @@ async def _mine_photo(request: Request,
     if error is not None:
         return error
     api_body.watch(request, body, api_models.PhotoUploadIn)
-    result, error = await _run_guarded(doctor_photos.upload_payload, mid, body, "doctors")
+    result, error = await _run_guarded(doctor_photos.upload_request, mid, body, "doctors", identity)
     if error is not None:
         return error
-    return _json_response(result)
+    status, out = result
+    return _json_response(out, status=status)
 
 
 router.add_api_route("/{entity}-photo/{eid}", get_public_photo, methods=["GET"])

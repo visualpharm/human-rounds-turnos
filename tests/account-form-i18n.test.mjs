@@ -150,6 +150,91 @@ test("login en inglés: 'Sign in', no 'Ingresar'", async () => {
   assert.ok(!html.includes("Ingresar"), html);
 });
 
+test("login en inglés: el campo acepta DNI o email y lo dice, igual que el encabezado", async () => {
+  // 2026-11-29: the English form asked for an «Email» under «Use your ID
+  // number», refused the DNI and answered with the sign-up error.
+  const html = await renderAuthHtml("en", { defaultMode: "login" });
+  assert.ok(html.includes("ID number or email"), html);
+  assert.ok(html.includes('name="username"'), html);
+  assert.ok(!html.includes('type="email"'), html);
+  assert.match(SRC, /esLogin \? malLogin : T\("account\.form\.error\.email_required"/);
+  assert.match(SRC, /var sinDni = esLogin \? loginEmail : sinDniVisitante\(\);/);
+});
+
+test("login en los diez idiomas: el campo nunca se llama Email ni pide un email", async () => {
+  // 2026-11-30: the owner's password manager filled the DNI into a field
+  // labelled «Email» and got the sign-up error back. Every shipped language.
+  const langs = readdirSync(join(ROOT, "locales")).filter((d) => !d.startsWith(".") && !d.includes("."));
+  assert.equal(langs.length, 10, langs.join(","));
+  for (const lang of langs) {
+    const cat = catalogFor(lang);
+    const html = await renderAuthHtml(lang, { defaultMode: "login" });
+    const m = html.match(/<label for="sc-dni">([^<]*)</);
+    assert.ok(m, lang + ": the sign-in field has a label");
+    const label = m[1].trim();
+    assert.equal(label, cat["account.form.field.identifier"], lang);
+    assert.notEqual(label, cat["account.form.field.email"], lang + ": labelled as the email field");
+    assert.ok(!/^e-?mail$/i.test(label), lang + ": «" + label + "»");
+    assert.ok(!html.includes('<label for="sc-email">'), lang + ": a separate email field in sign-in");
+    assert.ok(!html.includes('type="email"'), lang);
+    assert.ok(html.includes('name="username"'), lang);
+    assert.ok(cat["account.form.error.bad_credentials"], lang + ": wrong-credentials phrase");
+    assert.notEqual(cat["account.form.error.bad_credentials"], cat["account.form.error.email_required"], lang);
+  }
+});
+
+/** Render the sign-in form on a page that carries the demo strip. */
+async function demoSignIn({ search = "", me = { ok: true, usuario: { dni: "99000001" } }, opts = {} } = {}) {
+  return withAccount("en", async (mod) => {
+    const calls = [];
+    const done = [];
+    global.document.querySelector = (sel) => (sel === 'a[data-demo-destination="patient"]' ? {} : null);
+    const hadLocation = Object.prototype.hasOwnProperty.call(globalThis, "location");
+    const previousLocation = globalThis.location;
+    globalThis.location = { pathname: "/service/kinesiologia", search, hash: "" };
+    global.fetch = (url) => {
+      calls.push(String(url));
+      if (url === "/api/account/me") {
+        return Promise.resolve({ ok: me.ok, json: () => Promise.resolve({ usuario: me.usuario }) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    };
+    const host = fakeHost();
+    try {
+      await mod.renderAuth(host, { defaultMode: "login", onDone: (u) => done.push(u), ...opts });
+      for (let i = 0; i < 6; i += 1) await new Promise((r) => setImmediate(r));
+    } finally {
+      if (hadLocation) globalThis.location = previousLocation; else delete globalThis.location;
+    }
+    return { calls, done, html: host.innerHTML };
+  });
+}
+
+test("demo: ingresar abre al paciente de la demo en el lugar, sin dibujar el formulario ni recargar", async () => {
+  const { calls, done, html } = await demoSignIn();
+  assert.deepEqual(calls.filter((u) => u.startsWith("/account") || u === "/api/account/me"),
+    ["/account/demo-access", "/api/account/me"]);
+  assert.equal(done.length, 1);
+  assert.equal(done[0].dni, "99000001");
+  assert.ok(!html.includes('name="username"'), "the sign-in form was drawn");
+});
+
+test("demo: si la sesion no abre, se dibuja el formulario una sola vez (nunca un ciclo)", async () => {
+  const { calls, done, html } = await demoSignIn({ me: { ok: false } });
+  assert.equal(calls.filter((u) => u === "/account/demo-access").length, 1);
+  assert.equal(done.length, 0);
+  assert.ok(html.includes('name="username"'), html);
+});
+
+test("demo: ?password=1 y el cierre de sesion dejan el formulario", async () => {
+  const typed = await demoSignIn({ search: "?password=1" });
+  assert.ok(!typed.calls.includes("/account/demo-access"));
+  assert.ok(typed.html.includes('name="username"'), typed.html);
+  const signedOut = await demoSignIn({ opts: { demoEntry: false } });
+  assert.ok(!signedOut.calls.includes("/account/demo-access"));
+  assert.equal(signedOut.done.length, 0);
+});
+
 test("DOB echo en castellano: dia + de + mes + de + anio, con el mes del catálogo compartido date.*", async () => {
   await withAccount("es", (mod) => {
     const input = fakeInput("28/10/1978");

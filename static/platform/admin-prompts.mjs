@@ -16,6 +16,9 @@ var Format = await importDep("platform/format.mjs", new URL("./format.mjs", impo
 var sessionReady = importDep("platform/admin-session.mjs", new URL("./admin-session.mjs", import.meta.url));
 sessionReady.catch(function () {});
 var I18n = await importDep("platform/i18n.mjs", new URL("./i18n.mjs", import.meta.url)).catch(function () { return null; });
+// The screen header's one owner (title, crumb, actions).
+var Title = await importDep("platform/admin-title.mjs", new URL("./admin-title.mjs", import.meta.url));
+var Jobs = await importDep("platform/admin-jobs.mjs", new URL("./admin-jobs.mjs", import.meta.url));
 function T(key, vars, fallback) {
     return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
   }
@@ -54,17 +57,7 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
     var st = document.createElement("style");
     st.id = "prompts-css";
     st.textContent = [
-      ".pr-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;margin-top:6px;}",
-      ".pr-card{display:block;background:var(--card,#fff);border:1px solid var(--border,#e4e4e0);",
-      "border-radius:12px;padding:16px 18px;text-decoration:none;color:inherit;}",
-      ".pr-card:hover{border-color:var(--hover-bd);}",
-      // Same frameless card as Términos y privacidad: the title in the link
-      // colour says it opens.
-      ".pr-card h2{font-size:16px;margin:0 0 6px;font-weight:500;color:var(--accent);}",
-      ".pr-card:hover h2{color:var(--accent-hover,var(--accent));}",
-      ".pr-card p{font-size:15px;color:var(--text,#1c1c1c);margin:0;line-height:1.5;}",
-      ".pr-estado{font-size:13px;font-weight:600;display:block;margin-top:5px;color:var(--hint-ink,var(--text-2,#666));}",
-      ".pr-estado--editado{color:var(--warn);}",
+      // The list itself is the panel's shared .adm-navlist (admin-direct.css).
       ".pr-edit{max-width:860px;}",
       ".pr-resumen{font-size:15px;line-height:1.55;margin:0 0 6px;color:var(--text,#1c1c1c);}",
       ".pr-editor{margin-top:22px;}",
@@ -85,7 +78,6 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
       // The variable name reads as part of the sentence: no chip, whose padding
       // and border showed «{hoy} :» with a gap before the colon (ui-expert 15.11).
       ".pr-vars code{font:inherit;font-weight:650;background:none;border:0;padding:0;}",
-      ".pr-tech h2{font-size:14px;margin:0 0 3px;}",
       ".pr-tech p{color:var(--hint-ink);margin:0 0 10px;}",
       ".pr-tech pre{margin:0;padding:12px;background:var(--card,#fff);border:1px solid var(--border,#e4e4e0);",
       "border-radius:8px;font:13px/1.55 var(--font-mono,monospace);white-space:pre-wrap;word-break:break-word;}",
@@ -94,7 +86,6 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
       ".pr-msg{font-size:14px;}",
       ".pr-msg--error{color:var(--danger,#b3261e);}",
       ".pr-cambios{margin:22px 0 0;}",
-      ".pr-cambios h3{font-size:15px;font-weight:650;margin:0 0 10px;}",
       ".pr-cambio{border:1px solid var(--border,#e4e4e0);border-radius:10px;padding:12px 14px;margin-bottom:10px;background:var(--card,#fff);}",
       ".pr-cambio-t{font-size:13px;font-weight:650;color:var(--hint-ink);margin:0 0 7px;}",
       ".pr-cambio pre{margin:0;font-size:13px;line-height:1.55;white-space:pre-wrap;word-break:break-word;font-family:inherit;}",
@@ -106,8 +97,6 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
       ".pr-hist li:first-child{border-top:0;}",
       ".pr-hist .pr-hist-fecha{color:var(--hint-ink);}",
       ".pr-hist button[data-hist]{font:inherit;background:none;border:0;padding:0;color:var(--accent);cursor:pointer;}",
-      // The phone gutter comes from the shared section list in admin-direct.css (--adm-gutter).
-      "@media(max-width:640px){.pr-cards{grid-template-columns:1fr;}}",
     ].join("");
     document.head.appendChild(st);
   }
@@ -227,17 +216,19 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
     return corte > 0 ? que.slice(0, corte) + "." : que;
   }
   function renderLista(items) {
-    var h1 = document.getElementById("adm-h1");
-    if (h1) { h1.style.display = ""; h1.textContent = T("admin.content.prompts.title", null, "Instrucciones de la IA"); }
+    Title.set(T("admin.content.prompts.title", null, "Instrucciones de la IA"));
     var sec = document.getElementById("sec-prompts");
-    sec.innerHTML = '<div class="pr-cards">' + items.map(function (it) {
-      // The list is the title and one short line (where it runs); the full
-      // description waits in the editor. Only an EDITED instruction carries a
-      // status, under its title — «Original» twelve times said nothing.
-      return '<a class="pr-card" href="' + esc(promptHref(it.clave)) + '" data-prompt-key="' + esc(it.clave) + '">' +
-        "<h2>" + esc(it.titulo) + "</h2>" +
-        (resumenCorto(it) ? "<p>" + esc(resumenCorto(it)) + "</p>" : "") +
-        (it.editado ? '<span class="pr-estado pr-estado--editado">' + esc(estadoTexto(it)) + "</span>" : "") + "</a>";
+    // The panel's shared list of places to open (admin-direct.css
+    // .adm-navlist), the same rows as Términos y privacidad: the title and one
+    // short line (where it runs); the full description waits in the editor.
+    // Only an EDITED instruction carries a status, under its title —
+    // «Original» twelve times said nothing.
+    sec.innerHTML = '<div class="adm-navlist pr-cards">' + items.map(function (it) {
+      return '<a class="adm-navrow pr-card" href="' + esc(promptHref(it.clave)) + '" data-prompt-key="' + esc(it.clave) + '">' +
+        '<div class="adm-navrow-body"><h2 class="adm-navrow-title">' + esc(it.titulo) + "</h2>" +
+        (resumenCorto(it) ? '<span class="adm-navrow-note">' + esc(resumenCorto(it)) + "</span>" : "") +
+        (it.editado ? '<span class="adm-navrow-status">' + esc(estadoTexto(it)) + "</span>" : "") +
+        "</div></a>";
     }).join("") + "</div>";
     wireDirectLinks(sec);
   }
@@ -245,13 +236,13 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
   function cargarLista() {
     var sec = document.getElementById("sec-prompts");
     var epoch = lifecycleEpoch;
-    if (!Object.keys(ITEMS).length) sec.innerHTML = '<p class="adm-empty">' +
-      esc(T("admin.content.prompts.loading", null, "Cargando…")) + "</p>";
+    if (!Object.keys(ITEMS).length) sec.innerHTML = window.sanaEmptyState({ kind: "loading",
+      title: T("admin.content.prompts.loading", null, "Cargando…") });
     datosLista().then(function (items) { if (isCurrent(epoch)) renderLista(items); }).catch(function (e) {
       if (e.cancelled || !isCurrent(epoch)) return;
       if (String(e.message) === "401") return;
-      sec.innerHTML = '<p class="adm-empty">' + esc(T("admin.content.prompts.list_load_error", null,
-        "No se pudieron cargar las instrucciones.")) + "</p>";
+      sec.innerHTML = window.sanaEmptyState({ kind: "error", title: T("admin.content.prompts.list_load_error", null,
+        "No se pudieron cargar las instrucciones.") });
     });
   }
 
@@ -267,8 +258,8 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
 
   function tecnicoHtml(it) {
     if (!it.tecnico_en) return "";
-    return '<section class="pr-tech"><h2>' +
-      esc(T("admin.content.prompts.tech_heading", null, "Datos técnicos")) + "</h2>" +
+    return '<section class="pr-tech">' +
+      Title.groupHtml({ text: T("admin.content.prompts.tech_heading", null, "Datos técnicos") }) +
       "<p>" + esc(T("admin.content.prompts.tech_hint", null,
         "El sistema necesita esta estructura exacta. Se muestra para referencia y no se edita.")) + "</p>" +
       "<pre>" + esc(it.tecnico_en) + "</pre></section>";
@@ -348,23 +339,19 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
   function renderEditor(it, extra) {
     ACTUAL = it;
     ITEMS[it.clave] = it;
-    var h1 = document.getElementById("adm-h1");
     // «Instrucciones de la IA / name» in the title band, like a doctor's card
     // (ui-expert 15.11): the crumb no longer sits under the name.
-    if (h1) {
-      h1.style.display = "";
-      h1.innerHTML = '<a class="adm-crumb" href="' + esc(promptHref("")) + '" data-prompt-key="">' +
-        esc(T("admin.content.prompts.title", null, "Instrucciones de la IA")) + '</a><span class="adm-crumb-sep">/</span>' + esc(it.titulo);
-      wireDirectLinks(h1);
-    }
+    var back = Title.crumb(T("admin.content.prompts.title", null, "Instrucciones de la IA"), promptHref(""), it.titulo,
+      { attrs: { "data-prompt-key": "" } });
+    if (back) wireDirectLinks(back.parentNode);
     var sec = document.getElementById("sec-prompts");
     sec.innerHTML =
       '<div class="pr-edit"><p class="pr-resumen">' + esc(queYDonde(it)) + "</p>" + varsHtml(it) +
       editorHtml(it) + "<div id=\"pr-cambios\"></div>" + tecnicoHtml(it) +
       '<details class="pr-det" id="pr-det-hist"><summary>' +
       esc(T("admin.content.prompts.history_summary", null, "Versiones anteriores")) + "</summary>" +
-      '<div id="pr-hist"><p class="adm-empty">' +
-      esc(T("admin.content.prompts.loading", null, "Cargando…")) + "</p></div></details></div>";
+      '<div id="pr-hist">' + window.sanaEmptyState({ kind: "loading", inline: true,
+      title: T("admin.content.prompts.loading", null, "Cargando…") }) + "</div></details></div>";
     if (extra) pintarCambios(extra);
     wire(it);
     wireDirectLinks(sec);
@@ -397,6 +384,8 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
     if (TRADUCIENDO[clave] && !force) return TRADUCIENDO[clave];
     var epoch = lifecycleEpoch;
     TRADUCIENDO[clave] = api("/api/admin/prompts/" + encodeURIComponent(clave) + "/traduccion")
+      // Up to the job's own ceiling (15 min, core/jobs.py MAX_RUNTIME_S) and a minute more.
+      .then(function (j) { return Jobs.esperarTrabajo(j, api, { tope: 16 * 60000, mensaje: T("admin.content.prompts.generic_error", null, "No se pudo completar la acción.") }); })
       .then(function (it) {
         if (!isCurrent(epoch)) throw cancelled();
         delete TRADUCIENDO[clave];
@@ -426,9 +415,9 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
       nuevo: T("admin.content.prompts.change_type_new", null, "Párrafo nuevo"),
       borrado: T("admin.content.prompts.change_type_deleted", null, "Párrafo borrado")
     };
-    host.innerHTML = '<div class="pr-cambios"><h3>' +
-      esc(Tn("admin.content.prompts.changes_count", cambios.length, null, "Cambió {n} párrafo", "Cambiaron {n} párrafos")) +
-      "</h3>" + cambios.map(function (c) {
+    host.innerHTML = '<div class="pr-cambios">' +
+      Title.groupHtml({ level: 3, text: Tn("admin.content.prompts.changes_count", cambios.length, null, "Cambió {n} párrafo", "Cambiaron {n} párrafos") }) +
+      cambios.map(function (c) {
         return '<div class="pr-cambio"><p class="pr-cambio-t">' + esc(TIT[c.tipo] || c.tipo) + "</p>" +
           (c.en_antes ? '<pre class="pr-antes">' + esc(c.en_antes) + "</pre>" : "") +
           (c.en_ahora ? "<pre>" + esc(c.en_ahora) + "</pre>" : "") + "</div>";
@@ -446,6 +435,8 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    }).then(function (j) {
+      return Jobs.esperarTrabajo(j, api, { tope: 16 * 60000, mensaje: T("admin.content.prompts.generic_error", null, "No se pudo guardar.") });
     }).then(function (j) {
       if (!isCurrent(epoch) || !ACTUAL || ACTUAL.clave !== clave) throw cancelled();
       if (!j.ok || !j.item || j.item.clave !== clave || typeof j.item.texto_en !== "string") {
@@ -550,7 +541,7 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
         .catch(function (err) {
           if (err.cancelled || !isCurrent(epoch) || !ACTUAL || ACTUAL.clave !== it.clave) return;
           var h = document.getElementById("pr-hist");
-          if (h) h.innerHTML = '<p class="adm-empty">' + T("admin.content.prompts.history_load_error", null, "No se pudo cargar el historial.") + '</p>';
+          if (h) h.innerHTML = window.sanaEmptyState({ kind: "error", inline: true, title: T("admin.content.prompts.history_load_error", null, "No se pudo cargar el historial.") });
         });
     });
   }
@@ -559,12 +550,12 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
     var host = document.getElementById("pr-hist");
     if (!host) return;
     if (!items.length) {
-      host.innerHTML = '<p class="adm-empty">' + T("admin.content.prompts.no_previous_versions", null, "Todavía no hay versiones anteriores.") + '</p>';
+      host.innerHTML = window.sanaEmptyState({ inline: true, title: T("admin.content.prompts.no_previous_versions", null, "Todavía no hay versiones anteriores.") });
       return;
     }
     host.innerHTML = '<ul class="pr-hist">' + items.map(function (h, i) {
       return "<li><span class='pr-hist-fecha'>" + esc(fecha(h.actualizado)) +
-        (h.actualizado_por ? " · " + esc(h.actualizado_por) : "") + "</span>" +
+        (h.actualizado_por ? ", " + esc(h.actualizado_por) : "") + "</span>" +
         "<button type='button' data-hist='" + i + "'>" + T("admin.content.prompts.revert_to_version", null, "Esta versión") + "</button></li>";
     }).join("") + "</ul>";
     host.querySelectorAll("button[data-hist]").forEach(function (a) {
@@ -584,9 +575,8 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
     }
     var sec = document.getElementById("sec-prompts");
     // The band never names an instruction that is not on screen.
-    var h1 = document.getElementById("adm-h1");
-    if (h1) h1.textContent = T("admin.content.prompts.title", null, "Instrucciones de la IA");
-    sec.innerHTML = '<p class="adm-empty">' + T("admin.content.prompts.loading", null, "Cargando…") + '</p>';
+    Title.set(T("admin.content.prompts.title", null, "Instrucciones de la IA"));
+    sec.innerHTML = window.sanaEmptyState({ kind: "loading", title: T("admin.content.prompts.loading", null, "Cargando…") });
     datosLista().then(function () {
       if (!isCurrent(epoch)) throw cancelled();
       var loaded = promptByKey(clave);
@@ -595,9 +585,8 @@ function errText(raw, fallback) { return I18n && I18n.apiError ? I18n.apiError(r
     }).catch(function (e) {
       if (e.cancelled || !isCurrent(epoch)) return;
       if (String(e.message) === "401") return;
-      sec.innerHTML = '<p class="adm-empty">' + T("admin.content.prompts.load_error", null, "No se pudo cargar. ") +
-        '<a href="' + esc(promptHref("")) + '" data-prompt-key="">' +
-        T("admin.content.prompts.title", null, "Instrucciones de la IA") + '</a></p>';
+      sec.innerHTML = window.sanaEmptyState({ kind: "error", title: String(T("admin.content.prompts.load_error", null, "No se pudo cargar. ")).trim(),
+        link: { href: promptHref(""), label: T("admin.content.prompts.title", null, "Instrucciones de la IA"), attrs: { "data-prompt-key": "" } } });
       wireDirectLinks(sec);
     });
   }

@@ -12,9 +12,9 @@ Same env/import bootstrap as tests/test_app_modules_router.py.
 import os
 import sys
 import unittest
-from datetime import datetime
 from app.core import tz
 
+import _clock  # noqa: E402
 import _env  # noqa: E402
 _env.process_defaults(DATABASE_URL="", TURNOS_FAKE_AI="1", TURNOS_SKIP_HSI="1")
 
@@ -52,10 +52,17 @@ class TestSlotHoldsRouterNative(unittest.TestCase):
         """Con DATABASE_URL="" `db_slots.hold_acquire` degrada a False (fail
         CLOSED, core/db.py's own doc), así que `try_take` nunca puede
         confirmar el hold: la respuesta observable es 409 turno_tomado,
-        nunca un 200 silencioso sin persistencia real."""
+        nunca un 200 silencioso sin persistencia real.
+
+        El turno es «hoy 09:00»: desde 67d0cd48f un horario que ya pasó se
+        rechaza antes de tocar la base (turno_ya_paso), así que el reloj de la
+        aplicación queda fijo a las 08:00 de Buenos Aires y la prueba da lo
+        mismo a cualquier hora del día."""
+        clock = _clock.freeze(self, "2026-11-16T11:00:00Z")
         response = self.client.post(
             "/api/slot-hold",
-            json={"servicio_id": _SERVICIO_HOLDABLE, "dia": datetime.now(tz.tzinfo()).date().isoformat(), "hora": "09:00"},
+            json={"servicio_id": _SERVICIO_HOLDABLE,
+                  "dia": clock().astimezone(tz.tzinfo()).date().isoformat(), "hora": "09:00"},
         )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json(), {"error": "turno_tomado"})

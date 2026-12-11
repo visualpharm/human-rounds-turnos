@@ -35,6 +35,8 @@ test("Solicitudes: a rejected request is under «Rechazadas» with its reason af
   await openPending(page);
   const detail = await openRequest(page, { hasText: target.nombre });
   // The option's label is a short name; its value is the sentence that is stored and shown.
+  // With free time on offer no reason is pre-selected (admin review 2026-11-22).
+  await detail.locator(".motivo-sel").selectOption("El servicio solicitado no se realiza en este centro.");
   const reason = (await detail.locator(".motivo-sel").inputValue()).trim();
   expect(reason).toBeTruthy();
   const rejected = page.waitForResponse(requestApi("reject"));
@@ -151,7 +153,7 @@ test("Pacientes de hoy: attendance is marked on the row and a cancelled appointm
   const openGroup = async (group) => {
     // The rows arrive after the controls (one fetch of the day): wait for
     // them before looking for the doctor link inside one.
-    await expect(page.locator("#sec-cola .queue-controls")).toBeVisible({ timeout: 15000 });
+    await expect(page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached({ timeout: 15000 });
     await expect(page.locator("#sec-cola tr[data-cola-row]").first()).toBeVisible({ timeout: 15000 });
     await expect(group).toBeVisible({ timeout: 15000 });
   };

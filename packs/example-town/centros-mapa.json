@@ -24,6 +24,11 @@
       "lat": 34.0641,
       "lng": -106.9062,
       "place": "central dr. 234"
+    },
+    "sampleton-zoonosis": {
+      "lat": 34.0805,
+      "lng": -106.8684,
+      "place": "rural rd. 45"
     }
   },
   "areas": [

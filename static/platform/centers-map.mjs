@@ -5,11 +5,13 @@
    OpenStreetMap (scripts/build_centers_map.py) and served by our own server:
    no tiles, no third party, one request. On top of it this module lays a dot
    per place and the names as real links, sized for the patient (17 px), each
-   one opening the route in Google Maps — the same destination the old
-   «cómo llegar» button had. The names are a plain list of links in the HTML,
-   so a screen reader reads the centers as a list and nothing is duplicated on
-   screen. Centers without a point on the map (CAPS Móvil, which moves; a
-   center the pack has no point for yet) go in rows under it.
+   one opening our own page of the center, never Google Maps (the product
+   owner, 2026-11-19: the route lives on the center's page). The names are a
+   plain list of links in the HTML, so a screen reader reads the centers as a
+   list and nothing is duplicated on screen. A center whose place is valid
+   until a date (CAPS Móvil at its current stop) carries the date under its
+   name. Centers without a point on the map (a stop the pack has no pin for
+   yet, a center with no address) go in rows under it.
 
    Labels are placed by a small search: tight against the dot first, further
    out on a short line when the town is crowded, never over another name or
@@ -31,7 +33,13 @@ function esc(s) {
 }
 
 export function hasPoint(c) {
-  return !!c && typeof c.map_x === "number" && typeof c.map_y === "number" && !!c.directions_url;
+  return !!c && typeof c.map_x === "number" && typeof c.map_y === "number";
+}
+
+// The center's own page: /center/<slug>, or the informational page that owns
+// it (`href`, Zoonosis → /zoonosis).
+export function centerHref(c) {
+  return c.href || "/center/" + c.slug;
 }
 
 // One group per PLACE (centers at the same street address share the dot: the
@@ -504,40 +512,64 @@ function layoutOnce(o) {
 }
 
 function nameLink(c, main, T, subName) {
-  var url = c.directions_url;
   var txt = main ? c.name : subName(c.name);
-  var label = T("home.centers.directions", { name: c.name }, "Cómo llegar a " + c.name);
-  return '<a class="cmap-name' + (main ? " cmap-name--main" : " cmap-name--sub") + '" href="' + esc(url) +
-    '" target="_blank" rel="noopener noreferrer" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
+  return '<a class="cmap-name' + (main ? " cmap-name--main" : " cmap-name--sub") + '" href="' + esc(centerHref(c)) + '">' +
     esc(txt) + "</a>";
+}
+
+// «Hasta el 30 de noviembre»: the date a place stops being right, under the
+// name of the center that is there only until then (the card under the map
+// used to say it; the dot says the place now).
+function untilLine(c) {
+  var u = String(c.address_until || "").trim();
+  return u ? '<span class="cmap-until">' + esc(u.charAt(0).toUpperCase() + u.slice(1)) + "</span>" : "";
+}
+
+export function unionRect(a, b) {
+  var left = Math.min(a.left, b.left), top = Math.min(a.top, b.top);
+  var right = Math.max(a.left + a.width, b.left + b.width), bottom = Math.max(a.top + a.height, b.top + b.height);
+  return { left: left, top: top, width: right - left, height: bottom - top };
 }
 
 // One place: its center and the services under it, 2 px apart (`brief`: the
 // center alone).
-function groupLines(g, T, subName, brief) {
+export function groupLines(g, T, subName, brief) {
   return '<span class="cmap-group">' +
-    (brief ? g.items.slice(0, 1) : g.items).map(function (c, i) { return nameLink(c, i === 0, T, subName); }).join("") +
+    (brief ? g.items.slice(0, 1) : g.items).map(function (c, i) {
+      return nameLink(c, i === 0, T, subName) + (i === 0 ? untilLine(c) : "");
+    }).join("") +
     "</span>";
 }
 
-// The rows under the map: centers it has no point for (CAPS Móvil), a place
+// The rows under the map: centers it has no point for, a place
 // whose names fit nowhere clean on the map and, when the map names a place by
 // its main center alone, that place with its services. One plain card each.
-function restHtml(rest, moved, tiles, T) {
-  var list = moved.concat(rest).map(function (c) {
-    var o = {};
-    for (var k in c) o[k] = c[k];
-    o.locality = "";
-    return o;
-  });
-  return list.length ? tiles.listHtml(list, T) : "";
+// A center with no point writes its address: with no route button (product
+// owner 2026-11-19) nothing else on the home says where it is.
+function restHtml(rest, moved, tiles) {
+  var list = moved.map(function (c) { return copy(c, false); })
+    .concat(rest.map(function (c) { return copy(c, true); }));
+  return list.length ? tiles.listHtml(list) : "";
+}
+
+function copy(c, unmapped) {
+  var o = {};
+  for (var k in c) o[k] = c[k];
+  o.locality = "";
+  if (unmapped) o.unmapped = true;
+  return o;
 }
 
 export function render(host, centros, mapa, T, tiles) {
   T = T || function (k, v, f) { return f; };
   var groups = placeGroups(centros);
   if (!mapa || !mapa.svg || !groups.length || !(mapa.width > 0) || !(mapa.height > 0)) {
-    tiles.renderList(host, centros, T);
+    tiles.renderList(host, (centros || []).map(function (c) {
+      var o = {};
+      for (var k in c) o[k] = c[k];
+      o.unmapped = true;
+      return o;
+    }));
     return;
   }
   injectStyle();
@@ -556,7 +588,7 @@ export function render(host, centros, mapa, T, tiles) {
       '<a class="cmap-attr" href="' + esc(mapa.attribution_url || "https://www.openstreetmap.org/copyright") +
         '" target="_blank" rel="noopener noreferrer">' + esc(mapa.attribution || "© OpenStreetMap") + "</a>" +
     "</div>" +
-    '<div class="cmap-rest">' + restHtml(rest, [], tiles, T) + "</div>";
+    '<div class="cmap-rest">' + restHtml(rest, [], tiles) + "</div>";
   var box = host.querySelector(".cmap");
   var under = host.querySelector(".cmap-rest");
   var lastW = -1, lastMoved = "";
@@ -568,7 +600,7 @@ export function render(host, centros, mapa, T, tiles) {
     var key = moved.map(function (c) { return c.slug; }).join(" ");
     if (key !== lastMoved) {
       lastMoved = key;
-      under.innerHTML = restHtml(rest, moved, tiles, T);
+      under.innerHTML = restHtml(rest, moved, tiles);
     }
   }
   relayout(true);
@@ -604,13 +636,17 @@ function draw(box, groups, mapa, cw, ch, T, subName) {
   // Each name's own box too, left-aligned in its block: a short name leaves
   // room beside it that a long one does not, and the ownership rule
   // (layoutMap) is about the words, not the block.
+  // A center's date line («Hasta el 30 de noviembre») counts as part of its
+  // name: the ownership rule and the brief form keep the two together.
   function measure(el) {
     var r = el.getBoundingClientRect();
     return {
       size: { w: Math.ceil(r.width), h: Math.ceil(r.height) },
       names: Array.prototype.map.call(el.querySelectorAll(".cmap-name"), function (n) {
-        var q = n.getBoundingClientRect();
-        return { x: q.left - r.left, y: q.top - r.top, w: Math.ceil(q.width), h: Math.ceil(q.height) };
+        var q = n.getBoundingClientRect(), own = Math.ceil(q.width);
+        var u = n.nextElementSibling;
+        if (u && u.classList && u.classList.contains("cmap-until")) q = unionRect(q, u.getBoundingClientRect());
+        return { x: q.left - r.left, y: q.top - r.top, w: Math.ceil(q.width), h: Math.ceil(q.height), own: own };
       }),
     };
   }
@@ -618,10 +654,11 @@ function draw(box, groups, mapa, cw, ch, T, subName) {
   // narrower: a place whose services stay on one line still gets a two-line
   // center name for its brief form (on a phone «Hospital de Pinamar» on one
   // line sat over «Coordinación de Discapacidad…» in one column, ui-expert,
-  // 2026-11-06).
+  // 2026-11-06). The name's own width decides, not its date line: the date
+  // never wraps, so it would hide a name that did.
   var sized = groups.map(function (g, i) {
     var m = measure(probe.children[i]), n = measure(probe.children[groups.length + i]);
-    var thinner = n.size.w < m.size.w || (n.names.length && m.names.length && n.names[0].w < m.names[0].w);
+    var thinner = n.size.w < m.size.w || (n.names.length && m.names.length && n.names[0].own < m.names[0].own);
     return { fx: g.fx, fy: g.fy, size: m.size, names: m.names, narrow: thinner ? n : null };
   });
   var areaSizes = Array.prototype.map.call(probe.querySelectorAll(".cmap-areas .cmap-area"), function (el) {
@@ -656,15 +693,12 @@ function draw(box, groups, mapa, cw, ch, T, subName) {
     }).join("");
     if (c.leader) lines.push(c.leader);
     var at = 'style="left:' + c.dot.x + "px;top:" + c.dot.y + 'px"';
-    // A dot leads where all its names lead (the product owner's hub, 2026-11-05): the
-    // route of its one place, or of places at one address. A dot two
-    // addresses share (40 m apart, too close for any zoom) would take one of
-    // them for both, so it is only a mark and the names are the links.
-    var routes = {};
-    c.ids.forEach(function (i) { routes[groups[i].items[0].directions_url] = 1; });
-    var urls = Object.keys(routes);
-    var dot = urls.length === 1
-      ? '<a class="cmap-dot" href="' + esc(urls[0]) + '" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true" ' + at + "></a>"
+    // A dot leads where its first name leads (the product owner's hub, 2026-11-05):
+    // the page of its place's main center. A dot two addresses share (40 m
+    // apart, too close for any zoom) would take one of them for both, so it
+    // is only a mark and the names are the links.
+    var dot = c.ids.length === 1
+      ? '<a class="cmap-dot" href="' + esc(centerHref(groups[c.ids[0]].items[0])) + '" tabindex="-1" aria-hidden="true" ' + at + "></a>"
       : '<span class="cmap-dot cmap-dot--shared" aria-hidden="true" ' + at + "></span>";
     return '<li class="cmap-place">' + dot +
       '<div class="cmap-label cmap-label--' + (c.align || ALIGN[c.dir]) + '" style="left:' + c.box.x + "px;top:" + c.box.y +
@@ -739,16 +773,17 @@ export function injectStyle() {
     ".cmap-probe .cmap-label{position:absolute;left:0;top:0;}" +
     ".cmap-probe .cmap-areas{position:absolute;left:0;top:0;}" +
     ".cmap-probe .cmap-area{position:absolute;left:0;top:0;}" +
-    ".cmap-name{display:block;font-size:17px;line-height:1.25;font-weight:600;letter-spacing:-.01em;" +
+    ".cmap-name{display:block;font-size:var(--fs-body);line-height:1.25;font-weight:600;letter-spacing:-.01em;" +
       "color:var(--link,var(--accent));text-shadow:" + halo + ";text-wrap:balance;}" +
     ".cmap-name--main{max-width:var(--cmap-w,270px);}" +
-    ".cmap-name--sub{font-size:16px;font-weight:500;white-space:nowrap;}" +
+    ".cmap-name--sub{font-size:var(--fs-body);font-weight:500;white-space:nowrap;}" +
+    ".cmap-until{display:block;font-size:var(--fs-body);line-height:1.25;font-weight:500;color:var(--text);text-shadow:" + halo + ";white-space:nowrap;}" +
     ":root[data-theme=humanrounds] .cmap-name{color:var(--title-ink,#1a1714);}" +
     ".cmap-name:hover{color:var(--link-hover,var(--accent-hover));}" +
     ".cmap-name:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:4px;}" +
-    ".cmap-area{position:absolute;visibility:hidden;white-space:nowrap;font-size:14px;line-height:1.2;font-weight:600;" +
+    ".cmap-area{position:absolute;visibility:hidden;white-space:nowrap;font-size:var(--fs-body);line-height:1.2;font-weight:600;" +
       "letter-spacing:.08em;text-transform:uppercase;color:#6a6a6a;text-shadow:" + halo + ";pointer-events:none;}" +
-    ".cmap-attr{position:absolute;right:0;bottom:0;padding:3px 8px;font-size:13px;line-height:1.3;" +
+    ".cmap-attr{position:absolute;right:0;bottom:0;padding:3px 8px;font-size:var(--fs-body);line-height:1.3;" +
       "color:var(--text-2);background:rgba(255,255,255,.88);border-top-left-radius:8px;}" +
     ".cmap-rest>.cl:first-child{margin-top:12px;}";
   var st = document.createElement("style");

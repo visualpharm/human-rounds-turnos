@@ -14,6 +14,7 @@ window.SANA_STATIC = Object.assign({}, window.SANA_STATIC, {
   "platform/i18n.mjs": new URL("../static/platform/i18n.mjs", import.meta.url).href,
   "platform/admin-filter-controls.mjs": new URL("../static/platform/admin-filter-controls.mjs", import.meta.url).href,
   "platform/intake-explainer.mjs": new URL("../static/platform/intake-explainer.mjs", import.meta.url).href,
+  "platform/admin-title.mjs": new URL("../static/platform/admin-title.mjs", import.meta.url).href,
 });
 window.sanaImportStatic = (name) => import(window.SANA_STATIC[name]);
 globalThis.SANA_COUNTRY_PHONE = country.phone;

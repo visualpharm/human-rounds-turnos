@@ -81,6 +81,36 @@ def _top(counter, n=_TOP):
     return [{"clave": k, "n": v} for k, v in counter.most_common(n)]
 
 
+def _page_name(route, rid):
+    """The catalog's own name of a public page's doctor, service or center («Hernán Benítez», not the slug
+    «benitez-hernan»): these names are public, the site lists them. None when the catalog has no such entry
+    or cannot be read; the panel then reads the slug."""
+    try:
+        from app.patient_web import catalog
+        if route == "/doctor/:id":
+            item = catalog.doctor_by_id(rid)
+        elif route == "/service/:id":
+            item = catalog.service_by_id(rid)
+        elif route == "/center/:slug":
+            item = next((c for c in catalog.centers() if c.get("slug") == rid), None)
+            return (item or {}).get("name") or None
+        else:
+            return None
+        return (item or {}).get("nombre") or None
+    except Exception:  # noqa: BLE001 - a report never fails because the catalog could not be read
+        return None
+
+
+def _top_pages(counter, n=_TOP):
+    rows = _top(counter, n)
+    for row in rows:
+        route, _, rid = row["clave"].partition("|")
+        nombre = _page_name(route, rid)
+        if nombre:
+            row["nombre"] = nombre
+    return rows
+
+
 def _schedule(first, last):
     snap = db_stream.latest_snapshot()
     if snap is None:
@@ -111,6 +141,8 @@ def payload(dias):
         jid = e.get("jid")
         if e["type"] == "page_view":
             views += 1
+            # A page without a visit id is its own arrival.
+            first_page = not jid or jid not in visits
             if jid:
                 visits.add(jid)
                 reached["visit"].add(jid)
@@ -123,7 +155,12 @@ def payload(dias):
             routes[e["route"]] += 1
             if e.get("rid"):
                 pages[f'{e["route"]}|{e["rid"]}'] += 1
-            for counter, field in ((refs, "ref"), (devices, "device"), (langs, "lang")):
+            # Where a visit came from is the referrer of its first page: the pages it opens next carry
+            # the site itself, and one visit of three pages from Google is one arrival from Google, not
+            # three (review 16.11).
+            if first_page and e.get("ref"):
+                refs[e["ref"]] += 1
+            for counter, field in ((devices, "device"), (langs, "lang")):
                 if e.get(field):
                     counter[e[field]] += 1
         elif jid and e["type"] == "search":
@@ -147,7 +184,7 @@ def payload(dias):
         "busquedas": top,
         "sin_resultados": [r for r in top if r["con_resultados"] == 0],
         "rutas": _top(routes),
-        "paginas": _top(pages),
+        "paginas": _top_pages(pages),
         "origenes": _top(refs),
         "dispositivos": _top(devices),
         "idiomas": _top(langs),

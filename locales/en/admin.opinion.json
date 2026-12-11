@@ -1,0 +1,16 @@
+{
+  "_comment": "The panel's «Tu opinión» screen (static/platform/admin-opinion.mjs).",
+  "admin.opinion.title": "Your feedback",
+  "admin.opinion.button": "Feedback",
+  "admin.opinion.screenshot": "Attach a screenshot of this screen",
+  "admin.opinion.label": "What is missing? What would you like the system to do?",
+  "admin.opinion.placeholder": "No patient data, please.",
+  "admin.opinion.send": "Send",
+  "admin.opinion.sending": "Sending…",
+  "admin.opinion.thanks": "Thank you, we read it.",
+  "admin.opinion.another": "Write another",
+  "admin.opinion.retry": "Try again",
+  "admin.opinion.err_message": "Write a few words so we can send it.",
+  "admin.opinion.err_limit": "You have written several times already. Try again later.",
+  "admin.opinion.err_generic": "It could not be sent. Try again."
+}

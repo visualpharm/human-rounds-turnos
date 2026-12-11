@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
+import * as ServiceLogic from '../../app/modules/turnos/service-logic.mjs';
 export const source = file => readFileSync(new URL('../../' + file, import.meta.url), 'utf8');
 export const plain = value => JSON.parse(JSON.stringify(value));
 export const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -25,16 +26,19 @@ export function declaration(file, name) {
   throw new Error(`Cannot isolate ${file}#${name}`);
 }
 export function runtime(file, names, globals = {}, extra = '') {
-  const context = vm.createContext({ console, T, ...globals });
+  // service.mjs keeps thin wrappers over its pure logic, which boot() gets as `L` (opts.logic).
+  const logic = file.endsWith('turnos/service.mjs') ? { L: ServiceLogic } : {};
+  const context = vm.createContext({ console, T, ...logic, ...globals });
   vm.runInContext(names.map(name => declaration(file, name)).join('\n') + '\n' + extra, context, { filename: file });
   return context;
 }
 export function adminRuntime(row, server) {
   const listeners = new Map(), requests = [];
-  const context = runtime('static/root/admin-app.js', ['executePending', 'slotsPara', 'poblarTurnoSel', 'turnoPreferido', 'agendaMarcar', 'agendaReintentar', 'svcDeTarjeta'], {
+  const context = runtime('static/root/admin-app.js', ['executePending', 'slotsPara', 'poblarTurnoSel', 'etiquetarMedico', 'turnoPreferido', 'agendaMarcar', 'agendaReintentar', 'svcDeTarjeta'], {
     ALL: [structuredClone(row)], EMR_SYNC_ACTIVE: false, CURRENT_ROLE: 'admin', recordarAprobada() {},
     defaultsDe: () => ({ turno: '2026-09-17T09:00', servicio_id: 'svc', medico: 'Doctor One' }),
     toIsoWithOffset: x => x, esc: String, fmtTurno: String, prefGeneral: () => '', toast() {},
+    motivoSegunAgenda() {},   // the reject reason by agenda: tests/admin-solicitudes-clip.test.mjs
     document: { addEventListener: (name, fn) => listeners.set(name, fn) },
     // Desk slots (/api/admin/appointment-slots): flat `libres`, each with its doctor.
     fetch: async url => { requests.push(url); return new Response(JSON.stringify({libres: server.slots.map(t => ({...t, medico: 'Doctor One'}))})); },

@@ -558,15 +558,40 @@ class TestPortal(DbCase):
         row = _row("ana")
         self.assertEqual((row["portal_user_id"], row["cuit"]), ("p1", "20111111112"))
 
-    def test_claim_with_someone_elses_portal_id_or_cuit_is_none_and_writes_nothing(self):
+    def test_claim_with_someone_elses_portal_id_is_none_and_writes_nothing(self):
         db_operators.operator_create("ana", PW, "medico", email="ana@x.org")
         db_operators.operator_create("beto", PW, "medico", email="beto@x.org")
         self.assertIsNotNone(db_operators.operator_claim_portal("ana@x.org", "p1", "20111111112"))
         self.assertIsNone(db_operators.operator_claim_portal("beto@x.org", "p1", "20222222223"))   # portal id taken
-        self.assertIsNone(db_operators.operator_claim_portal("beto@x.org", "p2", "20111111112"))   # CUIT taken
         row = _row("beto")
         self.assertEqual((row["portal_user_id"], row["cuit"]), (None, None))
+        self.assertEqual(_row("ana")["cuit"], "20111111112")
         self.assertIsNotNone(db_operators.operator_claim_portal("beto@x.org", "p2", "20222222223"))
+
+    def test_claim_with_a_cuit_recorded_elsewhere_drops_only_that_stale_copy(self):
+        # The portal holds one CUIT per portal account: "p2" holding it means "p1" no longer does.
+        db_operators.operator_create("ana", PW, "admin", email="ana@x.org")
+        db_operators.operator_create("beto", PW, "medico", email="beto@x.org")
+        db_operators.operator_claim_portal("ana@x.org", "p1", "20111111112")
+        got = db_operators.operator_claim_portal("beto@x.org", "p2", "20111111112")
+        self.assertEqual((got["usuario"], got["rol"]), ("beto", "medico"))
+        self.assertEqual((_row("beto")["portal_user_id"], _row("beto")["cuit"]), ("p2", "20111111112"))
+        self.assertEqual((_row("ana")["portal_user_id"], _row("ana")["cuit"], _row("ana")["role"]),
+                         ("p1", None, "admin"))
+
+    def test_follow_cuit_records_the_corrected_cuit_of_the_same_portal_account_only(self):
+        db_operators.operator_create("ana", PW, "medico", email="ana@x.org")
+        db_operators.operator_create("beto", PW, "medico", email="beto@x.org")
+        db_operators.operator_claim_portal("ana@x.org", "p1", "20111111112")
+        db_operators.operator_claim_portal("beto@x.org", "p2", "20222222223")
+        self.assertIs(db_operators.operator_follow_cuit("ana", "p2", "20333333334"), False)   # not her portal account
+        self.assertIs(db_operators.operator_follow_cuit("ana", "p1", "20111111112"), False)   # nothing changed
+        self.assertIs(db_operators.operator_follow_cuit("ana", "p1", "123"), False)
+        self.assertIs(db_operators.operator_follow_cuit(None, "p1", "20333333334"), False)
+        self.assertEqual(_row("ana")["cuit"], "20111111112")
+        self.assertIs(db_operators.operator_follow_cuit("ana", "p1", "20222222223"), True)    # Beto's stale copy goes
+        self.assertEqual((_row("ana")["portal_user_id"], _row("ana")["cuit"]), ("p1", "20222222223"))
+        self.assertEqual((_row("beto")["portal_user_id"], _row("beto")["cuit"]), ("p2", None))
 
     def test_unbind_clears_both_and_allows_a_fresh_claim(self):
         db_operators.operator_create("ana", PW, "medico", email="ana@x.org")
@@ -581,6 +606,23 @@ class TestPortal(DbCase):
     def test_unbind_unknown_account_is_false(self):
         self.assertIs(db_operators.operator_unbind_portal("nadie"), False)
         self.assertIs(db_operators.operator_unbind_portal(None), False)
+
+    def test_every_change_leaves_one_hashed_row_that_can_never_be_rewritten(self):
+        from psycopg import errors as pgerr
+        from app.core import portal_binding
+        db_operators.operator_create("ana", PW, "medico", email="ana@x.org")
+        db_operators.operator_claim_portal("ana@x.org", "p1", "20111111112")
+        db_operators.operator_follow_cuit("ana", "p1", "20222222223")
+        rows = portal_binding.events(username="ana")[-2:]
+        self.assertEqual([(r["side"], r["event"]) for r in rows], [("staff", "bound"), ("staff", "cuit_changed")])
+        self.assertEqual((rows[1]["portal_hash"], rows[1]["cuit_hash"], rows[1]["previous_hash"]),
+                         (portal_binding.portal_hash("p1"), portal_binding.cuit_hash("20222222223"),
+                          portal_binding.cuit_hash("20111111112")))
+        self.assertNotIn("2022222222", " ".join(str(v) for v in rows[1].values()))
+        for statement in ("UPDATE portal_binding_events SET event='bound'", "DELETE FROM portal_binding_events"):
+            with self.subTest(statement=statement), self.assertRaises(pgerr.InsufficientPrivilege):
+                _sql(statement)
+        self.assertEqual(portal_binding.events(username="ana")[-2:], rows)
 
 
 # ---- the one-account-per-doctor guard -----------------------------------------------

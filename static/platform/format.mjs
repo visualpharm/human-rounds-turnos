@@ -68,6 +68,31 @@
   /* Sólo los dígitos de un valor (null/undefined -> ""): lo que el panel y el sitio usan para comparar DNI, códigos y teléfonos. */
   function digits(v) { return String(v == null ? "" : v).replace(/\D/g, ""); }
 
+  /* Searching a list by typing (the product owner, 2026-11-25: «search by first letters works in the
+     whole system»). One rule for every panel list and filter box: every word typed is the START of
+     some word of the text (first name, surname, a word of a service or a center), in any order,
+     without case or accents (ñ included), with hyphens, dots and apostrophes read as spaces. A word
+     of digits also matches the digits of the text wherever they sit («30009042» finds «30.009.042»);
+     a single word also matches inside a word («itez» finds Benitez). Mirrored by format.py
+     words_match(), parity-tested; the patients' search of the panel is the same rule in SQL
+     (db_accounts._search_conditions). */
+  function plegado(v) {
+    return String(v == null ? "" : v).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
+      .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  }
+  function coincide(texto, q) {
+    var palabras = plegado(q).split(" ").filter(Boolean);
+    if (!palabras.length) return true;
+    var h = " " + plegado(texto) + " ", hd = h.replace(/\D/g, "");
+    return palabras.every(function (w) {
+      if (h.indexOf(" " + w) !== -1) return true;
+      // A whole DNI typed without dots (7+ digits) finds «30.009.042»; a short
+      // number never matches across the digits of the whole row.
+      if (w.length >= 7 && /^\d+$/.test(w) && hd.indexOf(w) !== -1) return true;
+      return palabras.length === 1 && h.indexOf(w) !== -1;
+    });
+  }
+
   /* ====================== EL PAÍS VIVE EN EL PACK =======================
      Se movió a packs/ar/country.json ("phone") en la fase 2b (2026-07-30):
      ya no hay un bloque hardcodeado acá, ni en format.py — para otro país
@@ -283,8 +308,23 @@
     st.textContent =
       ".cnt-ico-link,.cnt-wa-link{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;margin:-4px 0;border-radius:8px;color:var(--text-2);vertical-align:middle;-webkit-touch-callout:none;}" +
       ".cnt-ico-link:hover,.cnt-wa-link:hover{background:var(--hover-bg);color:var(--accent);}" +
+      ".cnt-quien-de{display:none;}" +
+      ".tbl-cards .cnt-par{display:flex;align-items:center;gap:0;}" +
+      ".tbl-cards .cnt-quien-de{display:inline-block;margin:0 6px 0 0;color:var(--text);}" +
       ".cnt-ico{display:block;width:20px;height:20px;background:currentColor;-webkit-mask:var(--cnt-ico) center/contain no-repeat;mask:var(--cnt-ico) center/contain no-repeat;}" +
-      "@media(max-width:640px),(pointer:coarse){.cnt-ico-link,.cnt-wa-link{width:44px;height:44px;margin:-10px 0;}}";
+      // The two icons of one number read as a pair: in 44px tap boxes their
+      // glyphs stood 24px apart, wider than the gap to the address (Centros
+      // at 390, admin review 2026-11-22), so the WhatsApp box tucks 8px under
+      // the phone's.
+      // A card stacks a second pair (the account's number under the one given
+      // with the request) one 24px row lower: its boxes hang over the first
+      // pair's by the size they add, 8px on a desktop card and 20px on a phone,
+      // so the second pair's WhatsApp took a tap on the first pair's phone
+      // (usability round 55, J1). It starts under the boxes above instead.
+      ".tbl-cards .cnt-par+.cnt-par{margin-top:8px;}" +
+      "@media(max-width:640px),(pointer:coarse){.cnt-ico-link,.cnt-wa-link{width:44px;height:44px;margin:-10px 0;}" +
+      ".cnt-ico-link+.cnt-wa-link{margin-left:-8px;}}" +
+      "@media(max-width:640px),(pointer:coarse){.tbl-cards .cnt-par+.cnt-par{margin-top:20px;}}";
     document.head.appendChild(st);
     document.addEventListener("contextmenu", function (e) {
       var a = e.target && e.target.closest && e.target.closest("a[data-copy]");
@@ -309,11 +349,14 @@
   }
 
   // `v` es un mail o un teléfono; `nota`, de quién es o de dónde salió.
-  function contactoIconoHtml(v, nota) {
+  // `texto` (optional): the opening line of the message, already written —
+  // the mail body and the WhatsApp text (a request names itself, 2026-11-22).
+  function contactoIconoHtml(v, nota, texto) {
     var s = String(v == null ? "" : v).trim();
     if (!s) return "";
     var mail = s.indexOf("@") !== -1, valor, href;
-    if (mail) { valor = s; href = "mailto:" + s; }
+    var msg = texto ? encodeURIComponent(String(texto)) : "";
+    if (mail) { valor = s; href = "mailto:" + s + (msg ? "?body=" + msg : ""); }
     else {
       valor = telTexto(s);
       if (!valor) return "";
@@ -330,7 +373,7 @@
     var wa = mail ? "" : telWa(s);
     if (wa) {
       var tituloWa = T("nav.whatsapp_title", null, "Escribirle por WhatsApp") + " — " + titulo;
-      out += '<a class="cnt-wa-link" href="https://wa.me/' + esc(wa) + '" target="_blank" rel="noopener" data-copy="' + esc(valor)
+      out += '<a class="cnt-wa-link" href="https://wa.me/' + esc(wa) + (msg ? "?text=" + msg : "") + '" target="_blank" rel="noopener" data-copy="' + esc(valor)
         + '" title="' + esc(tituloWa) + '" aria-label="' + esc(tituloWa) + '"><span class="cnt-ico" style="--cnt-ico:url(' + ICONOS.wa
         + ')" aria-hidden="true"></span></a>';
     }
@@ -354,7 +397,16 @@
       ? T("admin.queue.contacto.de_responsable_nombre", { nombre: p.contacto_responsable }, "De quien sacó el turno: {nombre}")
       : T("admin.queue.contacto.de_responsable", null, "De quien sacó el turno");
     else if (de === "solicitud") quien = T("admin.queue.contacto.de_solicitud", null, "Dado al pedir el turno");
-    var out = contactoIconoHtml(principal, quien);
+    // A contact typed with several channels («2254 40-2237 / ana@x.com», the
+    // way the desk writes a second number) shows each one with its own icon,
+    // never one mail link holding the whole line (2026-11-29).
+    var vistos = {}, out = "";
+    String(principal).split("/").forEach(function (parte) {
+      var v = parte.trim(), clave = v.toLowerCase().replace(/[^0-9a-z@.]/g, "");
+      if (!v || vistos[clave]) return;
+      vistos[clave] = 1;
+      out += contactoIconoHtml(v, quien);
+    });
     var cuenta = "";
     if (p.contacto_cuenta) {
       cuenta = p.contacto_cuenta_de === "responsable"
@@ -363,7 +415,29 @@
           : T("admin.queue.contacto.cuenta_responsable", null, "En la cuenta de quien sacó el turno"))
         : T("admin.queue.contacto.cuenta_paciente", null, "En la cuenta del paciente");
     }
-    return out + contactoIconoHtml(p.contacto_cuenta, cuenta);
+    var segundo = contactoIconoHtml(p.contacto_cuenta, cuenta);
+    if (!segundo) return out;
+    // Two numbers side by side say whose the second is, in a word or two next
+    // to it (the tooltip is no help on a phone): the patient's, or the first
+    // name of whoever booked (ui-expert, 2026-12-02).
+    // Each pair is its own line in a phone card, the label before ITS pair, and
+    // both pairs carry one (ui-expert, 2026-12-02: a label between two pairs
+    // left it unclear which one it named). One pair: no label at all.
+    function etiqueta(de) {
+      if (de === "responsable") {
+        return p.contacto_responsable
+          ? T("admin.queue.contacto.de_nombre", { nombre: String(p.contacto_responsable).split(" ")[0] }, "De {nombre}")
+          : T("admin.queue.contacto.de_responsable", null, "De quien sacó el turno");
+      }
+      if (de === "paciente") return T("admin.queue.contacto.de_paciente", null, "Del paciente");
+      if (de === "solicitud") return T("admin.queue.contacto.de_solicitud", null, "Dado al pedir el turno");
+      return "";  // provenance unknown: say nothing rather than assert one
+    }
+    function par(de, iconos) {
+      var q = etiqueta(de);
+      return '<span class="cnt-par">' + (q ? '<span class="cnt-quien-de">' + esc(q) + "</span>" : "") + iconos + "</span>";
+    }
+    return par(de, out) + par(p.contacto_cuenta_de === "responsable" ? "responsable" : "paciente", segundo);
   }
 
   /* ---- nombres de personas -------------------------------------------------
@@ -400,6 +474,30 @@
     return w.split(/([-'’])/).map(function (t, i) {
       return i % 2 ? t : nomCapPieza(t);
     }).join("");
+  }
+
+  /* Servicios que se listan juntos: el de un grupo (`grupo`) con subtipo (`variante`) se nombra por
+     el subtipo, sin repetir el grupo en cada fila; dos del mismo centro que quedarían iguales
+     conservan el nombre completo. Espejo de format.py:service_short_names (test de paridad). */
+  function serviceFold(v) {
+    return String(v == null ? "" : v).toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+  }
+  function serviceShortNames(services) {
+    var short = {}, seen = {}, out = {};
+    services.forEach(function (s) {
+      var group = serviceFold(s.grupo), sub = serviceFold(s.variante);
+      short[s.id] = group && sub && group !== sub && serviceFold(s.nombre) !== group
+        ? String(s.variante).trim() : (s.nombre || "");
+    });
+    services.forEach(function (s) {
+      var k = serviceFold(short[s.id]) + "\u0000" + (s.centro || "");
+      (seen[k] = seen[k] || []).push(s.id);
+    });
+    services.forEach(function (s) {
+      var k = serviceFold(short[s.id]) + "\u0000" + (s.centro || "");
+      out[s.id] = seen[k].length > 1 ? (s.nombre || "") : short[s.id];
+    });
+    return out;
   }
 
   function nombre(v) {
@@ -443,6 +541,8 @@
      Dentro de un link o un botón NO va: ahí el click ya es de otro. */
   var COPIA_DNI_ICONO = "/static/icons/copy-sf-regular.svg";
   var copiaDniLista = false;
+  var avisoCopiaFuera = null;
+  var avisoCopiaDentro = null;
 
   function copiarTexto(valor, avisar) {
     var listo = function () { if (avisar) avisar(); };
@@ -471,15 +571,27 @@
       var fn = typeof window !== "undefined" && window.toast;
       if (typeof fn === "function") { fn(msg); return; }
       // El sitio del paciente no tiene el aviso del panel: uno mínimo, propio.
+      // Una región viva que entra a la página ya con su texto no se anuncia
+      // (NVDA + Chrome, 2026-11-20): el nodo se queda y se reusa, y la primera
+      // vez el texto llega un momento después de que el nodo entró. Cada copia
+      // vacía el aviso y lo vuelve a escribir: el mismo texto reescrito encima
+      // de sí mismo tampoco se anuncia.
       if (typeof document === "undefined") return;
-      var viejo = document.getElementById("dni-cp-aviso");
-      if (viejo) viejo.remove();
-      var av = document.createElement("div");
-      av.id = "dni-cp-aviso"; av.setAttribute("role", "status");
-      av.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483000;background:var(--text-1,#1d2733);color:var(--surface,#fff);font:500 15px/1.2 system-ui,sans-serif;padding:10px 16px;border-radius:10px;";
-      av.textContent = msg;
-      document.body.appendChild(av);
-      setTimeout(function () { if (av.parentNode) av.remove(); }, 1800);
+      var av = document.getElementById("dni-cp-aviso");
+      if (!av) {
+        av = document.createElement("div");
+        av.id = "dni-cp-aviso"; av.setAttribute("role", "status");
+        av.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483000;background:var(--text-1,#1d2733);color:var(--surface,#fff);font:500 var(--fs-body)/1.2 system-ui,sans-serif;padding:10px 16px;border-radius:10px;pointer-events:none;opacity:0;";
+        document.body.appendChild(av);
+      }
+      av.textContent = "";
+      clearTimeout(avisoCopiaDentro);
+      avisoCopiaDentro = setTimeout(function () {
+        av.textContent = msg;
+        av.style.opacity = "1";
+        clearTimeout(avisoCopiaFuera);
+        avisoCopiaFuera = setTimeout(function () { av.style.opacity = "0"; av.textContent = ""; }, 1800);
+      }, 150);
     });
   }
 
@@ -569,6 +681,24 @@
     return meses <= 0 ? "recién nacido" : meses + (meses === 1 ? " mes" : " meses");
   }
 
+  // La edad con su unidad, como se dice en voz alta: «48 años», «1 año», y bajo el año los meses —
+  // «7 meses», «1 mes» — nunca «0 años» (responsable del producto, 2026-11-25). Una sola frase para
+  // los títulos de ficha y los ecos; espejo de format.py:age_phrase.
+  function edadFrase(iso, hoy) {
+    var a = edad(iso, hoy);
+    if (a == null) return "";
+    function tn(key, n, uno, otro) {
+      if (I18n && I18n.tn) return I18n.tn(key, n, null, uno, otro);
+      return (n === 1 ? uno : otro).split("{n}").join(String(n));
+    }
+    if (a > 0) return tn("admin.queue.table.edad_anios", a, "{n} año", "{n} años");
+    var b = new Date(String(iso).slice(0, 10) + "T00:00:00"), n = ahora(hoy);
+    var meses = (n.getFullYear() - b.getFullYear()) * 12 + (n.getMonth() - b.getMonth());
+    if (n.getDate() < b.getDate()) meses--;
+    if (meses <= 0) return T("admin.queue.table.edad_recien", null, "recién nacido");
+    return tn("admin.queue.table.edad_meses", meses, "{n} mes", "{n} meses");
+  }
+
   /* Quién resolvió una solicitud (solicitudes.resuelta_por, hospital 2026-11-13).
      La base guarda «auto:web», «mesa:<usuario>» o «medico:<usuario>»; al
      humano se le muestra una frase. `nombreResolutor` es el nombre del médico
@@ -590,8 +720,8 @@
       }
       return T("admin.queue.resuelta_por.auto", null, "Automática");
     }
-    if (pref === "mesa") return T("admin.queue.resuelta_por.mesa", { nombre: quien }, "Mesa de entrada · {nombre}");
-    if (pref === "medico") return T("admin.queue.resuelta_por.medico", { nombre: quien }, "Médico · {nombre}");
+    if (pref === "mesa") return T("admin.queue.resuelta_por.mesa", { nombre: quien }, "Mesa de entrada: {nombre}");
+    if (pref === "medico") return T("admin.queue.resuelta_por.medico", { nombre: quien }, "Médico: {nombre}");
     return resto;
   }
 
@@ -645,6 +775,88 @@
   function numero(n, decimales) { return I18n.formatNumber(n, decimales == null ? 1 : decimales); }
   function porcentaje(n) { return I18n.formatPercent(n); }
 
+  /* An appointment's state in words and colour, for every panel screen (the
+     product owner, 2026-11-30: «one and the same code for every repeated
+     thing in the panel»). ONE map from the wire value to its tone and catalog
+     key, ONE resolver, ONE markup (`.adm-status` in admin-direct.css).
+     `solicitud` is the word for a request («Aprobada»), `turno` the word for
+     an appointment («Confirmado»); the tone is the same for both. The tone
+     also names Solicitudes' reading dot (`sol-d-<tone>`), the one component it
+     shares with the AI reading. Held by tests/admin-status-one-source.test.mjs. */
+  var ESTADOS = {
+    pendiente: { tono: "warn", solicitud: ["admin.content.catalog.doctors.request_status_pending", "Pendiente"], turno: ["admin.queue.patient_appts.pending_short", "Pendiente"] },
+    aprobada: { tono: "ok", solicitud: ["admin.content.catalog.doctors.request_status_approved", "Aprobada"], turno: ["admin.queue.patient_appts.approved", "Confirmado"] },
+    rechazada: { tono: "bad", solicitud: ["admin.content.catalog.doctors.request_status_rejected", "Rechazada"], turno: ["admin.queue.patient_appts.rejected", "Rechazado"] },
+    cancelada: { tono: "none", solicitud: ["admin.content.catalog.doctors.request_status_cancelled", "Cancelada"], turno: ["admin.queue.patient_appts.cancelled", "Cancelado"] },
+    cancelada_hsi: { tono: "none", todos: ["admin.queue.solicitudes.cancelada_celda_hsi", "Cancelado en HSI"] },
+    presente: { tono: "ok", todos: ["admin.queue.attendance.presente", "Atendió"] },
+    ausente: { tono: "bad", todos: ["admin.queue.attendance.ausente", "No vino"] },
+    confirmo: { tono: "ok", todos: ["admin.queue.table.confirmo", "Confirmó"] },
+    aviso_no: { tono: "bad", todos: ["admin.queue.confirm.aviso_no", "Avisó que no viene"] }
+  };
+
+  /* Which state a row shows, from its wire values. `t` is a row
+     ({estado, asistencia, confirmacion, cancelada_por}) or a bare `estado`.
+     The marked attendance wins (unless opts.asistencia === false); then the
+     patient's answer to the reminder when opts.confirmacion; then `estado`
+     (skipped with opts.estado === false), «Cancelado en HSI» only with
+     opts.hsi. */
+  function estadoClave(t, opts) {
+    var o = opts || {};
+    var r = t && typeof t === "object" ? t : { estado: t };
+    if (o.asistencia !== false && (r.asistencia === "presente" || r.asistencia === "ausente")) return r.asistencia;
+    if (o.confirmacion && r.confirmacion === "si") return "confirmo";
+    if (o.confirmacion && r.confirmacion === "no") return "aviso_no";
+    if (o.estado === false) return "";
+    if (r.estado === "cancelada" && o.hsi && r.cancelada_por === "hsi") return "cancelada_hsi";
+    return Object.prototype.hasOwnProperty.call(ESTADOS, r.estado) ? r.estado : "";
+  }
+
+  /* The state in words; an unknown wire value reads as itself, nothing as "". */
+  function estadoTexto(t, opts) {
+    var k = estadoClave(t, opts), e = ESTADOS[k];
+    if (!e) {
+      var r = t && typeof t === "object" ? t : { estado: t };
+      return (opts || {}).estado === false ? "" : String(r.estado == null ? "" : r.estado);
+    }
+    var par = e.todos || ((opts || {}).como === "turno" ? e.turno : e.solicitud);
+    return T(par[0], null, par[1]);
+  }
+
+  /* The state's tone: ok | warn | bad | none. */
+  function estadoTono(t, opts) {
+    var e = ESTADOS[estadoClave(t, opts)];
+    return e ? e.tono : "none";
+  }
+
+  /* The one markup: a dot and the word. opts.cls adds the screen's own hook
+     (size, a JS selector), opts.title a tooltip. Nothing to say → "". */
+  function estadoHtml(t, opts) {
+    var o = opts || {};
+    var texto = estadoTexto(t, o);
+    if (!texto) return "";
+    return '<span class="adm-status adm-status--' + estadoTono(t, o) + (o.cls ? " " + esc(o.cls) : "") + '"'
+      + (o.title ? ' title="' + esc(o.title) + '"' : "") + ">" + esc(texto) + "</span>";
+  }
+
+  /* The interview's triage level, for every panel screen: ONE map, ONE chip
+     (`.queue-triage--<level>` in admin-direct.css, the colours «Pacientes de
+     hoy» shows). The wire value is the upper-case level; anything else → "".
+     Mirrored by templates/admin/partials/triage.html, parity-tested in
+     tests/admin-triage-one-source.test.mjs. */
+  var TRIAJE = { ROJO: "Rojo", NARANJA: "Naranja", AMARILLO: "Amarillo", VERDE: "Verde" };
+
+  function triajeTexto(nivel) {
+    var k = String(nivel == null ? "" : nivel).toUpperCase();
+    return Object.prototype.hasOwnProperty.call(TRIAJE, k) ? T("admin.queue.triage." + k.toLowerCase(), null, TRIAJE[k]) : "";
+  }
+
+  function triajeHtml(nivel) {
+    var texto = triajeTexto(nivel);
+    if (!texto) return "";
+    return '<span class="queue-triage queue-triage--' + String(nivel).toLowerCase() + '">' + esc(texto) + "</span>";
+  }
+
 var api = {
   numero: numero,
   porcentaje: porcentaje,
@@ -665,22 +877,54 @@ var api = {
   contactoIconoHtml: contactoIconoHtml,
   contactoQuienHtml: contactoQuienHtml,
   nombre: nombre,
+  serviceShortNames: serviceShortNames,
   dni: dni,
   dniHtml: dniHtml,
   digits: digits,
+  plegado: plegado,
+  coincide: coincide,
   fechaCorta: fechaCorta,
   edad: edad,
   edadTexto: edadTexto,
+  edadFrase: edadFrase,
   personaEdad: personaEdad,
-  resueltaPor: resueltaPor
+  resueltaPor: resueltaPor,
+  estadoTexto: estadoTexto,
+  estadoTono: estadoTono,
+  estadoHtml: estadoHtml,
+  triajeTexto: triajeTexto,
+  triajeHtml: triajeHtml
 };
 
-function scheduleBand(band) {
-  const keys=['sun','mon','tue','wed','thu','fri','sat'], labels=['dom','lun','mar','mié','jue','vie','sáb'];
-  const selected=[1,2,3,4,5,6,0].filter(d=>(band.dias || []).includes(d)).map(d=>{const label=T('date.day_short.'+keys[d],null,labels[d]);return I18n.activeLang()==='es'?label.toLowerCase():label;});
+/* A doctor's hours read as the hospital writes a service's hours
+   («Lunes a viernes de 8 a 12 h», critical review 2026-11-08, B15): whole
+   day names, three or more days in a row as a span, clock times without a
+   «:00». `common` is the appointment length the screen already said once: a
+   band of that length drops its «turnos de N min» tail (the product owner,
+   02.11). Mirrored by format.py schedule_band(), parity-tested. */
+function horaCorta(h) {
+  const text=String(h == null ? '' : h).trim();
+  const m=/^(\d{1,2}):(\d{2})$/.exec(text);
+  if(!m)return text;
+  return m[2]==='00' ? String(Number(m[1])) : Number(m[1])+':'+m[2];
+}
+
+// Languages that write a weekday in lower case inside a phrase (the catalog
+// keeps «Lunes» for a heading); English and German capitalise it.
+const DIAS_EN_MINUSCULA=['es','pt','fr','it','ru','uk'];
+
+function scheduleBand(band, common) {
+  const keys=['sun','mon','tue','wed','thu','fri','sat'], labels=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+  const dias=[1,2,3,4,5,6,0].filter(d=>(band.dias || []).includes(d));
+  const minuscula=DIAS_EN_MINUSCULA.includes(I18n.activeLang());
+  const selected=dias.map(d=>{const label=T('date.day.'+keys[d],null,labels[d]);return minuscula?label.toLowerCase():label;});
   if(!selected.length)return '';
-  const joined=selected.length>1 ? T('admin.doctor.days_join',{first:selected.slice(0,-1).join(', '),last:selected.at(-1)},'{first} y {last}') : selected[0];
-  return T('admin.doctor.schedule_line',{days:joined[0].toUpperCase()+joined.slice(1),from:band.desde || '',to:band.hasta || '',minutes:band.cada_min || 20},'{days}, {from} a {to} · turnos de {minutes} min');
+  const orden=dias.map(d=>d===0?7:d), seguidos=selected.length>=3 && orden.at(-1)-orden[0]===orden.length-1;
+  const joined=seguidos ? T('admin.doctor.days_span',{first:selected[0],last:selected.at(-1)},'{first} a {last}')
+    : selected.length>1 ? T('admin.doctor.days_join',{first:selected.slice(0,-1).join(', '),last:selected.at(-1)},'{first} y {last}') : selected[0];
+  const vars={days:joined[0].toUpperCase()+joined.slice(1),from:horaCorta(band.desde || ''),to:horaCorta(band.hasta || ''),minutes:band.cada_min || 20};
+  if(common && Number(vars.minutes)===Number(common))return T('admin.doctor.schedule_line_short',vars,'{days} de {from} a {to} h');
+  return T('admin.doctor.schedule_line',vars,'{days} de {from} a {to} h, turnos de {minutes} min');
 }
 
 
@@ -704,13 +948,22 @@ export {
   contactoIconoHtml,
   contactoQuienHtml,
   nombre,
+  serviceShortNames,
   dni,
   dniHtml,
   digits,
+  plegado,
+  coincide,
   fechaCorta,
   edad,
   edadTexto,
+  edadFrase,
   personaEdad,
-  resueltaPor
+  resueltaPor,
+  estadoTexto,
+  estadoTono,
+  estadoHtml,
+  triajeTexto,
+  triajeHtml
 };
 export default api;

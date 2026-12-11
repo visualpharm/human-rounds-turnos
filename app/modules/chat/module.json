@@ -34,7 +34,7 @@
 
   "locales": null,
 
-  "db_tables": ["chat_handoffs", "chat_summaries", "chat_compactions"],
+  "db_tables": ["chat_handoffs", "chat_summaries", "chat_compactions", "whatsapp_seen"],
 
   "config_keys_prefixes": ["TURNOS_WA_", "TURNOS_CHAT_", "META_WA_"]
 }

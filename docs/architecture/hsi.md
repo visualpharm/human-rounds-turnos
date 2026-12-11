@@ -281,6 +281,12 @@ null panel shows one load-error line with Retry instead of an eternal
 The table stacks at container widths <=900px. Local synthetic-browser evidence
 does not prove actual BFCache or deployment of this candidate.
 
+## Which HSI a center belongs to (2026-12-02)
+
+`hsi_url` is the address this server syncs against; it is NOT the HSI where a desk works, so it never decides whose institution numbers a center carries. A center's `hsi_institution` lives in its catalog doc (pack, or the panel's overlay row once the center was edited, and the overlay row replaces the pack doc whole): write it with `scripts/fixes/center_hsi_institutions.py` (dry run first, `--apply` second), which touches overlay rows only and lists the centers the pack must fix itself.
+
+Operational rules the journal already follows, kept here because they were re-learned the hard way: a log line about an HSI failure carries the exception TYPE only (`type(exc).__name__`, or `log_pii.exc(exc)`), never its text, which can hold a DNI or a name (`tests/test_hsi_log_no_exception_text.py` pins it); `db_booking` is the only writer of an appointment's time; the acknowledgement goes through `db.hsi_outbox_ack_appointment`; a cancel or reassign of a linked appointment while the bridge is not configured stays `pending`, it is never skipped.
+
 ## Hours taken by appointments created in HSI (2026-11-11)
 
 An appointment the hospital's desk creates straight in HSI has no local request, so
@@ -417,3 +423,10 @@ The AI data-flow register therefore gains no external-history flow.
   disposable-Postgres plus loopback-HSI proof of remote-accepted,
   local-uncommitted recovery: two fallback runs leave one durable intent and
   one remote appointment.
+
+
+## HSI sync invariant
+
+Moved here from CLAUDE.md (2026-11-27), unchanged:
+
+- **`hsi_sync` self-reschedules; the HSI fallback never joins the registry.** The `hsi_sync` job (`app/modules/turnos/hsi_journal.py`, durable bidirectional journal, `outbound=True`, `exclusive=True`) is the only HSI job in `worker._JOBS` and is not cron-scheduled: each tick durably defers its own next run `schedule_in=interval`, a 5-minute watchdog re-kicks a chain with neither a `todo` nor a `doing` row, and every external kick goes through `hsi_journal_queue.rekick()` (`app/modules/turnos/hsi_journal_queue.py`), which holds a Postgres session advisory lock across its check-and-schedule and schedules no earlier than the last success plus the full interval. `app/modules/turnos/hsi_fallback.py` (the old `hsi_resync`) stays thread-only/manual in every topology (only `TURNOS_HSI_RESYNC_OFF` affects it), reuses the journal's exact-item outbox replay per legacy row, owns only flags, cadence and stop-first, and never runs the inbound reconciliation while `TURNOS_HSI_SYNC_OFF=1`. Proofs: `tests/test_queue_worker.py` `TestHsiSyncCrashRecoveryAndContention`. Detail → [hsi.md](docs/architecture/hsi.md).

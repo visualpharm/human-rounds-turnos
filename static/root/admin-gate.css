@@ -106,6 +106,8 @@ html{overflow-x:hidden;}
    "humanrounds" (999px, la pastilla de cursor.com) y en "pinamar" no existe,
    así que el fallback deja los 6px de siempre. Va en la base para que TODOS
    los botones de una fila compartan la forma, no sólo el lleno. */
+/* Estas páginas son del panel: su botón lleva el radio del panel, no la pastilla del sitio público. */
+:root:root[data-theme="humanrounds"]{--btn-radius:10px;}
 .btn{display:inline-flex;align-items:center;gap:7px;border:0;cursor:pointer;font:500 13px var(--font);padding:6px 12px;border-radius:var(--btn-radius,6px);text-decoration:none;transition:filter .12s,transform .1s;}
 .btn:active{transform:translateY(1px);}
 .btn-ok{background:var(--btn-bg,var(--text));color:var(--btn-fg,#fff);}

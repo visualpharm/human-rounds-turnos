@@ -91,7 +91,13 @@ class TestAdminLoginThrottleRuntime(unittest.TestCase):
         admin_auth._ATTEMPTS.clear()
 
         # The fixture puts the whole environment back after the test
-        self.enterContext(_env.patched_env({"TURNOS_PROXY_TRUST_SECRET": "test-secret-for-login-throttle", "TURNOS_ASGI": "1", "TURNOS_ADMIN_USER": "admin", "TURNOS_ADMIN_PASS": "test-login-throttle-pass", "TURNOS_TURNSTILE_SECRET": "", "TURNOS_ADMIN_TOTP_SECRET": ""}))
+        self.enterContext(_env.patched_env({"TURNOS_PROXY_TRUST_SECRET": "test-secret-for-login-throttle", "TURNOS_ASGI": "1", "TURNOS_ADMIN_USER": "admin", "TURNOS_ADMIN_PASS": "test-login-throttle-pass", "TURNOS_TURNSTILE_SECRET": "", "TURNOS_ADMIN_TOTP_SECRET": "", "TURNOS_CONFIG_LOCK": "1"}))
+        # No database of its own: the operator lookup and the owner's saved security are stubbed
+        # (no such operator, nothing saved), so a wrong password is the 401 these tests count, never
+        # a 503 from a database left by another file.
+        from app.core import db_auth, db_operators
+        self.enterContext(mock.patch.object(db_operators, "operator_verify_password", return_value=None))
+        self.enterContext(mock.patch.object(db_auth, "admin_security_get", return_value=None))
         # Clear again after setting environment (defensive)
         admin_auth._ATTEMPTS.clear()
 

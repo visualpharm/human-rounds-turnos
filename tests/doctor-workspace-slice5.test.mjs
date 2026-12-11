@@ -28,8 +28,8 @@ test('a chosen weekday renders its own card with typed 24h interval inputs', asy
 test('service-owned schedule offers its hours without editable controls', async () => {
   const {scheduleEditor} = await import('../static/platform/doctor-workspace.mjs');
   const html = scheduleEditor([{centro: 'ostende', center: 'Ostende', franjas: [{dias:[2,5], desde:'08:00', hasta:'12:00'}], editable:false, message:'El horario ya está definido para el servicio'}]);
-  assert.match(html, /08:00/);
-  assert.match(html, /12:00/);
+  // Hours as the hospital writes them (critical review 2026-11-08, B15).
+  assert.match(html, /Martes y viernes de 8 a 12 h/);
   assert.match(html, /El horario ya está definido/);
   assert.doesNotMatch(html, /type="checkbox"|type="time"/);
 });
@@ -78,6 +78,14 @@ test('a complete photo acknowledgement can confirm a published image', async () 
   const owner=requestOwner(async()=>({ok:true,status:200,json:async()=>({ok:true,foto_url:'/doctor-photo/doctor?v=1',status:'procesada'})}));
   const result=await owner.mutate('/api/admin/doctors/doctor/photo',{},'POST',body=>!!body.foto_url && body.status==='procesada');
   assert.equal(result.status,'procesada');owner.dispose();
+});
+
+test('a photo the heavy-queue worker processes answers the job, for the caller to wait on', async () => {
+  // core/admin_jobs.py: «trabajando» and the job's id is not a failed save.
+  const {requestOwner} = await import('../static/platform/doctor-workspace.mjs');
+  const owner=requestOwner(async()=>({ok:true,status:200,json:async()=>({estado:'trabajando',lectura:'job-1'})}));
+  const result=await owner.mutate('/api/admin/doctors/doctor/photo',{},'POST',body=>!!body.foto_url && body.status==='procesada');
+  assert.deepEqual(result,{estado:'trabajando',lectura:'job-1'});owner.dispose();
 });
 
 
@@ -181,6 +189,14 @@ test('a raw validator string from the server never reaches the doctor', async ()
   const owner=requestOwner(async()=>({ok:false,status:400,json:async()=>({error:raw})}));
   await assert.rejects(owner.mutate('/api/admin/content/doctors/doctor',{},'PUT',true),
     error=>error.message==='No se pudo guardar. Volvé a intentar.');
+  owner.dispose();
+});
+
+test('a job title as the name tells the doctor to type a name, not to retry', async () => {
+  const {requestOwner} = await import('../static/platform/doctor-workspace.mjs');
+  const owner=requestOwner(async()=>({ok:false,status:400,json:async()=>({error:'nombre_no_es_persona'})}));
+  await assert.rejects(owner.mutate('/api/admin/content/doctors/doctor',{},'PUT',true),
+    error=>error.message==='Escribí tu nombre y tu apellido, no el cargo.');
   owner.dispose();
 });
 

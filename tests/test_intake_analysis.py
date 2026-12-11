@@ -255,9 +255,22 @@ class TestCoerce(unittest.TestCase):
         out = analysis._coerce({"one_liner": "x" * 300}, self.exam_ids, self.dx_ids)
         self.assertEqual(len(out["one_liner"]), 140)
 
+    def test_frases_clave_solo_textuales_y_como_mucho_dos(self):
+        # The day list marks the clinically key phrase wherever it stands
+        # (the product owner, 2026-11-29): only words copied verbatim from the
+        # summary survive, in reading order, never overlapping, at most two.
+        linea = "Fumador hipertenso con dolor de pecho irradiado al brazo izquierdo y sudor frío."
+        out = analysis._coerce({"one_liner": linea, "key_phrases": [
+            "sudor frío", "dolor de pecho irradiado al brazo izquierdo",
+            "pecho irradiado", "taquicardia", "Fumador"]}, self.exam_ids, self.dx_ids)
+        self.assertEqual(out["key_phrases"],
+                         ["dolor de pecho irradiado al brazo izquierdo", "sudor frío"])
+        self.assertEqual(analysis.summary_keys(linea, "no es lista"), [])
+        self.assertEqual(analysis.summary_keys(linea, ["  sudor   frío "]), ["sudor frío"])
+
     def test_valores_no_dict_no_rompen(self):
         out = analysis._coerce(None, self.exam_ids, self.dx_ids)
-        self.assertEqual(out, {"one_liner": "", "triage": None, "brief": [],
+        self.assertEqual(out, {"one_liner": "", "key_phrases": [], "triage": None, "brief": [],
                                "differential": [], "suggested_exams": []})
         out = analysis._coerce({"brief": "no es una lista", "differential": 5,
                                 "suggested_exams": {"no": "es lista"}},
@@ -342,6 +355,7 @@ class AnalyzeInterviewTestCase(unittest.TestCase):
         response = {
             "choices": [{"message": {"content": json.dumps({
                 "one_liner": "Control de glucemia y presión.",
+                "key_phrases": ["glucemia y presión"],
                 "triage": "AMARILLO",
                 "brief": [{"priority": 1, "point": "Revisar adherencia y mediciones."}],
                 "differential": [],
@@ -359,6 +373,9 @@ class AnalyzeInterviewTestCase(unittest.TestCase):
         self.assertEqual(result["ai_model"], analysis.DEFAULT_MODEL)
         self.assertEqual(result["brief"][0]["point"], "Revisar adherencia y mediciones.")
         self.assertEqual(result["suggested_exams"], ["glucemia"])
+        self.assertEqual(result["summary_keys"], ["glucemia y presión"])
+        self.assertEqual(db_clinical.interview_get(interview["id"])["summary_keys"],
+                         ["glucemia y presión"])
 
     def test_sin_contenido_clinico_pero_con_bandera_roja_escala_igual(self):
         # 2026-08-02: aunque la charla se haya ido del tema (sin_contenido_

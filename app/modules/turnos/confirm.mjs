@@ -59,6 +59,11 @@ export function mount(options) {
         if (response.ok && json.ok) {
           setMsg(json.mensaje || T("wizard.confirm.saved", null, "Listo, gracias por avisar."));
           controls.forEach(function (el) { el.style.display = "none"; });
+          // A released turno is no longer the patient's: the card above it
+          // («Confirmado», the date) goes with it (2026-11-30).
+          if (action === "no" && typeof doc.querySelectorAll === "function") {
+            Array.prototype.slice.call(doc.querySelectorAll("[data-appt-card]")).forEach(function (el) { el.style.display = "none"; });
+          }
         } else if (json && json.outcome === "unknown" && json.detalle) {
           // The database broke under the save: the answer may have landed, so
           // no «probá de nuevo» and the buttons stay off — «Mis turnos» shows it.

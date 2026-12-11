@@ -62,7 +62,7 @@ const QUEUE = `
   </table>
   <table id="day2" class="tbl-oc-confirmo" data-export-group="2026-11-08" data-export-group-head="Día">
     <thead><tr><th>Hora ↑</th><th>Paciente</th><th>Teléfono</th><th data-col="confirmo">Confirmó</th><th>Motivo</th><th data-export-skip>Interno</th><th></th></tr></thead>
-    <tbody><tr data-export-dni="20444555"><td>08:15</td><td>Pedro Ruiz</td><td></td><td data-col="confirmo"></td><td>Primera vez</td><td>z</td><td></td></tr></tbody>
+    <tbody><tr data-export-dni="20444555"><td>08:15</td><td>Pedro Ruiz</td><td></td><td data-col="confirmo"></td><td>Primera vez</td><td data-export-skip>z</td><td></td></tr></tbody>
   </table>
   <table data-export-skip><thead><tr><th>Resumen</th></tr></thead><tbody><tr><td>no va</td></tr></tbody></table>
 </section>

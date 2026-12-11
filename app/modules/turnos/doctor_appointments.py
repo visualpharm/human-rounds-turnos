@@ -88,17 +88,21 @@ import os
 import re
 from datetime import datetime, timezone, timedelta
 
+from app.core import animal_text
 from app.core import clock
 from app.core import db_booking
+from app.core import referral_storage
 from app.core import db_operators
 from app.core import db_clinical
 from app.core import db_hsi
 from app.core import db_slots
+from app.core import given_names
 from app.core import patient_contact
 from app.auth import admin_auth
 from app.core.status_error import BodyStatusError
 from app.core import text_fold
 from app.core import tz as _tz
+from app.modules.turnos import schedule_policy
 
 
 class DomainError(BodyStatusError):
@@ -289,6 +293,34 @@ def _service_name(sid):
         return sid
 
 
+def _shown_name(kind, ident, nombre, field="nombre"):
+    """`nombre` (a service's or a specialty's) in the request's language, or None when
+    there is nothing to swap: the panel reads the pack's own language, or the translation
+    cache has no entry yet (`translate.cached_text`, never a model call). The wire value
+    stays the pack's: the desk's HSI extension matches `servicio`/`especialidad` against
+    HSI's Spanish agendas, and the queue's filters compare them — so the translation
+    travels in its own `*_vista` field, the copy the panel shows."""
+    if not (ident and nombre):
+        return None
+    try:
+        from app.core import i18n, pack_l10n, translate
+        shown = translate.cached_text(pack_l10n.key(kind, ident, field), nombre, i18n.active())
+    except Exception:  # noqa: BLE001 — degrades to the pack's own name
+        return None
+    return shown if shown and shown != nombre else None
+
+
+def _with_specialty_view(grupo):
+    # The closed specialty list first; a doctor whose specialty is spelled its
+    # own way has it translated as the doctor's own field (pack_l10n "medicos").
+    esp = grupo.get("especialidad")
+    vista = (_shown_name("especialidades", esp, esp)
+             or _shown_name("medicos", grupo.get("medico_id"), esp, field="especialidad"))
+    if vista:
+        grupo["especialidad_vista"] = vista
+    return grupo
+
+
 def _center_name(slug):
     try:
         from app.patient_web import catalog
@@ -303,6 +335,14 @@ def _center_hsi_institution(slug):
         return catalog.center_hsi_institution(slug) or None
     except Exception:  # noqa: BLE001
         return None
+
+
+def _center_hsi_off(slug):
+    try:
+        from app.patient_web import catalog
+        return bool(catalog.center_hsi_off(slug))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _center_of_group(medico, turnos):
@@ -455,8 +495,7 @@ def _appointment_public(row, rol=None, cuentas=None):
     institution_id = os.environ.get("HSI_INSTITUTION_ID", "1")
     patient_id = row.get("hsi_patient_id")
     sid = row.get("id")
-    orden_path = row.get("orden_path")
-    tiene_orden = bool(orden_path) and os.path.exists(orden_path)
+    tiene_orden = referral_storage.present(row)
     orden_url = None
     if tiene_orden and sid is not None:
         # The doctor can only request THEIR OWN referral through a
@@ -464,6 +503,11 @@ def _appointment_public(row, rol=None, cuentas=None):
         # using the usual requests-queue route (decision #6).
         orden_url = (f"/api/admin/my-appointments/{sid}/order" if rol == "medico"
                      else f"/api/admin/order/{sid}")
+    orden_masked_url = None
+    if orden_url:
+        from app.modules.turnos import booking_referrals as _br
+        if _br.referral_has_masked(True, row.get("orden_mime")):
+            orden_masked_url = orden_url + "/masked"
     asistencia_en = row.get("asistencia_actualizada_en")
     cobertura = row.get("cobertura_usuario") or {}
     obras = cobertura.get("obras_sociales") or []
@@ -480,7 +524,10 @@ def _appointment_public(row, rol=None, cuentas=None):
     if prepaga and prepaga not in nombres_cobertura:
         nombres_cobertura.append(str(prepaga))
     created = row.get("created")
-    return {
+    servicio = (svc.get("nombre") if svc else None) or _service_name(row.get("servicio_id"))
+    contacto_turno = patient_contact.contacto(row.get("dni"), row.get("solicitante_dni"),
+                                              row.get("contacto"), cuentas)
+    turno = {
         "id": sid,
         "turno_dt": dt_local.isoformat(),
         "dia_iso": dt_local.strftime("%Y-%m-%d"),
@@ -491,17 +538,31 @@ def _appointment_public(row, rol=None, cuentas=None):
         # HSI finds a patient by document AND sex, never by document alone
         # (docs/solutions/hsi/patient-needs-gender.md): the desk's HSI
         # extension needs it next to the DNI.
+        # Stored value only: a name-based guess is never sent to HSI unmarked (the forms show it
+        # to the person, who confirms it; core/given_names.py).
         "sexo": row.get("sexo") or None,
+        # The name-based reading, only where nothing is stored, and always as its own marked
+        # field: the extension tries it in HSI's search (then the other sex, once) and never
+        # writes it into a patient it creates (2026-11-25, HSI Humanizador 0.8.1).
+        "sexo_probable": None if row.get("sexo") else given_names.sex_for(row.get("nombre")),
         # ONE rule with «Mis pacientes» (problems.md №4): the request's phone
         # leads; a different one in the account of whoever booked comes next to
         # it, each saying whose it is (`contacto_de`, `contacto_cuenta_de`,
         # `contacto_responsable`) — core/patient_contact.py.
-        **patient_contact.contacto(row.get("dni"), row.get("solicitante_dni"),
-                                   row.get("contacto"), cuentas),
+        **contacto_turno,
+        # The account's email beside the phone, one line with the person on the card (2026-11-25);
+        # read with the same rows and the same access row as the phone.
+        "email": patient_contact.email_de(row.get("dni"), row.get("solicitante_dni"), cuentas,
+                                          contacto_turno.get("contacto")),
         "solicitado_en": _tz.iso(created),
-        "cobertura": " · ".join(nombres_cobertura) or None,
+        "cobertura": ", ".join(nombres_cobertura) or None,
         "sobreturno": bool(row.get("sobreturno")),
-        "servicio": (svc.get("nombre") if svc else None) or _service_name(row.get("servicio_id")),
+        "servicio": servicio,
+        # A same-day walk-in service (apertura_mismo_dia): the desk's HSI
+        # extension can load only these in one group.
+        "demanda": bool(svc and svc.get("modo") in ("walkin", "walkin_con_orden")),
+        # The id the desk's «Reprogramar» asks the free slots of.
+        "servicio_id": row.get("servicio_id") or None,
         "consultorio": (svc or {}).get("consultorio") or None,
         "centro": _center_name(row.get("centro_slug")),
         # The desk's HSI extension picks the HSI institution by the row's
@@ -510,10 +571,20 @@ def _appointment_public(row, rol=None, cuentas=None):
         # Each center is its own institution in HSI: the desk's extension opens
         # the row's own one (catalog field «Institución en HSI»), None = ask.
         "hsi_institucion": _center_hsi_institution(row.get("centro_slug")),
+        # A center with «no enviar a HSI» (Zoonosis): the desk's extension and
+        # the panel draw no «Cargar en HSI» on its rows, whatever their state.
+        **({"hsi_off": True} if _center_hsi_off(row.get("centro_slug")) else {}),
+        # The pet of a desk booking at a «mascotas» center (Alembic 0054).
+        **({"animal": row["animal"], "animal_texto": animal_text.line(row["animal"])}
+           if row.get("animal") else {}),
         "preparacion": ai.get("preparacion") or [],
         "hsi_patient_url": (f"{hsi_base}/institucion/{institution_id}/pacientes/profile/{patient_id}"
                             if patient_id and hsi_base else None),
         "hsi_url": hsi_base,
+        # Whether the turno is already in HSI, from what the journal knows
+        # (the request's own link and push state) — no second source.
+        "hsi_estado": row.get("hsi_estado") or None,
+        "hsi_vinculado": bool(row.get("hsi_appointment_id")),
         # Day-queue fields (2026-07-24): the row ALREADY carries all of this
         # (SELECT * from listar_aprobadas_dia/appointments_of), it just
         # wasn't re-exposed yet — datetimes ALWAYS isoformat, never the raw
@@ -528,6 +599,7 @@ def _appointment_public(row, rol=None, cuentas=None):
         "confirmacion": row.get("confirmacion"),
         "tiene_orden": tiene_orden,
         "orden_url": orden_url,
+        "orden_masked_url": orden_masked_url,
         # the file's real mime type (2026-07-24 fix): the overlay needs it
         # to pick <img>/<embed>/<object> instead of guessing from
         # Content-Type (an <object> with no type renders blank in Chromium
@@ -536,6 +608,10 @@ def _appointment_public(row, rol=None, cuentas=None):
         "ai_campos": ai.get("campos") or None,
         "elegible_asistencia": _attendance_eligible(row),
     }
+    vista = _shown_name("servicios", svc and svc.get("id"), svc and svc.get("nombre"))
+    if vista:
+        turno["servicio_vista"] = vista
+    return turno
 
 
 def _parse_days(qs):
@@ -733,7 +809,7 @@ _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _today_art_iso():
-    return datetime.now(_ART).date().isoformat()
+    return clock.today().isoformat()
 
 
 def _parse_day(qs):
@@ -754,14 +830,20 @@ def _add_ranking(grupos):
     if not turnos:
         return
     try:
+        from app.modules.turnos import booking_requests_store as store
         from app.modules.turnos import patient_ranking
-        rank = patient_ranking.by_dnis([t.get("dni") for t in turnos])
+        por_mundo = {}
+        for t in turnos:  # Zoonosis and the hospital never score each other's visits
+            por_mundo.setdefault(store.attendance_world(t.get("centro_id")), []).append(t)
+        for mundo, suyos in por_mundo.items():
+            dnis = [t.get("dni") for t in suyos]
+            rank = patient_ranking.by_dnis(dnis, mundo=mundo) if mundo else patient_ranking.by_dnis(dnis)
+            for t in suyos:
+                r = rank.get(str(t.get("dni") or ""))
+                if r:
+                    t["ranking"] = r
     except Exception:  # noqa: BLE001
         return
-    for t in turnos:
-        r = rank.get(str(t.get("dni") or ""))
-        if r:
-            t["ranking"] = r
 
 
 def _add_triage(grupos, dia):
@@ -824,8 +906,56 @@ def _entrevista_config(medico_id, medico_doc):
         return None
 
 
-def queue_calendar_data(identity, desde, hasta, anchor=None, filtro=None, centro=None):
-    """Permission-scoped date set and nearest occupied dates, with no patient data."""
+_OTHER_DAYS_MAX = 3
+
+
+def _other_days_of(identity, q, key, centers, centro, filtro):
+    """The next appointments, on a day other than `key`, of whoever `q` names — the answer to a
+    search that found nobody on the day shown (review K7, 2026-11-27: the desk looked for an
+    owner whose turno was on Monday and read «no se encontraron turnos»). Every word of `q`
+    must start a word of the person's name or the animal's name; its digits, read as one
+    number («30.009.042»), must be in the document. Never the species or the sex: «perro»
+    would name any three people. Same scope as the day itself, at most three, one access
+    row per person named."""
+    typed = _norm(q).split()
+    words, digits = [w for w in typed if not w.isdigit()], "".join(w for w in typed if w.isdigit())
+    if not (any(len(w) >= 3 for w in words) or len(digits) >= 6):
+        return []
+    if identity.get("rol") == "medico":
+        doctor = own_doctor(identity)
+        rows = appointments_of(doctor["id"], doctor.get("nombre") or "") if doctor else []
+    else:
+        rows = db_booking.list_approved_future()
+        if filtro:
+            doctor = doctor_of(filtro)
+            rows = [r for r in rows if doctor and _belongs_to(r, filtro, doctor.get("nombre") or "")]
+    if centers is not None:
+        rows = [r for r in rows if r.get("centro_slug") in centers]
+    if centro:
+        rows = [r for r in rows if r.get("centro_slug") == centro or _center_name(r.get("centro_slug")) == centro]
+    found = []
+    for row in rows:
+        local = row["turno_dt"].astimezone(_ART)
+        if local.date().isoformat() == key:
+            continue
+        paciente = " ".join(x for x in (row.get("nombre"), row.get("apellido")) if x).strip()
+        animal = animal_text.line(row["animal"]) if row.get("animal") else ""
+        named = _norm(paciente + " " + str((row.get("animal") or {}).get("nombre") or "")).split()
+        dni = re.sub(r"\D", "", str(row.get("dni") or ""))
+        if digits in dni and all(any(n.startswith(w) for n in named) for w in words):
+            found.append({"id": row.get("id"), "dni": row.get("dni"), "dia": local.date().isoformat(),
+                          "hora": local.strftime("%H:%M"), "paciente": paciente,
+                          **({"animal_texto": animal} if animal else {})})
+            if len(found) == _OTHER_DAYS_MAX:
+                break
+    _log_shown(identity, "cola", found)
+    return [{k: v for k, v in t.items() if k not in ("id", "dni")} for t in found]
+
+
+def queue_calendar_data(identity, desde, hasta, anchor=None, filtro=None, centro=None, q=None):
+    """Permission-scoped date set and nearest occupied dates, with no patient data — except
+    with `q`, the screen's search that found nobody that day: then `otros_dias` names the
+    next appointments of that person on other days (`_other_days_of`)."""
     from datetime import date
     try:
         start, end = date.fromisoformat(desde), date.fromisoformat(hasta)
@@ -855,7 +985,9 @@ def queue_calendar_data(identity, desde, hasta, anchor=None, filtro=None, centro
         if desde <= row["dia"] <= hasta and row.get("cantidad") is not None:
             counts[row["dia"]] = counts.get(row["dia"], 0) + int(row["cantidad"])
     key = selected.isoformat()
-    return {"desde": desde, "hasta": hasta, "dia": key,
+    return {**({"otros_dias": _other_days_of(identity, q, key, centers, centro, filtro)}
+               if (q or "").strip() else {}),
+            "desde": desde, "hasta": hasta, "dia": key,
             "dias": [day for day in days if desde <= day <= hasta], "conteos": counts,
             "atencion": _attendance_days(doctor, desde, hasta),
             "anterior": next((day for day in reversed(days) if day < key), None),
@@ -893,13 +1025,35 @@ def _attendance_days(doctor, desde, hasta):
     return out
 
 
+def hsi_install(identity):
+    """Where the desk installs its HSI extension (`core.hsi_extension.install`)
+    — the extension draws «Cargar en HSI» on this screen. Not for a doctor's
+    own day, and not with a server push to HSI (the reference-deployment counterpart, 2026-10-27).
+    Never for a Zoonosis account: animals do not go to HSI and its gate refuses the
+    extension's own route. The API's answer and the screen's first paint both ask it here.
+    """
+    from app.auth import admin_auth
+    from app.core import hsi_extension
+    from app.modules.turnos import booking_requests
+    if identity.get("rol") == "medico" or booking_requests._emr_sync_enabled():
+        return None
+    if admin_auth.is_zoonosis_identity(identity):
+        return None
+    return hsi_extension.install()
+
+
 def day_queue_data(identity, dia, filtro):
     """Pure body of GET /api/admin/day-queue — `identity` already resolved
     by the caller's own auth gate (permitir_medico + permitir_admisionista,
     2026-07-24: the admission desk sees the whole day queue same as admin/
     operator — only the 'medico' role gets filtered down further below).
     `filtro` is the already-parsed `?medico=` query value (admin/operator
-    branch only)."""
+    branch only).
+
+    `revision` (Alembic 0047) is read BEFORE the rows: the screen drops an
+    answer whose revision is below one it already shows, so an answer may
+    claim less than it holds, never more."""
+    revision = db_slots.day_revision(dia)
     rows = db_slots.list_approved_day(dia)
     rol = identity.get("rol")
 
@@ -919,18 +1073,18 @@ def day_queue_data(identity, dia, filtro):
         propios = [r for r in rows if _belongs_to(r, medico_id, nombre)]
         cuentas = _cuentas_de_contacto(propios)
         turnos = [_appointment_public(r, rol="medico", cuentas=cuentas) for r in propios]
-        grupos = [{"medico_id": medico_id, "medico": nombre or None,
+        grupos = [_with_specialty_view({"medico_id": medico_id, "medico": nombre or None,
                    "especialidad": (medico or {}).get("especialidad") or None,
                    "centro": _center_of_group(medico, turnos),
                    "turnos": turnos,
                    "libres": _free_of_day(medico, dia,
-                                             {t.get("hora") for t in turnos})}]
+                                             {t.get("hora") for t in turnos})})]
         _add_ranking(grupos)
         _add_triage(grupos, dia)
         _log_shown(identity, "cola", [t for g in grupos for t in g["turnos"]])
         return {
             "dia": dia, "hoy": dia == _today_art_iso(),
-            "grupos": grupos, "total": len(propios),
+            "grupos": grupos, "total": len(propios), "revision": revision,
             # Fase 4: entrevistas por QR de este médico sin turno matcheado
             # ese día — hoy siempre vacía (el ingreso por QR es fase 6), se
             # cablea igual para no tener que retocar el contrato después.
@@ -938,7 +1092,10 @@ def day_queue_data(identity, dia, filtro):
             # Fase 7: config de la entrevista previa para el encabezado
             # compacto de #cola (activar/desactivar + cartel) — None si el
             # módulo está apagado.
-            "entrevista_config": _entrevista_config(medico_id, medico),
+            # A veterinarian has none: the interview before the visit is for
+            # people, and an animal's turno carries its own questions.
+            "entrevista_config": (None if admin_auth.is_zoonosis_identity(identity)
+                                  else _entrevista_config(medico_id, medico)),
         }
 
     # admin/operator: group ALL rows by doctor (same id-first/name-fallback
@@ -989,6 +1146,7 @@ def day_queue_data(identity, dia, filtro):
         # header says what they see patients for and where — with six
         # groups on screen the name alone doesn't place anyone.
         g["especialidad"] = (m or {}).get("especialidad") or None
+        _with_specialty_view(g)
         g["centro"] = _center_of_group(m, g["turnos"])
         g["centros"] = _centers_of_group(m, g["turnos"])
 
@@ -1003,11 +1161,11 @@ def day_queue_data(identity, dia, filtro):
             continue
         libres = _free_of_day(m, dia, set(), services)
         if libres:
-            grupos_map[mid] = {"medico_id": mid, "medico": m.get("nombre") or None,
+            grupos_map[mid] = _with_specialty_view({"medico_id": mid, "medico": m.get("nombre") or None,
                                "especialidad": m.get("especialidad") or None,
                                "centro": _center_of_group(m, []),
                                "centros": _centers_of_group(m, []),
-                               "turnos": [], "libres": libres}
+                               "turnos": [], "libres": libres})
 
     grupos = sorted(grupos_map.values(), key=lambda g: (g["medico_id"] is None and g["medico"] is None,
                                                         (g["medico"] or "").lower()))
@@ -1016,7 +1174,7 @@ def day_queue_data(identity, dia, filtro):
     _log_shown(identity, "cola", [t for g in grupos for t in g["turnos"]])
     total = sum(len(g["turnos"]) for g in grupos)
     return {"dia": dia, "hoy": dia == _today_art_iso(), "grupos": grupos, "total": total,
-            "centros": _center_filter_names(centros_ok)}
+            "centros": _center_filter_names(centros_ok), "revision": revision}
 
 
 # ---- GET /api/admin/day-queue/changes (the desk's HSI extension) ----------------------
@@ -1158,15 +1316,14 @@ def _referral_file(row):
     function (same two i18n keys/defaults), so the native router has one
     source for this doctor's file bytes."""
     from app.core import i18n
-    if not row or not row.get("orden_path") or not os.path.exists(row["orden_path"]):
-        raise DomainError(404, {"error": i18n.t_or(
-            "admin.srv.referral.no_encontrada", "orden no encontrada", i18n.active())})
     try:
-        with open(row["orden_path"], "rb") as f:
-            data = f.read()
+        data = referral_storage.read(row) if row else None
     except OSError:
         raise DomainError(500, {"error": i18n.t_or(
             "admin.srv.referral.error_lectura", "no se pudo leer la orden", i18n.active())})
+    if data is None:
+        raise DomainError(404, {"error": i18n.t_or(
+            "admin.srv.referral.no_encontrada", "orden no encontrada", i18n.active())})
     from app.modules.turnos import booking_referrals
     return booking_referrals.referral_served_type(data), data
 
@@ -1193,6 +1350,23 @@ def my_referral_data(identity, sid):
     if not propia:
         raise DomainError(404, {"error": "orden no encontrada"})
     return _referral_file(row)
+
+
+def my_referral_masked_data(identity, sid):
+    """(mime, bytes) of the masked copy of the doctor's own referral (the same
+    ownership check and access-log row as `my_referral_data`); 404 when there
+    is no masked copy."""
+    from app.core import scan_mask
+    from app.modules.turnos import booking_referrals
+    mime, data = my_referral_data(identity, sid)
+    row = db_booking.get_booking_request(sid)
+    # The job `referral.mask` makes it (core/jobs; inline where no heavy worker runs) and the store keeps it.
+    masked = booking_referrals.masked_copy(row, data) if scan_mask.view_offered(mime) else None
+    if masked is None:
+        raise DomainError(404, {"error": "sin version oculta"})
+    if masked == "preparando":
+        raise DomainError(404, {"error": "preparando"})
+    return "image/jpeg", masked
 
 
 # ---- GET /api/admin/doctors/stats (admin, #medicos listing management) ----
@@ -1272,7 +1446,7 @@ def _slots_by_day(franjas, excepciones, dias, ahora):
         excs = site_availability._day_exceptions(excepciones or [], d.isoformat())
         if any(e.get("tipo") == "cerrado" for e in excs):
             continue
-        ventanas = [fr for fr in franjas if (d.isoweekday() % 7) in (fr.get("dias") or [])]
+        ventanas = schedule_policy.bands_for_day(franjas, d)
         ventanas += [e for e in excs if e.get("tipo") == "extra"]
         total = 0
         for v in ventanas:
@@ -1282,9 +1456,7 @@ def _slots_by_day(franjas, excepciones, dias, ahora):
             except (ValueError, AttributeError):
                 continue
             cada = int(v.get("cada_min") or 20)
-            dur = hh * 60 + hm - (dh * 60 + dm)
-            if cada > 0 and dur > 0:
-                total += dur // cada
+            total += len(schedule_policy.slot_starts(dh * 60 + dm, hh * 60 + hm, cada))
         if total:
             out[d.isoformat()] = total
     return out
@@ -1313,7 +1485,7 @@ def _minutes_of_day(franjas, excepciones, dia):
     excs = site_availability._day_exceptions(excepciones or [], d.isoformat())
     if any(e.get("tipo") == "cerrado" for e in excs):
         return []
-    ventanas = [fr for fr in (franjas or []) if (d.isoweekday() % 7) in (fr.get("dias") or [])]
+    ventanas = schedule_policy.bands_for_day(franjas, d)
     ventanas += [e for e in excs if e.get("tipo") == "extra"]
     horas = set()
     for v in ventanas:
@@ -1328,12 +1500,10 @@ def _minutes_of_day(franjas, excepciones, dia):
         cada = int(v.get("cada_min") or 20)
         if cada <= 0:
             continue
-        t, fin = dh * 60 + dm, hh * 60 + hm
-        while t < fin:
+        for t in schedule_policy.slot_starts(dh * 60 + dm, hh * 60 + hm, cada):
             hora = f"{t // 60:02d}:{t % 60:02d}"
             if not site_availability._time_blocked(hora, excs):
                 horas.add(hora)
-            t += cada
     return sorted(horas)
 
 
@@ -1344,6 +1514,8 @@ def _serves_at(medico, centros):
     suyos = {c.get("centro") for c in (medico.get("centros") or []) if c.get("centro")}
     if medico.get("centro"):
         suyos.add(medico["centro"])
+    if not suyos and "" in centros:
+        return True   # unscoped hospital staff also see doctors with no center
     return bool(suyos & set(centros))
 
 
@@ -1411,9 +1583,12 @@ def _doctor_services(m, servicios_cat):
 def _doctor_stats(m, servicios_cat, turnos_propios, ahora):
     """One doctor's metrics. `turnos_propios` = rows ALREADY filtered (see
     _doctors_stats — one single query for everyone, grouped here in Python)."""
+    from app.modules.turnos import doctor_windows
     from app.patient_web import catalog, site_doctors, site_schedule
-    resolved = _doctor_agendas(m, servicios_cat)
-    franjas, _ = _merged_windows(resolved[0])
+    # The same sources as `_doctor_agendas`, kept whole: each one names its center.
+    fuentes, managed = doctor_windows.sources(m, servicios_cat)
+    resolved = ([(f["franjas"], f["excepciones"]) for f in fuentes], managed)
+    franjas = schedule_policy.current(_merged_windows(resolved[0])[0])
     horas = round(sum(site_schedule._window_hours(fr) for fr in franjas), 1) if franjas else 0.0
 
     capacities = _effective_capacity(m, _STATS_DAYS, ahora, resolved) if franjas else {}
@@ -1429,7 +1604,28 @@ def _doctor_stats(m, servicios_cat, turnos_propios, ahora):
 
     ph = site_doctors._photo_style(m.get("id") or "")
 
+    # A doctor at several centers: the same numbers for each one, so the list filtered by a
+    # center shows the next day THERE, not the doctor's next day anywhere (staff round 3 H11).
+    por_centro = {}
+    centros = list(dict.fromkeys(f["centro"] for f in fuentes if f.get("centro")))
+    if franjas and len(centros) > 1:
+        centro_de = {s.get("id"): s.get("centro") for s in servicios_cat}
+        for centro in centros:
+            pares = [(f["franjas"], f["excepciones"]) for f in fuentes if f.get("centro") == centro]
+            cap = _effective_capacity(m, _STATS_DAYS, ahora, (pares, managed))
+            primero = min(cap) if cap else None
+            slots = sum(cap.values())
+            turnos = sum(1 for r in turnos_propios if centro_de.get(r.get("servicio_id")) == centro)
+            por_centro[centro] = {
+                "proximo_dia": _short_day(primero, ahora.date()) if primero else None,
+                "proximo_dia_iso": primero,
+                "turnos_14d": turnos,
+                "slots_14d": slots,
+                "ocupacion_14d": round(100 * turnos / slots) if slots else None,
+            }
+
     return {
+        "por_centro": por_centro,
         "horas_semana": horas,
         "proximo_dia": _short_day(proximo_iso, ahora.date()) if proximo_iso else None,
         "proximo_dia_iso": proximo_iso,

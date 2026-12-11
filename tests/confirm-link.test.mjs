@@ -98,6 +98,21 @@ test("affirmative auto waits for readiness then POSTs only affirmative", async (
   } finally { w.restore(); }
 });
 
+test("releasing the turno hides its card; confirming keeps it", async () => {
+  for (const [action, shown] of [["no", "none"], ["si", undefined]]) {
+    const w = world();
+    const card = { style: {} };
+    const doc = { ...w.document, querySelectorAll: (sel) => sel === "[data-appt-card]" ? [card] : w.controls };
+    try {
+      const api = await load();
+      api.mount({ token: "tok", document: doc });
+      w.controls[action === "no" ? 1 : 0].click();
+      await until(() => w.posts.length === 1 && w.msg.textContent === "Listo");
+      assert.equal(card.style.display, shown, action);
+    } finally { w.restore(); }
+  }
+});
+
 test("a click posts its intended response and a failed request unlocks it for retry", async () => {
   const w = world({ response: { ok: false, status: 500, body: {} } });
   try {

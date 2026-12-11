@@ -9,15 +9,18 @@ pattern (envs, degradation) as admin_auth.py/accounts.py.
   allowed(ip) -> bool           in-memory sliding windows, best-effort
                                  (like admin_auth._throttled): 10/hour AND
                                  30/day per IP (envs TURNOS_AI_PER_HOUR/_PER_DAY).
-  identity(ip, headers) -> str  the key the per-person limits count under:
-                                 `ip|browser-id` (header X-Turnos-Client, an id
-                                 the page keeps in localStorage) so many people
-                                 behind one IP (a hospital gateway) do not share
-                                 a bucket; no header = the bare IP, the strict
-                                 bucket.
-  ceiling_ok(ip) -> bool        the cap on the WHOLE IP (every browser together,
-                                 TURNOS_AI_IP_CEILING_PER_HOUR 200 / _PER_DAY
-                                 600): stops a script from rotating ids.
+  identity(ip, headers, patient=None) -> str  the key the per-person limits
+                                 count under: a known patient's own key
+                                 (`dni:<dni>`); else `ip|browser-id` (header
+                                 X-Turnos-Client, an id the page keeps in
+                                 localStorage) so many people behind one IP (a
+                                 hospital gateway) do not share a bucket; no
+                                 header = the bare IP, the strict bucket.
+  ceiling_ok(ip, patient=None) -> bool  the cap on the WHOLE IP (every browser
+                                 together, TURNOS_AI_IP_CEILING_PER_HOUR 200 /
+                                 _PER_DAY 600): stops a script from rotating
+                                 ids; a known patient's cap is her own only
+                                 where accounts come from a portal.
                                  0 (or less) = no ceiling.
   turnstile_ok(headers, peer, tok)  delegates to turnstile.py.
   client_ip(headers, peer)          resolves the client IP from explicit values.
@@ -27,9 +30,11 @@ anti-abuse, not a hard security limit.
 """
 
 import re
+import time
 
 from app.auth import turnstile
 from app.core import config
+from app.core import ids
 from app.core import proxy_trust
 from app.core import rate_window
 
@@ -91,27 +96,71 @@ def _ceiling_per_day():
     return _int_env("TURNOS_AI_IP_CEILING_PER_DAY", DEFAULT_IP_CEILING_PER_DAY)
 
 
-def identity(ip, headers):
-    """The key the per-person limits count under: `ip|browser-id` when the
-    request carries a well-formed id, else the bare `ip` (strict bucket)."""
+# A known patient (session DNI; on salud the portal gateway's verified
+# identity) counts on her own, wherever she comes from: behind the gateway
+# the IP is the whole town (salud 2026-11-18: a first upload refused because
+# the ceiling of the gateway's one IP held everybody's uploads of the day).
+# `patient_key` is also the one chat and MCP give her (`chat_tools._identidad_ia`),
+# so one person has one cooldown whichever door she uses.
+
+
+def patient_key(dni):
+    """The one key a known person counts under, on every door (web, chat, MCP, WhatsApp)."""
+    return f"dni:{dni}"
+
+
+def patient_of(user):
+    """The DNI (digits) of a resolved session patient — a dict or an object
+    with `dni` — or None without one. What every patient-facing limiter hands
+    to `identity(..., patient=)`."""
+    if not user:
+        return None
+    raw = user.get("dni") if isinstance(user, dict) else getattr(user, "dni", None)
+    return ids.dni(raw) or None
+
+
+def identity(ip, headers, patient=None):
+    """The key the per-person limits count under: the patient's own key when
+    `patient` (her DNI) is known; else `ip|browser-id` when the request carries
+    a well-formed id; else the bare `ip` (strict bucket)."""
+    if patient:
+        return patient_key(patient)
     raw = proxy_trust.header_value(headers, CLIENT_HEADER).strip()
     if _CLIENT_ID_RE.match(raw):
         return f"{ip or '?'}|{raw}"
     return ip
 
 
-def ceiling_ok(ip):
+def ceiling_ok(ip, patient=None):
     """True while the whole IP (every browser behind it together) is under the
     ceiling; records the attempt. Meant for the requests the per-browser
-    limits do not see, and as the cap on id rotation. A ceiling of 0 (or less)
-    is OFF, as for the installation's other limits: 0 on both records nothing
-    and always answers True."""
+    limits do not see, and as the cap on id rotation. With a `patient` the
+    ceiling is hers, not the IP's: the caller passes her only where accounts
+    come from a portal (`cuentas.portal_identity.accounts_from_portal`) —
+    where anyone opens an account with a DNI photo (the demo, the default)
+    accounts rotate like browser ids and the IP's ceiling stays over them.
+    A ceiling of 0 (or less) is OFF, as for the installation's other limits:
+    0 on both records nothing and always answers True."""
     per_day, per_hour = _ceiling_per_day(), _ceiling_per_hour()
     if per_day <= 0 and per_hour <= 0:
         return True
     unbounded = float("inf")
-    return _IP_HITS.allow(ip, per_day if per_day > 0 else unbounded,
+    key = patient_key(patient) if patient else ip
+    return _IP_HITS.allow(key, per_day if per_day > 0 else unbounded,
                           also=(_HOUR, per_hour if per_hour > 0 else unbounded))
+
+
+def ceiling_full(ip):
+    """Is the whole IP's ceiling already full? Only asks, records nothing: the
+    cheap refusal before the session is read, so an attempt the later limits
+    refuse never uses up everybody's ceiling. 0 (or less) on both = never."""
+    per_day, per_hour = _ceiling_per_day(), _ceiling_per_hour()
+    if per_day <= 0 and per_hour <= 0:
+        return False
+    now = time.time()
+    xs = _IP_HITS.get(ip or "?", [])
+    return ((per_day > 0 and sum(1 for t in xs if now - t < _DAY) >= per_day)
+            or (per_hour > 0 and sum(1 for t in xs if now - t < _HOUR) >= per_hour))
 
 
 # ---- Cloudflare Turnstile (shared gate, owner: turnstile.py) ---------------

@@ -49,7 +49,7 @@ def baseline(*, fallback=False):
         ("demo",), P("Regeneración diaria de la demo iniciada."),
         ("chart",), P("Pre-generación de resúmenes del paciente iniciada."),
         ("translation",), P("Traducción del catálogo en segundo plano iniciada."),
-        ("avatar-thread", site_doctors.warm_avatar_sprite, "avatar-warmup", True),
+        ("avatar-thread", site_doctors.boot_avatar_sprite, "avatar-warmup", True),
         ("avatar-start",), P("Atlas de avatares en precalentamiento."),
         ("cache",), P("Caches del camino público en precalentamiento."),
         ("resolve", connectors.EMR_SYNC),
@@ -119,6 +119,9 @@ class StartupStepsTest(unittest.TestCase):
             mock.patch.object(log_pii, "install_access_log_filter", self.hook("access-log")),
             mock.patch.object(ai_register, "inventory", self.hook_value("ai-inventory", INVENTORY)),
             mock.patch.object(ai_register, "observe_inventory", self.hook("ai-observe")),
+            # the pin check reads the same rows; its own lines are pinned in test_ai_provider_pin
+            mock.patch.object(ai_register, "pin_unserved", return_value=[]),
+            mock.patch.object(ai_register, "pin_dropped_fallback", return_value=""),
             mock.patch.object(error_tracking, "init", self.hook("error-init")),
             mock.patch.object(reminders, "start", self.hook("reminders")),
             mock.patch.object(waitlist, "start", self.hook("waitlist")),
@@ -136,6 +139,8 @@ class StartupStepsTest(unittest.TestCase):
             mock.patch.object(backup_full, "start", self.hook("backup-full")),
             mock.patch.object(ai_health, "start", self.hook("ai-health")),
             mock.patch.object(app_modules, "startup_all", self.hook("modules")),
+            # its own behaviour is pinned in test_functional_staff; here it must not touch the DB
+            mock.patch.object(web_runtime, "_migrate_functional_staff", lambda: None),
             mock.patch.object(web_runtime, "print", self.log, create=True),
         ]
         for patcher in patches:

@@ -245,16 +245,45 @@ def urgent_now(content):
         value = norm(sentence)
         if re.search(r'\b(?:mano|pie|dedos)\b', value) and re.search(r'no tengo (?:sensibilidad|fuerza)|no (?:siento|puedo mover)', value):
             return True
-        # Remove only the negated finding, not other positive findings in the
-        # same sentence. 'No puedo respirar' is an impairment, not a denial.
-        value = re.sub(r'\b(?:no tengo|no tuve|niego) (?:fiebre|dolor(?: de)? pecho|sangrado|falta de aire)\b', '', value)
-        value = re.sub(r'\b(?:no me desmaye|no perdi el conocimiento|no quiero morirme|no quiero matarme)\b', '', value)
-        if re.search(r"\b(?:el ano pasado|hace anos)\b", value):
+        if _past_only(value):
             continue
-        scan = redflags.evaluate([value])
+        # The clause goes to the rules as written, commas included: they
+        # leave a denied finding out themselves (`redflags._denied`), and
+        # 'no puedo respirar' is an impairment there, not a denial.
+        scan = redflags.evaluate([sentence])
         if scan["triage"] in ("ROJO", "NARANJA"):
             return True
         if re.search(r"\b(?:dedos|mano|pie|fingers|hand)\b", value) and re.search(
                 r"\b(?:azules|azulado|morados|no siento|sin sensibilidad|blue|numb)\b", value):
             return True
+    # A finding made of two clauses («me duele el pecho y no puedo respirar»)
+    # or of two short sentences («Chest pain. Can't breathe.») is split apart
+    # above: each whole sentence is read once more, alone and with the next
+    # one. The rules themselves leave a denied finding out (`redflags._denied`),
+    # so «me duele el pecho, pero no me falta el aire» stays a plain answer.
+    sentences = [s.strip() for s in re.split(r"[.!?;\n]+", text(content)) if s.strip()]
+    sentences = [s for s in map(_without_history, sentences) if s]
+    for i, sentence in enumerate(sentences):
+        pair = [sentence + " y " + sentences[i + 1]] if i + 1 < len(sentences) else []
+        for value in [sentence] + pair:
+            if redflags.evaluate([value])["triage"] in ("ROJO", "NARANJA"):
+                return True
     return False
+
+
+_PAST = re.compile(r"\b(?:el ano pasado|hace anos|last year|years ago)\b")
+
+
+def _past_only(value):
+    """True when a clause tells history («el año pasado tuve un infarto»)."""
+    return bool(_PAST.search(value))
+
+
+def _without_history(sentence):
+    """The sentence without its clauses of history: «I had a heart attack
+    years ago and now I have chest pain and cannot breathe» keeps what is
+    happening now. A sentence that names no past is returned untouched."""
+    if not _past_only(norm(sentence)):
+        return sentence
+    clauses = re.split(r",|\b(?:y|and|pero|but)\b", sentence, flags=re.I)
+    return " y ".join(c.strip() for c in clauses if c.strip() and not _past_only(norm(c)))

@@ -63,13 +63,16 @@ async def _settings(
 
 
 async def _settings_probar(
-        _identity: dict = Depends(_ADMIN),
+        identity: dict = Depends(_ADMIN),
         body: api_body.Body = Depends(api_body.lenient(api_models.ADMIN, api_models.SettingsProbeIn, _lenient))):
 
     def _probe():
-        return settings_admin.resolve_probe(str(body.value.get("integracion") or ""))
+        return settings_admin.probe_request(str(body.value.get("integracion") or ""), identity)
 
-    return json_response(api_body.call(body, _probe))
+    # The probes dial out (AI 20 s, mail 6-8 s, EMR bridge 15 s, S3 up to 120 s x3): off the event loop, and
+    # off the web process where the heavy worker runs (core/admin_jobs.py).
+    status, out = await api_body.run(body, _probe)
+    return json_response(out, status=status)
 
 
 router.add_api_route("/api/admin/settings", _settings, methods=["GET", "POST"],

@@ -344,11 +344,48 @@ class TestStartWindow(unittest.TestCase):
         self.assertEqual(self._guard(None).status_code, 429)
         self.assertEqual(self.ip_mod._HITS, {}, "the interview's own window is untouched")
 
+    def _start_as(self, dni):
+        """A signed-in patient; `_guard` always comes from one address, as every
+        salud patient comes from the portal gateway's."""
+        from app.modules.turnos import booking_requests
+        with mock.patch.object(booking_requests, "_get_user", return_value={"dni": dni}):
+            return self._guard(None)
+
+    def test_patients_behind_one_address_each_have_their_window(self):
+        # salud 2026-11-18: an IP window was one window for the whole town
+        for n in range(4):
+            self.assertIsNone(self._start_as(f"3010000{n}"))
+
+    def test_one_patient_meets_her_own_window(self):
+        self.assertIsNone(self._start_as("30100000"))
+        self.assertIsNone(self._start_as("30100000"))
+        self.assertEqual(self._start_as("30100000").status_code, 429)
+        self.assertIsNone(self._start_as("30100001"))
+
     def test_default_is_twenty_conversations_an_hour(self):
         _env.set_env(self, INTAKE_CASE_PER_HOUR=None)
         self.assertEqual(self.ip_mod._case_per_hour(), 20)
         _env.set_env(self, INTAKE_CASE_PER_HOUR="x")
         self.assertEqual(self.ip_mod._case_per_hour(), 20)
+
+
+class TestCountedTiming(unittest.TestCase):
+    """Usability round 19, J6: «dentro de las proximas 3 semanas» said a
+    count the timing list never knew."""
+
+    def test_a_counted_wait_is_its_urgency(self):
+        self.assertEqual(case_chat._urgency_from_words(["dentro de las próximas 3 semanas"]), "media")
+        self.assertEqual(case_chat._urgency_from_words(["en dos semanas"]), "media")
+        # the counts the patient's card prints say the same urgency here
+        self.assertEqual(case_chat._urgency_from_words(["en los proximos diez dias si se puede"]), "media")
+        self.assertEqual(case_chat._urgency_from_words(["dentro de un mes"]), "media")
+        self.assertEqual(case_chat._urgency_from_words(["en 3 dias"]), "alta")
+        self.assertEqual(case_chat._urgency_from_words(["dentro de una semana"]), "alta")
+        self.assertEqual(case_chat._urgency_from_words(["en 15 dias"]), "media")
+        self.assertEqual(case_chat._urgency_from_words(["en dos meses"]), "baja")
+
+    def test_when_it_started_is_not_when_it_is_needed(self):
+        self.assertIsNone(case_chat._urgency_from_words(["me pasa hace 3 semanas"]))
 
 
 if __name__ == "__main__":

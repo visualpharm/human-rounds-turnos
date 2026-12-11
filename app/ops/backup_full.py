@@ -114,6 +114,12 @@ def dump_database(target, url):
         with conn.cursor() as cur:
             references = [r[0] for r in sqlcore.run(cur, select(booking_requests.c.referral_path).where(
                 booking_requests.c.referral_path.is_not(None))).fetchall()]
+            # The keys of files in core/file_store, mapped to the staged store/ root by run().
+            store_keys = [r[0] for r in sqlcore.run(cur, select(booking_requests.c.referral_key).where(
+                booking_requests.c.referral_key.is_not(None))).fetchall()]
+            from app.core.schema_model import patient_lab_uploads
+            store_keys += [r[0] for r in sqlcore.run(cur, select(patient_lab_uploads.c.archivo_key).where(
+                patient_lab_uploads.c.archivo_key.is_not(None))).fetchall()]
         # Catalog photo overrides can name local file URLs as well as bundled
         # or remote pictures. Only local persistent data paths are references.
         def visit(value):
@@ -133,7 +139,7 @@ def dump_database(target, url):
                  "--file=" + str(target)], url)
         version = subprocess.run([pg_dump, "--version"], capture_output=True, text=True, timeout=5)
         return {"snapshot_at": captured_at, "dump_finished_at": timestamp(), "alembic_head": head, "expected_alembic_head": expected_head,
-                "counts": counts, "references": references,
+                "counts": counts, "references": references, "store_keys": store_keys,
                 "tools": {"pg_dump": version.stdout.strip(), "python": os.sys.version.split()[0],
                           "cryptography": importlib.metadata.version("cryptography")}}
 
@@ -344,7 +350,9 @@ def apply_retention(plan, cfg, cloud, *, keys, store=None):
 
 
 def run(*, cfg=None, cloud=None, store=None, dump_fn=None, roots=None, private_packs=None, env_file=None, scheduled=False,
-        on_start=None):
+        on_start=None, files=None):
+    """`files`: an S3 file store to stage into the archive (core/file_store, ops/files_backup); by
+    default the configured one when it is S3, and none with the local store (its files are under data/)."""
     preflight()
     cfg = cfg or settings.snapshot()
     settings.validate(cfg)
@@ -354,6 +362,9 @@ def run(*, cfg=None, cloud=None, store=None, dump_fn=None, roots=None, private_p
     cloud, store = cloud or settings.client(cfg), store or Store()
     dump_fn = dump_fn or dump_database
     live_url = db._db_url()
+    if files is None:
+        from app.ops import files_backup
+        files = files_backup.s3_store()
     if roots is None:
         data = Path(config.get("TURNOS_DATA_DIR") or ROOT / "data")
         roots = {"data": data}
@@ -388,6 +399,15 @@ def run(*, cfg=None, cloud=None, store=None, dump_fn=None, roots=None, private_p
                 root = Path(scratch)
                 dump, plain, encrypted = root / "database.dump", root / "archive.tar", root / "archive.hrb"
                 database = dump_fn(dump, live_url)  # MUST precede every file read
+                if files is not None:
+                    # The store's objects, after the dump like every other file: archived as store/<key>.
+                    from app.ops import files_backup
+                    staged = root / "store"
+                    staged.mkdir()
+                    files_backup.stage(files, staged)
+                    roots = dict(roots, store=staged)
+                    database = dict(database, references=list(database.get("references", []))
+                                    + [str(staged / k) for k in database.get("store_keys", [])])
                 manifest = archive.build(plain, dump, data_roots=roots, private_packs=private_packs,
                                          env_file=env_file, database=database, tool_versions=database.get("tools"), archive_id=row["id"])
                 manifest["dump_finished_at"] = database.get("dump_finished_at", timestamp())

@@ -225,6 +225,67 @@ class DependentsOut(ResponseModel):
     dependientes: list[Dependent]
 
 
+class AnimalIn(BodyModel):
+    id: int | None = None
+    especie: str | None = None
+    nombre: str | None = None
+    raza: str | None = None
+    sexo: str | None = None
+    edad_anios: float | str | None = None
+    edad_meses: float | str | None = None
+    peso_kg: float | str | None = None
+    altura_cm: float | str | None = None
+    castrado: bool | None = None
+
+
+class AnimalRefIn(BodyModel):
+    id: int | None = None
+
+
+class AnimalBooking(ResponseModel):
+    """A booking still ahead that names the animal: what «Mis animales» shows under it."""
+    id: int
+    servicio: str
+    servicio_nombre: str
+    estado: str
+    turno: str | None
+    llevar: list[str]
+
+
+class AnimalBookable(ResponseModel):
+    servicio: str
+    servicio_nombre: str
+
+
+class Animal(ResponseModel):
+    id: int
+    especie: str
+    nombre: str
+    raza: str
+    sexo: str | None
+    anio_nacimiento: int | None
+    edad_anios: int | None
+    edad_meses: int | None = None
+    peso_kg: float | None
+    altura_cm: int | None
+    castrado: bool
+    castrado_en: str | None
+    respuestas: dict[str, str] | None = None
+    servicios_abiertos: list[str] | None = None
+    turnos: list[AnimalBooking] | None = None
+    reservar: AnimalBookable | None = None
+
+
+class AnimalOut(ResponseModel):
+    ok: bool
+    animal: Animal
+
+
+class AnimalsOut(ResponseModel):
+    animales: list[Animal]
+    preguntas: list[dict] | None = None
+
+
 class MeOut(ResponseModel):
     usuario: AccountUser
 
@@ -233,17 +294,24 @@ class MainCenterOut(ResponseModel):
     """The main center whose admission desk the screens name, and one way to reach it."""
     nombre: str
     direccion: str
-    maps_url: str
     url: str
     telefono: str
     telefono_href: str
 
 
+class LocalityOut(ResponseModel):
+    """A town the address field suggests and its postal code ("" = none known)."""
+    nombre: str
+    cp: str
+
+
 class AccountConfigOut(ResponseModel):
     """What the sign-in screens need: the Turnstile sitekey (null = no
     challenge), whether sign-up needs a verified phone, how patients sign in
-    (`password`, `renaper` or `portal`) and where to ask for help. Only in
-    `portal` mode: the portal's sign-in address and whether the request
+    (`password`, `renaper` or `portal`), where to ask for help and the towns
+    the address field suggests (the installation's own, with their postal
+    codes) and the phone field's hint in its own area code ("" = none). Only
+    in `portal` mode: the portal's sign-in address and whether the request
     carried a portal identity."""
     turnstile_sitekey: str | None
     otp_registro_requerido: bool
@@ -253,6 +321,8 @@ class AccountConfigOut(ResponseModel):
     ayuda_whatsapp: str
     ayuda_whatsapp_texto: str
     centro_principal: MainCenterOut | None
+    localidades: list[LocalityOut] = []
+    telefono_pista: str = ""
     portal_login_url: str | None = None
     portal_identidad: bool | None = None
 
@@ -267,11 +337,24 @@ class TestIdentitiesOut(ResponseModel):
     identidades: list[dict]
 
 
+class PhotoUploadOut(ResponseModel):
+    """The photo stored (`ok`). `estado`: «procesando» while the decoding is a background job (poll
+    GET /api/account/photo?lectura=), «listo» once it ended; absent where it ran in the request."""
+    ok: bool
+    estado: str | None = None
+    lectura: str | None = None
+
+
 class OcrDniOut(ResponseModel):
     """What the photo of the document read (`patient`, or `domicilio` from the
-    back) and where the document is in the photo (`bbox`, fractions)."""
+    back) and where the document is in the photo (`bbox`, fractions).
+    `estado`: «leyendo» while the reading is a background job (poll
+    GET /api/ocr-dni/{lectura}), «listo» once it ended; absent where the
+    reading ran in the request."""
     ok: bool
     motivo: str | None = None
     patient: dict | None = None
     domicilio: dict | None = None
     bbox: dict | None = None
+    estado: str | None = None
+    lectura: str | None = None

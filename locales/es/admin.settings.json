@@ -1,4 +1,6 @@
 {
+  "admin.settings.doctors_may_book": "Los médicos pueden dar turnos",
+  "admin.settings.doctors_edit_schedule": "Los médicos editan su agenda",
   "admin.settings.horizon_days": "Días de anticipación",
   "admin.settings.opening_time": "Hora de apertura de turnos",
   "admin.settings.horizon_range": "Los días de anticipación van de 1 a 365.",
@@ -17,5 +19,7 @@
   "admin.settings.holidays.bad_date": "Cada feriado necesita una fecha válida.",
   "admin.settings.holidays.no_name": "Cada feriado necesita un nombre.",
   "admin.settings.holidays.long_name": "El nombre de un feriado puede tener hasta {max} caracteres.",
-  "admin.settings.holidays.too_many": "Se pueden cargar hasta {max} feriados."
+  "admin.settings.holidays.too_many": "Se pueden cargar hasta {max} feriados.",
+  "admin.settings.doctors_book_invalid": "Configuración de turnos de médicos inválida.",
+  "admin.settings.doctors_schedule_invalid": "Configuración de agendas de médicos inválida."
 }

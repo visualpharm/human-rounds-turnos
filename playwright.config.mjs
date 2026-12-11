@@ -28,6 +28,9 @@ if (process.env.PW_JSON) reporters.push(["json", { outputFile: process.env.PW_JS
 export default defineConfig({
   testDir: "tests/e2e",
   testMatch: "**/*.spec.mjs",
+  // The visual baselines are pixel pictures of ONE machine's rendering: they run only in their own
+  // profile (e2e-visual-asgi / e2e-visual-update-asgi set VISUAL_RUN=1), never in the full gate.
+  testIgnore: process.env.VISUAL_RUN === "1" ? [] : ["**/visual-baseline-*.spec.mjs"],
   outputDir: process.env.PW_OUTPUT_DIR || "test-results",
   fullyParallel: false,
   workers: Number(process.env.PW_WORKERS) || os.availableParallelism(),
@@ -36,6 +39,11 @@ export default defineConfig({
   forbidOnly: true,
   timeout: 90_000,
   expect: { timeout: 15_000 },
+  // Reference screenshots (tests/e2e/visual-baseline-public.spec.mjs, visual-baseline-panel.spec.mjs) live in the repo, one file per screen
+  // and width, with no platform suffix: the gate runs on one machine. A refresh is deliberate:
+  // VISUAL_UPDATE=1 (profile e2e-visual-update-asgi) rewrites them; every other run only compares.
+  snapshotPathTemplate: "tests/visual/baselines/{arg}{ext}",
+  updateSnapshots: process.env.VISUAL_UPDATE === "1" ? "all" : "none",
   reporter: reporters,
   use: {
     // Trace only when a test failed once and is being retried: a green run pays

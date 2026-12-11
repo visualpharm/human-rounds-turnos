@@ -12,6 +12,93 @@ test("the canonical hours module renders selected weekdays without shadowing its
   assert.doesNotMatch(html, /data-franja-dia value="2" checked/);
 });
 
+test("closures that already ended fold behind one count; the rows keep their own index", () => {
+  const cierres = [
+    { tipo: "cerrado", fecha: "2026-10-01" },
+    { tipo: "cerrado", desde_fecha: "2026-11-20", hasta_fecha: "2026-11-30" },
+    { tipo: "cerrado", fecha: "2026-09-01" },
+  ];
+  const row = (e, i) => `<li data-i="${i}"></li>`;
+  const html = HoursEditor.closureRowsHtml(cierres, "2026-11-27", row);
+  assert.match(html, /<details class="hor-pasados"><summary>2 cierres pasados<\/summary>/);
+  // The one still running stays in sight, before the folded ones.
+  assert.ok(html.indexOf('data-i="1"') < html.indexOf("<details"));
+  assert.ok(html.indexOf('data-i="0"') > html.indexOf("<details"));
+  assert.ok(html.indexOf('data-i="2"') > html.indexOf("<details"));
+  assert.match(HoursEditor.closureRowsHtml(cierres.slice(0, 1), "2026-11-27", row), /<summary>1 cierre pasado</);
+  // Without a today nothing is folded.
+  assert.doesNotMatch(HoursEditor.closureRowsHtml(cierres, "", row), /<details/);
+  assert.equal(HoursEditor.closureRowsHtml([], "2026-11-27", row), "");
+});
+
+test("a doctor at several centers reads every center's hours at the top of the record", () => {
+  const html = HoursEditor.editorHtml([{ centro: "c", franjas: [], excepciones: [] }], { resumenHtml: '<ul class="hor-resumen"></ul>' });
+  assert.ok(html.indexOf('<ul class="hor-resumen">') !== -1);
+  assert.ok(html.indexOf('<ul class="hor-resumen">') < html.indexOf("data-franja-dia") || html.indexOf("data-franja-dia") === -1);
+});
+
+test("a scheduled change of hours is one line with its date, its hours and its own cancel", () => {
+  const changes = [{ desde: "2026-12-01", franjas: [{ dias: [2], desde: "08:00", hasta: "12:00" }] }, { desde: "2026-12-15", franjas: [] }];
+  const html = HoursEditor.scheduledChangesHtml(changes, 0, () => "martes 8–12", () => "1 dic");
+  assert.match(html, /<span>Desde el 1 dic: martes 8–12<\/span>/);
+  assert.match(html, /data-cancel-change="0:2026-12-01">Cancelar cambio</);
+  assert.match(html, /Desde el 1 dic: sin horarios/);
+  assert.match(html, /data-cancel-change="0:2026-12-15"/);
+  // A doctor's own account reads the line and cannot cancel it.
+  const readOnly = HoursEditor.scheduledChangesHtml(changes, 0, () => "martes 8–12", () => "1 dic", true);
+  assert.match(readOnly, /hor-cambio/);
+  assert.doesNotMatch(readOnly, /data-cancel-change/);
+  assert.equal(HoursEditor.scheduledChangesHtml([], "svc"), "");
+  assert.equal(HoursEditor.scheduledChangesHtml(undefined, "svc"), "");
+});
+
+test("the start date of the hours defaults to today, never earlier, and is absent without a today", () => {
+  const html = HoursEditor.effectiveFromHtml("2026-11-27", "");
+  assert.match(html, /data-horario-desde min="2026-11-27" value="2026-11-27"/);
+  // No «Desde» in the label: that word is the hour column's.
+  assert.match(html, /<label class="hor-section-label" for="hor-rigen-desde">Cambio válido a partir del<\/label>/);
+  assert.match(HoursEditor.effectiveFromHtml("2026-11-27", "2026-12-01"), /value="2026-12-01"/);
+  assert.match(HoursEditor.effectiveFromHtml("2026-11-27", "2026-11-01"), /value="2026-11-27"/);
+  assert.equal(HoursEditor.effectiveFromHtml("", "2026-12-01"), "");
+  const editor = HoursEditor.editorHtml([{ centro: "c", franjas: [{ dias: [1], desde: "09:00", hasta: "12:00" }], excepciones: [],
+    _cambios_horario: [{ desde: "2026-12-01", franjas: [{ dias: [2], desde: "08:00", hasta: "12:00" }] }] }],
+    { hoy: "2026-11-27", resumenCambio: () => "martes 8–12", diaCambio: () => "1 dic" });
+  assert.equal((editor.match(/data-horario-desde/g) || []).length, 1);
+  assert.match(editor, /Desde el 1 dic: martes 8–12/);
+  // Right under the hours it dates: after «Agregar horario», before the scheduled change and the
+  // booking window, never at the foot of the card.
+  const at = (needle) => editor.indexOf(needle);
+  assert.ok(at("data-add-franja") < at("data-horario-desde"));
+  assert.ok(at("data-horario-desde") < at("hor-cambio"));
+  assert.ok(at("hor-cambio") < at("med-dias-anticipacion") || at("med-dias-anticipacion") === -1);
+  // Several centers: the field under each one's hours, each with its own label target.
+  const two = HoursEditor.editorHtml([
+    { centro: "a", franjas: [{ dias: [1], desde: "09:00", hasta: "12:00" }], excepciones: [] },
+    { centro: "b", franjas: [{ dias: [2], desde: "09:00", hasta: "12:00" }], excepciones: [] }],
+    { hoy: "2026-11-27", rigenDesde: "2026-12-01" });
+  assert.equal((two.match(/data-horario-desde min="2026-11-27" value="2026-12-01"/g) || []).length, 2);
+  assert.match(two, /for="hor-rigen-desde"/);
+  assert.match(two, /for="hor-rigen-desde-1"/);
+});
+
+test("one start day whatever field it is put in: mirrored, half-typed included, unreadable or past back to today", () => {
+  const a = { value: "2026-11-27" }, b = { value: "2026-11-27" };
+  b.value = "2026-12-15";
+  assert.equal(HoursEditor.mirrorStart([a, b], b, "2026-11-27"), true);
+  assert.equal(a.value, "2026-12-15");
+  // Half-typed in one: the other never keeps showing a day the save would not read.
+  a.value = "";
+  HoursEditor.mirrorStart([a, b], a, "2026-11-27");
+  assert.equal(b.value, "");
+  // Left unreadable («8/12/26»), or with a day already past: today, in every field, in sight.
+  HoursEditor.mirrorStart([a, b], a, "2026-11-27", true);
+  assert.deepEqual([a.value, b.value], ["2026-11-27", "2026-11-27"]);
+  b.value = "2026-11-01";
+  HoursEditor.mirrorStart([a, b], b, "2026-11-27", true);
+  assert.deepEqual([a.value, b.value], ["2026-11-27", "2026-11-27"]);
+  // Another control of the form is none of its business.
+  assert.equal(HoursEditor.mirrorStart([a, b], { value: "x" }, "2026-11-27", true), false);
+});
 
 test('booking limits use canonical numeric fields with blank inheritance, including explicit one',()=>{
   const html=HoursEditor.limitsHtml([{franjas:[{cupos:{web:0,overbooking_percent:0}}]}],1,{diasAnticipacion:'',patientDefault:10,daysDefault:45});
@@ -21,7 +108,11 @@ test('booking limits use canonical numeric fields with blank inheritance, includ
   assert.match(html,/value="1" placeholder="10"/);
   assert.match(html,/id="med-dias-anticipacion"[^>]+value="" placeholder="45"/);
   assert.match(html,/class="hor-limit-sub" hidden/);
-  assert.equal((html.match(/class="hor-limit-row"/g)||[]).length,5);
+  assert.equal((html.match(/class="hor-limit-row"/g)||[]).length,6);
+  // «Turnos por día»: no inherited number to show, empty means no cap
+  assert.match(html,/id="med-turnos-dia" min="1" max="500" step="1"[^>]+value=""(?! placeholder)/);
+  assert.match(html,/Vacío: sin tope\./);
+  assert.match(HoursEditor.limitsHtml([],null,{turnosPorDia:5}),/id="med-turnos-dia"[^>]+value="5"/);
   const inherited=HoursEditor.limitsHtml([],null,{});
   assert.match(inherited,/data-limits-patient-max-count[^>]+value=""/);
 });
@@ -43,6 +134,7 @@ test('medico session hides admin-owned booking limits but keeps web and overbook
   assert.doesNotMatch(html,/med-turnos-max/);
   assert.doesNotMatch(html,/med-dias-anticipacion/);
   assert.doesNotMatch(html,/med-apertura-turnos/);
+  assert.doesNotMatch(html,/med-turnos-dia/);
   assert.equal((html.match(/class="hor-limit-row"/g)||[]).length,2);
 });
 
@@ -55,8 +147,8 @@ test('each center block carries its own booking window, blank inherits, and the 
   // Named for the center, and one line saying where the number comes from
   // (the doctor's own 7 here), which swaps as the field is typed into.
   assert.equal((html.match(/>Días de anticipación en este centro<\/label>/g)||[]).length,2);
-  assert.match(html,/data-own-text="Propio de este centro\. Vacío: hereda 7\." data-inherited-text="Heredado del médico: 7\.">Propio de este centro\. Vacío: hereda 7\.</);
-  assert.match(html,/data-inherited-text="Heredado del médico: 7\.">Heredado del médico: 7\.</);
+  assert.match(html,/data-own-text="Propio de este centro\. Vacío: hereda 7\." data-inherited-text="Heredado del médico\.">Propio de este centro\. Vacío: hereda 7\.</);
+  assert.match(html,/data-inherited-text="Heredado del médico\.">Heredado del médico\.</);
   assert.doesNotMatch(html,/Hasta cuántos días antes se puede reservar en este centro/);
   const medico=HoursEditor.editorHtml(centros,{bookingLimits:false,diasAnticipacion:7,daysDefault:31});
   assert.doesNotMatch(medico,/data-centro-dias/);

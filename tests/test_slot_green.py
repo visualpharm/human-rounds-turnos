@@ -35,8 +35,10 @@ class TestCtaBucket(unittest.TestCase):
 
 
 class TestSubiTuOrden(unittest.TestCase):
-    """Servicio «con orden»: el botón de la banda es «Subí tu orden», no
-    «Sacar el …» (contraparte técnica, 19/10); sin orden sigue igual."""
+    """Servicio «con orden»: el botón de la banda es el horario, como en
+    cualquier otro (responsable del producto, 2026-11-16; reemplaza el botón
+    «Subí tu orden» del 19/10): primero se elige la hora, la orden es el paso
+    siguiente del asistente."""
 
     def _servicio(self, con_orden):
         modo = "solicitud_con_orden" if con_orden else "solicitud"
@@ -44,16 +46,17 @@ class TestSubiTuOrden(unittest.TestCase):
                      if x.get("modo") == modo
                      and site_availability._service_next(x).get("kind") == "turno"), None)
 
-    def test_con_orden_dice_subi_tu_orden_y_conserva_el_turno(self):
+    def test_con_orden_el_boton_es_el_horario(self):
         s = self._servicio(True)
         self.assertIsNotNone(s)
         html = site_page_service._page_service(s["id"]).decode()
         band = html[html.index('class="mp-band'):]
         band = band[:band.index("mp-more")]
-        self.assertIn("Subí tu orden</a>", band)
-        self.assertNotIn(">Sacar ", band)
-        # el primer turno no se pierde: pasa al rótulo de la banda
-        self.assertIn("Primer turno libre: ", band)
+        self.assertIn(">Sacar ", band)
+        self.assertIn("?slot=", band)
+        self.assertNotIn("Subí tu orden", band)
+        # el rótulo no repite la hora que ya dice el botón
+        self.assertNotIn("Primer turno libre: ", band)
 
     def test_sin_orden_sigue_diciendo_sacar(self):
         s = self._servicio(False)
@@ -103,8 +106,9 @@ class TestTurnosSinHabilitar(unittest.TestCase):
         band = html[html.index('class="mp-band'):]
         band = band[:band.index("</a></div></div>")]
         self.assertIn("No hay turnos disponibles", band)
-        # the availability column's one short date (review 2026-11-15, P21)
-        self.assertIn("Se habilitan desde el vie 13 nov, 08:00", band)
+        # a sentence of its own: the whole date with its month (usability
+        # round 14, J6); the lists keep the short one (review 2026-11-15, P21)
+        self.assertIn("Se habilitan desde el viernes 13 de noviembre, 08:00", band)
         self.assertNotIn("Sacar turno", band)
         self.assertNotIn('class="mp-cta ', band)  # ningún botón lleno
         self.assertIn("Si es una urgencia, llamá al 107 o acercate a la guardia.", band)

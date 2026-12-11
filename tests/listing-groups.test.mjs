@@ -20,13 +20,14 @@ import { fileURLToPath } from "node:url";
 import * as L from "../static/platform/listing.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SRC = readFileSync(join(ROOT, "static/platform/listing.mjs"), "utf8");
+const SRC = readFileSync(join(ROOT, "static/platform/listing.mjs"), "utf8") +
+  "\n" + readFileSync(join(ROOT, "static/platform/listing.css"), "utf8");
 
-test("grupoRow: fecha en tinta fuerte + laboratorio atenuado, separados por ' · '", () => {
+test("grupoRow: fecha en tinta fuerte + laboratorio atenuado, sin ' · ' entre los dos", () => {
   const html = L.grupoRow({ id: "g0", primary: "26 de julio de 2026", secondary: "Laboratorio del Hospital" }, 4);
   assert.match(html, /^<tr class="lst-grp"><th colspan="4">/);
   assert.match(html, /<span class="lst-grp-d">26 de julio de 2026<\/span>/);
-  assert.match(html, /<span class="lst-grp-l"> · Laboratorio del Hospital<\/span>/);
+  assert.match(html, /<span class="lst-grp-l"> Laboratorio del Hospital<\/span>/);
 });
 
 test("grupoRow: sin secondary no deja un ' · ' colgando", () => {

@@ -10,5 +10,7 @@
   "zoonosis.rodent_h": "Prévenir les maladies transmises par les rongeurs",
   "zoonosis.whatsapp_lead": "WhatsApp",
   "zoonosis.nota_default": "C'est un service de santé municipal — les rendez-vous pour les animaux de compagnie ne se prennent pas sur ce portail.",
-  "zoonosis.landline": "Téléphone fixe"
+  "zoonosis.landline": "Téléphone fixe",
+  "zoonosis.nota_mesa": "Tu peux prendre le rendez-vous de stérilisation ici même, au nom du propriétaire : choisis ton chien ou ton chat et le jour. Pour toute autre question, écris-nous sur WhatsApp ou appelle-nous par téléphone.",
+  "zoonosis.book_cta": "Prendre rendez-vous pour une stérilisation"
 }

@@ -31,7 +31,7 @@ import _env  # noqa: E402
 from app.modules.turnos import agenda_print  # noqa: E402
 from app.modules.turnos import doctor_appointments  # noqa: E402
 from app.patient_web import catalog  # noqa: E402
-from app.patient_web import site_availability, site_base, site_doctors  # noqa: E402
+from app.patient_web import site_availability, site_base, site_doctor_schedule, site_doctors  # noqa: E402
 
 # Monday 2026-11-09, 07:00 at the installation: the page's week runs Monday
 # 2026-11-09 to Sunday 2026-11-15.
@@ -122,7 +122,7 @@ class DoctorPageServiceAgendaTest(unittest.TestCase):
     def _semana(self, mid):
         """{weekday (Sunday 0): [(desde, hasta)]} as the page states it."""
         out = {}
-        for fila in site_availability._schedule_lines(self._medico(mid)):
+        for fila in site_doctor_schedule._schedule_lines(self._medico(mid)):
             for d in fila["dias"]:
                 out.setdefault(d, []).append((fila["desde"], fila["hasta"]))
         return {d: sorted(v) for d, v in out.items()}
@@ -142,10 +142,12 @@ class DoctorPageServiceAgendaTest(unittest.TestCase):
 class SinHorasPropias(DoctorPageServiceAgendaTest):
     def test_la_pagina_muestra_las_horas_de_la_agenda_del_servicio(self):
         self.assertEqual(self._semana("sin-horas"), {d: [("08:00", "12:00")] for d in (1, 2, 3, 4, 5)})
-        html = site_availability._schedule_table_html(self._medico("sin-horas"), now=_NOW)
+        html = site_doctor_schedule._schedule_table_html(self._medico("sin-horas"), now=_NOW)
         self.assertIn("Lunes a viernes", html)
-        self.assertIn("8:00 – 12:00", html)
-        self.assertIn("No atiende", html)  # Saturday and Sunday
+        self.assertIn("de 8 a 12", html)
+        # Saturday and Sunday are closed: no line at all (product owner, 2026-11-16)
+        self.assertNotIn("No atiende", html)
+        self.assertNotIn("Sábado", html)
 
     def test_la_pagina_dice_lo_mismo_que_la_agenda(self):
         for mid in ("sin-horas", "con-horas"):
@@ -156,7 +158,7 @@ class SinHorasPropias(DoctorPageServiceAgendaTest):
 class ConHorasQueElServicioReemplaza(DoctorPageServiceAgendaTest):
     def test_la_agenda_del_servicio_manda_sobre_las_horas_propias(self):
         self.assertEqual(self._semana("con-horas"), {d: [("08:00", "12:00")] for d in (1, 2, 3, 4, 5)})
-        html = site_availability._schedule_table_html(self._medico("con-horas"), now=_NOW)
+        html = site_doctor_schedule._schedule_table_html(self._medico("con-horas"), now=_NOW)
         self.assertNotIn("14:00", html)
 
 
@@ -168,12 +170,20 @@ class CerradoYExtraEnLaSemana(DoctorPageServiceAgendaTest):
 
     def test_un_dia_cerrado_no_atiende_y_un_extra_suma_su_ventana(self):
         semana = self._semana("sin-horas")
-        self.assertNotIn(3, semana)  # Wednesday closed
+        # The weekly rows are the REGULAR week (usability round 52, J1): this
+        # Wednesday is closed, the next one opens, so Wednesday stays.
+        self.assertEqual(semana[3], [("08:00", "12:00")])
         self.assertEqual(semana[6], [("10:00", "12:00")])  # the Saturday extra
-        self.assertEqual(semana, self._segun_la_agenda("sin-horas"))
-        html = site_availability._schedule_table_html(self._medico("sin-horas"), now=_NOW)
-        self.assertIn("Miércoles", html)
-        self.assertIn("10:00 – 12:00", html)
+        # The agenda's own day view still closes this Wednesday.
+        agenda = self._segun_la_agenda("sin-horas")
+        self.assertNotIn(3, agenda)
+        self.assertEqual({d: v for d, v in semana.items() if d != 3},
+                         {d: v for d, v in agenda.items() if d != 3})
+        html = site_doctor_schedule._schedule_table_html(self._medico("sin-horas"), now=_NOW)
+        # a closed day never gets a «No atiende» line (product owner, 2026-11-16)
+        self.assertIn("Lunes a viernes", html)
+        self.assertNotIn("No atiende", html)
+        self.assertIn("de 10 a 12", html)
 
     def test_la_cola_del_dia_lee_la_misma_fuente(self):
         m = self._medico("sin-horas")
@@ -225,11 +235,11 @@ class AgendaDelServicioYHorasPropiasParaOtroServicio(DoctorPageServiceAgendaTest
     def test_la_pagina_muestra_la_ventana_de_vacunacion(self):
         semana = self._semana("mixto")
         self.assertEqual(semana[2], [("08:00", "12:00"), ("14:00", "16:00")])
-        filas = site_availability._schedule_lines(self._medico("mixto"))
+        filas = site_doctor_schedule._schedule_lines(self._medico("mixto"))
         martes = [f for f in filas if f["desde"] == "14:00"]
         self.assertEqual([(f["dias"], f["servicio_id"]) for f in martes], [([2], "vacunacion-norte")])
-        html = site_availability._schedule_table_html(self._medico("mixto"), now=_NOW)
-        self.assertIn("14:00 – 16:00", html)
+        html = site_doctor_schedule._schedule_table_html(self._medico("mixto"), now=_NOW)
+        self.assertIn("de 14 a 16", html)
         self.assertIn("Vacunación", html)
 
     def test_una_ventana_de_un_servicio_sin_turnos_no_suma_horas(self):
@@ -242,15 +252,15 @@ class AgendaDelServicioYHorasPropiasParaOtroServicio(DoctorPageServiceAgendaTest
     def test_dos_consultorios_con_la_misma_semana_son_una_franja(self):
         """Two offices booked in the same hours read as one week naming
         both, not as the same strip twice."""
-        html = site_availability._schedule_table_html(self._medico("mismas-horas"), now=_NOW)
+        html = site_doctor_schedule._schedule_table_html(self._medico("mismas-horas"), now=_NOW)
         self.assertEqual(html.count('class="mp-ag-week"'), 1)
         self.assertEqual(html.count('class="mp-ag-office"'), 1)
         self.assertIn('href="/service/pediatria-norte"', html)
         self.assertIn('href="/service/vacunacion-norte"', html)
         # a wrapped phone line never opens with the separator
-        self.assertIn("</a>&nbsp;· <a ", html)
+        self.assertIn("</a>, <a ", html)
         # Eva Ruiz's two weeks differ: two strips, each with its office
-        html = site_availability._schedule_table_html(self._medico("mixto"), now=_NOW)
+        html = site_doctor_schedule._schedule_table_html(self._medico("mixto"), now=_NOW)
         self.assertEqual(html.count('class="mp-ag-week"'), 2)
         self.assertEqual(html.count('class="mp-ag-office"'), 2)
 

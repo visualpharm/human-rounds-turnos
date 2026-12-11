@@ -76,11 +76,10 @@ def _log(msg):
 # Generic machinery — extracted to core/queue_infra.py the day the worker
 # entrypoint (worker.py) became this schema's second consumer; these
 # aliases keep this module's public surface (and its tests) unchanged. The
-# full non-idempotent-DDL/advisory-lock/connector-class reasoning lives on
-# the queue_infra docstrings now.
+# schema (applied by Alembic since 2026-11-30) and connector-class reasoning
+# live on the queue_infra docstrings now.
 _cron_for_interval = queue_infra.cron_for_interval
 ensure_schema = queue_infra.ensure_schema
-_apply_schema_standalone = queue_infra._apply_schema_standalone
 
 
 def register(app, interval_min, cron=None):

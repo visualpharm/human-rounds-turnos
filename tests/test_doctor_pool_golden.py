@@ -26,6 +26,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import unittest
 from copy import deepcopy
 from datetime import datetime
@@ -39,6 +40,7 @@ import _env  # noqa: E402
 _env.process_defaults(TURNOS_FAKE_AI="1")
 
 from app.patient_web import catalog, site_availability, site_base, site_catalog, site_page_service
+from app.patient_web import doctor_photos  # noqa: E402
 from app.modules.turnos import booking_requests, schedule_policy, slot_holds  # noqa: E402
 from app.modules.turnos import booking_queue  # noqa: E402
 from app.admin_panel import admin_appointments  # noqa: E402
@@ -72,8 +74,11 @@ def _world():
     return services, doctors
 
 
-def _patches(doctors):
-    return (patch.object(site_catalog, "_doctors", side_effect=lambda localize=True: deepcopy(doctors)),
+def _patches(doctors, photos_dir):
+    # Portraits uploaded into the checkout's data/ (an e2e run leaves some) would add an
+    # avatar to the desk grid: the golden is recorded with no uploaded portrait.
+    return (patch.object(doctor_photos, "PHOTOS_DIR", photos_dir),
+            patch.object(site_catalog, "_doctors", side_effect=lambda localize=True: deepcopy(doctors)),
             patch.object(catalog, "doctors", side_effect=lambda *a, **k: deepcopy(doctors)),
             patch.object(site_base, "_now_art", return_value=NOW),
             patch.object(site_availability, "_slot_source_info", return_value={}),
@@ -89,13 +94,16 @@ def _who_sees(sid):
     start = html.find('id="service-doctors"')
     if start < 0:
         return []
-    block = html[start:html.find("</ul>", start)]
-    return re.findall(r'href="/doctor/([^"]+)"', block)
+    end = html.find("</table>", start)
+    block = html[start:end if end > 0 else len(html)]
+    # One name link per row; the row's time pill points at the same doctor.
+    return re.findall(r'<a class="lst-linkcell lst-linkcell--av" href="/doctor/([^"]+)"', block)
 
 
 def _record():
     services, doctors = _world()
-    patches = _patches(doctors)
+    photos = tempfile.TemporaryDirectory()
+    patches = _patches(doctors, photos.name)
     for p in patches:
         p.start()
     try:
@@ -123,6 +131,7 @@ def _record():
     finally:
         for p in reversed(patches):
             p.stop()
+        photos.cleanup()
     out = json.loads(json.dumps(out, sort_keys=True, ensure_ascii=False, default=str))
     digest = hashlib.sha256(json.dumps([services, doctors], sort_keys=True, ensure_ascii=False,
                                        default=str).encode()).hexdigest()
@@ -165,7 +174,9 @@ class DoctorPoolSpecification(unittest.TestCase):
 
     def _run(self, doctors):
         service = dict(self.SERVICE)
-        patches = _patches(doctors)
+        photos = tempfile.TemporaryDirectory()
+        self.addCleanup(photos.cleanup)
+        patches = _patches(doctors, photos.name)
         for p in patches:
             p.start()
             self.addCleanup(p.stop)

@@ -18,7 +18,10 @@ recommended pairing: docs/architecture/capacity.md.
 Applied once, from `ops/web_runtime.start_background_services()` (it runs inside the
 app lifespan), because the limiter belongs to the running event loop.
 """
-from app.core import settings
+import os
+import threading
+
+from app.core import config, settings
 
 THREADPOOL_SIZE_DEFAULT = settings.THREADPOOL_SIZE_DEFAULT  # AnyIO's own default, kept explicit
 
@@ -37,3 +40,12 @@ def apply_threadpool_size():
     size = threadpool_size()
     anyio.to_thread.current_default_thread_limiter().total_tokens = size
     return size
+
+
+def subprocess_slots(env_name):
+    """A process-wide semaphore for one kind of heavy child process (pdftoppm, ffmpeg): at most one per CPU,
+    like tesseract's `scan_mask._OCR_SLOTS`, or the whole number in `env_name` when it holds one (never below 1).
+    A call over the limit waits for a slot; the callers' own timeouts count only the process, not the wait."""
+    raw = config.environ_text(env_name)
+    size = int(raw) if raw.isdigit() and int(raw) >= 1 else (os.cpu_count() or 1)
+    return threading.BoundedSemaphore(size)

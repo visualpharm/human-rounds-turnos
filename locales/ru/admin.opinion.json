@@ -1,0 +1,16 @@
+{
+  "_comment": "The panel's «Tu opinión» screen (static/platform/admin-opinion.mjs).",
+  "admin.opinion.title": "Твоё мнение",
+  "admin.opinion.button": "Твоё мнение",
+  "admin.opinion.screenshot": "Прикрепить снимок экрана",
+  "admin.opinion.label": "Чего тебе не хватает? Что бы ты хотел(а), чтобы система умела делать?",
+  "admin.opinion.placeholder": "Пожалуйста, не указывай данные пациентов.",
+  "admin.opinion.send": "Отправить",
+  "admin.opinion.sending": "Отправка…",
+  "admin.opinion.thanks": "Спасибо, мы всё прочитаем.",
+  "admin.opinion.another": "Написать ещё",
+  "admin.opinion.retry": "Повторить",
+  "admin.opinion.err_message": "Напиши несколько слов, чтобы можно было отправить.",
+  "admin.opinion.err_limit": "Ты уже отправил(а) несколько сообщений. Попробуй позже.",
+  "admin.opinion.err_generic": "Не удалось отправить. Попробуй ещё раз."
+}

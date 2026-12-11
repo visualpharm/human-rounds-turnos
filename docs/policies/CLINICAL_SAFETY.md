@@ -74,7 +74,7 @@ even if the HSI push fails.
 - **Catalog-constrained output.** Suggested diagnoses and exams are limited to
   the specialty's catalog ids (`app/modules/intake/intake_catalog.py`); an
   unknown id is dropped.
-- **One model, one reading.** Gemini 3 Flash via OpenRouter; the backup key
+- **One model, one reading.** GLM 5.3 Flash via OpenRouter; the backup key
   (`OPENROUTER_API_KEY_BACKUP`) is for availability, not second opinions.
   Costs and failures are journaled (`ai_costs`, `app/ai/ai_health.py`).
 - **Abuse guards.** Per-IP limits and cooldowns on the AI endpoints

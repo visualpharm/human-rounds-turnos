@@ -28,6 +28,7 @@ case "$1" in
   scripts/check_unittest_coverage.py)
     shift; exec "$REAL_PYTHON" "$REAL_GUARD" "$@" ;;
   scripts/audit_cassettes.py) echo "cassette audit passed"; exit 0 ;;
+  scripts/run_reference_pack.py) echo "reference pack: skipped (fake)"; exit 0 ;;
   scripts/coverage_floor.py) echo "coverage floor OK (fake): $*"; exit 0 ;;
 esac
 if [[ "$*" == *test_*_cassette.py* ]]; then
@@ -88,7 +89,7 @@ if [[ "$UNEXPECTED_SKIP" == 1 ]]; then echo "OK (skipped=1)"; else echo OK; fi
                            ("CI", "GITLAB_CI", "GITHUB_ACTIONS", "TURNOS_REQUIRE_COVERAGE"))
             backend_ran = tools or not required  # required + no coverage.py: the surface fails first
             expected = {"backend.log", "frontend.log", "routes.log", "cassette-replay.log",
-                        "cassette-audit.log", "e2e.log"}
+                        "cassette-audit.log", "reference-pack.log", "e2e.log"}
             if backend_ran:
                 expected.add("backend-results.json")
                 self.assertIn("FIRST_BACKEND_EVIDENCE", (runs[0] / "backend.log").read_text())

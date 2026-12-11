@@ -33,57 +33,95 @@ const DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const GETDAY = [1, 2, 3, 4, 5, 6, 0];
 
 function dayName(pos) { return T("date.day." + DAY_KEYS[pos], null, DIAS[pos]); }
-function fmt(min) { return Math.floor(min / 60) + ":" + (min % 60 < 10 ? "0" : "") + (min % 60); }
+// «08:00», the one hour formatter of the patient site (hours.mjs), never a
+// copy here (demo review 2026-11-16: «8:00» here, «08:00» everywhere else).
+const fmt = Hours.hora;
 
 function horas(list) {
   const sorted = (list || []).slice().sort((a, b) => a.start - b.start);
-  if (sorted.length === 1 && sorted[0].end == null) {
-    return [T("date.at_cap", null, "A las") + " " + fmt(sorted[0].start)];
-  }
-  return sorted.map((op) => op.end != null ? fmt(op.start) + " – " + fmt(op.end) : fmt(op.start));
+  // «08:00 (odontopediatría)»: who an opening is for stays next to it (round 21, J4)
+  const nota = (op) => op.nota ? " (" + op.nota + ")" : "";
+  return sorted.map((op) => (op.end != null ? Hours.ventana(op.start, op.end) : fmt(op.start)) + nota(op));
 }
 
-function bloques(week) {
-  const out = [];
-  for (let i = 0; i < 7; i++) {
-    const hs = horas((week || {})[GETDAY[i]]);
-    const k = hs.join("|");
-    if (out.length && out[out.length - 1].k === k) out[out.length - 1].hasta = i;
-    else out.push({ k, desde: i, hasta: i, horas: hs });
+// One hour that opens and names no closing time: its line is the catalog's
+// whole phrase, «Martes, a las 14:00» (`frase`).
+function unaSola(list) { return (list || []).length === 1 && list[0].end == null; }
+
+// A block as a phrase: «Lunes a viernes, de 8 a 12», and for one hour with no
+// closing time the whole catalog entry `date.day_at` with its day and its hour
+// as placeholders — the key the server says the same line from
+// (site_schedule._line_phrase). Never a translated word glued to an hour: a
+// language that says the hour first moves both pieces (round 27 review).
+function frase(b, day, hours) {
+  if (b.solo) return T("date.day_at", { day: day, time: hours }, "{day}, a las {time}");
+  return day + ", " + hours;
+}
+
+// [0, 1, 2, 4] (Monday-first positions) -> "Lunes a miércoles y viernes":
+// runs of three or more contract with "a", the rest are listed; Spanish
+// lowercases every name after the first. Twin of the server's
+// site_schedule._days_text, so the doctor card and this grid say it alike.
+function diasTexto(pos) {
+  const tramos = [];
+  for (const p of pos) {
+    const last = tramos[tramos.length - 1];
+    if (last && p === last[last.length - 1] + 1) last.push(p);
+    else tramos.push([p]);
   }
-  return out.map((b) => {
-    const esGram = activeLang() === "es";
-    let endName = dayName(b.hasta);
-    if (esGram) endName = endName.charAt(0).toLowerCase() + endName.slice(1);
-    return {
-      label: b.desde === b.hasta ? dayName(b.desde) : dayName(b.desde) + " " + T("date.to", null, "a ") + endName,
-      dias: b.hasta - b.desde + 1,
-      horas: b.horas,
-    };
-  });
+  // mid-phrase lowercase follows the language's own casing of a weekday, like
+  // the server's _days_text and listing.mjs (Spanish/French yes, English/German
+  // no — German has a day article and still capitalises, round 32, J7)
+  const lower = Hours.lowersWeekdays();
+  const nombre = (p, first) => {
+    const n = dayName(p);
+    return lower && !first ? n.charAt(0).toLowerCase() + n.slice(1) : n;
+  };
+  const partes = [];
+  for (const t of tramos) {
+    if (t.length >= 3) {
+      partes.push(nombre(t[0], !partes.length) + " " + T("date.to", null, "a ").trim() + " " + nombre(t[t.length - 1], false));
+    } else for (const p of t) partes.push(nombre(p, !partes.length));
+  }
+  if (partes.length === 1) return partes[0];
+  return partes.slice(0, -1).join(", ") + " " + T("date.and", null, "y ").trim() + " " + partes[partes.length - 1];
+}
+
+// Only the days with hours, one line per set of hours: days with the same
+// hours share a line whether they follow each other or not, lines in the
+// order of their first day. A closed day has no line at all (the product
+// owner, 2026-11-16: «when he does not see patients, show nothing»).
+function bloques(week) {
+  const porHoras = new Map();
+  for (let i = 0; i < 7; i++) {
+    const dia = (week || {})[GETDAY[i]];
+    const hs = horas(dia);
+    if (!hs.length) continue;
+    const solo = unaSola(dia);
+    const k = hs.join("|") + (solo ? "|solo" : "");
+    if (!porHoras.has(k)) porHoras.set(k, { pos: [], horas: hs, solo });
+    porHoras.get(k).pos.push(i);
+  }
+  // `solo` only on the block that is one: every other block keeps its shape
+  return [...porHoras.values()].map((b) => Object.assign(
+    { label: diasTexto(b.pos), horas: b.horas }, b.solo ? { solo: true } : null));
 }
 
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+// One card, one line per set of hours, «Lunes a viernes · 08:00 – 13:00»,
+// the same lines as the doctor card (site_shell .mp-ag-l). Full width on a
+// phone like the cards around it; capped on a wide screen, so one short line
+// no longer sits in a box that spans 1440 (demo review 2026-11-16).
 const CSS =
-  ".sem-t{margin:30px 0 10px;font-size:17px;font-weight:650;letter-spacing:-.01em;color:var(--text);}" +
-  ".sem-grid{display:grid;border:1px solid var(--border);border-radius:13px;background:var(--panel);overflow:hidden;}" +
-  ".sem-b{padding:14px 16px;border-left:1px solid var(--border);min-width:0;}" +
-  ".sem-b:first-child{border-left:0;}" +
-  ".sem-d{font-size:15.5px;font-weight:650;letter-spacing:-.01em;color:var(--text);}" +
-  ".sem-hs{margin-top:5px;display:flex;flex-direction:column;gap:2px;}" +
-  ".sem-h{font-size:15px;color:var(--text-2);font-variant-numeric:tabular-nums;}" +
-  ".sem-h--off{color:var(--text-3);}" +
-  "@container stzc-page (max-width:900px){" +
-  ".sem-grid{display:flex;flex-direction:column;}" +
-  ".sem-b{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,1.4fr);align-items:baseline;gap:18px;border-left:0;border-top:1px solid var(--border);padding:11px 15px;}" +
-  ".sem-b:first-child{border-top:0;}.sem-hs{margin:0;text-align:left;}}" +
-  "@media(max-width:640px){" +
-  ".sem-grid{display:flex;flex-direction:column;}" +
-  ".sem-b{display:flex;align-items:baseline;justify-content:space-between;gap:14px;border-left:0;border-top:1px solid var(--border);padding:11px 15px;}" +
-  ".sem-b:first-child{border-top:0;}.sem-hs{margin:0;text-align:right;}}";
+  ".sem-t{margin:30px 0 10px;font-size:var(--fs-body);font-weight:650;letter-spacing:-.01em;color:var(--text);}" +
+  ".sem-grid{display:grid;gap:2px;box-sizing:border-box;max-width:30rem;" +
+  "padding:14px 18px;border:1px solid var(--border);border-radius:13px;background:var(--panel);}" +
+  ".sem-b{font-size:var(--fs-body);line-height:1.45;color:var(--text);}" +
+  // Hours are key data: full ink (hr-patient r2 #3).
+  ".sem-h{font-variant-numeric:tabular-nums;white-space:nowrap;}";
 
 function ensureCss(doc) {
   if (doc.getElementById("sem-css")) return;
@@ -97,17 +135,20 @@ function render(el, parseSchedule = Hours.parse) {
   if (!el || typeof parseSchedule !== "function") return false;
   const week = parseSchedule(el.getAttribute("data-horario"));
   if (!week) return false;
-  ensureCss(el.ownerDocument);
   const bs = bloques(week);
-  const cols = bs.map((b) => b.dias + "fr").join(" ");
+  if (!bs.length) return false;
+  ensureCss(el.ownerDocument);
   const titulo = el.getAttribute("data-titulo");
+  // the dot sticks to the text before it: a wrapped line never opens with «·»
   el.innerHTML = (titulo ? '<h2 class="sem-t">' + esc(titulo) + "</h2>" : "") +
-    '<div class="sem-grid" style="grid-template-columns:' + cols + '">' +
-    bs.map((b) => '<div class="sem-b"><div class="sem-d">' + esc(b.label) +
-      '</div><div class="sem-hs">' + (b.horas.length
-        ? '<div class="sem-h">' + esc(b.horas.join(", ")) + "</div>"
-        : '<div class="sem-h sem-h--off">' + esc(T("date.closed", null, "No atiende")) + "</div>") +
-      "</div></div>").join("") + "</div>";
+    '<div class="sem-grid">' +
+    // the phrase is the catalog's: its own text is escaped, then the two
+    // pieces take their markup
+    bs.map((b) => '<div class="sem-b">' + esc(frase(b, "\u0001", "\u0002"))
+      .replace("\u0001", () => '<span class="sem-d">' + esc(b.label) + "</span>")
+      .replace("\u0002", () => '<span class="sem-h">' + esc(b.horas.join(", ")) + "</span>") +
+      "</div>").join("") +
+    "</div>";
   return true;
 }
 

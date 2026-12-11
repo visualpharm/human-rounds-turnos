@@ -207,17 +207,26 @@ test("native Account labels name and focus every direct control across register,
 
   await page.setViewportSize({ width: 360, height: 844 });
   await page.goto("/account?mode=register", { waitUntil: "load", timeout: 20000 });
+  // Sign-up is three short steps; each one's controls are checked while it is open.
   for (const [name, id, options] of [
-    ["DNI", "sc-dni"], ["Nombre", "sc-nombre"], ["Apellido", "sc-apellido"],
-    ["Nacimiento", "sc-nac"], ["Domicilio", "sc-dom-calle"],
-    ["Localidad", "sc-dom-loc", { dismissPicker: true }], ["Código postal", "sc-dom-cp"],
-    ["Teléfono", "sc-contacto"], ["Email", "sc-email"], ["Contraseña", "sc-pass"],
+    ["DNI", "sc-dni"], ["Nombre", "sc-nombre"], ["Apellido", "sc-apellido"], ["Nacimiento", "sc-nac"],
   ]) await assertNativeLabel(page, name, id, options);
 
   const sex = page.getByRole("radiogroup", { name: /Sexo/ });
   await expect(sex).toHaveAttribute("id", "sc-sexo-seg");
   expect(await page.locator('label[for="sc-sexo-seg"]').count(),
     "the composite radiogroup must use aria-labelledby, never a label for a non-control").toBe(0);
+
+  await page.locator("#sc-dni").fill("30111222");
+  await page.locator('.sc-step[data-step="1"] .sc-step-next').click();
+  for (const [name, id, options] of [
+    ["Domicilio", "sc-dom-calle"],
+    ["Localidad", "sc-dom-loc", { dismissPicker: true }], ["Código postal", "sc-dom-cp"],
+  ]) await assertNativeLabel(page, name, id, options);
+  await page.locator('.sc-step[data-step="2"] .sc-step-next').click();
+  for (const [name, id, options] of [
+    ["Teléfono", "sc-contacto"], ["Email", "sc-email"], ["Contraseña", "sc-pass"],
+  ]) await assertNativeLabel(page, name, id, options);
   const generator = page.locator("#sc-genbtn");
   const box = await stableBox(generator, "password generator");
   expect(box && box.height, "password generator must be at least a 44px phone target").toBeGreaterThanOrEqual(44);
@@ -271,11 +280,15 @@ test("wizard keeps the chosen slot visible while Account is delayed, then paints
 
   const whileDelayed = await page.evaluate(() => ({
     summary: (document.querySelector(".wz-booking-summary")?.innerText || "").trim(),
+    // The form's place keeps saying it is on its way, never a blank box
+    // (no-flash, 2026-11-19).
+    waiting: (document.querySelector("#wz-auth .wz-spin")?.innerText || "").trim(),
     dni: !!document.getElementById("sc-dni"),
     legacyGlobal: typeof window.SanaAccount,
   }));
   expect(whileDelayed.summary).toMatch(/Medicina general/);
   expect(whileDelayed.summary.length, "the chosen slot summary must stay visible while Account is held").toBeGreaterThan(0);
+  expect(whileDelayed.waiting, "the form's place says it is loading while Account is held").not.toBe("");
   expect(whileDelayed.dni).toBe(false);
   expect(whileDelayed.legacyGlobal).toBe("undefined");
 
@@ -292,7 +305,9 @@ test("wizard keeps the chosen slot visible while Account is delayed, then paints
 
   const failContext = await newContext({ viewport: { width: 1280, height: 900 } });
   const failPage = await failContext.newPage();
-  await failPage.route("**/static/platform/account-form.*.mjs", async (route) => {
+  // Both attempts: the page retries a module that did not arrive once, at
+  // the same URL with ?retry=1 (site_listing._TURNOS_BOOT_JS importUrl).
+  await failPage.route(/\/static\/platform\/account-form\.[a-f0-9]{8}\.mjs(\?.*)?$/, async (route) => {
     await route.abort("failed");
   });
   await failPage.goto(`/service/${SERVICE_ID}/book`, {
@@ -489,7 +504,9 @@ test("English first paint of Account waits for i18n; delayed reset token still r
 
   i18n.releaseModule();
   await navigation;
-  await expect(registerPage.locator("#sc-email")).toBeVisible({ timeout: 15000 });
+  // The email sits in step 3 of the stepped sign-up form, folded until the earlier steps are filled.
+  await expect(registerPage.locator("#sc-email")).toBeAttached({ timeout: 15000 });
+  await expect(registerPage.locator("#sc-nombre")).toBeVisible();
   const html = await registerPage.locator("#cuenta-host").innerHTML();
   expect(html).toMatch(/>Create account</);
   expect(html).not.toMatch(/>Crear cuenta</);

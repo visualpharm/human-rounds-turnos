@@ -13,7 +13,7 @@
 <style>
   :root{--tid-navy:#252d4f;--tid-blue:#0072b8;--tid-blue-dark:#005a93;--tid-gold:#f9d45c;--tid-ink:#1f2937;--tid-muted:#52606d;--tid-line:#d9e1e8;--tid-surface:#fff;--tid-soft:#f4f7fa;--tid-warn:#fff3cd;--tid-warn-line:#e7c35c;--tid-danger:#b42318;--tid-focus:rgba(0,114,184,.25);}
   *{box-sizing:border-box;}
-  body{margin:0;background:var(--tid-soft);color:var(--tid-ink);font-family:Montserrat,Arial,sans-serif;font-size:15px;line-height:1.5;}
+  body{margin:0;background:var(--tid-soft);color:var(--tid-ink);font-family:Montserrat,Arial,sans-serif;font-size:16px;line-height:1.5;}
   .tid-govbar{min-height:12px;background:var(--tid-navy);}
   .tid-top{background:var(--tid-surface);border-bottom:4px solid var(--tid-gold);}
   .tid-top-inner,.tid-wrap{width:100%;max-width:1400px;margin:0 auto;padding-inline:24px;}
@@ -21,23 +21,23 @@
   .tid-argentina-mark{display:block;width:166px;height:auto;max-height:39px;}
   .tid-agency{min-height:36px;padding-left:20px;border-left:1px solid var(--tid-line);display:flex;flex-direction:column;justify-content:center;}
   .tid-agency strong{color:var(--tid-navy);font-family:Merriweather,Georgia,serif;font-size:16px;line-height:1.16;}
-  .tid-agency span{color:var(--tid-muted);font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;}
+  .tid-agency span{color:var(--tid-muted);font-size:16px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;}
   .tid-wrap{padding-top:34px;padding-bottom:72px;}
   .tid-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:24px;margin:0 0 22px;}
   .tid-head-copy{max-width:720px;min-width:0;}
-  .tid-h1{font-family:Merriweather,Georgia,serif;font-size:clamp(29px,4.2vw,42px);line-height:1.16;letter-spacing:-.02em;margin:0 0 9px;color:var(--tid-navy);}
+  .tid-h1{font-family:Merriweather,Georgia,serif;font-size:36px;line-height:1.16;letter-spacing:-.02em;margin:0 0 9px;color:var(--tid-navy);}
   .tid-lede{font-size:16px;line-height:1.55;color:var(--tid-muted);margin:0;}
   .tid-actions{display:flex;flex-wrap:nowrap;justify-content:flex-end;align-items:stretch;gap:10px;}
-  .tid-btn{border:1px solid var(--tid-blue);border-radius:4px;background:var(--tid-surface);color:var(--tid-blue);font:700 13px Montserrat,Arial,sans-serif;padding:11px 15px;min-height:44px;cursor:pointer;white-space:nowrap;}
+  .tid-btn{border:1px solid var(--tid-blue);border-radius:4px;background:var(--tid-surface);color:var(--tid-blue);font:700 16px Montserrat,Arial,sans-serif;padding:11px 15px;min-height:44px;cursor:pointer;white-space:nowrap;}
   .tid-btn:hover{border-color:var(--tid-blue-dark);background:#eef7fc;color:var(--tid-blue-dark);}
   .tid-btn--primary{background:var(--tid-blue);border-color:var(--tid-blue);color:#fff;}
   .tid-btn--primary:hover{background:var(--tid-blue-dark);border-color:var(--tid-blue-dark);color:#fff;}
   .tid-btn:disabled{opacity:.58;cursor:wait;}
-  .tid-note{margin:0 0 20px;padding:14px 16px;border:1px solid var(--tid-warn-line);border-radius:4px;background:var(--tid-warn);color:#594800;font-size:14px;line-height:1.55;}
+  .tid-note{margin:0 0 20px;padding:14px 16px;border:1px solid var(--tid-warn-line);border-radius:4px;background:var(--tid-warn);color:#594800;font-size:16px;line-height:1.55;}
   .tid-note strong{color:#3c3100;}
   .tid-table-wrap{overflow-x:auto;border:1px solid var(--tid-line);border-radius:4px;background:var(--tid-surface);box-shadow:0 2px 8px rgba(32,42,70,.08);}
-  .tid-table{width:100%;min-width:1120px;border-collapse:collapse;font-size:13px;}
-  .tid-table th{padding:12px 13px;text-align:left;font-size:13px;line-height:1.25;color:#fff;font-weight:700;border-bottom:1px solid var(--tid-navy);background:var(--tid-navy);white-space:nowrap;text-transform:uppercase;letter-spacing:.025em;}
+  .tid-table{width:100%;min-width:1120px;border-collapse:collapse;font-size:16px;}
+  .tid-table th{padding:12px 13px;text-align:left;font-size:16px;line-height:1.25;color:#fff;font-weight:700;border-bottom:1px solid var(--tid-navy);background:var(--tid-navy);white-space:nowrap;text-transform:uppercase;letter-spacing:.025em;}
   .tid-table td{padding:13px;border-bottom:1px solid var(--tid-line);color:var(--tid-ink);white-space:nowrap;vertical-align:middle;}
   .tid-table tbody tr:last-child td{border-bottom:0;}
   .tid-table tbody tr:hover{background:#eff7fc;}
@@ -47,26 +47,26 @@
   .tid-person:hover .tid-person-name{filter:brightness(1.08);}
   .tid-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;}
   .tid-muted{color:var(--tid-muted);}
-  .tid-link{border:0;background:none;color:var(--tid-blue);font:700 13px Montserrat,Arial,sans-serif;padding:7px 0;min-width:44px;min-height:44px;cursor:pointer;}
+  .tid-link{border:0;background:none;color:var(--tid-blue);font:700 16px Montserrat,Arial,sans-serif;padding:7px 0;min-width:44px;min-height:44px;cursor:pointer;}
   .tid-link:hover{filter:brightness(1.08);}
   .tid-empty{padding:32px 18px!important;text-align:center;color:var(--tid-muted)!important;}
-  .tid-msg{min-height:22px;margin:12px 0 0;font-size:14px;color:var(--tid-muted);}
+  .tid-msg{min-height:22px;margin:12px 0 0;font-size:16px;color:var(--tid-muted);}
   .tid-msg.err{color:var(--tid-danger);}
   .tid-load-slow:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:12px 0 0;}
   .tid-load-slow .screen-load-late-text{font-size:16px;color:var(--tid-ink);}
   .tid-dialog{width:min(680px,calc(100vw - 28px));border:1px solid var(--tid-line);border-radius:4px;padding:0;background:var(--tid-surface);color:var(--tid-ink);box-shadow:0 26px 70px rgba(32,42,70,.28);}
   .tid-dialog::backdrop{background:rgba(22,31,56,.56);}
   .tid-form{padding:25px 26px 22px;}
-  .tid-form h2{font-family:Merriweather,Georgia,serif;font-size:22px;letter-spacing:-.015em;margin:0 0 5px;color:var(--tid-navy);}
-  .tid-form>p{margin:0 0 20px;color:var(--tid-muted);font-size:14px;line-height:1.45;}
+  .tid-form h2{font-family:Merriweather,Georgia,serif;font-size:28px;letter-spacing:-.015em;margin:0 0 5px;color:var(--tid-navy);}
+  .tid-form>p{margin:0 0 20px;color:var(--tid-muted);font-size:16px;line-height:1.45;}
   .tid-grid{display:grid;grid-template-columns:1fr 1fr;gap:15px 18px;}
   .tid-field{display:flex;flex-direction:column;gap:6px;min-width:0;}
   .tid-field--wide{grid-column:1/-1;}
-  .tid-field label{font-size:13px;font-weight:700;color:var(--tid-ink);}
+  .tid-field label{font-size:16px;font-weight:700;color:var(--tid-ink);}
   .tid-in{width:100%;min-height:44px;border:1px solid #8291a4;border-radius:4px;background:var(--tid-surface);color:var(--tid-ink);font:400 16px Montserrat,Arial,sans-serif;padding:10px 12px;}
   .tid-in:focus{outline:0;border-color:var(--tid-blue);box-shadow:0 0 0 3px var(--tid-focus);}
   .tid-form-actions{display:flex;align-items:center;justify-content:flex-end;gap:17px;margin-top:23px;padding-top:18px;}
-  .tid-footer{max-width:1400px;margin:0 auto;padding:0 24px 30px;color:var(--tid-muted);font-size:13px;}
+  .tid-footer{max-width:1400px;margin:0 auto;padding:0 24px 30px;color:var(--tid-muted);font-size:16px;}
   .tid-footer p{margin:0;padding-top:18px;border-top:1px solid var(--tid-line);}
   @media(max-width:1167px){
     .tid-table-wrap{overflow:visible;}
@@ -75,7 +75,7 @@
     .tid-table tbody tr{padding:15px 16px 14px;border-bottom:1px solid var(--tid-line);}
     .tid-table tbody tr:last-child{border-bottom:0;}
     .tid-table td{padding:3px 0;border:0;white-space:normal;}
-    .tid-table td::before{display:inline-block;min-width:94px;color:var(--tid-muted);font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.025em;}
+    .tid-table td::before{display:inline-block;min-width:94px;color:var(--tid-muted);font-size:16px;font-weight:700;text-transform:uppercase;letter-spacing:.025em;}
     .tid-table td:nth-child(1)::before{content:"DNI";}
     .tid-table td:nth-child(2)::before{content:"{{ t('account.testauth.col_nombre', 'Nombre') }}";}
     .tid-table td:nth-child(3)::before{content:"{{ t('account.testauth.col_apellido', 'Apellido') }}";}
@@ -94,7 +94,7 @@
     .tid-top-inner{height:70px;gap:14px;}
     .tid-argentina-mark{width:142px;}
     .tid-agency{padding-left:14px;}
-    .tid-agency strong{font-size:14px;}
+    .tid-agency strong{font-size:16px;}
     .tid-wrap{padding-top:26px;padding-bottom:44px;}
     .tid-head{grid-template-columns:1fr;align-items:flex-start;gap:17px;}
     .tid-actions{justify-content:flex-start;}
@@ -104,6 +104,7 @@
     .tid-form{padding:21px 18px 18px;}
   }
   @media(max-width:520px){
+    .tid-h1{font-size:28px;}
     .tid-actions{display:grid;grid-template-columns:1fr;width:100%;}
     .tid-actions .tid-btn{width:100%;}
   }

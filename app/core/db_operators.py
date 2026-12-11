@@ -260,14 +260,24 @@ def operator_claim_portal(email, portal_user_id, cuit):
 
     None — and nothing written — when no active operator or more than one has
     that email, when the only one is already bound to another portal account,
-    or when the account id or the CUIT is already someone else's (the unique
-    indexes decide a race)."""
+    or when the account id is already someone else's (the unique indexes
+    decide a race).
+
+    A CUIT recorded on ANOTHER account is a stale copy: the portal holds one
+    validated CUIT per portal account, and this one holds it now (it was
+    corrected away from the other). The copy is dropped — the other account
+    keeps its portal binding, its role and its access; only the record goes,
+    and its own next login records its current CUIT — so the real owner is
+    not locked out (Salud fixed it by hand, 2026-11-18). The CUIT itself
+    never opens an account. Each change appends a row to
+    `portal_binding_events` in the same transaction."""
     email = str(email or "").strip()
     portal_user_id = str(portal_user_id or "")
     cuit = str(cuit or "")
     if not email or not portal_user_id or not re.fullmatch(r"[0-9]{11}", cuit):
         return None
     from psycopg.errors import UniqueViolation
+    from app.core import portal_binding
     t = sm.operators
     try:
         with db._connect() as conn, conn.cursor() as cur:
@@ -276,14 +286,61 @@ def operator_claim_portal(email, portal_user_id, cuit):
             if len(rows) != 1 or rows[0].get("portal_user_id"):
                 return None
             row = rows[0]
+            _release_cuit(cur, cuit, row["id"], portal_user_id)
             if sqlcore.run(cur, sa.update(t).values(portal_user_id=portal_user_id, cuit=cuit).where(
                     t.c.id == row["id"], t.c.portal_user_id.is_(None))).rowcount != 1:
+                conn.rollback()
                 return None
+            portal_binding.record(cur, portal_binding.STAFF, "bound", username=row["usuario"],
+                                  portal_user_id=portal_user_id, cuit=cuit)
             row.update(portal_user_id=portal_user_id, cuit=cuit)
             _with_access(cur, [row])
             return row
     except UniqueViolation:
         return None
+
+
+def _release_cuit(cur, cuit, keep_id, portal_user_id):
+    """Drop the stale copy of `cuit` from every account other than `keep_id`,
+    one `cuit_released` row each (the portal account that holds it now is
+    `portal_user_id`)."""
+    from app.core import portal_binding
+    t = sm.operators
+    for other in sqlcore.run(cur, sa.update(t).values(cuit=sa.null()).where(
+            t.c.cuit == cuit, t.c.id != keep_id).returning(t.c.username)).fetchall():
+        portal_binding.record(cur, portal_binding.STAFF, "cuit_released", username=other["username"],
+                              portal_user_id=portal_user_id, cuit=cuit)
+
+
+def operator_follow_cuit(usuario, portal_user_id, cuit):
+    """The portal now says another CUIT for the portal account bound to
+    `usuario` (a validation corrected on the portal): record it, dropping a
+    stale copy on another account (see operator_claim_portal). The binding,
+    the role and the access do not change — they were never the CUIT's.
+    True when the record changed; False when nothing was to change or the
+    account is no longer bound to that portal account."""
+    portal_user_id = str(portal_user_id or "")
+    cuit = str(cuit or "")
+    if not usuario or not portal_user_id or not re.fullmatch(r"[0-9]{11}", cuit):
+        return False
+    from psycopg.errors import UniqueViolation
+    from app.core import portal_binding
+    t = sm.operators
+    try:
+        with db._connect() as conn, conn.cursor() as cur:
+            row = sqlcore.run(cur, sa.select(t.c.id, t.c.cuit).where(
+                t.c.username == usuario, t.c.portal_user_id == portal_user_id).with_for_update()).fetchone()
+            if row is None or row["cuit"] == cuit:
+                return False
+            _release_cuit(cur, cuit, row["id"], portal_user_id)
+            sqlcore.run(cur, sa.update(t).values(cuit=cuit).where(t.c.id == row["id"]))
+            portal_binding.record(cur, portal_binding.STAFF, "cuit_changed", username=usuario,
+                                  portal_user_id=portal_user_id, cuit=cuit,
+                                  previous=portal_binding.cuit_hash(row["cuit"]))
+            return True
+    except UniqueViolation:
+        # Another login moved the same CUIT at this very moment; the next login settles it.
+        return False
 
 
 def operator_unbind_portal(usuario):

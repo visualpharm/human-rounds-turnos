@@ -275,7 +275,10 @@ class TestMcpOauth(unittest.TestCase):
         with open(os.path.join(ROOT, "static", "platform", "account.mjs"), encoding="utf-8") as f:
             src = f.read()
         self.assertIn('class="dcard-p acc-mcp-lede"', src)
-        self.assertEqual(src.count('class="acc-sec-s acc-mcp-note"'), 3)
+        self.assertEqual(src.count('class="acc-sec-s acc-mcp-note"'), 2)
+        # The commands of the block are buttons, never links without an address (2026-11-29).
+        self.assertEqual(src.count('class="acc-btn2"'), 4)
+        self.assertNotIn('<a class="stz-link" id="acc-mcp-', src)
         self.assertIn("En ChatGPT pegá el servidor y elegí «OAuth».", src)
         self.assertNotIn("sin token.", src)
 

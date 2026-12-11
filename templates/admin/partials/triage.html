@@ -1,0 +1,23 @@
+{#
+  templates/admin/partials/triage.html — the Jinja mirror of THE triage chip.
+
+  An interview's triage level (ROJO, NARANJA, AMARILLO, VERDE on the wire) is
+  drawn once, by triajeHtml() of static/platform/format.mjs: one level → word
+  map, one chip (`.queue-triage--<level>`, admin-direct.css). A screen whose
+  page is rendered on the server takes the SAME markup from this macro; it
+  never writes the chip itself.
+
+  `triage` mirrors `triajeHtml` byte for byte; tests/admin-triage-one-source.test.mjs
+  renders both with the same levels and compares them. An unknown level draws
+  nothing.
+#}
+{%- macro triage(level) -%}
+{%- set key = ('' if level is none else level|string)|upper -%}
+{%- if key == 'ROJO' -%}{%- set word = t('admin.queue.triage.rojo', 'Rojo') -%}
+{%- elif key == 'NARANJA' -%}{%- set word = t('admin.queue.triage.naranja', 'Naranja') -%}
+{%- elif key == 'AMARILLO' -%}{%- set word = t('admin.queue.triage.amarillo', 'Amarillo') -%}
+{%- elif key == 'VERDE' -%}{%- set word = t('admin.queue.triage.verde', 'Verde') -%}
+{%- else -%}{%- set word = '' -%}
+{%- endif -%}
+{%- if word -%}<span class="queue-triage queue-triage--{{ key|lower }}">{{ word }}</span>{%- endif -%}
+{%- endmacro -%}

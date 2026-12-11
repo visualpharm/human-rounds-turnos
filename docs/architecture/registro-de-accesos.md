@@ -163,9 +163,12 @@ schema. It can now run as a role that only reads and writes data:
 4. After a revision that creates tables, re-running the script is idempotent
    (it re-applies the UPDATE revoke if the table was recreated).
 
-Outside this: the queue's first use (`procrastinate`, only with
-`TURNOS_QUEUE_WORKER`) applies its schema with `DATABASE_URL`: apply that
-schema once as the owner before switching roles. Backup/restore tooling is the
+The queue's schema (`procrastinate`) is part of the same Alembic chain since
+2026-11-30 (revisions 0063/0064), so the owner creates and upgrades it at boot
+like every other table. A database whose queue tables were created earlier by
+the application login (before switching roles) keeps them owned by that login:
+the owner then cannot `ALTER` them — reassign them to the owner
+(`ALTER TABLE ... OWNER TO`) before the upgrade. Backup/restore tooling is the
 operator's and uses its own login.
 
 Tests: `tests/test_clinical_access_log.py`, `tests/test_access_log_routes.py`,

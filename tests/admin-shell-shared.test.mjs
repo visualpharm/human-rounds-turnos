@@ -12,9 +12,10 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SHELL_JS = readFileSync(join(ROOT, 'static', 'root', 'admin-shell.js'), 'utf8');
@@ -214,7 +215,8 @@ function makeTimers() {
     clearTimeout(id) { timeouts.delete(id); },
     setInterval(fn, ms) { const id = seq++; intervals.set(id, { fn, ms }); return id; },
     clearInterval(id) { intervals.delete(id); },
-    fireTimeouts() { [...timeouts.values()].forEach((t) => t.fn()); timeouts.clear(); },
+    // Fires what is pending now; a timer those callbacks schedule stays pending.
+    fireTimeouts() { const due = [...timeouts.values()]; timeouts.clear(); due.forEach((t) => t.fn()); },
   };
 }
 
@@ -223,18 +225,25 @@ const flush = () => new Promise((r) => setTimeout(r, 10));
 // ---------------------------------------------------------------------------
 // admin-shell.js — the toast provider.
 // ---------------------------------------------------------------------------
-async function bootShell() {
+async function bootShell({ globals = {} } = {}) {
   const dom = buildDocument();
   const timers = makeTimers();
+  const windowListeners = {};
+  const reloads = [];
   const sandbox = {
     console, document: dom.document, setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout, setInterval: timers.setInterval,
     clearInterval: timers.clearInterval,
+    location: { reload() { reloads.push(1); } },
+    addEventListener(type, fn) { (windowListeners[type] = windowListeners[type] || []).push(fn); },
+    ...globals,
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(SHELL_JS, sandbox);
-  return { dom, timers, sandbox };
+  // The shell's import() runs on node's own loader, so a test can hand it a
+  // real module file (USE_MAIN_CONTEXT_DEFAULT_LOADER needs no flag).
+  vm.runInContext(SHELL_JS, sandbox, { importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER });
+  return { dom, timers, sandbox, windowListeners, reloads };
 }
 
 test('no toast node exists before the first call; toast() creates it with the announcement contract', async () => {
@@ -250,21 +259,254 @@ test('toast() creates #toast on body with role=status, aria-live=polite, aria-at
   assert.ok(node, 'node created');
   assert.equal(node.parent, dom.body, 'appended to body');
   assert.ok(node.classList.contains('toast'), 'carries the .toast style hook');
-  assert.ok(node.classList.contains('on'), 'visible class applied');
   assert.equal(node.getAttribute('role'), 'status');
   assert.equal(node.getAttribute('aria-live'), 'polite');
   assert.equal(node.getAttribute('aria-atomic'), 'true');
+  timers.fireTimeouts();
+  assert.ok(node.classList.contains('on'), 'visible class applied');
   assert.equal(node.textContent, 'Guardado.');
   assert.equal([...timers.timeouts.values()][0].ms, 2600, 'auto-hide at 2600ms');
 });
 
+// NVDA + Chrome (2026-11-20, «Solicitudes» walk): a live region that enters the
+// page already holding its text is never announced, so the first toast of every
+// page — «Demo de solo lectura…» after a refused «Aprobar» — was silent. The node
+// goes in empty and the message follows a moment later; later toasts are at once.
+test('the first toast enters an empty live region and its text follows; the next ones land at once', async () => {
+  const { dom, timers, sandbox } = await bootShell();
+  sandbox.window.toast('Demo de solo lectura.');
+  const node = dom.document.getElementById('toast');
+  assert.equal(node.textContent, '', 'the live region is in the page before its first message');
+  assert.ok(!node.classList.contains('on'), 'an empty toast is not shown');
+  const [pending] = [...timers.timeouts.values()];
+  assert.ok(pending.ms >= 100 && pending.ms <= 300, `the first message follows shortly, got ${pending.ms}ms`);
+  sandbox.window.toast('Se aprobará en Pediatría.');
+  assert.equal(node.textContent, '', 'a second call while the first is pending waits too');
+  timers.fireTimeouts();
+  assert.equal(node.textContent, 'Se aprobará en Pediatría.', 'the latest message wins');
+  assert.ok(node.classList.contains('on'));
+  timers.fireTimeouts();
+  sandbox.window.toast('Guardado.');
+  assert.equal(node.textContent, 'Guardado.', 'an existing live region takes the text at once');
+  assert.ok(node.classList.contains('on'));
+  // The same words again (a retried action, a second «Copiado»): rewritten over
+  // themselves they say nothing, so the region is cleared and written again.
+  sandbox.window.toast('Guardado.');
+  assert.equal(node.textContent, '', 'a repeated message clears the region first');
+  timers.fireTimeouts();
+  assert.equal(node.textContent, 'Guardado.');
+  assert.ok(node.classList.contains('on'));
+});
+
 test('a missing canonical module stops the screen with a visible reload boundary', async () => {
-  const { dom, sandbox } = await bootShell();
+  const { dom, sandbox, reloads } = await bootShell();
   await assert.rejects(sandbox.window.sanaImportStatic('platform/format.mjs'), /not present/);
   const error = dom.document.getElementById('admin-module-load-error');
   assert.ok(error, 'visible module failure was rendered');
   assert.equal(error.getAttribute('role'), 'alert');
-  assert.match(error.textContent, /Recargá/);
+  assert.equal(error.getAttribute('data-empty-state'), 'error', 'the shared empty state of kind error');
+  assert.deepEqual(error.children[0].children, ['No se pudo cargar esta sección.']);
+  const button = error.querySelector('[data-module-reload]');
+  assert.deepEqual(button.children, ['Recargar']);
+  assert.equal(button.getAttribute('class'), 'btn btn-quiet');
+  await button.dispatch('click');
+  assert.equal(reloads.length, 1, 'the button reloads the page');
+});
+
+// ---------------------------------------------------------------------------
+// A panel module that did not arrive (salud, 2026-11-18: «error loading
+// dynamically imported module: …/static/platform/i18n.mjs» on /admin/cola):
+// one retry at ?retry=1, then the shared failure line with «Recargar»,
+// reported once as a handled load failure. The module below is a real file:
+// it fails its first evaluations the way a browser words a module that did
+// not arrive, and a failed URL keeps failing (as a browser that holds it).
+// ---------------------------------------------------------------------------
+const LOAD_FAILURE = 'Failed to fetch dynamically imported module';
+function flakyModule() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'admin-import-retry-')));
+  const file = join(dir, 'flaky.mjs');
+  writeFileSync(file, `
+    const state = globalThis.__flakyModule;
+    state.evaluations.push(import.meta.url);
+    if (state.failures > 0) { state.failures -= 1; throw new TypeError(state.message + ": " + import.meta.url); }
+    export const loaded = true;
+  `);
+  const state = { evaluations: [], failures: 0, message: LOAD_FAILURE };
+  globalThis.__flakyModule = state;
+  return { url: pathToFileURL(file).href, state, cleanup() { rmSync(dir, { recursive: true, force: true }); delete globalThis.__flakyModule; } };
+}
+
+// Settles the shell's real import, then fires the retry's one-second timer.
+async function fireRetry(timers) {
+  await flush();
+  const delays = [...timers.timeouts.values()].map((t) => t.ms);
+  timers.fireTimeouts();
+  await flush();
+  return delays;
+}
+
+function shellWithModule(flaky, extra = {}) {
+  const reports = [];
+  return bootShell({ globals: {
+    SANA_STATIC: { 'platform/flaky.mjs': flaky.url },
+    sanaClientError: (...args) => reports.push(args),
+    ...extra,
+  } }).then((shell) => ({ ...shell, reports }));
+}
+
+test('a module that did not arrive is asked for once more at ?retry=1 and that URL becomes its own', async () => {
+  const flaky = flakyModule();
+  try {
+    flaky.state.failures = 1;
+    const { dom, sandbox, timers, reports } = await shellWithModule(flaky);
+    const loading = sandbox.window.sanaImportStatic('platform/flaky.mjs');
+    assert.deepEqual(await fireRetry(timers), [1000], 'one retry, a second later');
+    const module = await loading;
+    assert.equal(module.loaded, true);
+    assert.deepEqual(flaky.state.evaluations, [flaky.url, flaky.url + '?retry=1']);
+    assert.equal(sandbox.SANA_STATIC['platform/flaky.mjs'], flaky.url + '?retry=1',
+      'a later import of the name gets the same instance');
+    assert.equal(await sandbox.window.sanaImportStatic('platform/flaky.mjs'), module);
+    assert.equal(dom.document.getElementById('admin-module-load-error'), null, 'nothing to say');
+    assert.deepEqual(reports, []);
+  } finally { flaky.cleanup(); }
+});
+
+test('a retry that fails too shows the failure line, in the page language, and reports it once as a load', async () => {
+  const flaky = flakyModule();
+  try {
+    flaky.state.failures = 2;
+    const catalog = { 'admin.system.common.load_error': "Couldn't load this section.", 'admin.content.common.reload': 'Reload' };
+    const { dom, sandbox, timers, reports } = await shellWithModule(flaky, { SANA_I18N: { catalog } });
+    const loading = sandbox.window.sanaImportStatic('platform/flaky.mjs');
+    loading.catch(() => {});
+    await fireRetry(timers);
+    const error = await loading.then(() => null, (e) => e);
+    assert.match(error.message, /Failed to fetch dynamically imported module/);
+    assert.equal(error.sanaModuleLoad, true, 'marked for sanaQuietLoad');
+    assert.equal(flaky.state.evaluations.length, 2, 'exactly one retry');
+    assert.equal(sandbox.SANA_STATIC['platform/flaky.mjs'], flaky.url, 'a failed retry publishes nothing');
+    const line = dom.document.getElementById('admin-module-load-error');
+    assert.deepEqual(line.children[0].children, ['Couldn&#39;t load this section.'], 'the catalog text, escaped into the markup');
+    assert.deepEqual(line.querySelector('[data-module-reload]').children, ['Reload']);
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0][0], 'load');
+    assert.equal(reports[0][2], 'platform/flaky.mjs');
+  } finally { flaky.cleanup(); }
+});
+
+test('an error that is not a missing module is not retried and is reported as an error, not a load', async () => {
+  const flaky = flakyModule();
+  try {
+    flaky.state.failures = 1;
+    flaky.state.message = 'ReferenceError: x is not defined';
+    const { dom, sandbox, timers, reports } = await shellWithModule(flaky);
+    await assert.rejects(sandbox.window.sanaImportStatic('platform/flaky.mjs'), /not defined/);
+    assert.equal(timers.timeouts.size, 0, 'no retry timer');
+    assert.equal(flaky.state.evaluations.length, 1);
+    assert.ok(dom.document.getElementById('admin-module-load-error'));
+    assert.deepEqual(reports.map((r) => [r[0], r[2]]), [['error', 'platform/flaky.mjs']],
+      'a module that threw while running is a code bug, never a handled load');
+  } finally { flaky.cleanup(); }
+});
+
+test('a session the portal ended goes to its sign-in: no retry, no line', async () => {
+  const flaky = flakyModule();
+  try {
+    flaky.state.failures = 1;
+    const { dom, sandbox, timers } = await shellWithModule(flaky, { sanaRecoverStatic: () => Promise.resolve(true) });
+    let settled = false;
+    sandbox.window.sanaImportStatic('platform/flaky.mjs').then(() => { settled = true; }, () => { settled = true; });
+    await flush();
+    assert.equal(timers.timeouts.size, 0);
+    assert.equal(settled, false, 'the page is leaving: the load never settles');
+    assert.equal(dom.document.getElementById('admin-module-load-error'), null);
+  } finally { flaky.cleanup(); }
+});
+
+test('a load nobody caught shows the same line instead of an unhandled error; one already shown is just marked handled', async () => {
+  const { dom, windowListeners, sandbox } = await bootShell();
+  const reports = [];
+  sandbox.sanaClientError = (...args) => reports.push(args);
+  const [onRejection] = windowListeners.unhandledrejection;
+  const event = (reason) => ({ reason, prevented: false, preventDefault() { this.prevented = true; } });
+
+  const unrelated = event(new Error('callback bug'));
+  onRejection(unrelated);
+  await flush();
+  assert.equal(unrelated.prevented, false, 'a code error stays unhandled and reported');
+  assert.equal(dom.document.getElementById('admin-module-load-error'), null);
+
+  const shown = Object.assign(new Error('x'), { sanaModuleLoad: true });
+  const known = event(shown);
+  onRejection(known);
+  await flush();
+  assert.equal(known.prevented, true);
+  assert.equal(dom.document.getElementById('admin-module-load-error'), null, 'its own line was shown where it failed');
+
+  const lost = event(new TypeError('error loading dynamically imported module: https://salud.pinamar.gob.ar/static/platform/i18n.mjs'));
+  onRejection(lost);
+  await flush();
+  assert.equal(lost.prevented, true, 'not an unhandled rejection any more');
+  const line = dom.document.getElementById('admin-module-load-error');
+  assert.deepEqual(line.children[0].children, ['No se pudo cargar esta sección.']);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0][0], 'load');
+
+  // A second module failing later on the same page keeps the one line but is
+  // reported too; the same failure twice is reported once.
+  for (const url of ['/static/platform/calendar-grid.0a1b2c3d.mjs', '/static/platform/calendar-grid.0a1b2c3d.mjs']) {
+    onRejection(event(new TypeError('Failed to fetch dynamically imported module: ' + url)));
+    await flush();
+  }
+  assert.equal(dom.document.getElementById('admin-module-load-error'), line, 'still the one line');
+  assert.equal(reports.length, 2);
+  assert.match(reports[1][1], /calendar-grid/);
+});
+
+test('sanaQuietLoad drops a failed module load quietly but still reports a code error', async () => {
+  const { sandbox, timers } = await bootShell();
+  const load = sandbox.window.sanaImportStatic('platform/format.mjs');
+  assert.equal(sandbox.window.sanaQuietLoad(load), load, 'the awaiting code keeps the same promise');
+  sandbox.window.sanaQuietLoad(Promise.reject(new Error('callback bug')));
+  await flush();
+  const thrown = [...timers.timeouts.values()].map((t) => {
+    try { t.fn(); return null; } catch (error) { return error.message; }
+  }).filter(Boolean);
+  assert.deepEqual(thrown, ['callback bug'], 'only the code error is re-thrown');
+  await assert.rejects(load, /not present/, 'whoever awaits the load still sees it fail');
+});
+
+test('sanaLoadRetry is the one «could not load» line: message, then the quiet Recargar button', async () => {
+  const { sandbox } = await bootShell();
+  const html = sandbox.window.sanaLoadRetry('No se pudo cargar <b>.', 'Recargar',
+    { 'data-crear-turno-retry': '1', class: 'cnt-load-retry' }, { 'data-crear-turno-error': '1' });
+  const [line, ...rest] = parseHtml(html, null);
+  assert.equal(rest.length, 0, 'one line');
+  assert.equal(line.tagName, 'div');
+  assert.equal(line.getAttribute('class'), 'adm-empty-state', 'the panel\'s one empty state');
+  assert.equal(line.getAttribute('data-empty-state'), 'error');
+  assert.equal(line.getAttribute('role'), 'alert');
+  assert.equal(line.getAttribute('data-crear-turno-error'), '1');
+  assert.equal(line.children[0].getAttribute('class'), 'adm-empty-title');
+  assert.deepEqual(line.children[0].children, ['No se pudo cargar &lt;b&gt;.'], 'the message is escaped text');
+  const button = line.children[1];
+  assert.equal(button.tagName, 'button');
+  assert.equal(button.getAttribute('type'), 'button');
+  assert.equal(button.getAttribute('class'), 'btn btn-quiet cnt-load-retry', 'a screen adds its class, never replaces btn-quiet');
+  assert.equal(button.getAttribute('data-crear-turno-retry'), '1');
+  assert.deepEqual(button.children, ['Recargar']);
+
+  // A host that already is the error line gets only the message and the button.
+  const [text, bare] = parseHtml(sandbox.window.sanaLoadRetry('No se pudo cargar.', 'Recargar',
+    { id: 'ct-cat-retry', disabled: true }, false), null);
+  assert.equal(text, 'No se pudo cargar. ');
+  assert.equal(bare.getAttribute('id'), 'ct-cat-retry');
+  assert.equal(bare.getAttribute('disabled'), '', 'a retry in flight is a disabled button');
+  assert.equal(parseHtml(sandbox.window.sanaLoadRetry('x', 'y', { id: 'r', disabled: false }, false), null)[1]
+    .getAttribute('disabled'), null, 'an idle retry is enabled');
+  assert.equal(parseHtml(sandbox.window.sanaLoadRetry('x', 'y', {}, { class: 'cnt-x' }), null)[0]
+    .getAttribute('class'), 'adm-empty-state cnt-x', 'a screen adds its class to the line too');
 });
 
 test('the 2600ms timer removes the visibility class (toast is transient)', async () => {
@@ -273,12 +515,15 @@ test('the 2600ms timer removes the visibility class (toast is transient)', async
   timers.fireTimeouts();
   const node = dom.document.getElementById('toast');
   assert.ok(node);
+  assert.equal(node.classList.contains('on'), true, 'shown once its text lands');
+  timers.fireTimeouts();
   assert.equal(node.classList.contains('on'), false);
 });
 
 test('a second toast reuses the node and resets the timer — never cut short by the first', async () => {
   const { dom, timers, sandbox } = await bootShell();
   sandbox.window.toast('Primero.');
+  timers.fireTimeouts();
   const firstTimerId = [...timers.timeouts.keys()][0];
   sandbox.window.toast('Segundo.');
   assert.ok(!timers.timeouts.has(firstTimerId), 'old timer cleared');
@@ -384,7 +629,7 @@ test('non-alert roles tear the bell down (admisionista keeps the screen, loses t
   assert.ok(dom.document.querySelector('.alert-bell-wrap'), 'medico keeps the bell (own interviews)');
 });
 
-test('opening the panel fetches the full list and renders a row with every action wired', async () => {
+test('opening the panel fetches the full list and renders a row: the row is the link, the × marks it seen', async () => {
   const { dom, calls, sandbox } = await bootAlerts({ state: { count: 1, items: ALERT_ITEMS } });
   await sandbox.mount('admin');
   await flush();
@@ -400,7 +645,9 @@ test('opening the panel fetches the full list and renders a row with every actio
   const html = collect(row, []).filter((n) => typeof n !== 'string');
   const ack = dom.document.querySelector('[data-ack]');
   assert.equal(ack.getAttribute('data-ack'), 'a1');
-  assert.ok(html.some((n) => n.getAttribute && n.getAttribute('href') === 'https://wa.me/5492254402237'), 'WhatsApp link from canonical Format module');
+  assert.ok(html.some((n) => n.getAttribute && n.getAttribute('href') === '/admin/consult?interview=a1'), 'the row opens the interview');
+  assert.equal(html.some((n) => n.getAttribute && /^(https:\/\/wa\.me|tel:)/.test(n.getAttribute('href') || '')), false, 'no call buttons in the row');
+  assert.ok(ack.getAttribute('aria-label'), 'the × is named');
 });
 
 test('"Ver entrevista" uses the canonical consultation URL on direct screens', async () => {
@@ -428,4 +675,13 @@ test('marking seen POSTs the ack, drops the row and confirms through the shared 
   assert.equal(ackCall.init.method, 'POST');
   assert.equal(dom.document.querySelector('.alert-row'), null, 'row removed after ack');
   assert.ok(calls.toasts.some((m) => /visto|vista/i.test(m)), 'confirmation goes through the shared toast provider');
+});
+
+test('the three readers of «a module did not arrive» know the same browser messages', () => {
+  // core/static_recover.js (portal session ended), this shell (retry, line) and
+  // screen-boot.mjs (retry, recovery copy): a new browser wording goes in all three.
+  const pattern = (file) => readFileSync(join(ROOT, file), 'utf8').match(/=\s*(\/dynamically imported module[^\n]*\/i);/)[1];
+  const shell = pattern('static/root/admin-shell.js');
+  assert.equal(pattern('app/core/static_recover.js'), shell);
+  assert.equal(pattern('static/platform/screen-boot.mjs'), shell);
 });

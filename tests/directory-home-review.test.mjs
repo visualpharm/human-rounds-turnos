@@ -33,7 +33,8 @@ test("no card carries a +N badge, whatever the number of doctors", async () => {
     assert.doesNotMatch(html, /dc-av--more/);
     assert.doesNotMatch(html, />\+\d+</);
     assert.equal((html.match(/class="dc-av dc-av--ph"/g) || []).length, portraits);
-    assert.match(html, new RegExp(total + " médicos</div>"));
+    // the line is the wait, never the number of doctors (owner, 2026-11-29)
+    assert.doesNotMatch(html, /médicos?</);
   }
   assert.doesNotMatch(SRC, /dc-av--more/);
 });
@@ -54,8 +55,8 @@ test("the walk-in card has the shape of the others: one line and the rubro's ico
 test("the card's line is dark and readable, never small grey print", () => {
   const rule = SRC.match(/\.dir-card \.dc-sub\{[^}]*\}/)[0];
   assert.match(rule, /color:var\(--text\)/);
-  const size = Number(rule.match(/font-size:(\d+)px/)[1]);
-  assert.ok(size >= 15, rule);
+  // the body size of the scale (tests/type-scale.test.mjs keeps it at 16px or more)
+  assert.match(rule, /font-size:var\(--fs-body\)/);
 });
 
 test("«Más especialidades» rows: no bare number, no rotating colours, one icon style", async () => {

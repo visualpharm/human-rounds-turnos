@@ -1,6 +1,20 @@
 /* Server-backed admin list preferences. Load once after whoami, then modules
    can synchronously read the cache and write optimistically. */
-import { t } from "./i18n.mjs";
+
+/* The one translated line of this module is read straight from the catalog the
+   shell inlines in <head> (window.SANA_I18N.catalog, the data i18n.mjs
+   bootstraps from). A static `import "./i18n.mjs"` resolved against this
+   module's own fingerprinted URL to the UNHASHED /static/platform/i18n.mjs:
+   a second, uncached copy of the module that a rollout could swap under an
+   old page, and the request behind salud's «error loading dynamically
+   imported module: …/i18n.mjs» on /admin/cola and /admin/my-patients
+   (2026-11-18). tests/static-imports-fingerprinted.test.mjs keeps relative
+   imports out of static/platform. */
+function t(key, fallback) {
+  var boot = typeof window !== "undefined" && window.SANA_I18N;
+  var catalog = boot && boot.catalog;
+  return catalog && Object.prototype.hasOwnProperty.call(catalog, key) ? catalog[key] : fallback;
+}
 
 var values = {};
 var loaded = false;
@@ -112,7 +126,7 @@ function persist(key, value, keepalive, previous) {
         else values[key] = previous;
       }
       if (!keepalive && typeof window !== "undefined" && window.toast) {
-        window.toast(t("admin.system.preferences.save_error", null,
+        window.toast(t("admin.system.preferences.save_error",
           "No se pudo guardar tu preferencia; puede volver al valor anterior."));
       }
       console.warn("admin preferences: no se pudo guardar", key);

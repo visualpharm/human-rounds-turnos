@@ -33,9 +33,11 @@ default:
       paths: [.cache/npm]
   before_script:
     # poppler-utils (pdftoppm) and ffmpeg: without them test_referral_pages.py
-    # and test_voice.py skip themselves.
+    # and test_voice.py skip themselves. tesseract-ocr (+ spa, eng, as in the
+    # Dockerfile): without it test_scan_mask.py skips its OCR tests, and the
+    # coverage guard counts the unexpected skips as red.
     - apt-get update -qq
-    - apt-get install -y -qq --no-install-recommends python3-venv poppler-utils ffmpeg postgresql-client socat
+    - apt-get install -y -qq --no-install-recommends python3-venv poppler-utils ffmpeg postgresql-client socat tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng
     - python3 -m venv /opt/venv
     - export PATH="/opt/venv/bin:$PATH"
     - pip install -q -r requirements.txt -r scripts/requirements-ci.txt

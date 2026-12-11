@@ -14,7 +14,7 @@
      a CSS mask, never drawn): hover, keyboard focus and a tap open a short
      explanation; Escape and a tap elsewhere close it. On a phone the table
      header is hidden, so each row's bars are the same trigger and the
-     explanation starts with that patient's own line («Falta a veces · según
+     explanation starts with that patient's own line («Falta a veces, según
      4 turnos» + the reasons).
    - Every visible string comes from the catalog with its Spanish fallback;
      callers pass their own `T(key, vars, fallback)`.
@@ -75,6 +75,14 @@ export function bandLabel(r, T) {
   return (r && r.etiqueta) || "";
 }
 
+// The bands as a list filter's choices, best first, «Sin historial» last:
+// the same words the bars' line uses, never a second list of them.
+export function bandOptions(T) {
+  return BANDS.concat([NO_HISTORY]).map(function (b) {
+    return { value: b.slug, label: T("admin.queue.patients.band." + b.key, null, b.label) };
+  });
+}
+
 export function level(r) {
   if (!r || r.sin_historial) return 0;
   var n = { good: 3, warn: 2, bad: 1 }[r.nivel];
@@ -109,18 +117,34 @@ export function patientLine(r, T) {
   }
   // The singular carries {n}: Russian «one» is also 21, 31…
   return category === "one"
-    ? fill(T("admin.queue.forecast.based_on_one", vars, "{band} · según {n} turno"), vars)
-    : fill(T("admin.queue.forecast.based_on", vars, "{band} · según {n} turnos"), vars);
+    ? fill(T("admin.queue.forecast.based_on_one", vars, "{band}, según {n} turno"), vars)
+    : fill(T("admin.queue.forecast.based_on", vars, "{band}, según {n} turnos"), vars);
+}
+
+// The column's head: the bars' own glyph, three grey segments, hidden from a
+// reader (the <th> carries the column's name). One markup for every table
+// that shows the attendance bars.
+export function headerHtml() {
+  return '<span class="med-occupancy queue-forecast queue-th-bars" aria-hidden="true">'
+    + '<span class="med-occupancy-segment is-filled"></span><span class="med-occupancy-segment is-filled"></span><span class="med-occupancy-segment is-filled"></span></span>';
 }
 
 function dashHtml(T) {
   return '<span class="queue-referral-no" aria-label="' + esc(T("admin.queue.table.sin_historial", null, "Sin historial")) + '">—</span>';
 }
 
-export function barsHtml(r, T) {
+// The bars alone, the one markup every panel surface draws (the doctor's
+// tables, Pacientes beside a name and in its column and file head).
+// `opts.cls` adds a placement class, `opts.title` a hover text, and
+// `opts.none` replaces the dash when there is no history ("" draws nothing).
+// Mirrored by templates/admin/partials/attendance.html; held by
+// tests/admin-attendance-one-source.test.mjs.
+export function barsHtml(r, T, opts) {
+  var o = opts || {};
   var n = level(r);
-  if (!n) return dashHtml(T);
-  return '<span class="med-occupancy queue-forecast queue-forecast--' + tone(n) + '" role="img" aria-label="'
+  if (!n) return o.none != null ? String(o.none) : dashHtml(T);
+  return '<span class="med-occupancy queue-forecast queue-forecast--' + tone(n) + (o.cls ? " " + esc(o.cls) : "") + '" role="img"'
+    + (o.title ? ' title="' + esc(o.title) + '"' : "") + ' aria-label="'
     + esc(patientLine(r, T)) + '" data-segments="' + n + '">' + segmentsHtml(n) + "</span>";
 }
 
@@ -132,6 +156,15 @@ export function cellHtml(r, T) {
   return '<button type="button" class="forecast-bars-btn" data-forecast-info="" data-no-clip-pop aria-expanded="false" aria-controls="forecast-info-pop"'
     + ' data-forecast-patient="' + esc(patientLine(r, T)) + '" data-forecast-why="' + esc(((r && r.motivos) || []).join("\n")) + '">'
     + barsHtml(r, T) + "</button>";
+}
+
+// The level in words beside the bars on the phone card («Always shows up»)
+// — the wide table's header says what the bars are, the card has no header
+// (tbl-card-only, admin-direct.css). One markup for Pacientes and My
+// patients (2026-11-30); "" without history.
+export function cardWordHtml(r, T) {
+  if (!level(r)) return "";
+  return '<span class="forecast-word tbl-card-only" data-export-omit>' + esc(bandLabel(r, T)) + "</span>";
 }
 
 // The Information button that goes inside the «Historial» header cell.

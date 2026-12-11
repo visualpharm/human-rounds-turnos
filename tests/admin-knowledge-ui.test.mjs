@@ -110,8 +110,8 @@ test("explicit saving protects drafts and keeps asynchronous title generation sa
 test("an empty wiki shows no search and no conversation check, only what goes here", () => {
   // the search and «Probar conversaciones» are data tools the shell CSS hides
   // while the section is loading or empty
-  assert.match(src, /<input id="kn-search" data-data-tool /);
-  assert.match(src, /iconButton\("data-data-tool data-kn-golden"/);
+  assert.match(src, /search: \{ id: "kn-search",[^}]*attrs: \{ "data-data-tool": true \}/);
+  assert.match(src, /attrs: \{ "data-data-tool": true, "data-kn-golden": true \}/);
   assert.match(src, /Filters\.applyDisclosure\(root, "loading"\); root\.innerHTML = '<div class="kn-wrap">/);
   assert.match(src, /Filters\.disclosure\(\{ total: activeItems\(\)\.length, shown: all\.length, filtered: !!q \}\)/);
   assert.match(src, /view === "empty"\) html = Filters\.emptyStateHtml\(/);

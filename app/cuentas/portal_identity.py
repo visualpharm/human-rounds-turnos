@@ -103,6 +103,14 @@ def _patient_flag():
     return str(_env("TURNOS_PATIENT_PORTAL_LOGIN", "")).strip() == "1"
 
 
+def accounts_from_portal():
+    """A patient account here is a person a portal verified — the municipal
+    portal login or the in-process test portal — never one a visitor opens
+    with a DNI photo. The limits trust such an account as one person
+    (abuse_guard.ceiling_ok)."""
+    return patient_login_enabled() or _env("TURNOS_PORTAL_IDENTITY_MODE", "off") == _TEST_MODE
+
+
 def validate_patient_login():
     """Boot check: the patient portal login without the gateway boundary would
     leave the native password login open on an installation meant to have
@@ -120,9 +128,24 @@ def login_url():
 def logout_url():
     """The portal's own sign-out address (https only; '' = none known). Our
     logout cannot end a portal session: the gateway re-identifies the next
-    request, so «Cerrar sesión» is offered only where this address exists."""
+    request, so «Cerrar sesión» is offered only where this address exists.
+    The one helper for staff and patients: unless the configured address
+    already carries `return`, it gets `return=<TURNOS_PUBLIC_ORIGIN>/` so the
+    next portal sign-in comes back here (the portal shows its own
+    confirmation page and does not return by itself)."""
     url = str(_env("TURNOS_PORTAL_LOGOUT_URL", "") or "").strip()
-    return url if url.startswith("https://") else ""
+    if not url.startswith("https://"):
+        return ""
+    parts = urlsplit(url)
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    if any(k == "return" for k, _ in query):
+        return url
+    try:
+        back = _public_origin() + "/"
+    except ValueError:
+        return url
+    query.append(("return", back))
+    return urlunsplit(parts._replace(query=urlencode(query, quote_via=quote, safe="")))
 
 
 def login_url_back_to(path):

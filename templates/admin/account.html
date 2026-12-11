@@ -2,29 +2,28 @@
    navigation. This entry owns controller readiness, recovery and page lifetime;
    account mutations retain their existing authenticated API boundaries. #}
 {% extends "admin/base.html" %}
+{% from "admin/partials/empty.html" import empty_state %}
 
 {% block title %}{{ t('admin.system.account.title', 'Account') }}{% endblock %}
 
 {% block screen_title %}{{ t('admin.system.account.title', 'Account') }}{% endblock %}
 
-{% block nav_footer %}
-<div class="adm-nav-footer">
-  <p class="adm-2fa-note" id="adm-2fa-note" hidden></p>
-  <div class="adm-nav-footer-row">
-    {# On a portal installation our sign-out cannot end the portal's session
-       (the gateway signs the next request straight back in): the button
-       exists only when the portal's own sign-out address is known. #}
-    {% if portal_logout is none or portal_logout %}
-    <button class="adm-logout btn btn-quiet" id="adm-logout" type="button"{% if portal_logout %} data-portal-logout="{{ portal_logout }}"{% endif %} aria-label="{{ t('admin.shell.logout', 'Sign out') }}" title="{{ t('admin.shell.logout', 'Sign out') }}">
-      {{ t('admin.shell.logout', 'Sign out') }}
-    </button>
-    {% endif %}
-  </div>
-</div>
+{# Sign-out is the Account page's own header action (the product owner,
+   2026-11-29: not a row of the side column), a quiet button left of the
+   triage bell. On a portal installation our sign-out cannot end the
+   portal's session (the gateway signs the next request straight back in):
+   the button exists only when the portal's own sign-out address is known. #}
+{% block title_band %}
+{% if portal_logout is none or portal_logout %}
+<button class="btn adm-title-action adm-logout" id="adm-logout" type="button"{% if portal_logout %} data-portal-logout="{{ portal_logout }}"{% endif %}>{{ t('admin.shell.logout', 'Sign out') }}</button>
+{% endif %}
 {% endblock %}
 
 {% block content %}
 <div class="adm-content-wrap">
+  {# The controller's legacy 2FA note anchor: the Seguridad block leads with
+     the same deadline and its action, so the note itself never shows. #}
+  <p class="adm-2fa-note" id="adm-2fa-note" hidden></p>
   <div id="sec-cuenta"></div>
 </div>
 {% endblock %}
@@ -34,8 +33,7 @@
   window.CURRENT_USER = {{ current_user | tojson }};
 </script>
 <template id="account-load-recovery">
-  <p class="adm-empty" role="alert">{{ t('admin.system.common.load_error', "Couldn't load this section.") }}</p>
-  <button type="button" class="btn" data-retry>{{ t('admin.content.common.reload', 'Reload') }}</button>
+  {{ empty_state(t('admin.system.common.load_error', "Couldn't load this section."), kind='error', action={'label': t('admin.content.common.reload', 'Reload'), 'attrs': {'data-retry': true}}) }}
 </template>
 <script type="module">
   import { bootScreen } from "{{ static('platform/screen-boot.mjs') }}";

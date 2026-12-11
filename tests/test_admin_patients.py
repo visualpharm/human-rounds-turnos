@@ -430,6 +430,32 @@ class AdminPacientesTestCase(unittest.TestCase):
         self.assertEqual(len(deps), 1)
         self.assertEqual(deps[0]["nombre"], "Mateo Ariel")
 
+    def test_the_desk_never_rewrites_the_relationship_on_file(self):
+        from app.admin_panel import admin_patients
+        from app.core import db_slots
+        from app.cuentas import accounts
+        # everything the patient site stores, the desk can choose
+        self.assertLessEqual(set(accounts.DEPENDENT_RELATIONSHIPS), set(admin_patients._RELATIONSHIPS))
+        self._req("POST", "/api/admin/patients",
+                  body={"dni": "30111222", "nombre": "Ana", "apellido": "Diaz"})
+        base = {"dni": "55112233", "nombre": "Mateo", "apellido": "Diaz",
+                "nacimiento": "2015-03-14", "sexo": "M"}
+
+        def saved(**body):
+            h = self._req("POST", "/api/admin/patients/30111222/dependents", body=dict(base, **body))
+            self.assertEqual(h.status_code, 200)
+            return self._req("GET", "/api/admin/patients/30111222").json()["dependientes"][0]["vinculo"]
+
+        self.assertEqual(saved(vinculo="tutoriado"), "tutoriado")
+        self.assertEqual(saved(vinculo="tutoriado", nombre="Mateo Ariel"), "tutoriado")
+        # a value the panel's list does not know, as an older version stored it
+        db_slots.save_dependent("30111222", "55112233", "Mateo", "Diaz", "2015-03-14", "M", "sobrino")
+        self.assertEqual(saved(vinculo="sobrino", nombre="Mateo Ariel"), "sobrino")
+        self.assertEqual(saved(nombre="Mateo"), "sobrino")
+        # a new unknown value is still not taken; a chosen one replaces it
+        self.assertEqual(saved(vinculo="vecino"), "otro")
+        self.assertEqual(saved(vinculo="hija"), "hija")
+
     def test_un_chico_a_cargo_necesita_fecha_de_nacimiento(self):
         # sin fecha no hay puerta de edad posible (age.mjs del lado del paciente)
         self._req("POST", "/api/admin/patients",
@@ -620,6 +646,16 @@ class AdminPacientesTestCase(unittest.TestCase):
         self.assertEqual(turnos[0]["estado"], "pendiente")
         self.assertTrue(turnos[0]["pedido"])
         self.assertIsNotNone(turnos[0]["dia"])
+
+    def test_un_turno_sin_medico_lo_dice_la_ficha(self):
+        # Recepción, 01/12: un turno confirmado de Ginecología sin médico no
+        # mostraba nada; la tarjeta tiene que decirlo, no callarlo.
+        self._req("POST", "/api/admin/patients",
+                  body={"dni": "30111222", "nombre": "Juana", "apellido": "Pérez"})
+        self._turno("30111222", -2)
+        turno = self._req("GET", "/api/admin/patients/30111222").json()["turnos"][0]
+        self.assertEqual(turno["medico"], "")
+        self.assertTrue(turno["sin_medico"])
 
     def test_la_ficha_de_alguien_sin_turnos_trae_la_lista_vacia(self):
         self._req("POST", "/api/admin/patients",

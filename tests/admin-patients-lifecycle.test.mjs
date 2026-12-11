@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mount } from "../static/platform/admin-patients.mjs";
 import { API_ERROR_STUB } from "./fixtures/api-error-stub.mjs";
+import { installEmptyState } from "./helpers/shell-empty-state.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 async function drain(turns = 16) { for (let i = 0; i < turns; i += 1) await tick(); }
@@ -346,15 +347,21 @@ const FORMAT_SRC = [
   "export function dni(x) { return String(x == null ? '' : x).replace(/\\B(?=(\\d{3})+(?!\\d))/g, '.'); }",
   "export function digits(x) { return String(x == null ? '' : x).replace(/\\D/g, ''); }",
   "export { edad };",
+  "export function edadFrase(iso) { var e = edad(iso); return e == null ? '' : e + ' años'; }",
   "export function edadTexto(iso) { var e = edad(iso); return e == null ? '' : String(e); }",
   "export function personaEdad(pila, ap, iso) { var n = [pila, ap].filter(Boolean).join(' '); var e = edadTexto(iso); return n && e ? n + ', ' + e : n; }",
   "export function telNacional(x) { return x ? String(x) : ''; }",
+  "export function telTexto(x) { return x ? String(x) : ''; }",
   "export function contactoIconoHtml(x) { return x ? '<a class=\"cnt-ico-link\" href=\"' + (String(x).indexOf('@') > 0 ? 'mailto:' : 'tel:') + x + '\" data-copy=\"' + x + '\"></a>' : ''; }",
   "export function medicosTexto(l) { l = l || []; return l.length ? l[0].nombre + (l.length > 1 ? ' +' + (l.length - 1) : '') : ''; }",
   "export function medicosTitulo(l) { return (l || []).map(function (m) { return m.nombre; }).join(', '); }",
   "export function medicosLista(l) { return (l || []).map(function (m) { return m.nombre; }); }",
   "export function dniHtml(v, pre) { var d = digits(v); return d ? '<span class=\"dni-cp\" data-copy-dni=\"' + d + '\">' + (pre || '') + dni(d) + '</span>' : ''; }",
+  // The appointment state badge is the real one (format.mjs estadoHtml), never a double.
+  "export { estadoHtml, estadoTexto, estadoTono } from " + JSON.stringify(new URL("../static/platform/format.mjs", import.meta.url).href) + ";",
 ].join("\n");
+// The real format.mjs needs the data pack's phone rules.
+globalThis.SANA_COUNTRY_PHONE = JSON.parse((await import("node:fs")).readFileSync(new URL("../packs/ar/country.json", import.meta.url), "utf8")).phone;
 const COMBO_SRC = [
   "export function html(cls, items, value, display, placeholder, title) {",
   "  return '<span class=\"cnt-combo\"><input type=\"hidden\" class=\"' + cls + '\" value=\"' + (value || '') + '\" data-combo=\"1\">'",
@@ -406,6 +413,11 @@ function dataUrl(src, salt) {
 }
 // The shared disclosure rule is stateless: the real module, not a double.
 const FILTERS_URL = new URL("../static/platform/admin-filter-controls.mjs", import.meta.url).href;
+const TITLE_URL = new URL("../static/platform/admin-title.mjs", import.meta.url).href;
+// The attendance bars are the panel's one renderer, also real.
+const FORECAST_URL = new URL("../static/platform/attendance-forecast.mjs", import.meta.url).href;
+// So is «Historial de cambios», the one component the queue and the doctor's card share.
+const HISTORY_URL = new URL("../static/platform/change-history.mjs", import.meta.url).href;
 
 let fixtureSeq = 0;
 
@@ -477,6 +489,9 @@ function fixture({ routes, confirm = () => true, search = "", sessionGate = null
       "platform/admin-table.mjs": dataUrl(TABLE_SRC, salt + "t"),
       "platform/account-form.mjs": dataUrl(ACCOUNT_SRC, salt + "a"),
       "platform/admin-filter-controls.mjs": FILTERS_URL,
+      "platform/admin-title.mjs": TITLE_URL,
+      "platform/attendance-forecast.mjs": FORECAST_URL,
+      "platform/change-history.mjs": HISTORY_URL,
     },
     location,
     history,
@@ -511,7 +526,7 @@ function fixture({ routes, confirm = () => true, search = "", sessionGate = null
   globalThis.history = history;
   globalThis.confirm = windowBase.confirm;
   globalThis.toast = windowBase.toast;
-  globalThis.window = windowBase;
+  globalThis.window = installEmptyState(windowBase);
   globalThis.setTimeout = (fn, ms) => { timerSeq += 1; timers.set(timerSeq, { fn, ms }); return timerSeq; };
   globalThis.clearTimeout = (id) => { timers.delete(id); };
   globalThis.fetch = (url, options = {}) => {
@@ -615,6 +630,8 @@ test("import is inert: a held dependency starts no fetch until it resolves", asy
     "platform/admin-table.mjs": dataUrl(TABLE_SRC, "ht"),
     "platform/account-form.mjs": dataUrl("await globalThis.__patDepGate; " + ACCOUNT_SRC, "ha"),
     "platform/admin-filter-controls.mjs": FILTERS_URL,
+    "platform/admin-title.mjs": TITLE_URL,
+    "platform/attendance-forecast.mjs": FORECAST_URL,
   };
   const f = fixture({ routes: defaultRoutes(), manifest }, t);
   const dispose = f.run();
@@ -642,6 +659,8 @@ for (const [label, manifestPatch] of [
       "platform/admin-table.mjs": dataUrl(TABLE_SRC, "et"),
       "platform/account-form.mjs": dataUrl(ACCOUNT_SRC, "ea"),
       "platform/admin-filter-controls.mjs": FILTERS_URL,
+      "platform/admin-title.mjs": TITLE_URL,
+      "platform/attendance-forecast.mjs": FORECAST_URL,
     };
     manifestPatch(manifest);
     const f = fixture({ routes: defaultRoutes(), manifest }, t);
@@ -792,6 +811,71 @@ test('K10: «Quién abrió sus datos» only when the server offers it, fetched o
   }
 });
 
+test('«Historial de cambios» in the ficha: closed, read on click, Restaurar posts and repaints', async (t) => {
+  const LOG = '/api/admin/patients/30111222/changes';
+  const item = { id: 7, target: 'cuenta', request_id: null, field: 'nombre', old: 'María', new: '',
+    operator: 'ana.lopez', at: '2026-09-08T12:03:00-03:00', restores_id: null };
+  let detailReads = 0;
+  const f = fixture({ search: '?patient=30111222', routes: (url, method) => {
+    if (url === '/api/admin/patients/30111222') { detailReads += 1; return ok(DETAIL_ALEJO); }
+    if (url === LOG) return ok({ items: [item] });
+    if (url === LOG + '/7/restore' && method === 'POST') return ok({ ok: true });
+    return defaultRoutes()(url, method);
+  } }, t);
+  const dispose = f.run();
+  await dispose.ready;
+  await drain();
+  const reads = () => f.requests.filter((r) => r.url === LOG && r.method === 'GET').length;
+  const boton = f.child('#pat-hist [data-hist]');
+  assert.ok(boton, 'the button is in the ficha');
+  assert.equal(reads(), 0, 'nothing read until the desk asks');
+  f.fire(boton, 'click');
+  await drain();
+  assert.equal(reads(), 1);
+  const html = f.child('#pat-hist').innerHTML;
+  assert.match(html, /ana\.lopez/);
+  assert.match(html, /Nombre/);
+  assert.match(html, /María/);
+  f.fire(f.child('#pat-hist [data-hist-restore]'), 'click');
+  await drain();
+  assert.equal(f.posts(LOG + '/7/restore').length, 1, 'the restore is posted');
+  assert.ok(f.toasts.some((m) => /Dato restaurado/.test(m)), 'and says so');
+  assert.equal(detailReads, 2, 'the ficha repaints with the restored value');
+  // (the stand-in DOM keeps the replaced box «connected», so the component's own refresh also runs)
+  assert.ok(reads() >= 2, 'and the list is read again');
+  dispose();
+});
+
+test('«Historial de cambios» in the ficha: a refused restore says why and keeps the rows', async (t) => {
+  const LOG = '/api/admin/patients/30111222/changes';
+  const item = { id: 7, target: 'turno', request_id: 'r1', field: 'nombre', old: 'María', new: 'Ana',
+    operator: 'ana.lopez', at: '2026-09-08T12:03:00-03:00', restores_id: null };
+  const f = fixture({ search: '?patient=30111222', routes: (url, method) => {
+    if (url === LOG) return ok({ items: [item] });
+    if (url === LOG + '/7/restore' && method === 'POST') return fail(409, { error: 'Ese cambio ya no se puede restaurar.' });
+    return defaultRoutes()(url, method);
+  } }, t);
+  const dispose = f.run();
+  await dispose.ready;
+  await drain();
+  f.fire(f.child('#pat-hist [data-hist]'), 'click');
+  await drain();
+  f.fire(f.child('#pat-hist [data-hist-restore]'), 'click');
+  await drain();
+  assert.ok(f.toasts.some((m) => /No se pudo restaurar|ya no se puede/.test(m)));
+  assert.ok(f.child('#pat-hist [data-hist-restore]'), 'the row stays');
+  dispose();
+});
+
+test('«Historial de cambios» is not offered on a new patient', async (t) => {
+  const f = fixture({ search: '?patient=nuevo', routes: defaultRoutes() }, t);
+  const dispose = f.run();
+  await dispose.ready;
+  await drain();
+  assert.equal(f.child('#pat-hist'), null);
+  dispose();
+});
+
 test("a superseded search cannot redirect after its delayed session confirmation", async (t) => {
   const gate = deferred();
   const f = fixture({ sessionGate: gate.promise, routes: defaultRoutes({
@@ -876,7 +960,7 @@ test("the roster paints through the real module: 14-column engine, name links, c
   assert.doesNotMatch(firstRow.innerHTML, /pat-dni-sub/, "no second line under the name");
   assert.doesNotMatch(firstRow.querySelector('td[data-col="contacto"]').textContent, /@|\d{6}/, "phone and mail are icons, never printed numbers");
   assert.match(firstRow.querySelector('td[data-col="contacto"]').innerHTML, /href="(tel|mailto):/, "the icons call or write");
-  assert.match(firstRow.querySelector('td[data-col="nombre"]').innerHTML, /<\/a><span class="pat-bars[^"]*"/, "attendance is three bars, right after the name on the same line (the product owner, 2026-11-04)");
+  assert.match(firstRow.querySelector('td[data-col="nombre"]').innerHTML, /<\/a><span class="pat-asis"><span class="med-occupancy queue-forecast queue-forecast--[a-z]+ pat-bars"/, "attendance is the panel's three bars, right after the name on the same line (the product owner, 2026-11-04)");
   const sinHistoria = f.child('a[href="/admin/pacientes?patient=25333444"]').closest("tr");
   assert.doesNotMatch(sinHistoria.innerHTML, /pat-bars/, "no attendance yet draws nothing, not three empty bars (2026-11-05)");
   assert.equal(firstRow.querySelector('td[data-col="ranking"]'), null, "no separate attendance column by default");
@@ -898,7 +982,7 @@ test("«Turnos» counts the appointments granted and links to the ficha where th
   const dispose = f.run();
   await dispose.ready;
   const celda = f.child('a[href="/admin/pacientes?patient=30111222"]').closest("tr").querySelector('td[data-col="turnos"]');
-  assert.match(celda.innerHTML, /<span class="pat-turnos-n" title="Turnos otorgados: 7 · Próximo: 2026-09-15" aria-label="Turnos otorgados: 7 · Próximo: 2026-09-15">7<\/span>/,
+  assert.match(celda.innerHTML, /<span class="pat-turnos-n" title="Turnos otorgados: 7, Próximo: 2026-09-15" aria-label="Turnos otorgados: 7, Próximo: 2026-09-15">7<\/span>/,
     "the granted count (not the attendance facts) is a plain number, and the hint on hover says what it counts and names the next one");
   assert.doesNotMatch(celda.innerHTML, /<a /, "the count is not a link: the name already opens the ficha");
   // Sin turnos otorgados la celda queda vacía: un guion en cada fila es ruido (ui-expert, 2026-11-02).
@@ -915,8 +999,9 @@ test("the ficha lists every appointment: when, service, where, and the state in 
   assert.ok(sec, "Turnos section in the ficha");
   const filas = sec.querySelectorAll("tbody tr");
   assert.equal(filas.length, 3);
-  assert.match(filas[0].textContent, /Confirmado.*15 de septiembre.*Dra Sosa.*Cardiología · Hospital de Pinamar/, "status first, then the date and the doctor on one line, then service and place");
-  assert.match(filas[1].textContent, /Vino.*Clínica médica.*CAPS Ostende/, "an attended one says Vino, not the approval");
+  assert.match(filas[0].textContent, /Confirmado.*15 de septiembre.*Dra Sosa.*Cardiología, Hospital de Pinamar/, "status first, then the date and the doctor on one line, then service and place");
+  assert.match(filas[1].textContent, /Atendió.*Clínica médica.*CAPS Ostende/, "an attended one says the panel's one word (Atendió), not the approval");
+  assert.match(sec.innerHTML, /class="adm-status adm-status--ok pat-appt-st"/, "the panel's one state badge");
   assert.match(filas[2].textContent, /Pendiente.*Pidió 2026-09-20.*Kinesiología/, "a request without a slot shows the date asked for; the status is one word at every width");
   assert.doesNotMatch(filas[2].textContent, /Esperando respuesta/);
   assert.ok(f.host.innerHTML.indexOf('id="pat-turnos"') < f.host.innerHTML.indexOf('id="pac-form"'), "above the form");
@@ -1505,6 +1590,20 @@ test("creating a patient: one POST for three clicks, temp password shown once, n
   assert.match(f.host.innerHTML, /no se vuelve a mostrar/);
   assert.deepEqual(f.toasts, ["Paciente creado."]);
   assert.equal(f.assigns.length, 0, "the temporary password stays on screen — no redirect");
+  // The record is saved: the form is closed and the next step of the desk
+  // takes the place of «Crear paciente» (usability round 2026-11-26).
+  assert.equal(f.child("#pac-save"), null, "a second «Crear paciente» is not offered");
+  assert.match(f.child("#pac-crear-turno").innerHTML, /Crear turno/);
+  assert.equal(f.child("#pat-dni").disabled, true, "the saved fields are closed");
+});
+
+test("the record of a patient offers «Crear turno» above the appointments", async (t) => {
+  const f = fixture({ search: "?patient=30111222", routes: defaultRoutes() }, t);
+  const dispose = f.run();
+  await dispose.ready;
+  assert.match(f.child(".pat-new-appt #pac-crear-turno").innerHTML, /Crear turno/);
+  const html = f.host.innerHTML;
+  assert.ok(html.indexOf("pat-new-appt") < html.indexOf('id="pat-turnos"'), "above the appointments, not after a long history");
 });
 
 test("editing a patient sends the full normalised body and redirects to the list on ack", async (t) => {
@@ -1771,7 +1870,7 @@ test("the birth echo speaks in words, flags garbage on blur, and blocks the save
   const eco = f.child("#pat-birth-eco");
   birth.value = "28/10/1978";
   f.fire(birth, "input");
-  assert.equal(eco.textContent, "28 de octubre de 1978 · 47 años");
+  assert.equal(eco.textContent, "28 de octubre de 1978, 47 años");
   assert.equal(globalThis.__patDateParses.includes("28/10/1978"), true, "the shared account-form parser did the work");
   birth.value = "pronto";
   f.fire(birth, "input");
@@ -1794,7 +1893,7 @@ test("the birth echo counts the age from the pinned clock, and the birthday itse
       const birth = f.child("#pat-birth");
       birth.value = "28/10/1978";
       f.fire(birth, "input");
-      assert.equal(f.child("#pat-birth-eco").textContent, "28 de octubre de 1978 · " + years + " años");
+      assert.equal(f.child("#pat-birth-eco").textContent, "28 de octubre de 1978, " + years + " años");
       dispose();
     });
   }
@@ -1834,6 +1933,63 @@ test("the dependents table names links, shows shared custody, and adds a depende
   assert.equal(f.child("#pat-dep-form").innerHTML, "", "form cleared after the ack");
   await drain();
   assert.equal(f.gets().length, 2, "the dependent section refetched the detail");
+});
+
+// Critical review 2026-11-08, A4 (product owner R1: «a la derecha, en la misma
+// línea del título»): with nobody in charge there is no section heading, so
+// «Agregar persona a cargo» joins the patient's title line; once the first
+// person is added it moves to the section heading and the title line lets go.
+test("the record's title block says the birth date in words and never prints the phone", async (t) => {
+  const conTel = Object.assign({}, DETAIL_ALEJO, { item: Object.assign({}, DETAIL_ALEJO.item, { nacimiento: "1994-03-11", contacto: "2254551234" }) });
+  const f = fixture({ search: "?patient=30111222", routes: (url, method) => {
+    if (method === "GET" && url === "/api/admin/patients/30111222") return ok(conTel);
+    return defaultRoutes()(url, method);
+  } }, t);
+  const dispose = f.run();
+  await dispose.ready;
+  const leer = f.child(".pat-head .pat-head-read");
+  assert.ok(leer, "in the title block, outside the edit form");
+  assert.match(leer.innerHTML, /Nació el /);
+  // The phone is an icon everywhere in the panel, never text.
+  assert.doesNotMatch(leer.innerHTML, /2254551234/);
+  dispose();
+
+  const sinTel = Object.assign({}, DETAIL_ALEJO, { item: Object.assign({}, DETAIL_ALEJO.item, { nacimiento: "", contacto: "" }) });
+  const g = fixture({ search: "?patient=30111222", routes: (url, method) => {
+    if (method === "GET" && url === "/api/admin/patients/30111222") return ok(sinTel);
+    return defaultRoutes()(url, method);
+  } }, t);
+  const dispose2 = g.run();
+  await dispose2.ready;
+  assert.equal(g.child(".pat-head .pat-head-read"), null, "no birth date, no line: nothing says «Sin teléfono»");
+  dispose2();
+});
+
+test("with nobody in charge the add button is in the patient's title line, then moves to the section heading", async (t) => {
+  const solo = Object.assign({}, DETAIL_ALEJO, { dependientes: [], a_cargo_de: [] });
+  let posted = false;
+  const f = fixture({ search: "?patient=30111222", routes: (url, method) => {
+    if (method === "POST" && url === "/api/admin/patients/30111222/dependents") { posted = true; return ok({ ok: true }); }
+    if (method === "GET" && url === "/api/admin/patients/30111222") return ok(posted ? DETAIL_ALEJO : solo);
+    return defaultRoutes()(url, method);
+  } }, t);
+  const dispose = f.run();
+  await dispose.ready;
+  assert.equal(f.children("#pac-dep-add").length, 1, "one add button");
+  assert.ok(f.child(".pat-head #pat-head-add #pac-dep-add"), "in the title line");
+  assert.equal(f.child("#pat-deps #pac-dep-add"), null, "not on a line of its own");
+  assert.equal(f.child("#pat-deps .pat-deps-head"), null, "no heading over nobody");
+
+  f.fire(f.child("#pac-dep-add"), "click");
+  f.child("#dep-dni").value = "27000111";
+  f.child("#dep-nombre").value = "Sofía";
+  f.child("#dep-apellido").value = "Varela";
+  f.child("#dep-nac").value = "15/03/2015";
+  f.fire(f.child("#dep-save"), "click");
+  await drain(3);
+  assert.equal(f.children("#pac-dep-add").length, 1, "still one add button");
+  assert.ok(f.child("#pat-deps .pat-deps-head #pac-dep-add"), "now at the end of the section heading");
+  assert.equal(f.child("#pat-head-add").innerHTML, "", "the title line let it go");
 });
 
 test("an unreadable dependent DOB blocks the POST inside its own field", async (t) => {
@@ -2073,4 +2229,22 @@ test("a new patient without birth date or sex is not posted", async (t) => {
   f.fire(f.child("#pac-save"), "click");
   await drain();
   assert.equal(f.posts("/api/admin/patients").length, 0);
+});
+
+test("an emptied name is refused beside its own field and nothing is sent (hospital, 2026-11-25: «borraron el nombre»)", async (t) => {
+  const f = fixture({ search: "?patient=30111222", routes: defaultRoutes({
+    "PUT /api/admin/patients/30111222": ok({ ok: true, item: ALEJO }),
+  }) }, t);
+  const dispose = f.run();
+  await dispose.ready;
+  for (const [campo, eco] of [["#pat-name", "#pat-name-eco"], ["#pac-apellido", "#pac-apellido-eco"]]) {
+    const antes = f.child(campo).value;
+    f.child(campo).value = "   ";
+    f.fire(f.child("#pac-save"), "click");
+    await drain();
+    assert.equal(f.requests.filter((r) => r.method === "PUT").length, 0, "no PUT with an empty " + campo);
+    assert.equal(f.child(eco).hidden, false, "the message sits beside the field " + campo);
+    assert.match(f.child(eco).textContent, /no pueden quedar vacíos/);
+    f.child(campo).value = antes;
+  }
 });

@@ -50,8 +50,6 @@ _SKIP_DIRS = {"node_modules", "__pycache__", "playwright-report", "test-results"
 # The fixture is where the writes belong: it is what the rest of the suite is asked to use.
 _EXEMPT = {"tests/_env.py"}
 
-_JS_LINE_COMMENT = re.compile(r"(^|\s)//[^\n]*")
-_JS_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 _JS_WAIT_FOR_TIMEOUT = re.compile(r"\bwaitForTimeout\s*\(")
 # `setTimeout(resolve, 50)` - the first argument is a bare name (a promise's resolver), the delay is not 0.
 # `setTimeout(fn, ms) {` is a method of a fake timer, not a call.
@@ -110,9 +108,110 @@ def count_python(source, path="<string>"):
     return {k: n for k, n in found.items() if n}
 
 
+# A `/` after one of these (or at the start) opens a regular expression, not a division.
+_JS_REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^")
+_JS_REGEX_KEYWORDS = {"return", "typeof", "instanceof", "in", "of", "new", "delete", "void",
+                      "throw", "case", "do", "else", "yield", "await"}
+
+
+def _js_code(source):
+    """The source with its comments dropped and the text of its strings, template
+    literals and regular expressions blanked (a template's `${...}` stays code), so a
+    call written inside a string - a test that asserts on source text - is not a call."""
+    out = []
+    i, n = 0, len(source)
+    braces = []  # per open `{`: True when it opened a template's `${`
+
+    def word(piece):
+        return len(piece) == 1 and (piece.isalnum() or piece in "_$")
+
+    def regex_may_start():
+        j = len(out) - 1
+        while j >= 0 and out[j].isspace():
+            j -= 1
+        if j < 0:
+            return True
+        if not word(out[j]):
+            if out[j] in "+-" and j > 0 and out[j - 1] == out[j]:
+                return False  # `n++ / k`: a division after a postfix step
+            return out[j] in _JS_REGEX_AFTER
+        k = j
+        while k >= 0 and word(out[k]):
+            k -= 1
+        return "".join(out[k + 1:j + 1]) in _JS_REGEX_KEYWORDS
+
+    def template(i):
+        # from just after a backtick (or a `}` closing a `${`) to the end of that text part
+        while i < n:
+            c = source[i]
+            if c == "\\":
+                i += 2
+            elif c == "`":
+                out.append('``')
+                return i + 1
+            elif c == "$" and source.startswith("${", i):
+                out.append('`${')
+                braces.append(True)
+                return i + 2
+            else:
+                i += 1
+        return n
+
+    while i < n:
+        c = source[i]
+        if source.startswith("//", i):
+            j = source.find("\n", i)
+            i = n if j < 0 else j
+        elif source.startswith("/*", i):
+            j = source.find("*/", i + 2)
+            out.append(" ")
+            i = n if j < 0 else j + 2
+        elif c in "'\"":
+            j = i + 1
+            while j < n and source[j] != c and source[j] != "\n":
+                j += 2 if source[j] == "\\" else 1
+            out.append(c + c)
+            i = j + 1
+        elif c == "`":
+            i = template(i + 1)
+        elif c == "{":
+            braces.append(False)
+            out.append(c)
+            i += 1
+        elif c == "}" and braces and braces[-1]:
+            braces.pop()
+            i = template(i + 1)
+        elif c == "/" and regex_may_start():
+            j, in_class = i + 1, False
+            while j < n and source[j] != "\n":
+                d = source[j]
+                if d == "\\":
+                    j += 1
+                elif d == "[":
+                    in_class = True
+                elif d == "]":
+                    in_class = False
+                elif d == "/" and not in_class:
+                    break
+                j += 1
+            if j >= n or source[j] != "/":
+                # no closing slash on the line: a division misread, the rest stays code
+                out.append(c)
+                i += 1
+                continue
+            out.append("/./")
+            i = j + 1
+        else:
+            if c == "}" and braces:
+                braces.pop()
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
 def count_javascript(source):
-    """{kind: sites} for one JavaScript source (comments are ignored)."""
-    text = _JS_LINE_COMMENT.sub(r"\1", _JS_BLOCK_COMMENT.sub("", source))
+    """{kind: sites} for one JavaScript source (comments and string text are ignored)."""
+    text = _js_code(source)
     n = len(_JS_WAIT_FOR_TIMEOUT.findall(text))
     n += sum(1 for m in _JS_SLEEP.finditer(text) if m.group(1).strip() != "0")
     return {"pause": n} if n else {}

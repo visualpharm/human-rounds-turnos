@@ -20,7 +20,7 @@
   "directory.wait.none": "Nessun appuntamento online",
   "directory.wait.today": "Appuntamento oggi",
   "directory.wait.tomorrow": "Appuntamento domani",
-  "directory.wait.week_one": "Appuntamento tra ~{n} settimana",
+  "directory.wait.weeks_one": "Appuntamento in ~{n} settimana",
   "directory.wait.weeks": "Appuntamento tra ~{n} settimane",
   "directory.walkin_sub": "Senza appuntamento, in ordine di arrivo"
 }

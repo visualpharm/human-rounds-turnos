@@ -51,5 +51,9 @@
   "backup.probe_ok_kept": "连接已验证。测试对象保留在存储桶中：在此安装中应用程序不会删除。",
   "backup.rotation_ignored.label": "备份轮换",
   "backup.rotation_ignored.value": "在此安装中被忽略",
-  "backup.rotation_ignored.detail": "此安装中 TURNOS_BACKUP_RETENTION_APPLY=1 会被忽略：应用程序不会删除或覆盖备份（轮换由市政方自行负责）。请设为 0。"
+  "backup.rotation_ignored.detail": "此安装中 TURNOS_BACKUP_RETENTION_APPLY=1 会被忽略：应用程序不会删除或覆盖备份（轮换由市政方自行负责）。请设为 0。",
+  "backup.key_copy.label": "密钥的第二份副本",
+  "backup.key_copy.never": "未验证",
+  "backup.key_copy.days": "{n}天前已验证",
+  "backup.key_copy.detail": "请将密钥保存在服务器之外，并使用 python3 -m app.manage backup key-check 进行验证（每90天一次，每次轮换后也要验证）。"
 }

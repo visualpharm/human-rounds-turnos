@@ -102,6 +102,10 @@ PLATFORM_ONLY_TABLES = {
     # erasure requests (core/subject_requests.py, Ley 25.326 arts. 14-16) —
     # platform core, like the access log it sits next to.
     "data_subject_requests", "data_subject_request_events",
+    # portal_binding_events: which portal account opened which staff or
+    # patient account, and when that changed (core/portal_binding.py) —
+    # platform core, next to the access log.
+    "portal_binding_events",
     # translations: the machine-translation cache for pack content
     # (translate.py, docs/architecture/i18n.md) — platform i18n core. It
     # used to be created only by the pre-Alembic migration 002 and was
@@ -121,6 +125,10 @@ PLATFORM_ONLY_TABLES = {
     # operator-only recovery tooling, not to an app module feature.
     "backup_journal", "backup_versions", "backup_version_tombstones", "backup_runs",
     "backup_purge_state",
+    # The state of the on-demand background jobs (core/jobs.py): platform queue state.
+    "job_results",
+    # State the web and the queue worker share (core/shared_state.py): the Meta WhatsApp pause.
+    "shared_state",
     # Operational counters for the launch digest (core/launch_signals.py): platform state.
     "launch_signal_counters",
     # Journal of files the retention deleted on purpose (the B2 sweep deletes

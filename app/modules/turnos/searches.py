@@ -43,23 +43,28 @@ def _per_day():
         return DEFAULT_PER_DAY
 
 
-def allowed(ip):
-    """True if `ip` still has room today; if it does, records the attempt."""
-    return _HITS.allow(ip, _per_day())
+def allowed(ip, patient=None):
+    """True if the caller still has room today; if it does, records the attempt.
+    The caller is the signed-in patient (`patient`, her DNI) when there is one,
+    else `ip` — on salud every patient shares the portal gateway's address, and
+    an IP cap dropped the whole town's searches after 300 a day (2026-11-18)."""
+    from app.ai import abuse_guard
+    return _HITS.allow(abuse_guard.identity(ip, None, patient=patient), _per_day())
 
 
 # ---- POST /api/search-log ----------------------------------------------------
 
-def build_search_log(ip, raw_body, user_agent=""):
+def build_search_log(ip, raw_body, user_agent="", patient=None):
     """Pure domain logic for `POST /api/search-log`.
 
     `ip`: the caller's real IP, already resolved from explicit headers and
     client host by the transport. `raw_body`: the raw request body bytes;
-    an empty body is treated as `{}`.
+    an empty body is treated as `{}`. `patient`: the signed-in patient's DNI
+    or None (the daily cap counts her instead of the IP).
 
     Returns `(status, payload)`. `payload` is `None` for the 204 case —
     there's no body at all then, or the JSON error dict for a 400."""
-    if not allowed(ip):
+    if not allowed(ip, patient):
         return 204, None  # analytics cap: silently ignored, not stored
 
     try:
@@ -70,7 +75,11 @@ def build_search_log(ip, raw_body, user_agent=""):
         return 400, {"error": "JSON inválido"}
 
     q = re.sub(r"\s+", " ", str(body.get("q") or "").strip())
-    if not (2 <= len(q) <= 80):
+    # A long query is a patient describing the need in a whole sentence: the
+    # most telling failed search there is. Keep its first 80 characters
+    # instead of refusing it (usability round 2, 2026-11-28).
+    q = q[:80].rstrip()
+    if len(q) < 2:
         return 400, {"error": "q inválido"}
 
     try:

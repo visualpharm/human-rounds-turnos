@@ -44,11 +44,16 @@ test("Estudios is the active item on /d/diagnostico and on a study page", () => 
   assert.match(html("/study/diagnostico/x"), /class="stznav-link on" data-nav-key="estudios"/);
 });
 
-test("one row: links, Chat, Subí tu orden, language, then Ingresar/Registrarse at the end; one gap, no per-item margins", () => {
+test("one row: links, Chat, Subí tu orden, language, then Ingresar/Registrarse at the end; one 10px gap between any two items, no per-item margins", () => {
   const seq = [".stznav-public-links", ".stznav-btn--chat", ".stznav-btn--ghost", ".stznav-langs", ".stznav-session-links", ".stznav-burger"].map(order);
   assert.deepEqual(seq, [...seq].sort((a, b) => a - b), "expanded order: " + seq.join(","));
   assert.equal(order(".stznav-cuenta"), order(".stznav-session-links"));
-  assert.match(src, /\.stznav-right\{gap:8px;\}/);
+  // Open bar: no flex gap; links carry 5px of padding a side and EVERY outlined
+  // button the same 5px margin, so any two neighbours are 10px apart (owner, 2026-12-02).
+  assert.match(src, /:is\(\.stznav-right,\.stznav-public-links\)\{gap:0;\}/);
+  assert.match(src, /\.stznav-btn\{margin-left:5px;margin-right:5px;\}/);
+  assert.match(src, /\.stznav-public-links \.stznav-link\{padding:0 5px;\}/);
+  assert.match(src, /\.stznav-session-links \.stznav-link\{padding:0 5px;\}/);
   assert.doesNotMatch(src, /\.stznav-btn--chat\{order:\d;margin-left/);
   assert.doesNotMatch(src, /\.stznav-btn--ghost\{order:\d;margin-left/);
 });

@@ -4,9 +4,10 @@ function dependency(name) {
   if (!url) throw new Error('[static] ' + name + ' is not in window.SANA_STATIC');
   return import(url);
 }
-const [I18n, Session, Table] = await Promise.all([
+const [I18n, Session, Table, Title, Filters] = await Promise.all([
   dependency('platform/i18n.mjs'), dependency('platform/admin-session.mjs'),
-  dependency('platform/admin-table.mjs'),
+  dependency('platform/admin-table.mjs'), dependency('platform/admin-title.mjs'),
+  dependency('platform/admin-filter-controls.mjs'),
 ]);
 const T = (key, fallback) => I18n.t('admin.roles.' + key, null, fallback);
 // A failed call reads through i18n.mjs apiError, never the raw code (TASK-48).
@@ -43,14 +44,14 @@ export function mount(host) {
     return route();
   }
   function list(roles) {
-    document.getElementById('adm-h1').textContent = T('title', 'Roles y permisos');
+    Title.set(T('title', 'Roles y permisos'));
     // The list takes the full content width and spreads its columns over it,
     // like every other panel list (admin-direct.css lifts the content cap);
     // the editor below keeps the capped form width.
     listView(true);
     titleAction();
     host.innerHTML = '<div class="cnt-table-wrap"><table class="cnt-table"><thead><tr>'
-      + '<th scope="col" class="cnt-th" data-col="name">' + esc(T('name', 'Nombre')) + '</th>'
+      + Filters.headHtml([{ key: 'name', label: T('name', 'Nombre') }], null, { sortable: false })
       + '</tr></thead><tbody>' + roles.map(role => '<tr><td data-col="name"><a href="' + href(role.slug) + '">'
         + esc(role.name) + '</a>'
         // «Sí» in every row said nothing (the product owner, 02.11: what repeats on every
@@ -64,20 +65,13 @@ export function mount(host) {
     table.programarFit();
   }
   // One screen header (the product owner, 2026-11-08): «Nuevo rol» sits at the right end
-  // of the title's own line (.adm-title-action, admin-direct.css) while the
-  // list is on screen; every route takes it away first.
-  function titleAction() {
-    const row = document.querySelector('.adm-h1row');
-    if (!row || document.getElementById('role-new')) return;
-    const link = document.createElement('a');
-    link.id = 'role-new';
-    link.className = 'btn btn-accent adm-title-action';
-    link.href = '/admin/roles?new=1';
-    link.textContent = T('new', 'Nuevo rol');
-    link.addEventListener('click', click);
-    row.insertBefore(link, row.querySelector('.alert-bell-wrap'));
-  }
-  const dropTitleAction = () => document.getElementById('role-new')?.remove();
+  // of the title's own line (admin-title.mjs) while the list is on screen;
+  // every route takes it away first.
+  const titleAction = () => Title.action({
+    id: 'role-new', owner: 'roles', keep: true, href: '/admin/roles?new=1',
+    label: T('new', 'Nuevo rol'), onClick: click,
+  });
+  const dropTitleAction = () => Title.drop('role-new');
   function listView(on) {
     if (typeof host.setAttribute !== 'function') return;
     if (on) host.setAttribute('data-list-view', '1'); else host.removeAttribute('data-list-view');
@@ -88,10 +82,7 @@ export function mount(host) {
     listView(false);
     // «Roles y permisos / name» in the title band, like a doctor's card: the
     // crumb no longer sits under the name it leads back from (ui-expert 15.11).
-    const h1 = document.getElementById('adm-h1');
-    h1.innerHTML = '<a class="adm-crumb" href="/admin/roles">' + esc(T('title', 'Roles y permisos'))
-      + '</a><span class="adm-crumb-sep">/</span>' + esc(fresh ? T('new', 'Nuevo rol') : role.name);
-    h1.querySelector('a').addEventListener('click', click);
+    Title.crumb(T('title', 'Roles y permisos'), '/admin/roles', fresh ? T('new', 'Nuevo rol') : role.name, click);
     const row = (key, label, input) => '<div class="cnt-row"><label for="role-' + key + '">'
       + esc(label) + '</label><div class="cnt-field">' + input
       + '<p class="cnt-msg" id="role-' + key + '-error" role="alert" hidden></p></div></div>';
@@ -178,7 +169,7 @@ export function mount(host) {
     } catch (error) {
       if (!current(seq) || error.name === 'AbortError') return;
       // The band never names a role that is not on screen.
-      document.getElementById('adm-h1').textContent = T('title', 'Roles y permisos');
+      Title.set(T('title', 'Roles y permisos'));
       host.innerHTML = '<p role="alert">' + esc(errText(error, T('load_error', 'No se pudo cargar. Reintentá.')))
         + '</p><button type="button" class="btn" id="role-retry">' + esc(T('retry', 'Reintentar')) + '</button>';
       host.querySelector('#role-retry').addEventListener('click', route);

@@ -83,7 +83,7 @@ test("home search finds the service and its name link opens the booking wizard (
   await page.fill("#q", SERVICE_NAME);
   releaseCatalog();
   const nameLink = page
-    .locator(`#resultados a[href="/service/${SERVICE_ID}/book"]`)
+    .locator(`#resultados a[href="/service/${SERVICE_ID}"]`)
     .first();
   try {
     await expect(nameLink).toBeVisible({ timeout: 15000 });
@@ -102,8 +102,13 @@ test("home search finds the service and its name link opens the booking wizard (
   }
   await expect(nameLink).toHaveText(SERVICE_NAME);
 
+  // Usability study 2026-11-29 (round 12): the NAME opens the service's page and
+  // booking stays on the time button; from the page the visitor reaches the
+  // same order-first wizard.
   await nameLink.click();
-  await page.waitForURL(`**/service/${SERVICE_ID}/book`, { timeout: 10000 });
+  await page.waitForURL(`**/service/${SERVICE_ID}`, { timeout: 10000 });
+  await page.locator(`a[href^="/service/${SERVICE_ID}/book"]`).first().click();
+  await page.waitForURL(`**/service/${SERVICE_ID}/book**`, { timeout: 10000 });
 
   // Order-first is the DEFAULT for solicitud_con_orden (no ?slots=1/?slot=)
   // -- this is "the referral-order branch at least loads".
@@ -144,7 +149,9 @@ test("\"Más horarios\" on the service page reaches real slot selection", async 
   expect(await otherDates.getAttribute("aria-expanded")).toBe("true");
   const calendar = page.locator(`#${await otherDates.getAttribute("aria-controls")}`);
   await expect(calendar).toBeVisible({ timeout: 8000 });
-  const availableDay = calendar.locator("[data-slot-date]:not([disabled])").first();
+  // A day WITH times (green). A greyed day (today on a Saturday, the service
+  // does not attend) answers why and keeps the calendar open by design (round 39).
+  const availableDay = calendar.locator("[data-slot-date].medcal-libre:not([disabled])").first();
   await expect(availableDay).toBeVisible({ timeout: 8000 });
   const selectedDate = await availableDay.getAttribute("data-slot-date");
   await availableDay.click();

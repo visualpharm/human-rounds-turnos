@@ -1,6 +1,7 @@
 {
   "_comment": "A center's own page (/center/<slug>): services/doctors block chrome, no-booking note, photo/review folds and meta description.",
   "center.services_title": "服务项目",
+  "center.services_jump": "{n}项服务",
   "center.no_online_booking": "该中心不通过应用预约。请直接联系：",
   "center.contact_or": "或",
   "center.photos": "照片",

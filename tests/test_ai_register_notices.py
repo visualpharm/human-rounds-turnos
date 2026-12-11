@@ -2,6 +2,7 @@
 import unittest
 from unittest.mock import patch
 
+from app.admin_panel import admin_cola_initial
 from app.core import ai_register, config, jinja_env
 from app.modules.chat import whatsapp_chat
 from app.modules.turnos import preparation
@@ -18,6 +19,21 @@ class TestPriorNotices(unittest.TestCase):
         self.assertEqual(html.count(ai_register.notice('ai.notice.order')), 1)
         self.assertIn('data-ai-notice="order"', html)
 
+    def test_order_reader_opens_on_the_upload_zone(self):
+        # The upload step is in the server's HTML, not a blank the module
+        # fills after the first paint (no-flash, 2026-11-19): the zone, its
+        # input marked for the module to adopt, and no second AI notice.
+        with patch.object(config, '_db_overrides', return_value={}), \
+             patch('app.ai.ai_health.available', return_value=True):
+            html = preparation._upload_order_page({}).decode("utf-8")
+        host = html[html.index('<div id="prep-host">'):html.index('id="prep-data"')]
+        self.assertIn('id="wz-upzone"', host)
+        self.assertIn('<input id="wz-file" type="file" accept="image/*,.pdf" style="display:none" data-first-paint="1">', host)
+        self.assertIn('id="prep-ts"', host)
+        self.assertIn('id="prep-result"', host)
+        self.assertNotIn('data-ai-notice', host)
+        self.assertNotIn('#prep-host:empty', html)
+
     def test_each_staff_editor_renders_its_notice_before_controls(self):
         cases = [('knowledge', 'ai.notice.knowledge', 'sec-knowledge'),
                  ('settings', 'ai.notice.probe', 'sec-settings')]
@@ -33,16 +49,38 @@ class TestPriorNotices(unittest.TestCase):
 
     def test_day_queue_notice_rides_with_the_ai_content_not_over_the_screen(self):
         # The product owner, 2026-10-26: the notice sat as a banner over an empty day. The server
-        # table of /admin/cola has no AI content; admin-queue.mjs (avisoIAHtml) puts the
-        # notice right before the interview / order-reading content when the day has any.
+        # table of an empty day has no AI content. Since 2026-11-28 no line over the list
+        # either: each AI summary carries a mark whose name is the whole notice, drawn
+        # the same by the server's first paint and by admin-queue.mjs (marcaIAFilaHtml).
+        # The route always hands the template its first-paint view (admin_cola_screen.cola_screen).
+        queue_data = {'grupos': [], 'total': 0}
         with patch.object(config, '_db_overrides', return_value={}):
             html = jinja_env.render('admin/cola.html', nav_items=[], active_section='cola',
-                                   initial_queue_html='', queue_data={'grupos': [], 'total': 0})
+                                   queue_data=queue_data,
+                                   queue_view=admin_cola_initial.build(queue_data, 'admin'))
         self.assertNotIn(ai_register.notice('ai.notice.clinical'), html)
         with open('static/platform/admin-queue.mjs', encoding='utf-8') as fh:
             js = fh.read()
         self.assertIn('T("ai.notice.clinical", null,', js)
-        self.assertIn('entrevistaHeaderHtml() + entrevistaExplainerHtml() + avisoIAHtml() + entrevistasSinTurnoHtml()', js)
+        self.assertNotIn('avisoIAHtml', js)
+        # 2026-11-29: in the table the notice rides on the summary's own text (its
+        # title); the spark stays only on the interviews with no turno.
+        self.assertIn('class="queue-td-resumen"><span class="queue-summary" data-ai-notice="clinical" title="\' + aviso + \'">', js)
+        self.assertNotIn('class="queue-td-resumen">\' + marcaIAFilaHtml()', js)
+        self.assertIn('<span class="queue-unmatched-resumen">\' + marcaIAFilaHtml() + esc(resumen)', js)
+        self.assertEqual(js.count('marcaIAFilaHtml()'), 2)   # its definition and that one use
+        self.assertIn('<span class="queue-ai-mark" data-ai-notice="clinical" role="img" aria-label="\' + aviso + \'" title="\' + aviso + \'">', js)
+        with open('templates/admin/partials/day_queue_initial.html', encoding='utf-8') as fh:
+            partial = fh.read()
+        self.assertIn('<span class="queue-ai-mark" data-ai-notice="clinical" role="img"', partial)
+        # The server builds the hover (summary, then the notice) in `resumen_title`.
+        self.assertIn('class="queue-td-resumen"><span class="queue-summary" data-ai-notice="clinical" title="{{ iv.resumen_title }}">', partial)
+        with open('app/admin_panel/admin_cola_initial.py', encoding='utf-8') as fh:
+            initial = fh.read()
+        self.assertIn('out["resumen_title"] = out["resumen"] + "\\n\\n" + _t(\n        "ai.notice.clinical",', initial)
+        self.assertNotIn('{{ ai_mark() }}{{ iv.resumen }}', partial)
+        self.assertIn('<span class="queue-unmatched-resumen">{{ ai_mark() }}{{ iv.resumen|trim }}</span>', partial)
+        self.assertEqual(partial.count('ai_mark()'), 2)   # the macro and that one use
 
     def test_prompt_notice_rides_with_the_translated_edit_not_under_the_title(self):
         # The product owner, 2026-11-08: the notice sat as a subtitle under «Instrucciones
@@ -124,6 +162,7 @@ class TestPriorNotices(unittest.TestCase):
                 return 'Synthetic reply'
             with self.subTest(media=bool(media)), \
                  patch('app.core.db_chat.user_by_phone', return_value={'dni': '99000001'}), \
+                 patch('app.ai.ai_health.referral_reading_configured', return_value=True), \
                  patch('app.core.db_chat.chat_history', return_value=[]), \
              patch('app.core.db_chat.chat_disclosure_sent', return_value=False), \
              patch('app.core.db_chat.chat_metadata_get', return_value=None), \

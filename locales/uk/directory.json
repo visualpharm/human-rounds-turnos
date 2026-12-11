@@ -22,7 +22,9 @@
   "directory.wait.none": "Немає онлайн-запису",
   "directory.wait.today": "Запис на сьогодні",
   "directory.wait.tomorrow": "Запис на завтра",
-  "directory.wait.week_one": "Запис приблизно через {n} тиждень",
-  "directory.wait.weeks": "Запис приблизно через {n} тижні",
+  "directory.wait.weeks_one": "Запис через ~{n} тиждень",
+  "directory.wait.weeks_few": "Запис через ~{n} тижні",
+  "directory.wait.weeks_many": "Запис через ~{n} тижнів",
+  "directory.wait.weeks": "Запис через ~{n} тижні",
   "directory.walkin_sub": "Без запису, у порядку черги"
 }

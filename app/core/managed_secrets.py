@@ -96,6 +96,11 @@ def save_installation_backup_values(pairs):
     names = {"TURNOS_BACKUP_RECOVERY_KEY", "TURNOS_BACKUP_OLD_KEYS_SECRET"}
     if not set(pairs) <= names or config.locked():
         raise SecretSourceError("Installation backup secrets cannot be changed")
+    # With the worker as its own service (TURNOS_QUEUE_WORKER=service) the backups run there, and the web's
+    # env file is on a volume the worker never sees: the keys are set in both services' environment.
+    from app.core import queue_infra
+    if queue_infra.worker_mode() == "service":
+        raise SecretSourceError("Set installation backup secrets in both services' environment")
     # Explicit process injection is operator-owned; an env-file write would
     # appear to succeed while leaving an older environment value authoritative.
     if any(os.environ.get(key) for key in names):

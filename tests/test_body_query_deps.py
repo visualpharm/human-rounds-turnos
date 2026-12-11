@@ -97,6 +97,16 @@ STAYS_BY_HAND = {
     "app/patient_web/patient_site_router.py:_prelude": _LANG,
     "app/admin_panel/admin_login_screen.py:login_screen": _ONLY_NEXT,
     "app/admin_panel/admin_root_screen.py:_requested_next": _ONLY_NEXT,
+    "app/core/i18n_middleware.py:I18nMiddleware._keep_query_lang": "ASGI middleware, not a route: it reads the raw "
+                                                               "`query_string` of the scope to keep the language switch",
+    "app/cuentas/accounts_router.py:_demo_entry": "a helper of the demo entry: it carries one `next` of the query "
+                                                  "through `accounts._return_path`, which validates it",
+    "app/cuentas/accounts_router.py:_demo_opens_by_itself": "a helper of the demo entry: it reads `mode` and "
+                                                            "`password` of the query, whichever name carries them",
+    "app/ops/demo_installation_router.py:_landing": "a helper of the one-click demo entry: `next` is validated by "
+                                                    "`admin_navigation.target_for_role`",
+    "app/patient_web/patient_site_router.py:_my_requests_redirect": "a legacy redirect: it keeps a receipt's `turno` "
+                                                                    "of the query when it matches digits only",
     # ---- the body, by hand
     "app/admin_panel/admin_account_router.py:post_account_2fa_start": "the body is optional (no body or not JSON means "
                                                                       "no payload), after the gated identity",

@@ -129,6 +129,14 @@ def _demo_enabled():
         return False
 
 
+def _upload_days():
+    """Days a visitor's upload stays on the demo (`TURNOS_DEMO_UPLOAD_DAYS`, default 3; never below 1)."""
+    try:
+        return max(1, int(os.getenv("TURNOS_DEMO_UPLOAD_DAYS") or demo_refresh_store.UPLOAD_DAYS))
+    except ValueError:
+        return demo_refresh_store.UPLOAD_DAYS
+
+
 def _outcome(completed_steps, required_steps):
     if completed_steps == required_steps:
         return "success"
@@ -156,16 +164,6 @@ def refresh_once(day=None):
             completed = 0
             required = 3
 
-            # A success must be a complete generation, not merely a
-            # same-day row check.  Copying is idempotent and bounded by
-            # the small fictional pack, and it ensures a daily/recovery
-            # success verifies the volume-backed assets too.
-            try:
-                reseed_assets()
-                completed += 1
-            except Exception:  # noqa: BLE001 — record a non-green result below
-                _log("demo assets were not restored; refresh will retry")
-
             try:
                 _reparar_referrals()
                 completed += 1
@@ -187,6 +185,28 @@ def refresh_once(day=None):
             except Exception as exc:  # noqa: BLE001 — record a non-green result below
                 # The type only (test_logs_pii's static gate): an exception's text can echo a row.
                 _log(f"demo day data did not complete: {log_pii.exc(exc)}; refresh will retry")
+
+            # A success must be a complete generation, not merely a
+            # same-day row check.  Copying is idempotent and bounded by
+            # the small fictional pack, and it ensures a daily/recovery
+            # success verifies the volume-backed assets too.  After the
+            # day's rows: the portraits go through the file store (seconds
+            # on a fresh volume), and the demo patient a visitor opens
+            # right after a boot must not wait for them.
+            try:
+                reseed_assets()
+                completed += 1
+            except Exception:  # noqa: BLE001 — record a non-green result below
+                _log("demo assets were not restored; refresh will retry")
+
+            # The volume is shared host disk: what visitors uploaded goes after a few days. Not a required
+            # phase (a day's data is current without it); it retries with the next refresh.
+            try:
+                orders, lab = demo_refresh_store.purge_visitor_uploads(_upload_days())
+                if orders or lab:
+                    _log(f"visitor uploads removed: {orders} order(s), {lab} lab file(s)")
+            except Exception as exc:  # noqa: BLE001
+                _log(f"visitor uploads were not purged: {log_pii.exc(exc)}; refresh will retry")
 
             outcome = _outcome(completed, required)
             # Same session that holds the lock — the record is part of the
@@ -237,29 +257,53 @@ def _mantener_escenarios():
         seed_demo_all._asegurar_turno_destacado()
     except Exception:  # noqa: BLE001 — retry on the next tick
         _log("featured appointment keep-alive did not complete; refresh will retry")
+    try:
+        seed_demo_all._asegurar_llegadas_demo()
+    except Exception:  # noqa: BLE001 — retry on the next tick
+        _log("waiting-room keep-alive did not complete; refresh will retry")
+    try:
+        seed_demo_all._asegurar_perfiles_demo()
+    except Exception:  # noqa: BLE001 — retry on the next tick
+        _log("patient health lines did not complete; refresh will retry")
+    try:
+        # the requests screen: what is still pending was asked for today or
+        # last night, at any hour (2026-11-29)
+        seed_demo_all._asegurar_pendientes_frescos()
+    except Exception:  # noqa: BLE001 — retry on the next tick
+        _log("pending-requests keep-alive did not complete; refresh will retry")
     return True
+
+
+# The process's own memory of the last complete refresh (the thread's, or the worker's): a new process
+# refreshes once, which restores the pack's portraits after a deploy.
+_TICK_STATE = {"day": None, "assets_ready": False}
+
+
+def tick():
+    """One pass of the daemon — the thread's, every INTERVALO_S, or the queue worker's periodic task
+    (ops/demo_refresh_queue.py): the refresh when due, then the showcase keep-alive."""
+    st = _TICK_STATE
+    current_day = _hoy()
+    # Preserve the old same-day recovery property: an accidental
+    # removal of today's marker-scoped rows gets repaired within one
+    # interval, not only at the next midnight or deploy.
+    if _needs_refresh(current_day, st["day"], st["assets_ready"]):
+        result = refresh_once(current_day)
+        if result == "success":
+            st["assets_ready"] = True
+            st["day"] = current_day
+    # The showcase keep-alive is not part of a refresh and its
+    # success is not part of the ledger: it runs on EVERY tick so a
+    # cancelled or lapsed walkthrough is repaired within one
+    # interval, at any hour of the day.
+    _mantener_escenarios()
 
 
 def _loop():
     global _started
-    day = None
-    assets_ready = False
     try:
         while True:
-            current_day = _hoy()
-            # Preserve the old same-day recovery property: an accidental
-            # removal of today's marker-scoped rows gets repaired within one
-            # interval, not only at the next midnight or deploy.
-            if _needs_refresh(current_day, day, assets_ready):
-                result = refresh_once(current_day)
-                if result == "success":
-                    assets_ready = True
-                    day = current_day
-            # The showcase keep-alive is not part of a refresh and its
-            # success is not part of the ledger: it runs on EVERY tick so a
-            # cancelled or lapsed walkthrough is repaired within one
-            # interval, at any hour of the day.
-            _mantener_escenarios()
+            tick()
             time.sleep(INTERVALO_S)
     finally:
         with _START_LOCK:
@@ -267,9 +311,16 @@ def _loop():
 
 
 def start():
-    """Launch the singleton daemon. Returns False when it does not apply."""
+    """Launch the singleton daemon. Returns False when it does not apply — and
+    where the queue worker runs (TURNOS_QUEUE_WORKER), which owns the pass as
+    its periodic task (ops/demo_refresh_queue.py; the owner, 2026-11-30: heavy
+    work never in the web process)."""
     global _started
     if not _demo_enabled():
+        return False
+    from app.core import queue_infra
+    if queue_infra.worker_mode():
+        _log("regeneración delegada al worker de la cola")
         return False
     with _START_LOCK:
         if _started:

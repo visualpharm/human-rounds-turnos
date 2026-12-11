@@ -110,18 +110,35 @@ class TestMismoServicioOtroCentro(unittest.TestCase):
     rama NO_SLOTS/NOT_PERFORMED_HERE de remedy() — este test contra el
     catálogo real prueba que ahora encuentra el gemelo en otro centro."""
 
-    def test_psiquiatria_pinamar_encuentra_a_diabetpin(self):
-        actual = remedies._service_by_id("psiquiatria-pinamar")
-        self.assertIsNotNone(actual, "el catálogo real tiene psiquiatria-pinamar")
-        otro = remedies._mismo_servicio_otro_centro(actual, "psiquiatria-pinamar")
+    # The reference pack's catalog changes with the hospital's edits, so the
+    # pair is chosen by shape: a service whose same-named twin sits in another
+    # center and can be booked.
+    def _con_gemelo(self):
+        servicios = remedies._catalog_services()
+        for s in servicios:
+            nombre = remedies._norm(s.get("nombre") or "")
+            if not nombre:
+                continue
+            for o in servicios:
+                if (o is not s and o.get("centro") != s.get("centro")
+                        and remedies._norm(o.get("nombre") or "") == nombre
+                        and remedies._bookable(o)):
+                    return s
+        raise AssertionError("the reference catalog has no same-named service in two centers")
+
+    def test_encuentra_el_gemelo_en_otro_centro(self):
+        actual = self._con_gemelo()
+        otro = remedies._mismo_servicio_otro_centro(actual, actual["id"])
         self.assertIsNotNone(otro)
-        self.assertEqual(otro["id"], "psiquiatria-diabetpin")
         self.assertNotEqual(otro["centro"], actual["centro"])
+        self.assertEqual(remedies._norm(otro["nombre"]), remedies._norm(actual["nombre"]))
 
     def test_nunca_se_devuelve_a_si_mismo(self):
-        actual = remedies._service_by_id("psiquiatria-diabetpin")
-        otro = remedies._mismo_servicio_otro_centro(actual, "psiquiatria-diabetpin")
-        self.assertNotEqual((otro or {}).get("id"), "psiquiatria-diabetpin")
+        for s in remedies._catalog_services():
+            otro = remedies._mismo_servicio_otro_centro(s, s.get("id"))
+            if otro:
+                self.assertNotEqual(otro.get("id"), s.get("id"))
+                self.assertNotEqual(otro.get("centro"), s.get("centro"))
 
     def test_sin_actual_no_rompe(self):
         self.assertIsNone(remedies._mismo_servicio_otro_centro(None, "x"))

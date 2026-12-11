@@ -419,7 +419,8 @@ class TestAiOrden(unittest.TestCase):
 
     # ---- respaldo con modelo gratis cuando el principal se queda sin cuota ----
     def test_fallback_model_env(self):
-        _env.set_env(self, TURNOS_AI_MODEL_FALLBACK=None)
+        # Without the provider pin: under it no ':free' fallback is used (test_ai_provider_pin).
+        _env.set_env(self, TURNOS_AI_MODEL_FALLBACK=None, TURNOS_AI_PROVIDER_PIN="0")
         self.assertEqual(ai_referral._fallback_model(), ai_referral.DEFAULT_FALLBACK_MODEL)
         _env.set_env(self, TURNOS_AI_MODEL_FALLBACK="off")
         self.assertEqual(ai_referral._fallback_model(), "")
@@ -449,6 +450,8 @@ class TestAiOrden(unittest.TestCase):
 
     def test_3pass_fallback_gratis_cuando_principal_sin_cuota(self):
         # el principal (paid) devuelve None (403 cuota); el ":free" sí lee.
+        # Sin el pin de proveedor: con él no hay respaldo ":free" (test_ai_provider_pin).
+        _env.set_env(self, TURNOS_AI_PROVIDER_PIN="0")
         def fake_read(content, model, api_key, temperature):
             if model.endswith(":free"):
                 return ({"dni": "13452513", "especialidad_solicitada": "Cardiología",
@@ -854,6 +857,39 @@ class TestRoutesWithDb(unittest.TestCase):
         child = next(x for x in hp.json()["solicitudes"] if x["id"] == h.json()["id"])
         self.assertEqual(child["paciente_nombre"], "Mateo Gómez")
 
+    def test_mis_turnos_nombra_el_vinculo_de_la_persona_a_cargo(self):
+        # Usability round 6, #41: a caregiver with her own turno and her
+        # mother's could not tell them apart. The row of a person in care
+        # carries the relationship as saved; the holder's own row carries none.
+        _dbtest.ensure_user(_USER["dni"])
+        db_slots.save_dependent(_USER["dni"], "20555666", "Elsa", "Prueba",
+                               "1950-03-12", "F", "madre")
+        propia = _CLIENT.request("POST", "/api/requests", json={"servicio_id": "cardiologia", "centro_slug": "hospital"})
+        madre = _CLIENT.request("POST", "/api/requests", json={"servicio_id": "cardiologia", "centro_slug": "hospital",
+                                "paciente_dni": "20555666"})
+        self.assertEqual(madre.status_code, 200, madre.json())
+        filas = {x["id"]: x for x in _CLIENT.request("GET", "/api/requests").json()["solicitudes"]}
+        self.assertEqual(filas[madre.json()["id"]]["paciente_vinculo"], "madre")
+        self.assertIsNone(filas[propia.json()["id"]]["paciente_vinculo"])
+        detalle = _CLIENT.request("GET", "/api/requests/%d" % madre.json()["id"]).json()["solicitud"]
+        self.assertEqual(detalle["paciente_vinculo"], "madre")
+
+    def test_mis_turnos_escribe_el_nombre_gritado_en_capitalizacion_normal(self):
+        # Review of round 6: a person saved as «ELSA PRUEBA» read shouted in
+        # «Para ELSA PRUEBA»; the list and the detail go through the one
+        # name formatter.
+        _dbtest.ensure_user(_USER["dni"])
+        db_slots.save_dependent(_USER["dni"], "20555667", "ELSA", "PRUEBA",
+                               "1950-03-12", "F", "madre")
+        madre = _CLIENT.request("POST", "/api/requests", json={"servicio_id": "cardiologia", "centro_slug": "hospital",
+                                "paciente_dni": "20555667"})
+        self.assertEqual(madre.status_code, 200, madre.json())
+        fila = next(x for x in _CLIENT.request("GET", "/api/requests").json()["solicitudes"]
+                    if x["id"] == madre.json()["id"])
+        self.assertEqual(fila["paciente_nombre"], "Elsa Prueba")
+        detalle = _CLIENT.request("GET", "/api/requests/%d" % madre.json()["id"]).json()["solicitud"]
+        self.assertEqual(detalle["paciente_nombre"], "Elsa Prueba")
+
     def test_create_para_dni_no_vinculado_403(self):
         h = _CLIENT.request("POST", "/api/requests", json={"servicio_id": "cardiologia", "centro_slug": "hospital",
                               "paciente_dni": "50999999"})
@@ -936,7 +972,27 @@ class TestRoutesWithDb(unittest.TestCase):
             "preferencia_horario", "motivo_rechazo", "created",
             "medico_asignado", "medico_asignado_id", "paciente_dni",
             "paciente_nombre", "preparacion", "hold", "turno_pasado", "turno_pedido",
+            "tiene_orden",
+            # what to bring, also without a guide (usability round 46 J5)
+            "llevar",
         })
+        self.assertFalse(pub["tiene_orden"])
+
+    def test_public_row_says_when_the_turno_keeps_its_doctor(self):
+        # Usability round 24, J1: «Cambiar día» offers every doctor the server accepts. Only a
+        # confirmed turno already in the EMR is held to its own (`_reschedule_core` → 409
+        # `mismo_profesional`); the row says so with a flag and never carries the EMR's id.
+        sid = db_booking.create_booking_request("41000111", "Rita", "Vega", "1988-01-01",
+                                 "wa:11", "cardiologia", "hospital", None)
+        row = db_booking.get_booking_request(sid)
+        aprobada = dict(row, estado="aprobada", medico_asignado="Dra. Uno", medico_asignado_id="d1")
+        self.assertNotIn("mismo_profesional", booking_requests._public_row(aprobada))
+        en_hsi = booking_requests._public_row(dict(aprobada, hsi_appointment_id="a1"))
+        self.assertIs(en_hsi["mismo_profesional"], True)
+        self.assertNotIn("hsi_appointment_id", en_hsi)
+        # a request still waiting moves to any time of the service, whatever the column holds
+        self.assertNotIn("mismo_profesional",
+                         booking_requests._public_row(dict(row, estado="pendiente", hsi_appointment_id="a1")))
 
     def test_create_con_orden_token(self):
         # 1) analizar la orden (sin sesión) -> token + ai guardado server-side
@@ -958,6 +1014,52 @@ class TestRoutesWithDb(unittest.TestCase):
         self.assertEqual(rec["ai_json"]["pases"], 1)
         # el pending .json ya no existe (se consumió)
         self.assertIsNone(booking_referrals._load_pending(token))
+
+        # 3) the card's «Tu orden» (usability round 5 J71): the owner opens it,
+        # anyone else gets a 404 that does not confirm the request exists.
+        self.assertTrue(booking_requests._public_row(rec)["tiene_orden"])
+        ho = _CLIENT.request("GET", "/api/requests/%d/order" % sid)
+        self.assertEqual(ho.status_code, 200)
+        self.assertEqual(ho.headers["content-type"], "image/png")
+        self.assertEqual(ho.headers["cache-control"], "no-store")
+        self.assertEqual(ho.headers["x-content-type-options"], "nosniff")
+        self.assertEqual(ho.headers["content-security-policy"], "default-src 'none'; sandbox")
+        otro = dict(_USER, dni="30111222")
+        orig = booking_requests._get_user
+        booking_requests._get_user = lambda h: dict(otro)
+        try:
+            self.assertEqual(_CLIENT.request("GET", "/api/requests/%d/order" % sid).status_code, 404)
+        finally:
+            booking_requests._get_user = orig
+        booking_requests._get_user = lambda h: None
+        try:
+            self.assertEqual(_CLIENT.request("GET", "/api/requests/%d/order" % sid).status_code, 401)
+        finally:
+            booking_requests._get_user = orig
+        self.assertEqual(_CLIENT.request("GET", "/api/requests/abc/order").status_code, 404)
+        # ...and the card itself is drawn from the LIST, which must carry the
+        # order too (usability round 6 J80: the list query left it out).
+        fila = next(x for x in _CLIENT.request("GET", "/api/requests").json()["solicitudes"] if x["id"] == sid)
+        self.assertTrue(fila["tiene_orden"])
+        self.assertNotIn("orden_path", fila)
+
+    def test_la_lista_nombra_al_profesional_pedido(self):
+        # Usability round 6 J80: the pending card said «lo asigna el centro»
+        # above the doctor the patient picked, because the list query never
+        # selected the chosen doctor; the row read on its own had it.
+        import sqlalchemy as sa
+        from app.core import schema_model as sm, sqlcore
+        from app.patient_web import catalog as _cat
+        _dbtest.ensure_user(_USER["dni"])
+        h = _CLIENT.request("POST", "/api/requests", json={"servicio_id": "cardiologia", "centro_slug": "hospital"})
+        sid = h.json()["id"]
+        with db._connect() as conn, conn.cursor() as cur:
+            sqlcore.run(cur, sa.update(sm.booking_requests).where(sm.booking_requests.c.id == sid)
+                        .values(slot_doctor_id="arias-paula"))
+        with patch.object(_cat, "doctors", return_value=[{"id": "arias-paula", "nombre": "Paula Arias"}]):
+            fila = next(x for x in _CLIENT.request("GET", "/api/requests").json()["solicitudes"] if x["id"] == sid)
+        self.assertEqual(fila["medico_pedido"], "Paula Arias")
+        self.assertEqual(fila["medico_pedido_id"], "arias-paula")
 
     def test_get_session_first_ignora_query_dni(self):
         db_booking.create_booking_request(_USER["dni"], "Ana", "López", "1979-06-01", None,
@@ -1759,6 +1861,31 @@ class TestRoutesWithDb(unittest.TestCase):
         self.assertIsNotNone(tomado)
         self.assertNotEqual(libre["slot_iso"], tomado["slot_iso"])
 
+    def test_the_queue_computes_a_services_agenda_once_for_all_its_requests(self):
+        """The queue asks for a suggestion once per pending request; the service's whole agenda is the
+        same for all of them, so with a `memo` it is built once per service (the 30-60 s demo queue)."""
+        from unittest.mock import patch
+        agenda = {"dias": [1, 2, 3, 4, 5], "desde": "08:00", "hasta": "12:00", "cada_min": 30}
+        medicos = [{"nombre": "Ana Prueba", "especialidad": "Cardiología",
+                    "cluster": "cardiologia", "centro": "hospital-pinamar", "agenda": agenda}]
+        servicio = {"id": "cardiologia-hospital", "nombre": "Cardiología",
+                    "cluster": "cardiologia", "centro": "hospital-pinamar"}
+        from app.patient_web import catalog, site_availability
+        real = site_availability._agenda_slots
+        with patch.object(booking_requests, "_service_full", return_value=servicio), \
+                patch.object(catalog, "doctors", return_value=medicos), \
+                patch.object(site_availability, "_agenda_slots", side_effect=real) as spy:
+            memo = {}
+            primera = booking_queue._suggested_doctor({"servicio_id": "cardiologia-hospital"}, {}, memo=memo)
+            llamadas = spy.call_count
+            otras = [booking_queue._suggested_doctor({"servicio_id": "cardiologia-hospital"}, {}, memo=memo)
+                     for _ in range(5)]
+            sin_memo = booking_queue._suggested_doctor({"servicio_id": "cardiologia-hospital"}, {})
+        self.assertGreater(llamadas, 0)
+        self.assertEqual(spy.call_count, 2 * llamadas, "five memoized asks computed nothing more; the one without a memo did")
+        self.assertTrue(all(o == primera for o in otras))
+        self.assertEqual(sin_memo, primera)
+
     def test_medico_sugerido_prioriza_franja_preferida(self):
         from unittest.mock import patch
         agenda = {"dias": [1, 2, 3, 4, 5], "desde": "08:00", "hasta": "17:00", "cada_min": 60}
@@ -2453,7 +2580,8 @@ class TestListaEsperaToggle(unittest.TestCase):
         finally:
             booking_requests._get_user = orig
 
-    def test_pendiente_no_aplica_400(self):
+    def test_pendiente_sin_horario_no_aplica_400(self):
+        # a pending request with no held hour has no time to be moved earlier from
         orig = booking_requests._get_user
         dni = "42333002"
         sid = db_booking.create_booking_request(dni, "P", "T", "1980-01-01", None, "cardiologia", "hospital", None,
@@ -2502,6 +2630,34 @@ class TestListaEsperaToggle(unittest.TestCase):
             self.assertEqual(h2.status_code, 200, h2.json())
             self.assertFalse(h2.json()["activo"])
             self.assertFalse(db_slots.waitlist_active(sid))
+        finally:
+            booking_requests._get_user = orig
+
+    def test_la_lista_trae_el_aviso_activo(self):
+        # usability round 23 J1: Mis turnos draws the checkbox from the LIST
+        # row; a row without the state showed the opt-in off right after the
+        # patient turned it on.
+        orig = booking_requests._get_user
+        dni = "42333005"
+        db_accounts.create_user(dni, "P", "T", "1980-01-01", "F", "wa:11", "testpass1", email="p5@example.com")
+        sid = db_booking.create_booking_request(dni, "P", "T", "1980-01-01", None, "cardiologia", "hospital", None,
+                                 solicitante_dni=dni)
+        otra = db_booking.create_booking_request(dni, "P", "T", "1980-01-01", None, "cardiologia", "hospital", None,
+                                  solicitante_dni=dni)
+        db_booking.approve(sid, "2099-01-01T09:00", {"estado": "skip"})
+        db_booking.approve(otra, "2099-01-02T09:00", {"estado": "skip"})
+        booking_requests._get_user = lambda h: {"dni": dni, "nombre": "P", "apellido": "T"}
+
+        def estado():
+            filas = _CLIENT.request("GET", "/api/requests").json()["solicitudes"]
+            return {f["id"]: f.get("lista_espera_activo") for f in filas}
+        try:
+            self.assertEqual(estado(), {sid: False, otra: False})
+            h = _CLIENT.request("POST", f"/api/requests/{sid}/waitlist", json={"activo": True})
+            self.assertEqual(h.status_code, 200, h.json())
+            self.assertEqual(estado(), {sid: True, otra: False})
+            _CLIENT.request("POST", f"/api/requests/{sid}/waitlist", json={"activo": False})
+            self.assertEqual(estado(), {sid: False, otra: False})
         finally:
             booking_requests._get_user = orig
 
@@ -2627,14 +2783,25 @@ class TestListaEsperaApi(_MailCaptureMixin, unittest.TestCase):
         servicio (todavía se puede pedir, el hospital confirma la fecha) — no
         se inventa un turno ni se deja al paciente sin ningún camino hacia
         adelante."""
+        # The subject is chosen by shape — a hospital service taken by request —
+        # and "no online agenda" is set by the test, not looked for in the pack:
+        # the catalog moves with the hospital's own edits (the service this test
+        # used to name left on 27.10) and by 20.11 every such service had an
+        # agenda, so a search for one without a slot found none.
+        from app.patient_web import site_availability, site_catalog
+        svc = next(s["id"] for s in sorted(site_catalog._services(), key=lambda x: str(x.get("id")))
+                   if s.get("centro") == "hospital-pinamar" and s.get("modo") == "solicitud")
+        sin_agenda = patch.object(site_availability, "_next_appointment_best", return_value=None)
+        sin_agenda.start()
+        self.addCleanup(sin_agenda.stop)
         self._cuenta("42111011", "vencida-sinagenda@example.com")
         sid = db_booking.create_booking_request("42111011", "Persona", "0011", "1980-01-01", None,
-                                 "diabetologia-infantil-hospital", "hospital-pinamar", None,
+                                 svc, "hospital-pinamar", None,
                                  solicitante_dni="42111011")
         db_booking.approve(sid, "2099-01-01T09:00", {"estado": "skip"})
         row = db_booking.get_booking_request(sid)
         waitlist.opt_in(sid, "42111011", "vencida-sinagenda@example.com",
-                           "diabetologia-infantil-hospital", "hospital-pinamar", row["turno_dt"])
+                           svc, "hospital-pinamar", row["turno_dt"])
         # Fecha lejana a propósito (no "hoy"): un test con fecha fija tipo
         # "2026-08-05" colisiona con el calendario real el día que lo alcanza
         # (responsable del producto, hallado durante la integración del batch 2 de i18n).
@@ -2642,7 +2809,7 @@ class TestListaEsperaApi(_MailCaptureMixin, unittest.TestCase):
         # ofrece un slot liberado a quien mejora su turno actual (_queue()
         # exige appointment_at > slot_dt), así que una fecha posterior vacía
         # la cola y el test deja de poder probar "sin agenda".
-        oid = waitlist.release_slot("diabetologia-infantil-hospital", "hospital-pinamar",
+        oid = waitlist.release_slot(svc, "hospital-pinamar",
                                         "2098-12-15T09:00")
         self.assertIsNotNone(oid)
         with db._connect() as conn, conn.cursor() as cur:
@@ -2653,7 +2820,7 @@ class TestListaEsperaApi(_MailCaptureMixin, unittest.TestCase):
         h = _CLIENT.request("GET", f"/appointment/offer/{token}")
         body = h.content.decode("utf-8")
         self.assertIn("ya no está disponible", body)
-        self.assertIn('href="/service/diabetologia-infantil-hospital"', body)
+        self.assertIn(f'href="/service/{svc}"', body)
         # sin turno real: sin CTA de "Sacar…" (sólo el link de vuelta a la
         # página del servicio) — sin "?slot=" no se armó el botón de turno.
         self.assertNotIn("?slot=", body)
@@ -3023,11 +3190,11 @@ class TestLimiteTurnosActivos(unittest.TestCase):
         # soluciones.py: el rechazo lleva el próximo paso concreto, no un error.
         self.assertIn("/account#turnos", h.json()["accion"]["url"])
         self.assertIn("Mis turnos", h.json()["detalle"])
-        # TASK-49 (26.10): «Mis turnos» no tiene «Cambiar horario» desde el
-        # 30.08 — la salida es la que existe: cancelar el que tiene y pedir
-        # uno nuevo. Ningún texto promete un cambio de horario.
-        self.assertIn("cancel", h.json()["detalle"].lower())
-        self.assertNotIn("cambiar el horario", h.json()["detalle"].lower())
+        # 2026-11-27: «Mis turnos» tiene «Cambiar día» en cada turno — la
+        # salida nombra primero ese botón; cancelar queda solo para el pedido sin día.
+        detalle = h.json()["detalle"]
+        self.assertIn("«Cambiar día u hora»", detalle)
+        self.assertLess(detalle.index("«Cambiar día u hora»"), detalle.index("Si todavía no tiene día, cancelalo"))
         self.assertEqual(h.json()["accion"]["texto"], "Mis turnos")
 
     def test_otro_servicio_no_cuenta_contra_el_mismo_limite(self):
@@ -3050,6 +3217,47 @@ class TestLimiteTurnosActivos(unittest.TestCase):
         self.assertEqual(h.status_code, 409, h.json())
         self.assertEqual(h.json()["error"], "limite_turnos_activos")
         self.assertEqual(h.json()["limite"], 3)
+
+    def test_cambiar_dia_con_el_limite_lleno_mueve_el_turno_y_no_pide_uno_nuevo(self):
+        """«Cambiar día» (2026-11-27): with the limit full (1), a second booking is refused but the
+        patient's own turno moves to another minute — it does not count against itself — and the
+        history says who moved it. A minute somebody else holds refuses the move and leaves the
+        turno where it was."""
+        self._offset = 5
+        self._servicio_y_medico_para_d10(max_medico=1, max_servicio=1)
+        h = self._pedir(hora=self._HORAS[0])
+        self.assertEqual(h.status_code, 200, h.json())
+        sid = h.json()["id"]
+        antes = db_booking.get_booking_request(sid)
+        self.assertEqual(self._pedir(hora=self._HORAS[1]).json().get("error"), "limite_turnos_activos")
+
+        def minuto(row):
+            dt = row["turno_dt"] or row["requested_at"]
+            return dt.astimezone(tz.tzinfo()).isoformat()[:16]
+
+        h = _CLIENT.request("POST", f"/api/requests/{sid}/reprogramar",
+                            json={"dia": self._dia(), "hora": self._HORAS[1]})
+        self.assertEqual(h.status_code, 200, h.json())
+        row = db_booking.get_booking_request(sid)
+        self.assertEqual(row["estado"], antes["estado"])
+        self.assertEqual(minuto(row), f"{self._dia()}T{self._HORAS[1]}")
+        kind = "reasignada" if antes["estado"] == "aprobada" else "pedido_movido"
+        movidas = [e for e in db_booking.appointment_events(sid) if e["kind"] == kind]
+        self.assertEqual(len(movidas), 1, db_booking.appointment_events(sid))
+        self.assertTrue(movidas[0]["actor"])
+        # still one turno, still at the limit
+        self.assertEqual(self._pedir(hora=self._HORAS[2]).json().get("error"), "limite_turnos_activos")
+
+        otro = db_booking.create_booking_request("30119999", "Otra", "Persona", "1980-01-01", None,
+                                                 "cardiologia", "hospital-pinamar", None)
+        db_booking.approve(otro, booking_requests._slot_dt_art(self._dia(), self._HORAS[3]),
+                           {"estado": "skip"}, medico_asignado="Ana Limitada", medico_asignado_id="dra-lim2")
+        h = _CLIENT.request("POST", f"/api/requests/{sid}/reprogramar",
+                            json={"dia": self._dia(), "hora": self._HORAS[3]})
+        self.assertEqual(h.status_code, 409, h.json())
+        despues = db_booking.get_booking_request(sid)
+        self.assertEqual(despues["estado"], antes["estado"])
+        self.assertEqual(minuto(despues), f"{self._dia()}T{self._HORAS[1]}")
 
     def _servicio_y_medico_para_d10(self, max_medico=2, max_servicio=10):
         """Un servicio SIN agenda propia y un médico de la misma

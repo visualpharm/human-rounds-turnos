@@ -162,7 +162,8 @@ class TestStepCounts(FunnelCase):
                          {"desde": "turno_paso", "hasta": "presente", "n": 2, "pct": 40, "motivo": "ausente"})
         textos = [h["texto"] for h in out["hero"]]
         # out of the 8 whose path is decided: the 2 still on their way are said apart
-        self.assertEqual(textos[0], "2 de 8 llegaron hasta «Fueron al turno».")
+        # The phrase says what its 8 are (the chart starts at all 10): admin review 2026-11-22.
+        self.assertEqual(textos[0], "2 de las 8 ya resueltas llegaron hasta «Fueron al turno».")
         # The summary card's big number is this phrase's own share (2 of 8), not the
         # step's share of the first step (2 of 10): one denominator for both.
         self.assertEqual(out["hero"][0]["pct"], 25.0)

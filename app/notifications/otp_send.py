@@ -81,7 +81,7 @@ Meta limits and errors (2026-11-16): every Cloud API POST goes through
 `_meta_post`. A rate limit (codes 4, 80007, 130429, 131048, 131056, HTTP 429,
 or any `Retry-After`) pauses ALL Meta sends for `Retry-After` seconds (60 s
 without it, 15 min at most); the pause and the last error live in
-`<data dir>/private/meta-wa-state.json` (numbers only), shared with the queue
+Postgres (`core/shared_state`, key `meta_wa`; numbers only), shared with the queue
 worker and read by «Sistema». An error code is logged with its cause in words
 (`meta_error_reason`, i18n with a Spanish fallback), never with Meta's own
 message (it can echo what we sent).
@@ -91,9 +91,7 @@ import re
 
 from app.core import format
 import email.utils
-import fcntl
 import math
-import os
 import sys
 import json
 import threading
@@ -270,10 +268,10 @@ def _meta_request(destino, mensaje):
 # Meta frena a un número que manda demasiado (códigos 4, 80007, 130429, 131048, 131056 o un HTTP 429, a veces
 # con `Retry-After`). Seguir mandando durante un freno no entrega nada y empeora la calidad del número, así que el
 # primer freno PAUSA TODA salida por Meta — chat, avisos y códigos — por lo que pide `Retry-After` (sin el
-# encabezado, `_PAUSA_SIN_RETRY_AFTER_S`; nunca más de `_PAUSA_MAX_S`). La pausa y el último error viven en un
-# archivo chico del volumen de datos (`private/meta-wa-state.json`): el worker de la cola es otro proceso y los
-# recordatorios salen de ahí, así que la memoria de un solo proceso no alcanzaría; «Sistema» lee el mismo
-# archivo. Guarda sólo números (códigos, estado HTTP, instantes): nunca el teléfono ni el texto de Meta.
+# encabezado, `_PAUSA_SIN_RETRY_AFTER_S`; nunca más de `_PAUSA_MAX_S`). The pause and the last error live in
+# Postgres (`core/shared_state`, key `meta_wa`): the queue worker is another process, a service of its own with
+# no disk shared with the web, and the reminders go out from there; «Sistema» reads the same row. Numbers only
+# (codes, HTTP status, instants): never the phone nor Meta's text.
 
 # Códigos de Meta que significan «estás mandando demasiado» (Graph API rate limits + los de WhatsApp).
 _META_CODIGOS_LIMITE = frozenset({4, 80007, 130429, 131048, 131056})
@@ -282,9 +280,9 @@ _PAUSA_MAX_S = 15 * 60
 # Un error de estos códigos deja la línea en rojo en «Sistema»: token, permisos, cuenta o plantilla — hasta que
 # alguien actúe no sale nada (un 132001 con la plantilla del código mal escrita frena todos los códigos).
 META_CODIGOS_GRAVES = frozenset({0, 10, 190, 200, 368, 131005, 131031, 131042, 132001, 132015, 132016})
-_ESTADO_ARCHIVO = "meta-wa-state.json"
+_ESTADO_CLAVE = "meta_wa"
 _estado_lock = threading.Lock()
-# Copia en memoria: lo que vale cuando el volumen no se puede escribir (nunca rompe el envío).
+# This process's copy: what holds when the database does not answer (never breaks a send).
 _estado_memoria = {}
 
 # Código de error de Meta -> la causa en palabras (log en castellano, «Sistema» en el idioma del panel).
@@ -379,74 +377,67 @@ def meta_error_reason(code, lang=None):
     return i18n.t_or(clave, es, lang or i18n.active())
 
 
-def _estado_path():
-    """`<TURNOS_DATA_DIR or checkout/data>/private/meta-wa-state.json`, the process key read through settings."""
-    from app.core import paths, settings
-    base = settings.InstallationSettings.current().data_dir or os.path.join(paths.PROJECT_ROOT, "data")
-    return os.path.join(os.path.abspath(base), "private", _ESTADO_ARCHIVO)
-
-
-def _leer_estado(path):
+def meta_estado():
+    """El estado compartido de los envíos por Meta: `pausa_hasta` (epoch), `pausa_codigo`, `pausa_fin_avisada`,
+    el último error (`error_codigo`, `error_http`, `error_en`), el último envío bueno (`ok_en`) y el último código
+    de verificación (`otp_msg_id`, `otp_estado`, `otp_estado_en`, `otp_error_codigo`). {} si nunca pasó nada."""
+    from app.core import shared_state
     try:
-        with open(path, encoding="utf-8") as f:
-            estado = json.load(f)
-        return estado if isinstance(estado, dict) else {}
-    except (OSError, ValueError):
+        return shared_state.read(_ESTADO_CLAVE)
+    except Exception:  # noqa: BLE001 — without the database, this process's copy
         return dict(_estado_memoria)
 
 
-def meta_estado():
-    """El estado compartido de los envíos por Meta: `pausa_hasta` (epoch), `pausa_codigo`, `pausa_fin_avisada`,
-    el último error (`error_codigo`, `error_http`, `error_en`) y el último envío bueno (`ok_en`). {} si nunca
-    pasó nada."""
-    return _leer_estado(_estado_path())
-
-
 def _actualizar_estado(cambiar):
-    """Lee, cambia y guarda el estado bajo un candado entre procesos (`flock` sobre `<archivo>.lock`; el web y el
-    worker escriben el mismo archivo) y uno entre hilos; escritura atómica. `cambiar(estado)` devuelve el dict de
-    cambios (vacío o None = no escribe). Nunca levanta: sin volumen escribible queda en la memoria del proceso."""
-    path = _estado_path()
+    """Reads, changes and saves the state with its row locked (`core/shared_state`: the web and the worker
+    write the same row) and under a lock between this process's threads. `cambiar(estado)` returns the dict of
+    changes (empty or None = nothing written). Never raises: without the database the state stays in this
+    process's memory."""
+    from app.core import shared_state
     with _estado_lock:
-        candado = None
-        try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            candado = open(f"{path}.lock", "a+", encoding="utf-8")
-            fcntl.flock(candado.fileno(), fcntl.LOCK_EX)
-        except OSError:
-            if candado is not None:
-                candado.close()
-                candado = None
-        try:
-            estado = _leer_estado(path)
+        aplicado = {}
+        corrido = []  # `cambiar` runs once: its callers collect what it saw
+
+        def _cambiar(estado):
             cambios = cambiar(estado) or {}
-            if not cambios:
-                return estado
-            estado.update(cambios)
+            corrido.append(True)
+            aplicado.update(cambios)
+            return cambios
+        try:
+            estado = shared_state.update(_ESTADO_CLAVE, _cambiar)
+        except Exception as exc:  # noqa: BLE001 — the send goes on; the pause holds in memory
+            _log(f"estado de Meta sin guardar en la base: {log_pii.exc(exc)}")
+            estado = dict(_estado_memoria)
+            if not corrido:
+                aplicado.update(cambiar(dict(estado)) or {})
+            estado.update(aplicado)
+        if aplicado:
             _estado_memoria.clear()
             _estado_memoria.update(estado)
-            try:
-                tmp = f"{path}.{os.getpid()}.tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(estado, f, sort_keys=True)
-                os.replace(tmp, path)
-            except OSError as exc:
-                _log(f"estado de Meta sin guardar en disco: {log_pii.exc(exc)}")
-            return estado
-        finally:
-            if candado is not None:
-                candado.close()  # cerrar suelta el flock
+        return estado
 
 
 def _numero(valor):
+    """What the state file holds for a time, as a finite float; 0.0 for anything else (text, a list, NaN,
+    infinity): the file is ours, but a damaged one must never raise in a send nor in «Sistema»."""
     try:
-        return float(valor or 0)
+        n = float(valor or 0)
     except (TypeError, ValueError):
         return 0.0
+    return n if math.isfinite(n) else 0.0
+
+
+def _pausa_hasta(estado, ahora):
+    """The epoch the pause runs to, or 0.0 when the file's value cannot be one of ours: we never write a pause
+    longer than `_PAUSA_MAX_S`, so one that ends later than that from now (plus a minute for the clocks of two
+    processes) is damage, not a pause to obey."""
+    hasta = _numero(estado.get("pausa_hasta"))
+    return hasta if hasta - ahora <= _PAUSA_MAX_S + 60 else 0.0
 
 
 def _restante(estado):
-    return max(0, math.ceil(_numero(estado.get("pausa_hasta")) - clock.utcnow().timestamp()))
+    ahora = clock.utcnow().timestamp()
+    return max(0, math.ceil(_pausa_hasta(estado, ahora) - ahora))
 
 
 def meta_pausa_restante():
@@ -492,8 +483,9 @@ def _segundos_de_pausa(retry_after):
 def _pausa(segundos, codigo):
     """Los cambios que abren una pausa de `segundos`: un segundo freno durante la pausa nunca la acorta."""
     def cambiar(estado):
-        hasta = clock.utcnow().timestamp() + segundos
-        if hasta <= _numero(estado.get("pausa_hasta")):
+        ahora = clock.utcnow().timestamp()
+        hasta = ahora + segundos
+        if hasta <= _pausa_hasta(estado, ahora):
             return {}
         return {"pausa_hasta": hasta, "pausa_codigo": codigo, "pausa_fin_avisada": False}
     return cambiar
@@ -504,16 +496,109 @@ def _abrir_pausa(segundos, codigo):
     _log(f"Meta frenó los envíos (código {codigo}): pausa de toda salida por Meta por {segundos} s")
 
 
-def _registrar_error(codigo, http, pausa_s):
-    """El último error y, si es un freno, la pausa: una sola escritura bajo el candado."""
+def _registrar_error(codigo, http, pausa_s, es_codigo=False):
+    """El último error y, si es un freno, la pausa: una sola escritura bajo el candado. `es_codigo`: el mensaje
+    era el código de verificación, que queda como último código «no llegó» con el mismo número de error."""
     abrir = _pausa(pausa_s, codigo if codigo is not None else http) if pausa_s else None
 
     def cambiar(estado):
-        cambios = {"error_codigo": codigo, "error_http": http, "error_en": clock.utcnow().timestamp()}
+        ahora = clock.utcnow().timestamp()
+        cambios = {"error_codigo": codigo, "error_http": http, "error_en": ahora}
         if abrir is not None:
             cambios.update(abrir(estado))
+        if es_codigo:
+            cambios.update(_ultimo_codigo(None, "failed", ahora, codigo))
         return cambios
     _actualizar_estado(cambiar)
+
+
+# Last verification code (2026-11-16): Meta tells what became of a message only through the webhook
+# (`statuses`), keyed by the id it answered the POST with. One code is kept — the last one — so «Sistema»
+# can say whether it reached the phone; never the number it went to.
+OTP_ESTADOS = ("accepted", "sent", "delivered", "read", "failed")
+_OTP_ORDEN = {"accepted": 0, "sent": 1, "delivered": 2, "read": 3}
+
+
+# Why a code never reached Meta (no error code to explain it): the pause held it, or Meta never confirmed it.
+OTP_MOTIVOS = ("pausa", "sin_respuesta")
+_META_TS_MARGEN_S = 7 * 24 * 3600
+
+
+def _ultimo_codigo(msg_id, estado, cuando, error_codigo=None, motivo=None):
+    return {"otp_msg_id": msg_id, "otp_estado": estado, "otp_estado_en": cuando,
+            "otp_error_codigo": error_codigo, "otp_motivo": motivo}
+
+
+def _registrar_codigo_no_salio(motivo):
+    """A code that never got a message id from Meta (held by the pause, a timeout, a 2xx without an id): the
+    last code is «no llegó» now, so «Sistema» never keeps showing the previous code's «Entregado»."""
+    _actualizar_estado(lambda _e: _ultimo_codigo(None, "failed", clock.utcnow().timestamp(), motivo=motivo))
+
+
+def _cuando_meta(valor, ahora):
+    """Meta's `timestamp` of a status, or now when it is missing, not a finite number, or more than a week off."""
+    n = _numero(valor)
+    if not math.isfinite(n) or n <= 0 or abs(n - ahora) > _META_TS_MARGEN_S:
+        return ahora
+    return n
+
+
+def _avanza(actual, nuevo):
+    """Meta's statuses can arrive out of order: only forward. A failure counts unless it already arrived."""
+    if nuevo == "failed":
+        return actual not in ("delivered", "read", "failed")
+    if actual == "failed":
+        return False
+    return _OTP_ORDEN[nuevo] > _OTP_ORDEN.get(actual, -1)
+
+
+def meta_registrar_estados(statuses):
+    """The `statuses` of a Meta webhook: the one about the last verification code moves its state forward
+    (sent → delivered → read, or failed with Meta's error code). Statuses of other messages are ignored.
+    Returns how many changed the state. Never raises on a malformed entry."""
+    vistos = []
+    ahora = clock.utcnow().timestamp()
+    for item in statuses or []:
+        if not isinstance(item, dict):
+            continue
+        nuevo = str(item.get("status") or "").strip().lower()
+        msg_id = str(item.get("id") or "").strip()
+        if nuevo not in OTP_ESTADOS or not msg_id:
+            continue
+        cuando = _cuando_meta(item.get("timestamp"), ahora)
+        codigo = None
+        if nuevo == "failed":
+            errores = item.get("errors") if isinstance(item.get("errors"), list) else []
+            primero = errores[0] if errores and isinstance(errores[0], dict) else {}
+            texto = log_pii.provider_code(primero.get("code"))
+            codigo = int(texto) if texto else None
+        vistos.append((msg_id, nuevo, cuando, codigo))
+    # Most statuses are about chat replies and reminders: an unlocked read skips the lock for them.
+    ultimo = meta_estado().get("otp_msg_id")
+    if not ultimo or all(msg_id != ultimo for msg_id, _n, _c, _e in vistos):
+        return 0
+    cambiados = []
+
+    def cambiar(estado):
+        actual = dict(estado)
+        cambios = {}
+        for msg_id, nuevo, cuando, codigo in vistos:
+            if not actual.get("otp_msg_id") or msg_id != actual.get("otp_msg_id"):
+                continue
+            if not _avanza(actual.get("otp_estado"), nuevo):
+                continue
+            paso = _ultimo_codigo(msg_id, nuevo, cuando, codigo)
+            actual.update(paso)
+            cambios.update(paso)
+            cambiados.append((nuevo, codigo))
+        return cambios
+    _actualizar_estado(cambiar)
+    for nuevo, codigo in cambiados:
+        if nuevo == "failed":
+            numero = log_pii.provider_code(codigo if codigo is not None else "")
+            _log(f"el último código por Meta no llegó {numero}".rstrip()
+                 + (f" — {meta_error_reason(numero, 'es')}" if numero else ""))
+    return len(cambiados)
 
 
 def _meta_leer_error(exc):
@@ -532,19 +617,22 @@ def _meta_leer_error(exc):
         exc.close()
 
 
-def _marcar_envio_ok(estado):
+def _marcar_envio_ok(estado, codigo_id=None):
     """Un envío aceptado después de un error: «Sistema» deja de mostrar ese error en rojo (el token ya se
     arregló, la cuenta volvió); el primer envío tras una pausa vencida deja el aviso de fin en el log. Escribe
-    sólo cuando hay algo que cambiar (el caso de todos los días no toca el disco)."""
+    sólo cuando hay algo que cambiar (el caso de todos los días no toca el disco). `codigo_id`: el id del código
+    de verificación, que queda como último código en la misma escritura."""
     pendiente_error = _numero(estado.get("error_en")) > _numero(estado.get("ok_en"))
     pendiente_fin = bool(estado.get("pausa_hasta")) and not estado.get("pausa_fin_avisada")
-    if not (pendiente_error or pendiente_fin):
+    if not (pendiente_error or pendiente_fin or codigo_id):
         return
 
     avisar = []
 
     def cambiar(actual):
         cambios = {}
+        if codigo_id:
+            cambios.update(_ultimo_codigo(str(codigo_id), "accepted", clock.utcnow().timestamp()))
         if _numero(actual.get("error_en")) > _numero(actual.get("ok_en")):
             cambios["ok_en"] = clock.utcnow().timestamp()
         if actual.get("pausa_hasta") and not actual.get("pausa_fin_avisada") and _restante(actual) == 0:
@@ -556,8 +644,9 @@ def _marcar_envio_ok(estado):
         _log("terminó la pausa de Meta — los envíos siguen")
 
 
-def _meta_post(destino, mensaje, etiqueta):
-    """El único POST a /messages: pausa, envío, motivo del error y señal de lanzamiento. Nunca levanta."""
+def _meta_post(destino, mensaje, etiqueta, es_codigo=False):
+    """El único POST a /messages: pausa, envío, motivo del error y señal de lanzamiento. Nunca levanta.
+    `es_codigo`: el código de verificación — su id queda como el último código, cuyo destino cuenta el webhook."""
     req = _meta_request(destino, mensaje)
     if req is None:
         return False
@@ -566,6 +655,8 @@ def _meta_post(destino, mensaje, etiqueta):
     if restante > 0:
         # Ni la red ni la señal de lanzamiento: Meta no respondió por este mensaje (lo frenamos nosotros).
         _log(f"{etiqueta} en pausa por un freno de Meta ({restante} s más) — no se envió a {_mask_phone(destino)}")
+        if es_codigo:
+            _registrar_codigo_no_salio("pausa")
         return False
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
@@ -575,7 +666,9 @@ def _meta_post(destino, mensaje, etiqueta):
             _log(f"{etiqueta} -> {_mask_phone(destino)} HTTP {r.status} "
                  f"({'ok' if ok else 'sin message id'})")
             if ok:
-                _marcar_envio_ok(estado)
+                _marcar_envio_ok(estado, msg_id if es_codigo else None)
+            elif es_codigo:
+                _registrar_codigo_no_salio("sin_respuesta")
             _signal_whatsapp(ok)
             return ok
     except urllib.error.HTTPError as exc:
@@ -584,7 +677,7 @@ def _meta_post(destino, mensaje, etiqueta):
         retry = _retry_after(exc.headers)
         limite = exc.code == 429 or codigo in _META_CODIGOS_LIMITE or retry is not None
         pausa_s = _segundos_de_pausa(retry) if limite else 0
-        _registrar_error(codigo, exc.code, pausa_s)
+        _registrar_error(codigo, exc.code, pausa_s, es_codigo)
         # Only the sanitized number reaches the log (test_logs_pii's static gate), never a value read off exc.
         numero = log_pii.provider_code(codigo if codigo is not None else "")
         motivo = meta_error_reason(numero, "es") if numero else ""
@@ -597,6 +690,8 @@ def _meta_post(destino, mensaje, etiqueta):
         return False
     except Exception as exc:  # noqa: BLE001 — best-effort, nunca rompe el caller
         _log(f"{etiqueta} FAILED -> {_mask_phone(destino)}: {type(exc).__name__}")
+        if es_codigo:
+            _registrar_codigo_no_salio("sin_respuesta")
         _signal_whatsapp(False)
         return False
 
@@ -659,7 +754,7 @@ def _enviar_otp_meta(destino, code):
     return _meta_post(destino, {"type": "template",
                                 "template": {"name": nombre, "language": {"code": PLANTILLA_IDIOMA},
                                              "components": componentes}},
-                      f"Meta WhatsApp código ({nombre})")
+                      f"Meta WhatsApp código ({nombre})", es_codigo=True)
 
 
 _MD_HEADING_RE = re.compile(r"^(#{1,3})[ \t]+(.+)$", re.MULTILINE)
@@ -783,7 +878,9 @@ def enviar_texto(destino, texto):
     El texto pasa por `_markdown_a_whatsapp` antes de salir por cualquiera de
     los dos transportes — el modelo escribe Markdown (`**negrita**`) y acá es
     donde se traduce a lo que WhatsApp realmente interpreta."""
-    if demo_installation.enabled():
+    # La demo sólo le contesta a los teléfonos de prueba (lista obligatoria y
+    # TURNOS_WA_NOTIFY=1): sus pacientes son ficticios, el resto sigue bloqueado.
+    if demo_installation.enabled() and not notificacion_permitida(destino):
         _log("modo demo — salida de WhatsApp bloqueada")
         return False
     texto = _markdown_a_whatsapp(texto)
@@ -836,6 +933,8 @@ def notificacion_permitida(destino):
 # notificaciones-y-lista-espera.md). Castellano rioplatense.
 PLANTILLA_CONFIRMACION = "turnos_confirmacion"
 PLANTILLA_RECORDATORIO = "turnos_recordatorio"
+PLANTILLA_CANCELACION = "turnos_cancelacion"
+PLANTILLA_REPROGRAMACION = "turnos_reprogramacion"
 PLANTILLA_IDIOMA = "es_AR"
 
 

@@ -7,6 +7,7 @@ the current thumbnail and a short cache, never a 404: pages already open in
 a browser still reference the URL they were served."""
 
 from fastapi import APIRouter, Depends, Response
+from starlette.concurrency import run_in_threadpool
 
 from app.core import deps
 from app.core.terminal_response import TerminalNotFound
@@ -17,7 +18,7 @@ router = APIRouter(dependencies=[Depends(deps.require_module_enabled("turnos"))]
 
 @router.get("/doctor-thumb/{name}.webp")
 async def get_doctor_thumb(name: str):
-    r = avatar_thumb.thumb_bytes(name)
+    r = await run_in_threadpool(avatar_thumb.thumb_bytes, name)
     if not r:
         raise TerminalNotFound()
     data, current = r

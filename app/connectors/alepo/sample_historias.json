@@ -152,81 +152,98 @@
     ],
     "99000002": [
       {
-        "fecha": "2020-03-11",
+        "fecha": "2020-08-11",
         "tipo": "evolucion",
-        "servicio": "Clínica Médica",
-        "profesional": "Dra. Valentina Achával (M.P. 71542)",
-        "texto": "Control.\nTabaquismo activo.\nTos crónica matinal.\nSobrepeso, IMC 28.\nSe aconseja cesación tabáquica.",
+        "servicio": "Internal Medicine",
+        "profesional": "Dr. L. Paredes (M.P. 71840)",
+        "texto": "56-year-old man, hypertension on enalapril 10 mg.\nSmokes a pack a day. BP 146/92. Weight 88 kg, height 174 cm.\nNo chest pain, no dyspnea.\nLabs requested. Smoking cessation offered; he declines for now.",
         "valores": {
-          "imc": 28
+          "ta_sistolica": 146,
+          "ta_diastolica": 92,
+          "peso_kg": 88,
+          "talla_cm": 174,
+          "imc": 29.1
         },
-        "fuente": "HC digital nro. 220389-01",
+        "fuente": "Alepo, visit 20-118342",
         "calidad_ocr": "alta"
       },
       {
-        "fecha": "2021-07-19",
+        "fecha": "2020-08-19",
+        "tipo": "laboratorio",
+        "servicio": "Alepo Laboratory",
+        "profesional": "Biochem. N. Costa (M.P. Bioq. 4107)",
+        "texto": "Glucose 104 mg/dL. Creatinine 0.9 mg/dL. Total cholesterol 242 mg/dL. LDL 164 mg/dL. HDL 36 mg/dL.",
+        "valores": {
+          "glucemia_mg_dl": 104,
+          "creatinina_mg_dl": 0.9,
+          "colesterol_total_mg_dl": 242,
+          "ldl_mg_dl": 164,
+          "hdl_mg_dl": 36
+        },
+        "fuente": "Alepo, lab 20-55120",
+        "calidad_ocr": "alta"
+      },
+      {
+        "fecha": "2020-08-26",
         "tipo": "evolucion",
-        "servicio": "Neumonología",
-        "profesional": "Dra. Antonella Ríos (M.P. 69187)",
-        "texto": "Consulta por disnea de esfuerzo leve de varios meses.\nTabaquista activo.\nAuscultación: MV conservado, sin ruidos agregados.\nSe solicita espirometría.",
-        "fuente": "HC digital nro. 220389-03",
+        "servicio": "Internal Medicine",
+        "profesional": "Dr. L. Paredes (M.P. 71840)",
+        "texto": "Lab review: LDL 164 mg/dL, high cardiovascular risk (hypertension, smoking, family history).\nStatin recommended; the patient prefers to try diet first.\nFollow-up in 3 months. He did not return.",
+        "fuente": "Alepo, visit 20-120077",
         "calidad_ocr": "alta"
       },
       {
-        "fecha": "2022-08-02",
-        "tipo": "imagen",
-        "servicio": "Neumonología",
-        "profesional": "Dra. Antonella Ríos (M.P. 69187)",
-        "texto": "ESPIROMETRÍA\nVEF1/CVF disminuido.\nPatrón obstructivo leve.\nSe indica cesación tabáquica estricta + broncodilatador SOS.",
-        "fuente": "HC digital nro. 220389-05",
-        "calidad_ocr": "media"
-      },
-      {
-        "fecha": "2022-08-02",
+        "fecha": "2022-04-05",
         "tipo": "receta",
-        "servicio": "Neumonología",
-        "profesional": "Dra. Antonella Ríos (M.P. 69187)",
-        "texto": "Rp/ Salbutamol aerosol SOS.\nIndicación: patrón obstructivo leve.",
+        "servicio": "Internal Medicine",
+        "profesional": "Dr. L. Paredes (M.P. 71840)",
+        "texto": "Rx: Enalapril 10 mg/day (renewal).\nIndication: hypertension.",
         "medicamentos": [
           {
-            "nombre": "Salbutamol",
-            "dosis": "2 puff SOS",
-            "indicacion": "obstrucción bronquial leve"
+            "nombre": "Enalapril",
+            "dosis": "10 mg/day",
+            "indicacion": "Hypertension"
           }
         ],
-        "fuente": "HC digital nro. 220389-05",
+        "fuente": "Alepo, prescription 22-031876",
         "calidad_ocr": "alta"
       },
       {
-        "fecha": "2023-05-14",
+        "fecha": "2022-04-05",
         "tipo": "evolucion",
-        "servicio": "Clínica Médica",
-        "profesional": "Dra. Valentina Achával (M.P. 71542)",
-        "texto": "Consulta por lumbalgia mecánica post esfuerzo laboral.\nROT ++.\nSin irradiación a MMII.\nSe indica kinesiología.",
-        "fuente": "HC digital nro. 220389-07",
-        "calidad_ocr": "alta"
-      },
-      {
-        "fecha": "2023-05-14",
-        "tipo": "imagen",
-        "servicio": "Traumatología",
-        "profesional": "Dr. Franco Almada (M.P. 66754)",
-        "texto": "RX COLUMNA LUMBOSACRA (F/P)\nSin alteraciones óseas significativas.\nEspacios intervertebrales conservados.",
-        "fuente": "HC digital nro. 220389-07",
-        "calidad_ocr": "alta"
-      },
-      {
-        "fecha": "2024-02-09",
-        "tipo": "evolucion",
-        "servicio": "Clínica Médica",
-        "profesional": "Dra. Valentina Achával (M.P. 71542)",
-        "texto": "Control.\nTA 134/86 (limítrofe).\nSobrepeso persiste, IMC 29.\nSe reitera plan de descenso de peso y cesación tabáquica.",
+        "servicio": "Internal Medicine",
+        "profesional": "Dr. L. Paredes (M.P. 71840)",
+        "texto": "Prescription renewal. BP 150/94. Still smoking.\nIrregular follow-up. Advised to come back with new labs.",
         "valores": {
-          "ta_sistolica": 134,
-          "ta_diastolica": 86,
-          "imc": 29
+          "ta_sistolica": 150,
+          "ta_diastolica": 94
         },
-        "fuente": "HC digital nro. 220389-09",
+        "fuente": "Alepo, visit 22-044913",
+        "calidad_ocr": "alta"
+      },
+      {
+        "fecha": "2023-06-14",
+        "tipo": "vacunacion",
+        "servicio": "Vaccination",
+        "profesional": "Nurse P. Giménez",
+        "texto": "Influenza vaccine, 2023 season.",
+        "fuente": "Alepo, vaccination 23-009412",
+        "calidad_ocr": "alta"
+      },
+      {
+        "fecha": "2024-05-22",
+        "tipo": "evolucion",
+        "servicio": "Internal Medicine",
+        "profesional": "Dr. L. Paredes (M.P. 71840)",
+        "texto": "Check-up. BP 152/96 on enalapril 10 mg. Weight 90 kg.\nSmokes a pack a day. Climbs two flights of stairs without symptoms.\nECG and labs requested; he did not attend.",
+        "valores": {
+          "ta_sistolica": 152,
+          "ta_diastolica": 96,
+          "peso_kg": 90,
+          "talla_cm": 174,
+          "imc": 29.7
+        },
+        "fuente": "Alepo, visit 24-061205",
         "calidad_ocr": "alta"
       }
     ],
@@ -234,23 +251,23 @@
       {
         "fecha": "2020-05-06",
         "tipo": "evolucion",
-        "servicio": "Pediatría",
+        "servicio": "Clínica Médica",
         "profesional": "Dra. Carla Núñez (M.P. 73305)",
-        "texto": "Pte de 5 años.\nOtalgia derecha + fiebre 38.5°C de 24 hs.\nOtoscopía: MT derecha eritematosa, abombada.\nDx: Otitis media aguda derecha.\nSe indica amoxicilina.",
+        "texto": "Pte de 27 años.\nOdinofagia + fiebre 38.5°C de 48 hs.\nFauces eritematosas con exudado. Test rápido de estreptococo positivo.\nDx: Faringoamigdalitis estreptocócica.\nAlergia a penicilina (rash en la infancia): se indica azitromicina.",
         "fuente": "HC digital nro. 221007-01",
         "calidad_ocr": "alta"
       },
       {
         "fecha": "2020-05-06",
         "tipo": "receta",
-        "servicio": "Pediatría",
+        "servicio": "Clínica Médica",
         "profesional": "Dra. Carla Núñez (M.P. 73305)",
-        "texto": "Rp/ Amoxicilina 50 mg/kg/día c/8hs x 10 días.\nIndicación: OMA.",
+        "texto": "Rp/ Azitromicina 500 mg/día x 5 días.\nIndicación: faringoamigdalitis estreptocócica. Alérgica a penicilina.",
         "medicamentos": [
           {
-            "nombre": "Amoxicilina",
-            "dosis": "50 mg/kg/día c/8hs x 10 días",
-            "indicacion": "otitis media aguda"
+            "nombre": "Azitromicina",
+            "dosis": "500 mg/día x 5 días",
+            "indicacion": "faringoamigdalitis estreptocócica"
           }
         ],
         "fuente": "HC digital nro. 221007-01",
@@ -259,41 +276,41 @@
       {
         "fecha": "2020-09-14",
         "tipo": "evolucion",
-        "servicio": "Pediatría",
+        "servicio": "Clínica Médica",
         "profesional": "Dra. Carla Núñez (M.P. 73305)",
-        "texto": "Nuevo episodio de otitis media, esta vez izquierda.\nTercer episodio en el año.\nSe indica ATB y se deriva a ORL para seguimiento por otitis recurrente.",
+        "texto": "Lumbalgia mecánica de 1 semana tras esfuerzo.\nSin irradiación ni signos de alarma.\nSe indica reposo relativo, calor local e ibuprofeno por 5 días.",
         "fuente": "HC digital nro. 221007-03",
         "calidad_ocr": "media"
       },
       {
         "fecha": "2021-06-22",
         "tipo": "evolucion",
-        "servicio": "Pediatría",
+        "servicio": "Ginecología",
         "profesional": "Dra. Carla Núñez (M.P. 73305)",
-        "texto": "Antecedente de bronquiolitis en lactancia.\nRefiere sibilancias recurrentes con cuadros virales.\nSe sospecha asma del lactante/preescolar.\nSe deriva a Neumonología.",
+        "texto": "Control ginecológico anual.\nPAP sin lesiones. Examen mamario normal.\nSin anticoncepción hormonal.\nCto anual.",
         "fuente": "HC digital nro. 221007-05",
         "calidad_ocr": "alta"
       },
       {
         "fecha": "2022-03-11",
         "tipo": "evolucion",
-        "servicio": "Neumonología",
+        "servicio": "Clínica Médica",
         "profesional": "Dra. Antonella Ríos (M.P. 69187)",
-        "texto": "Pte de 7 años derivada por sibilancias recurrentes.\nAntecedente de bronquiolitis y otitis a repetición.\nDx: Asma leve intermitente.\nSe indica salbutamol SOS.",
+        "texto": "Pte de 29 años.\nCefalea tensional recurrente, 2 a 3 episodios por mes.\nExamen neurológico normal. TA 110/70.\nSe indica paracetamol SOS y pautas de sueño.",
         "fuente": "HC digital nro. 221007-07",
         "calidad_ocr": "alta"
       },
       {
         "fecha": "2022-03-11",
         "tipo": "receta",
-        "servicio": "Neumonología",
+        "servicio": "Clínica Médica",
         "profesional": "Dra. Antonella Ríos (M.P. 69187)",
-        "texto": "Rp/ Salbutamol aerosol SOS.\nIndicación: Asma leve intermitente.",
+        "texto": "Rp/ Paracetamol 1 g SOS, máximo 3 g/día.\nIndicación: cefalea tensional.",
         "medicamentos": [
           {
-            "nombre": "Salbutamol",
-            "dosis": "2 puff SOS",
-            "indicacion": "asma"
+            "nombre": "Paracetamol",
+            "dosis": "1 g SOS",
+            "indicacion": "cefalea tensional"
           }
         ],
         "fuente": "HC digital nro. 221007-07",
@@ -304,7 +321,7 @@
         "tipo": "vacunacion",
         "servicio": "Vacunatorio",
         "profesional": "Enf. M. Paz",
-        "texto": "VACUNACIÓN\nSe administra refuerzo de calendario correspondiente a la edad.\nEsquema completo.\nSin reacciones adversas.",
+        "texto": "VACUNACIÓN\nSe administra doble adultos (dT) y antigripal.\nEsquema completo.\nSin reacciones adversas.",
         "fuente": "HC digital nro. 221007-09",
         "calidad_ocr": "alta"
       },
@@ -313,19 +330,22 @@
         "tipo": "evolucion",
         "servicio": "Traumatología",
         "profesional": "Dr. Franco Almada (M.P. 66754)",
-        "texto": "Pte de 8 años.\nCaída de altura de propia estatura, dolor e impotencia funcional en muñeca izq.\nRX: fractura de radio distal izq sin desplazamiento.\nSe coloca yeso braquiopalmar x 4 semanas.",
+        "texto": "Pte de 31 años.\nCaída de propia altura, dolor en muñeca izq.\nRX: sin trazo de fractura.\nDx: esguince de muñeca izq.\nFérula x 2 semanas.",
         "fuente": "HC digital nro. 221007-11",
         "calidad_ocr": "alta"
       },
       {
         "fecha": "2024-02-20",
         "tipo": "evolucion",
-        "servicio": "Pediatría",
+        "servicio": "Clínica Médica",
         "profesional": "Dra. Carla Núñez (M.P. 73305)",
-        "texto": "Control niño sano, 9 años.\nPeso 32 kg, talla 132 cm.\nBEG.\nBuena evolución del asma, sin crisis en el último año.\nCto anual.",
+        "texto": "Control de salud, 31 años.\nPeso 62 kg, talla 164 cm, IMC 23.1. TA 112/70.\nSin antecedentes patológicos. Alergia a penicilina.\nCto anual.",
         "valores": {
-          "peso_kg": 32,
-          "talla_cm": 132
+          "peso_kg": 62,
+          "talla_cm": 164,
+          "imc": 23.1,
+          "ta_sistolica": 112,
+          "ta_diastolica": 70
         },
         "fuente": "HC digital nro. 221007-13",
         "calidad_ocr": "alta"
@@ -649,6 +669,7 @@
       }
     ]
   },
+  "plantillas_nacido": {"menor": [2016, 2017]},
   "plantillas": {
     "adulto_f": [
       {

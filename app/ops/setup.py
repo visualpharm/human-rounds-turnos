@@ -400,14 +400,14 @@ def _shell(step_key, step_num, title, body_html, back_href=None, error=None):
 body{{background:#f6f7f5;margin:0;color:#20231f}}
 .setup-wrap{{width:min(100% - 32px,560px);margin:6vh auto;background:#fff;
   border:1px solid #dfe3dd;border-radius:16px;padding:32px;box-sizing:border-box}}
-.setup-progress{{margin:0 0 4px;font-size:13px;font-weight:650;color:#6b736a;
+.setup-progress{{margin:0 0 4px;font-size:16px;font-weight:650;color:#6b736a;
   text-transform:uppercase;letter-spacing:.03em}}
 .setup-back{{margin:0 0 18px}}
-.setup-back a{{color:#5b625b;font-size:14px;}}
-.setup-wrap h1{{font-size:26px;margin:0 0 10px}}
+.setup-back a{{color:#5b625b;font-size:16px;}}
+.setup-wrap h1{{font-size:28px;margin:0 0 10px}}
 .setup-wrap p.lede{{line-height:1.5;color:#5b625b;margin:0 0 20px}}
 .setup-wrap label{{display:block;font-weight:650;margin:18px 0 6px}}
-.setup-wrap .hint{{font-weight:500;color:#6b736a;font-size:13px;margin:-3px 0 6px}}
+.setup-wrap .hint{{font-weight:500;color:#6b736a;font-size:16px;margin:-3px 0 6px}}
 .setup-wrap input[type=text],.setup-wrap input[type=password],
 .setup-wrap input[type=email],.setup-wrap select{{
   width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:12px;
@@ -419,10 +419,10 @@ body{{background:#f6f7f5;margin:0;color:#20231f}}
 /* flex:0 0 auto: el checkbox no debe achicarse si la etiqueta es larga */
 .setup-wrap .opt input{{margin-top:4px;flex:0 0 auto}}
 .setup-wrap button{{margin-top:24px;width:100%}}
-.setup-wrap .skip{{display:block;text-align:center;margin-top:12px;font-size:14px}}
+.setup-wrap .skip{{display:block;text-align:center;margin-top:12px;font-size:16px}}
 .setup-error{{background:#fbeaea;border:1px solid #e3b6b6;color:#8a2d2d;
   border-radius:8px;padding:10px 12px;margin:0 0 18px;font-weight:600}}
-.setup-note{{font-size:13px;color:#6b736a;margin-top:10px}}
+.setup-note{{font-size:16px;color:#6b736a;margin-top:10px}}
 .setup-otp{{background:#f6f7f5;border:1px dashed #b9c0b8;border-radius:8px;
   padding:12px;margin-top:14px;font-family:ui-monospace,monospace;word-break:break-all}}
 </style></head><body>

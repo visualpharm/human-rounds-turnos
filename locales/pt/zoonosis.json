@@ -10,5 +10,7 @@
   "zoonosis.rodent_h": "Previna doenças transmitidas por roedores",
   "zoonosis.whatsapp_lead": "WhatsApp",
   "zoonosis.nota_default": "É um serviço sanitário municipal — os agendamentos para pets não são feitos por este portal.",
-  "zoonosis.landline": "Telefone fixo"
+  "zoonosis.landline": "Telefone fixo",
+  "zoonosis.nota_mesa": "Você pode agendar a castração aqui mesmo, no nome do tutor: escolha o seu cão ou gato e o dia. Para qualquer outra dúvida, escreva pelo WhatsApp ou ligue por telefone.",
+  "zoonosis.book_cta": "Agendar castração"
 }

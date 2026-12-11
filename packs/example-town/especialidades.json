@@ -76,6 +76,10 @@
     {
       "nombre": "Urología",
       "cluster": "otras"
+    },
+    {
+      "nombre": "Veterinaria",
+      "cluster": "zoonosis"
     }
   ]
 }

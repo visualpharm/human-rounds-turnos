@@ -39,6 +39,7 @@ from app.core import sitedata
 from app.core import paths
 from app.core import text_fold
 from app.core import data_packs
+from app.patient_web import person_names
 from app.modules.turnos import prep_model
 
 try:
@@ -315,6 +316,10 @@ def merge_with_overlay(tipo, base, incluir_borrados=False, strict=False, incluir
     rows = _db_rows(tipo, strict=strict) or []
     rows_by_id = {r["id"]: r for r in rows}
 
+    # A panel row replaces its pack record whole, except for the fields no panel form edits
+    # (`db_catalog.PACK_ONLY_FIELDS`): the row takes them from the pack record when it lacks the
+    # KEY; a key the row has, even empty, wins. The writes never add them to a row.
+    pack_only = db_catalog.PACK_ONLY_FIELDS.get(tipo, ()) if rows else ()
     out = []
     meta = {}
     for it in base:
@@ -326,6 +331,14 @@ def merge_with_overlay(tipo, base, incluir_borrados=False, strict=False, incluir
                 continue
             doc = _apply_legacy_aliases(tipo, row["doc"] or {})
             doc[key] = iid
+            for f in pack_only:
+                if f not in doc and f in it:
+                    doc[f] = it[f]
+            for f in db_catalog.PACK_UNION_FIELDS.get(tipo, ()):
+                if isinstance(it.get(f), list):
+                    doc[f] = db_catalog.union_list(it[f], doc.get(f))
+            if isinstance(doc.get("palabras"), list) and it.get(db_catalog.PACK_REMOVE_FIELD):
+                doc["palabras"] = db_catalog.without_words(doc["palabras"], it[db_catalog.PACK_REMOVE_FIELD])
             out.append(doc)
             creado = row.get("created")
             actualizado = row.get("updated")
@@ -373,6 +386,35 @@ def merge_with_overlay(tipo, base, incluir_borrados=False, strict=False, incluir
         out = [d for d in out if d.get("incompleto") is not True]
 
     return out, meta
+
+
+def shadowed_pack_fields(tipo, base=None):
+    """[(id, field, 'missing' | 'differs')] — pack fields a panel row hides from the public site.
+
+    A row replaces its pack record whole, so every field the pack carries and the row lacks (or
+    holds with another value) stays at the row's version whatever the pack says now. The fields
+    already resolved at the merge (`PACK_ONLY_FIELDS`, `PACK_UNION_FIELDS`) are not listed. The
+    delivery of a pack prints this as a warning: a row can be a stale copy of the pack, not a hand
+    edit, and nothing here tells the two apart."""
+    key = id_key(tipo)
+    base = _base_items_raw(tipo) if base is None else base
+    rows_by_id = {r["id"]: r for r in (_db_rows(tipo, strict=True) or []) if not r.get("borrado")}
+    resolved = set(db_catalog.PACK_ONLY_FIELDS.get(tipo, ())) | set(db_catalog.PACK_UNION_FIELDS.get(tipo, ())) \
+        | {db_catalog.PACK_REMOVE_FIELD}
+    out = []
+    for it in base:
+        row = rows_by_id.get(it.get(key))
+        if row is None:
+            continue
+        doc = _apply_legacy_aliases(tipo, row["doc"] or {})
+        for f, v in it.items():
+            if f == key or f.startswith("_") or f in resolved or v in (None, "", [], {}):
+                continue
+            if f not in doc:
+                out.append((it[key], f, "missing"))
+            elif doc[f] != v:
+                out.append((it[key], f, "differs"))
+    return out
 
 
 def _merged(tipo, incluir_borrados=False, strict=False, incluir_incompletos=None):
@@ -498,6 +540,38 @@ def public_doctors():
     """`doctors()` minus the test doctors: what a patient-facing reader that
     does not go through `site_catalog._doctors()` lists (sitemap, chat)."""
     return [m for m in doctors() if not is_test_doctor(m)]
+
+
+def is_animal_doctor(doctor, animal_centers=None):
+    """True for a professional who works only at centers that see animals (the
+    veterinarian of Zoonosis). She belongs to the Zoonosis pages — the center's,
+    its services', the «Zoonosis» section and her own — and to no general list
+    of the hospital's doctors: /doctors, its specialty filter, the home search,
+    the chat's doctor search (2026-11-27). `animal_centers`: the slugs, when the
+    caller already has them (a list of many doctors)."""
+    if not isinstance(doctor, dict):
+        return False
+    centros = {doctor.get("centro")} | {c.get("centro") for c in doctor.get("centros") or []
+                                        if isinstance(c, dict)}
+    centros.discard(None)
+    centros.discard("")
+    if not centros:
+        return False
+    if animal_centers is None:
+        animal_centers = animal_center_slugs()
+    return centros <= set(animal_centers)
+
+
+def animal_center_slugs():
+    """Slugs of the centers flagged `animales` (empty on most installations)."""
+    return {c.get("slug") for c in centers() if c.get("slug") and c.get("animales")}
+
+
+def hospital_doctors():
+    """`public_doctors()` minus the animal centers' own professionals."""
+    zoo = animal_center_slugs()
+    out = public_doctors()
+    return [m for m in out if not is_animal_doctor(m, zoo)] if zoo else out
 
 
 def doctor_doc(medico_id, incluir_incompletos=False, tolerant=False):
@@ -631,6 +705,23 @@ def center_hsi_institution(slug):
         return ""
     centro = _find("centros", "slug", slug)
     return str((centro or {}).get("hsi_institution") or "")
+
+
+def center_hsi_off(slug):
+    """True when the center's turnos must never be sent to HSI (Zoonosis:
+    the patients are animals). A per-center switch edited in the panel."""
+    if not slug:
+        return False
+    centro = _find("centros", "slug", slug)
+    return bool((centro or {}).get("hsi_off"))
+
+
+def center_animals(slug):
+    """True when desk booking at this center takes the optional animal fields."""
+    if not slug:
+        return False
+    centro = _find("centros", "slug", slug)
+    return bool((centro or {}).get("animales"))
 
 
 def preparations():
@@ -823,6 +914,16 @@ def _validate_schedule(agenda):
         return None, err
     if cupos is not None:
         out["cupos"] = cupos
+    # When these hours hold (schedule_policy: «from 1 Dec»); absent = always.
+    for clave in ("vigente_desde", "vigente_hasta"):
+        valor = _str(agenda.get(clave))
+        if not valor:
+            continue
+        if not _real_date(valor):
+            return None, f"agenda.{clave} debe tener formato YYYY-MM-DD"
+        out[clave] = valor
+    if out.get("vigente_desde") and out.get("vigente_hasta") and out["vigente_desde"] > out["vigente_hasta"]:
+        return None, "agenda.vigente_desde debe ser anterior o igual a agenda.vigente_hasta"
     return out, None
 
 
@@ -862,7 +963,10 @@ def _validate_time_bands(franjas):
         for j, right in enumerate(out[i + 1:], start=i + 1):
             percentage_enabled = any(int((band.get("cupos") or {}).get("overbooking_percent") or 0) > 0
                                      for band in (left, right))
-            if (percentage_enabled and set(left.get("dias") or ()) & set(right.get("dias") or ())
+            # Hours that never hold on the same day (one ends before the other starts) cannot collide.
+            same_dates = ((left.get("vigente_desde") or "") <= (right.get("vigente_hasta") or "9")
+                          and (right.get("vigente_desde") or "") <= (left.get("vigente_hasta") or "9"))
+            if (percentage_enabled and same_dates and set(left.get("dias") or ()) & set(right.get("dias") or ())
                     and left.get("desde") < right.get("hasta")
                     and right.get("desde") < left.get("hasta")):
                 return None, _overlap_message(left, right)
@@ -894,6 +998,18 @@ def _overlap_message(left, right):
 
 
 _FECHA_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _real_date(value):
+    """"YYYY-MM-DD" naming a day of the calendar (2026-02-30 is not one)."""
+    from datetime import date
+    if not _FECHA_RE.match(str(value or "")):
+        return False
+    try:
+        date.fromisoformat(str(value))
+    except ValueError:
+        return False
+    return True
 _EXCEPTION_TYPES = ("cerrado", "extra", "bloqueado")
 
 
@@ -993,6 +1109,34 @@ def _validate_doctor_center(entry, centros_validos):
     return out, None
 
 
+def _set_job_refs(doc, refs):
+    """Writes `jobs_servicios` beside `doc["jobs"]`: a service id or None per
+    bullet, the key absent when no bullet has one."""
+    refs = [(_str(r) or None) if isinstance(r, str) else None for r in refs]
+    if any(refs):
+        doc["jobs_servicios"] = refs
+    else:
+        doc.pop("jobs_servicios", None)
+
+
+def realign_job_refs(doc, prior):
+    """A saved center's `jobs_servicios` follow each bullet by its TEXT, never
+    by its position (the panel rewrites `jobs` from a textarea and knows no
+    reference): a bullet whose text `prior` — the stored center — already had
+    keeps that bullet's reference; a new or edited one has none; the reference
+    of a removed bullet goes with it. Twin of admin-content.mjs
+    `realignJobRefs`. `doc` is changed in place and returned."""
+    jobs = doc.get("jobs") if isinstance(doc.get("jobs"), list) else []
+    prior = prior if isinstance(prior, dict) else {}
+    old_jobs, old_refs = prior.get("jobs"), prior.get("jobs_servicios")
+    known = {}
+    if isinstance(old_jobs, list) and isinstance(old_refs, list) and len(old_jobs) == len(old_refs):
+        for text, ref in zip(old_jobs, old_refs):
+            known.setdefault(_str(text), []).append(ref)
+    _set_job_refs(doc, [(known.get(_str(j)) or [None]).pop(0) for j in jobs])
+    return doc
+
+
 def _validate_center(doc, is_new):
     nombre = _str(doc.get("name"))
     if not nombre:
@@ -1004,10 +1148,31 @@ def _validate_center(doc, is_new):
     doc["slug"] = slug
     if "bookable" in doc and doc["bookable"] is not None:
         doc["bookable"] = bool(doc["bookable"])
+    # Per-center switches the desk edits without code: `hsi_off` = this
+    # center's turnos never go to HSI (animals are not hospital patients);
+    # `animales` = desk booking asks the minimal, optional animal fields.
+    for flag in ("hsi_off", "animales"):
+        if flag in doc:
+            v = doc[flag]
+            if isinstance(v, str):
+                v = v.strip().lower() in ("1", "true", "si", "s\u00ed", "yes", "on")
+            if v:
+                doc[flag] = True
+            else:
+                doc.pop(flag, None)
     if "jobs" in doc and doc["jobs"] is not None:
         if not isinstance(doc["jobs"], list):
             return None, "jobs debe ser una lista de strings"
-        doc["jobs"] = [x for x in (_str(j) for j in doc["jobs"]) if x]
+        # `jobs_servicios` runs parallel to `jobs` (one service id or null per
+        # bullet): a blank bullet takes its reference away with it, and a list
+        # of another length references nothing.
+        refs = doc.get("jobs_servicios")
+        paired = isinstance(refs, list) and len(refs) == len(doc["jobs"])
+        kept = [(x, refs[i] if paired else None) for i, x in enumerate(_str(j) for j in doc["jobs"]) if x]
+        doc["jobs"] = [x for x, _ in kept]
+        _set_job_refs(doc, [r for _, r in kept])
+    else:
+        doc.pop("jobs_servicios", None)
     for k in ("address", "phone", "whatsapp", "email", "description", "jtbd", "maps_url", "locality"):
         if k in doc and doc[k] is not None:
             doc[k] = _str(doc[k])
@@ -1106,7 +1271,7 @@ def _validate_service(doc, is_new):
             x for x in (_str(p) for p in doc["palabras_excluidas"]) if x
         ]
 
-    for k in ("horario", "cartel", "pami", "categoria", "cluster", "sede", "top_label"):
+    for k in ("horario", "cartel", "pami", "categoria", "cluster", "grupo", "variante", "sede", "top_label"):
         if k in doc and doc[k] is not None:
             doc[k] = _str(doc[k])
 
@@ -1153,6 +1318,26 @@ def _validate_service(doc, is_new):
                 return None, ("apertura_mismo_dia es sólo para servicios por orden "
                               "de llegada: uno con turno ya se saca con anticipación")
 
+    # The appointment is handed out at an admission desk, for another day
+    # (2026-11-16): `true` = this service's center, a string = that center's
+    # id. A label only (`site_catalog.admission_center` reads it) — it never
+    # opens booking. It goes away quietly when the service stops being
+    # walk-in: the panel has no control for it, so a mode change there must
+    # not be refused because of a field the desk cannot see.
+    if "turno_en_admision" in doc:
+        raw = doc["turno_en_admision"]
+        centro_adm = _str(raw) if isinstance(raw, str) else ""
+        if not raw or modo not in _NO_APPOINTMENT_MODES or (isinstance(raw, str) and not centro_adm):
+            doc.pop("turno_en_admision", None)
+        elif isinstance(raw, str):
+            if centro_adm not in centros_validos:
+                return None, f"el centro '{centro_adm}' no existe"
+            doc["turno_en_admision"] = centro_adm
+        elif raw is True:
+            doc["turno_en_admision"] = True
+        else:
+            return None, "turno_en_admision es true o el id de un centro"
+
     # Máximo de turnos activos por paciente para ESTE servicio (kinesiología
     # son diez sesiones, una consulta es una) — mismo campo que el médico,
     # ver booking_limits.py.
@@ -1160,6 +1345,9 @@ def _validate_service(doc, is_new):
     if err:
         return None, err
     doc, err = _normalizar_turnos_max(doc)
+    if err:
+        return None, err
+    doc, err = _normalizar_turnos_por_dia(doc)
     if err:
         return None, err
 
@@ -1200,8 +1388,84 @@ def _validate_service(doc, is_new):
     return doc, None
 
 
-def _doctor_name(doc, allow_incomplete, missing):
+# «¿Cuándo? Miércoles de 13:00 a 14:00» inside a service's cartel/descripcion,
+# up to the end of its line or the next «¿…?» heading.
+_CUANDO = re.compile(r"¿?\s*cu[aá]ndo\s*\?\s*:?\s*([^\n¿]+)", re.IGNORECASE)
+_DAY_LABEL = {0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"}
+
+
+def _overlaps(a, b):
+    """Two openings {start, end|None} of one day share a minute. An opening
+    with only its start (`12Hs.`) is that one minute."""
+    a_end = a["end"] if a.get("end") is not None else a["start"] + 1
+    b_end = b["end"] if b.get("end") is not None else b["start"] + 1
+    return a["start"] < b_end and b["start"] < a_end
+
+
+def _week_label(week):
+    def hm(m):
+        return f"{m // 60}:{m % 60:02d}"
+    parts = []
+    for day in sorted(week, key=lambda d: (d + 6) % 7):
+        ops = ", ".join(hm(o["start"]) + (f"-{hm(o['end'])}" if o.get("end") is not None else "")
+                        for o in week[day])
+        parts.append(f"{_DAY_LABEL.get(day, day)} {ops}")
+    return "; ".join(parts)
+
+
+def service_warnings(doc):
+    """Warnings, never errors, for a service whose own text contradicts its
+    posted schedule: the «¿Cuándo?» line of `cartel`/`descripcion` names a
+    different weekday than `horario`, or hours that don't overlap it. A
+    `horario` or «¿Cuándo?» text that can't be read gives no warning — the
+    check only speaks when both sides are clear."""
+    from app.core import hours_parse
+    doc = doc or {}
+    week = hours_parse.parse(doc.get("horario")) if isinstance(doc.get("horario"), str) else None
+    if not week:
+        return []
+    out, seen = [], set()
+    for field in ("cartel", "descripcion"):
+        text = doc.get(field)
+        if not isinstance(text, str):
+            continue
+        for m in _CUANDO.finditer(text):
+            said = m.group(1).strip()
+            told = hours_parse.parse(said)
+            if not told or said in seen:
+                continue
+            seen.add(said)
+            where = f"{field} «¿Cuándo? {said}» vs horario «{doc.get('horario')}»"
+            if set(told) != set(week):
+                out.append(f"weekday differs: {where} ({_week_label(told)} vs {_week_label(week)})")
+                continue
+            if any(not any(_overlaps(o, p) for p in week[day]) for day, ops in told.items() for o in ops):
+                out.append(f"hours don't overlap: {where} ({_week_label(told)} vs {_week_label(week)})")
+    return out
+
+
+def pack_warnings():
+    """{service id: [warning, …]} over every service the catalog resolves —
+    what a pack edit should look at before delivery; nothing here blocks."""
+    out = {}
+    for s in services():
+        found = service_warnings(s)
+        if found:
+            out[s.get("id") or s.get("nombre") or "?"] = found
+    return out
+
+
+def _doctor_name(doc, allow_incomplete, missing, name_rule=True):
     """`nombre` from the editable parts (nombre_pila + apellido) or from the plain one. Returns the refusal or None."""
+    err = _doctor_name_parts(doc, allow_incomplete, missing)
+    if err or not name_rule or doc.get("rol"):
+        return err
+    # A person, not a job («Tecnica/o», 2026-11-19): person_names.py. A pack's
+    # role entry (`rol`) is not a person and keeps its name.
+    return person_names.problem(doc.get("nombre"), (e.get("nombre") for e in specialties()))
+
+
+def _doctor_name_parts(doc, allow_incomplete, missing):
     # nombre_pila+apellido are the editable source from the admin panel
     # (2026-07-11); `nombre` still gets composed/persisted the same as
     # always so nothing that already consumes it breaks (patient_web/site_*.py,
@@ -1397,7 +1661,7 @@ def _doctor_identity_and_flags(doc, missing):
         doc.pop("entrevista_habilitada", None)
 
 
-def _validate_doctor(doc, is_new):
+def _validate_doctor(doc, is_new, name_rule=True):
     # Médico = usuario (the product owner, 2026-10-19): a doctor can be created — or
     # invited — with every field empty and complete the rest in onboarding.
     # Such a doctor carries the DERIVED flag `incompleto` (never accepted
@@ -1408,7 +1672,7 @@ def _validate_doctor(doc, is_new):
     # The steps normalise `doc` in place, in this order, and the first refusal answers.
     allow_incomplete = is_new or doc.get("incompleto") is True
     missing = []
-    err = (_doctor_name(doc, allow_incomplete, missing)
+    err = (_doctor_name(doc, allow_incomplete, missing, name_rule)
            or _doctor_specialties(doc, allow_incomplete, missing)
            or _doctor_contact_and_words(doc)
            or _doctor_centers(doc, allow_incomplete, missing))
@@ -1420,6 +1684,9 @@ def _validate_doctor(doc, is_new):
     if err:
         return None, err
     doc, err = _normalizar_turnos_max(doc, minimo=2)
+    if err:
+        return None, err
+    doc, err = _normalizar_turnos_por_dia(doc)
     if err:
         return None, err
 
@@ -1466,6 +1733,26 @@ def _normalizar_turnos_max(doc, minimo=1):
     if not minimo <= n <= booking_limits.MAX_LIMIT:
         return None, f"turnos_activos_max va de {minimo} a {booking_limits.MAX_LIMIT}"
     doc["turnos_activos_max"] = n
+    return doc, None
+
+
+def _normalizar_turnos_por_dia(doc):
+    """«Turnos por día» (daily_cap.py): tope de turnos de un día, del servicio o
+    del médico. Vacío = sin tope (hereda; sin nada arriba, no hay tope)."""
+    from app.modules.turnos import daily_cap
+    if "turnos_por_dia" not in doc:
+        return doc, None
+    raw = doc.get("turnos_por_dia")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        doc.pop("turnos_por_dia", None)
+        return doc, None
+    try:
+        n = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None, "turnos_por_dia tiene que ser un número"
+    if not 1 <= n <= daily_cap.MAX_CAP:
+        return None, f"turnos_por_dia va de 1 a {daily_cap.MAX_CAP}"
+    doc["turnos_por_dia"] = n
     return doc, None
 
 
@@ -1560,6 +1847,12 @@ def _validate_preparation(doc, is_new):
 
     if "no_preparation_needed" in doc:
         doc["no_preparation_needed"] = bool(doc["no_preparation_needed"])
+    # A guide for animals (`animales`) matches only the services of an animals center, and those match
+    # no other guide (site_preparation._prep_match): the flag is a real boolean or is not there.
+    if doc.get("animales") is True:
+        doc["animales"] = True
+    else:
+        doc.pop("animales", None)
 
     fuentes = doc.get("sources")
     if fuentes is not None:
@@ -1774,8 +2067,10 @@ _VALIDATORS = {
 }
 
 
-def validate(tipo, doc, is_new):
-    """(normalized_doc, error|None). `doc` isn't mutated — a copy gets
+def validate(tipo, doc, is_new, name_rule=True):
+    """(normalized_doc, error|None). `name_rule=False` skips the doctor
+    person-name rule (person_names.py) for a doc that is only compared, never
+    saved, or mirrored from another installation. `doc` isn't mutated — a copy gets
     validated/normalized. Unknown fields (not listed here) pass through
     intact, EXCEPT the ones starting with "_": those are read-only metadata
     that admin_list() adds (_origen, _borrado) and the client sends back
@@ -1787,4 +2082,6 @@ def validate(tipo, doc, is_new):
     if not isinstance(doc, dict):
         return None, "el documento debe ser un objeto"
     limpio = {k: v for k, v in doc.items() if not str(k).startswith("_")}
+    if tipo == "medicos":
+        return _validate_doctor(limpio, is_new, name_rule)
     return _VALIDATORS[tipo](limpio, is_new)

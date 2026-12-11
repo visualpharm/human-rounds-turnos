@@ -89,7 +89,7 @@ current — this tree moves fast.
   `ocr_dni.py`) build their own request bodies and call `ai_client.call()`.
   There is no provider abstraction today — `pii.py`'s own docstring states it
   plainly: "todas [las llamadas] salen por `ai_client.call()` a OpenRouter."
-  One model, `TURNOS_AI_MODEL` (default `google/gemini-3-flash-preview`),
+  One model, `TURNOS_AI_MODEL` (default `z-ai/glm-5.3-flash`),
   ~$0.001/order for referral reading (N=1 reading, `ia-y-ordenes.md`).
 - **Settings already has the exact extension shape Tier 6b needs.**
   `settings_admin.INTEGRATIONS` (`settings_admin.py:46-51+`) is a declarative

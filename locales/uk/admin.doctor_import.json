@@ -14,6 +14,7 @@
   "admin.doctor_import.row_email": "Некоректний email.",
   "admin.doctor_import.row_center": "Невідомий або повторюваний центр.",
   "admin.doctor_import.row_specialty": "Невідома спеціальність.",
+  "admin.doctor_import.row_name_person": "Введіть ім'я та прізвище спеціаліста.",
   "admin.doctor_import.row_email_taken": "Цей email вже належить іншому лікарю.",
   "admin.doctor_import.row_portal_email": "У цій системі обов'язково потрібен email: це обліковий запис для порталу.",
   "admin.doctor_import.row_duplicate": "Дублюється в списку.",

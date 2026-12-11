@@ -71,7 +71,7 @@ class TestGate(unittest.TestCase):
         # el sitekey de Cloudflare está atado al dominio: en estos hosts el
         # widget nunca resuelve, así que el gate se apaga en los DOS lados.
         for host in ("devbox:7700", "localhost:7700", "127.0.0.1:7700", "[::1]:7700",
-                     "192.168.1.156:7700", "devbox.local", "mac.lan"):
+                     "192.168.0.120:7700", "devbox.local", "mac.lan"):
             h = FakeHandler(host)
             # M-5: solo un par de loopback o red privada puede declararse host de dev. Con TURNOS_ASGI=1 el
             # par sale unicamente del encabezado firmado (proxy_trust), no del socket: sin el, el par es
@@ -177,7 +177,7 @@ class TestSettingConfiguracion(unittest.TestCase):
         # el invariante que pidió el responsable del producto: en el server local NUNCA corre, no
         # importa lo que diga la base.
         turnstile.encendido = lambda: True
-        for host in ("localhost", "127.0.0.1:7700", "devbox:7700", "192.168.1.156", "devbox.local"):
+        for host in ("localhost", "127.0.0.1:7700", "devbox:7700", "192.168.0.120", "devbox.local"):
             self.assertFalse(_activo(FakeHandler(host)), host)
 
     def test_el_env_gana_sobre_configuracion(self):

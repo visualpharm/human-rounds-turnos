@@ -55,28 +55,29 @@ td.nowrap{white-space:nowrap;}
   <dt>{{ t('admin.queue.print.date_asked', 'Fecha consultada') }}</dt><dd>{{ sheet.fecha_consultada }}</dd>
   <dt>{{ t('admin.queue.print.printed_at', 'Fecha y horario de impresión') }}</dt><dd>{{ sheet.impreso }}</dd>
 </dl>
+{% from "admin/partials/table_head.html" import head %}
 {% for bloque in sheet.bloques %}
 <section class="block">
 <h2>{{ bloque.titulo }}</h2>
 <div class="sheet-scroll"><table>
-<thead><tr>
-  <th>{{ t('admin.queue.print.col.time', 'Hora') }}</th>
-  <th>{{ t('admin.queue.print.col.hsi_id', 'ID Paciente') }}</th>
-  <th>{{ t('admin.queue.print.col.document', 'Documento') }}</th>
-  <th>{{ t('admin.queue.print.col.first_names', 'Nombres') }}</th>
-  <th>{{ t('admin.queue.print.col.last_names', 'Apellidos') }}</th>
-  <th>{{ t('admin.queue.print.col.coverage', 'Cobertura médica') }}</th>
-  <th>{{ t('admin.queue.print.col.credential', 'Nro. de credencial') }}</th>
-  <th>{{ t('admin.queue.print.col.phone', 'Teléfono') }}</th>
-  <th>{{ t('admin.queue.print.col.state', 'Estado del turno') }}</th>
-</tr></thead>
+<thead><tr>{{ head([
+  {'label': t('admin.queue.print.col.time', 'Hora')},
+  {'label': t('admin.queue.print.col.hsi_id', 'ID Paciente')},
+  {'label': t('admin.queue.print.col.document', 'Documento')},
+  {'label': t('admin.queue.print.col.first_names', 'Nombres')},
+  {'label': t('admin.queue.print.col.last_names', 'Apellidos')},
+  {'label': t('admin.queue.print.col.coverage', 'Cobertura médica')},
+  {'label': t('admin.queue.print.col.credential', 'Nro. de credencial')},
+  {'label': t('admin.queue.print.col.phone', 'Teléfono')},
+  {'label': t('admin.queue.print.col.state', 'Estado del turno')},
+]) }}</tr></thead>
 <tbody>
 {% for f in bloque.filas %}<tr>
   <td class="time">{{ f.hora }}</td>
   <td class="nowrap">{{ f.hsi_id }}</td>
   <td class="nowrap">{{ f.documento }}</td>
   <td>{{ f.nombres }}</td>
-  <td>{{ f.apellidos }}</td>
+  <td>{{ f.apellidos }}{% if f.animal %}<br>{{ f.animal }}{% endif %}</td>
   <td>{{ f.cobertura }}</td>
   <td class="nowrap">{{ f.credencial }}</td>
   <td class="nowrap">{{ f.telefono }}</td>

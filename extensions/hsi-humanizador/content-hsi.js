@@ -384,19 +384,21 @@
     // presses blind lands on the wrong one.
     var vueltas = 0;
     var paso = function () {
-      var enPantalla = S.fechaDeTitulo(D.tituloSemana());
-      var faltan = S.semanasHasta(turno.dia, enPantalla);
-      if (faltan == null) throw new Fallo("No pude leer la semana que muestra HSI. Cargá este turno a mano.");
-      if (!faltan) return Promise.resolve();
-      if (Math.abs(faltan) > 80 || ++vueltas > 90) throw new Fallo("El día del turno no se pudo ubicar en la agenda.");
-      var boton = faltan > 0 ? botonSemana("next", "Próximo") : botonSemana("previous", "Anterior");
-      if (!boton) throw new Fallo("No encontré cómo cambiar de semana en HSI.");
-      var antes = D.tituloSemana();
-      resaltar(boton);
-      boton.click();
-      return esperar(function () { return D.tituloSemana() !== antes; }, 8000).then(function () {
-        return pausa(actual.ajustes.mostrarPasos ? 300 : 120);
-      }).then(paso);
+      // The heading is empty or half drawn for a moment after the grid loads
+      // or a week button is pressed: wait for it to be legible before giving up.
+      return S.esperarSemana(turno.dia, D.tituloSemana, esperar).then(function (faltan) {
+        if (faltan == null) throw new Fallo("No pude leer la semana que muestra HSI. Cargá este turno a mano.");
+        if (!faltan) return null;
+        if (Math.abs(faltan) > 80 || ++vueltas > 90) throw new Fallo("El día del turno no se pudo ubicar en la agenda.");
+        var boton = faltan > 0 ? botonSemana("next", "Próximo") : botonSemana("previous", "Anterior");
+        if (!boton) throw new Fallo("No encontré cómo cambiar de semana en HSI.");
+        var antes = D.tituloSemana();
+        resaltar(boton);
+        boton.click();
+        return esperar(function () { return D.tituloSemana() !== antes; }, 8000).then(function () {
+          return pausa(actual.ajustes.mostrarPasos ? 300 : 120);
+        }).then(paso);
+      });
     };
     // Let the freshly loaded grid settle on its starting week first.
     return p.then(function () {
@@ -433,6 +435,56 @@
         });
       }
       if (seg) resaltar(seg);
+      // Taken: it may be this very patient's turno from an earlier load (a
+      // second tab, a second computer, a list that was reloaded). The window
+      // HSI opens on it names the DNI; the same DNI means nothing to write.
+      return yaCargado().then(function (ya) {
+        if (ya) return { yaEstaba: true };
+        return pedirHorario(seg);
+      });
+    }).then(function (r) {
+      if (r && r.yaEstaba) return r;
+      resaltar(null);
+      marcar("horario", "listo");
+      return null;
+    });
+  }
+
+  function yaCargado() {
+    var turno = actual.turno;
+    var hora = String(turno.hora).slice(0, 5);
+    var delaHora = function () {
+      return D.eventosDelDia(S.columnaDelDia(turno.dia, D.encabezados())).filter(function (ev) {
+        return S.horaDeEvento(D.texto(ev)) === hora;
+      });
+    };
+    var cerrar = function () {
+      D.cerrarTurnoAbierto();
+      return esperar(function () { return !D.primero("mat-dialog-container"); }, 5000);
+    };
+    var probar = function (i) {
+      var ev = delaHora()[i];
+      if (!ev) return Promise.resolve(false);
+      return respiro().then(function () {
+        ev.click();
+        return esperar(D.turnoAbierto, 15000);
+      }).then(function (dlg) {
+        if (!dlg) return false;
+        var mismo = S.esMismoPaciente(D.texto(dlg), turno.dni);
+        // A window that would not close hides the next turno: stop here and
+        // leave the choice to the operator rather than read the wrong window.
+        return cerrar().then(function (cerrada) {
+          if (!cerrada) return mismo;
+          return mismo || probar(i + 1);
+        });
+      });
+    };
+    return probar(0);
+  }
+
+  function pedirHorario(seg) {
+    var turno = actual.turno;
+    return Promise.resolve().then(function () {
       return pedir("horario", seg
         ? "Las " + turno.hora + " no están libres en esa agenda de HSI. Elegí vos el horario y sigo."
         : "No encontré ese día y hora en la agenda de HSI. Elegí vos el horario y sigo.", D.dialogo);
@@ -463,17 +515,25 @@
   // Sex, then Continuar, then HSI's own verdict — the shared half of the
   // patient step, for the button flow and for auto mode alike. The DNI goes
   // in only where it is not already the operator's own typing.
-  function elegirSexoYBuscar(dlg) {
+  // `forzada` is the retry with the other sex: that radio is pressed even when
+  // another one is already checked.
+  function elegirSexoYBuscar(dlg, forzada) {
     var turno = actual.turno;
     var numero = D.primero("#identifNumber", dlg);
     if (!numero) throw new Fallo("HSI no mostró la búsqueda de paciente.");
     resaltar(numero);
     return respiro().then(function () {
       if (S.soloDigitos(numero.value) !== S.soloDigitos(turno.dni)) D.escribir(numero, turno.dni);
-      var etiqueta = S.sexoHsi(turno.sexo);
-      var yaMarcado = D.todos("mat-radio-button", dlg).filter(D.visible).filter(function (r) {
+      // Stored sex wins; with none stored, the name-based reading (marked as
+      // such by the server) is tried, and `sexoUsado` remembers which it was.
+      var etiqueta = forzada || S.sexoHsi(turno.sexo) || S.sexoHsi(turno.sexoProbable);
+      turno.sexoUsado = etiqueta || "";
+      var yaMarcado = !forzada && D.todos("mat-radio-button", dlg).filter(D.visible).filter(function (r) {
         return r.classList.contains("mat-radio-checked");
       })[0];
+      // A radio the operator (or HSI) already checked is what gets searched:
+      // that is not our guess, so no opposite-sex retry follows it.
+      turno.sexoAdivinado = !forzada && !yaMarcado && !S.sexoHsi(turno.sexo) && !!etiqueta;
       if (!yaMarcado) {
         var radio = etiqueta && D.todos("mat-radio-button", dlg).filter(D.visible).filter(function (r) {
           return S.norm(D.texto(r)) === S.norm(etiqueta);
@@ -518,7 +578,7 @@
               return r.classList.contains("mat-radio-checked");
             })[0];
             if (!marcado) {
-              var etiqueta = S.sexoHsi(turno.sexo);
+              var etiqueta = turno.sexoUsado || S.sexoHsi(turno.sexo);
               var radio = etiqueta && D.todos("mat-radio-button", D.dialogo()).filter(D.visible).filter(function (r) {
                 return S.norm(D.texto(r)) === S.norm(etiqueta);
               })[0];
@@ -533,6 +593,29 @@
     }
   }
 
+  // The other sex, for the one retry after a guessed sex finds nobody. X has
+  // no opposite: no retry.
+  function sexoContrario(etiqueta) {
+    return etiqueta === "Femenino" ? "Masculino" : etiqueta === "Masculino" ? "Femenino" : "";
+  }
+
+  // The search, and, only when the sex tried was the name-based guess and HSI
+  // says "no encontrado", ONE more search with the other sex. The flag lives
+  // on the turno in memory, so it can never loop; a second miss is today's
+  // behaviour. Found with the other sex: HSI's record is used as is, and
+  // nothing is written back to Turnos.
+  function buscarConReintento(dlg) {
+    var turno = actual.turno;
+    return Promise.resolve(elegirSexoYBuscar(dlg)).then(function (r) {
+      var otro = turno.sexoAdivinado ? sexoContrario(turno.sexoUsado) : "";
+      if (!r || !r.error || !/no encontrado/i.test(r.error) || !otro || turno.reintentoSexo) return r;
+      turno.reintentoSexo = true;
+      var d2 = D.dialogo();
+      if (!d2 || !D.primero("#identifNumber", d2)) return r;
+      return elegirSexoYBuscar(d2, otro);
+    });
+  }
+
   function buscarPaciente() {
     marcar("paciente", "curso");
     return esperar(function () {
@@ -545,7 +628,7 @@
     }, 15000).then(function () {
       var dlg = D.dialogo();
       if (!dlg || !D.primero("#identifNumber", dlg)) throw new Fallo("HSI no mostró la búsqueda de paciente.");
-      return elegirSexoYBuscar(dlg);
+      return buscarConReintento(dlg);
     }).then(function (r) {
       if (!r) throw new Fallo("HSI no respondió a la búsqueda del paciente.");
       if (r.error) {
@@ -1234,9 +1317,20 @@
     actual = null;
   }
 
+  // The turno is already in HSI: nothing was written, the row locks as saved.
+  function avisarYaEstaba(mio) {
+    estado("guardado", "Ya estaba cargado", true);
+    if (panel) panel.dataset.fin = "1";
+    mensaje("Ya estaba cargado en HSI. No escribí otro turno.", "bien");
+    setTimeout(function () { if (actual === mio || !actual) quitarPanel(); }, 4000);
+    actual = null;
+    return Promise.resolve();
+  }
+
   // How every job ends well: { guardado } confirmed by HSI itself.
   function bien(r, mio) {
     resaltar(null);
+    if (r && r.yaEstaba) return avisarYaEstaba(mio);
     if (r && r.guardado) {
       marcar("confirmar", "listo");
       return chrome.storage.local.get({ guardados: 0 }).then(function (a) {
@@ -1291,7 +1385,7 @@
         .then(elegirProfesional)
         .then(elegirAgenda)
         .then(abrirHorario)
-        .then(buscarPaciente)
+        .then(function (ya) { return ya && ya.yaEstaba ? ya : buscarPaciente(); })
         .then(function (r) {
           if (r) return r;
           return completarContacto().then(confirmar);
@@ -1338,7 +1432,7 @@
       armarPanel(turno, PASOS.slice(4));
       estado("cargando");
       var dlg = D.dialogo();
-      Promise.resolve(dlg && elegirSexoYBuscar(dlg)).then(function (res) {
+      Promise.resolve(dlg && buscarConReintento(dlg)).then(function (res) {
         if (!res) throw new Fallo("HSI no respondió a la búsqueda del paciente.");
         if (res.error) {
           if (/no encontrado/i.test(res.error)) throw new Fallo("HSI no tiene a este paciente. Cargalo con el botón de la fila.");

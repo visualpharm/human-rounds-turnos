@@ -72,7 +72,7 @@ async function fixture(t, { width, natural }) {
       const owner = mod.crear(Object.assign({ clave: 'fit-' + sequence, selector: '#fit', tablas: () => [table] }, cfg));
       owner.autoFit();
       const widths = {};
-      Object.keys(natural).forEach((key, i) => { widths[key] = parseInt(colgroup.children[i].style.width, 10); });
+      Object.keys(natural).forEach((key, i) => { widths[key] = colgroup ? parseInt(colgroup.children[i].style.width, 10) : NaN; });
       return widths;
     },
   };
@@ -139,4 +139,65 @@ test('when every name is long the service gives way first: a hidden name weighs 
   const w = f.fit({ cols: () => ENTERAS, anchosCelda: key => cells[key] });
   assert.equal(w.paciente, 252, 'the names stay whole');
   assert.equal(w.servicio, 168, 'the service absorbs the shortfall');
+});
+
+// ui-expert 16.11, Mis pacientes at 1440: the shortfall was shared by every
+// elastic column, so «Próximo turno» lost 46 px while the summary — the one
+// column that is there to be clipped — still had room. The `clip` column
+// gives way first; the dates keep what they measure.
+test('the clip column gives way before an elastic date column', async t => {
+  const natural = { paciente: 230, entrevista: 140, resumen: 400, turno: 271 };
+  const f = await fixture(t, { width: 900, natural });
+  const w = f.fit({ cols: () => [
+    { key: 'paciente', min: 160, max: 320, flex: 2, resizable: false },
+    { key: 'entrevista', min: 130, flex: 1, resizable: false },
+    { key: 'resumen', min: 160, max: 420, flex: 2, clip: true, resizable: false },
+    { key: 'turno', min: 150, flex: 1, resizable: false },
+  ] });
+  assert.equal(w.turno, 271, 'the date and hour stay whole');
+  assert.equal(w.entrevista, 140);
+  assert.equal(w.paciente, 230);
+  assert.equal(w.resumen, 259, 'the summary absorbs the 141 px shortfall');
+  assert.ok(f.table.classList.contains('tbl-encajada'), 'the fitted table is marked for the wrap CSS');
+});
+
+// The engine's 60% rule sends a squeezed table back to its natural width
+// (one line, sideways scroll). A column that wraps in the fitted table loses
+// no text when narrow, so it does not count as squeezed.
+const SQUEEZED = { paciente: 230, resumen: 400, turno: 300 };
+const squeezedCols = envuelve => () => [
+  { key: 'paciente', min: 160, max: 320, flex: 2, resizable: false },
+  { key: 'resumen', min: 160, max: 420, flex: 2, clip: true, resizable: false },
+  { key: 'turno', min: 150, flex: 1, envuelve, resizable: false },
+];
+
+test('an `envuelve` column below 60% of its width keeps the fit', async t => {
+  const f = await fixture(t, { width: 560, natural: SQUEEZED });
+  const w = f.fit({ cols: squeezedCols(true) });
+  assert.equal(w.resumen, 160);
+  assert.equal(w.paciente, 230);
+  assert.equal(w.turno, 170, 'the date wraps at 170 px instead of the table scrolling');
+  assert.ok(f.table.classList.contains('tbl-encajada'));
+});
+
+test('the same column without `envuelve` sends the table back to its natural width', async t => {
+  const f = await fixture(t, { width: 560, natural: SQUEEZED });
+  f.fit({ cols: squeezedCols(false) });
+  assert.notEqual(f.table.style.tableLayout, 'fixed', 'natural width again');
+  assert.ok(!f.table.classList.contains('tbl-encajada'));
+});
+
+test('once the clip column is at its min the dates share what is still missing', async t => {
+  const natural = { paciente: 230, entrevista: 140, resumen: 400, turno: 271 };
+  const f = await fixture(t, { width: 700, natural });
+  const w = f.fit({ cols: () => [
+    { key: 'paciente', min: 160, max: 320, flex: 2, resizable: false },
+    { key: 'entrevista', min: 130, flex: 1, resizable: false },
+    { key: 'resumen', min: 160, max: 420, flex: 2, clip: true, resizable: false },
+    { key: 'turno', min: 150, flex: 1, resizable: false },
+  ] });
+  assert.equal(w.resumen, 160);
+  assert.equal(w.paciente, 230, 'the name is not touched while the dates can wrap');
+  assert.ok(w.turno < 271 && w.turno >= 150 && w.entrevista >= 130, JSON.stringify(w));
+  assert.equal(w.paciente + w.entrevista + w.resumen + w.turno, 700);
 });

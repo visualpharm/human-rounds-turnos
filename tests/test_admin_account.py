@@ -65,10 +65,12 @@ class AdminAccountTest(unittest.TestCase):
         self.assertRegex(opening_tag, r'\bviewBox="0 0 \d+ \d+"')
         self.assertIsNone(re.search(r'\b(?:width|height)="', opening_tag))
 
+    # No database of its own: the account has no second factor yet.
+    @patch("app.admin_panel.admin_account.admin_auth.account_totp_secret", return_value=None)
     @patch("app.admin_panel.admin_account._secret", return_value="ABCDEFGHIJKLMNOP")
     @patch("app.admin_panel.admin_account._qr_svg", return_value='<svg viewBox="0 0 45 45"></svg>')
     def test_2fa_start_returns_qr_and_plain_manual_key_fallback(
-        self, _qr, _secret_value
+        self, _qr, _secret_value, _totp
     ):
         result = admin_account.totp_start(self.identity)
         self.assertEqual(result["secret"], "ABCDEFGHIJKLMNOP")

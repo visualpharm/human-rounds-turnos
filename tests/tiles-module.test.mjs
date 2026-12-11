@@ -118,13 +118,13 @@ test("the list groups by area in order of appearance, the centers without one la
   assert.deepEqual(sections[3].rows.map((r) => r.items[0].slug), ["caps-movil", "sin-zona"]);
 });
 
-test("centers at one address share ONE row and ONE route button, the main center first", () => {
+test("centers at one address share ONE row, the main center first", () => {
   const [pinamar] = Tiles.listSections(HOME);
   assert.equal(pinamar.rows.length, 2);
   assert.deepEqual(pinamar.rows[0].items.map((c) => c.slug), ["hospital-pinamar", "servicio-de-hemoterapia", "servicio-de-oncologia-hospital-de-dia"]);
   const html = Tiles.listHtml(HOME);
   const hospitalRow = html.split('<li class="cl-row">').find((r) => r.includes("Hospital de Pinamar"));
-  assert.equal((hospitalRow.match(/class="cl-go"/g) || []).length, 1);
+  assert.equal(hospitalRow.split("<a ").length - 1, 3, "one link per center, nothing else");
   assert.match(hospitalRow, /class="cl-name cl-name--main" href="\/center\/hospital-pinamar">Hospital de Pinamar</);
   assert.match(hospitalRow, /class="cl-name cl-name--sub" href="\/center\/servicio-de-hemoterapia">Hemoterapia</);
   assert.ok(hospitalRow.indexOf("Hospital de Pinamar") < hospitalRow.indexOf("Hemoterapia"));
@@ -137,9 +137,7 @@ test("the services under the hospital lose «Servicio de», the dash becomes a c
   assert.ok(!/\s-\s|^-/.test(Tiles.subName("Servicio de Oncología – Hospital de Día")), "no dangling dash");
   const html = Tiles.listHtml(HOME);
   const hospitalRow = html.split('<li class="cl-row">').find((r) => r.includes("Hospital de Pinamar"));
-  assert.match(hospitalRow, /class="cl-name cl-name--sub" href="\/center\/servicio-de-oncologia-hospital-de-dia">Oncología, Hospital de Día</);
-  assert.equal((hospitalRow.match(/class="cl-go"/g) || []).length, 1, "one route button for the whole group");
-  // a center alone on its address keeps its name as written
+  assert.match(hospitalRow, /class="cl-name cl-name--sub" href="\/center\/servicio-de-oncologia-hospital-de-dia">Oncología, Hospital de Día</);  // a center alone on its address keeps its name as written
   assert.match(html, />Servicio suelto de Algo</);
 });
 
@@ -155,48 +153,26 @@ test("the services sit under the main center, indented, in regular weight and fu
   assert.ok(mount.classes.has("cl-grid"));
 });
 
-test("the route button sits at the TOP of a multi-line row, level with the main name (the product owner, 2026-10-28), not centred", () => {
-  const css = (Tiles.listHtml(HOME), styles.get("tiles-style").textContent);
-  const row = /\.cl-row\{[^}]*\}/.exec(css)[0];
-  assert.match(row, /align-items:flex-start/);
-  assert.ok(!/align-items:center/.test(row), "a centred button floats mid-row beside the services");
-  // 44px button centred on the 22px first line: (44 - 22) / 2 = 11px above the names
-  assert.match(/\.cl-names\{[^}]*\}/.exec(css)[0], /padding:11px 0/);
-});
-
-test("the route button is icon-only with its own accessible name, opens the maps route, and is absent without a fixed place", () => {
+test("every link of the list leads to our center pages, never to Google Maps (the product owner, 2026-11-19)", () => {
   const html = Tiles.listHtml(HOME);
-  const rows = html.split('<li class="cl-row">').slice(1);
-  const movil = rows.find((r) => r.includes("CAPS Móvil"));
-  assert.ok(!movil.includes("cl-go"), "CAPS Móvil has no route button");
-  const caps = rows.find((r) => r.includes(">CAPS Pinamar<"));
-  assert.match(caps, new RegExp('<a class="cl-go" href="' + DIR.replace(/[?&.]/g, "\\$&").replace(/&/g, "&amp;") + 'Intermedanos" target="_blank" rel="noopener noreferrer" aria-label="Cómo llegar a CAPS Pinamar" title="Cómo llegar a CAPS Pinamar"><img src="/static/icons/directions-sf-regular\\.png\\?v=1"'));
-  // the button carries no text: only the icon (alt="" — the name is the aria-label)
-  const go = caps.slice(caps.indexOf('<a class="cl-go"'), caps.indexOf("</a>", caps.indexOf('<a class="cl-go"')) + 4);
-  assert.equal(go.replace(/<[^>]*>/g, ""), "");
+  const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+  assert.equal(hrefs.length, HOME.length);
+  assert.ok(hrefs.every((h) => h.startsWith("/")), hrefs.join(" "));
+  assert.ok(!/google|target=/.test(html));
   // the page's own Zoonosis link wins over /center/<slug>
   assert.match(html, /href="\/zoonosis">Zoonosis</);
+  assert.ok(!styles.get("tiles-style").textContent.includes(".cl-go"), "no route button style left");
 });
 
-test("the list escapes names and uses the page's T() for the button name", () => {
-  const html = Tiles.listHtml(HOME, (key, vars, fallback) => key === "home.centers.directions" ? "Directions to " + vars.name : fallback);
+test("the list escapes names", () => {
+  const html = Tiles.listHtml(HOME);
   assert.match(html, /CAPS &lt;Valeria&gt; &amp; Mar</);
-  assert.match(html, /aria-label="Directions to CAPS &lt;Valeria&gt; &amp; Mar"/);
   const mount = host();
   Tiles.renderList(mount, HOME);
   assert.match(mount.innerHTML, /^<ul class="cl"><li class="cl-h">Pinamar<\/li>/);
-  assert.ok(styles.get("tiles-style").textContent.includes(".cl-go{"));
 });
 
-test("the route button is at least 44px and its ink is dark", () => {
-  const css = styles.get("tiles-style").textContent;
-  const rule = /\.cl-go\{[^}]*\}/.exec(css)[0];
-  assert.match(rule, /width:44px;height:44px/);
-  assert.match(rule, /border:1\.5px solid var\(--text-2\)/);
-  assert.match(rule, /background:transparent/, "outline button, not filled");
-});
-
-test("a row without a route but with an address writes it under the name (CAPS Móvil, product owner 2026-11-05); a routed row never does", () => {
+test("a row without a fixed place but with an address writes it under the name (CAPS Móvil, product owner 2026-11-05); a fixed place never does", () => {
   const list = HOME.map((c) => c.slug === "caps-movil" ? { ...c, address: "Víctor Hugo y Anspach, <hasta> el 30" }
     : c.slug === "caps-pinamar" ? { ...c, address: "Intermédanos y Calamares" } : c);
   const rows = Tiles.listHtml(list).split('<li class="cl-row">').slice(1);
@@ -204,8 +180,43 @@ test("a row without a route but with an address writes it under the name (CAPS M
   assert.match(movil, /<span class="cl-addr">Víctor Hugo y Anspach, &lt;hasta&gt; el 30<\/span>/);
   assert.ok(movil.indexOf("CAPS Móvil") < movil.indexOf("cl-addr"));
   const caps = rows.find((r) => r.includes(">CAPS Pinamar<"));
-  assert.ok(!caps.includes("cl-addr"), "the map and the route button already say where it is");
+  assert.ok(!caps.includes("cl-addr"), "the map already says where it is");
+  const off = Tiles.listHtml(list.map((c) => c.slug === "caps-pinamar" ? { ...c, unmapped: true } : c))
+    .split('<li class="cl-row">').find((r) => r.includes(">CAPS Pinamar<"));
+  assert.match(off, /<span class="cl-addr">Intermédanos y Calamares<\/span>/, "a place with no dot on the map says its address");
   const rule = /\.cl-addr\{[^}]*\}/.exec(styles.get("tiles-style").textContent)[0];
-  assert.match(rule, /font-size:16px/);
+  assert.match(rule, /font-size:var\(--fs-body\)/);
   assert.match(rule, /color:var\(--text\)/);
+});
+
+// no-flash 2026-11-19: with scripts on the server's link list is hidden until
+// the tiles replace it, so a mosaic that cannot be drawn gives it back.
+test("a mosaic without readable data gives the server's list back (tiles-off)", () => {
+  const root = new Set();
+  const mounts = [
+    Object.assign(host(), { querySelector() { return null; } }),
+    Object.assign(host(), { querySelector() { return { textContent: "{not json" }; } }),
+  ];
+  const doc = globalThis.document;
+  doc.documentElement = { classList: { add(name) { root.add(name); } } };
+  doc.querySelectorAll = () => mounts;
+  try {
+    Tiles.boot();
+  } finally {
+    doc.querySelectorAll = () => [];
+    delete doc.documentElement;
+  }
+  assert.deepEqual([...root], ["tiles-off"]);
+
+  root.clear();
+  const ok = Object.assign(host(), { querySelector() { return { textContent: '{"centros":[]}' }; } });
+  doc.documentElement = { classList: { add(name) { root.add(name); } } };
+  doc.querySelectorAll = () => [ok];
+  try {
+    Tiles.boot();
+  } finally {
+    doc.querySelectorAll = () => [];
+    delete doc.documentElement;
+  }
+  assert.equal(root.size, 0, "a mosaic that draws keeps the list hidden");
 });

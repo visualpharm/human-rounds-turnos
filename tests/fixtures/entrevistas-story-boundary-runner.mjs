@@ -12,6 +12,7 @@ globalThis.window.SANA_STATIC = {
   "platform/admin-preferences.mjs": pathToFileURL(join(ROOT, "static/platform/admin-preferences.mjs")).href,
   "platform/admin-table.mjs": pathToFileURL(join(ROOT, "static/platform/admin-table.mjs")).href,
   "platform/admin-filter-controls.mjs": pathToFileURL(join(ROOT, "static/platform/admin-filter-controls.mjs")).href,
+  "platform/admin-title.mjs": pathToFileURL(join(ROOT, "static/platform/admin-title.mjs")).href,
 };
 globalThis.window.sanaImportStatic = (name) => import(globalThis.window.SANA_STATIC[name]);
 globalThis.SANA_COUNTRY_PHONE = { area: "2254" };

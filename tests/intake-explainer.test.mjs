@@ -7,10 +7,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import * as Explainer from "../static/platform/intake-explainer.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
+// The example's triage chip comes from format.mjs, which needs the data pack's phone rules.
+globalThis.SANA_COUNTRY_PHONE = JSON.parse(read("packs/ar/country.json")).phone;
+const Explainer = await import("../static/platform/intake-explainer.mjs");
 const SRC = read("static/platform/intake-explainer.mjs");
 const ES = JSON.parse(read("locales/es/admin.intake.json"));
 const EN = JSON.parse(read("locales/en/admin.intake.json"));
@@ -29,8 +31,9 @@ test("el bloque muestra qué hace, qué gana el médico, un ejemplo y los datos"
   assert.match(html, /<input type="checkbox" checked><span>Bronquitis aguda<\/span>/);
   assert.match(html, />Imprimir<\/button>/);
   assert.doesNotMatch(html, /WhatsApp|matrícula|\d+ %/);
-  assert.match(html, /<h3>Qué ganás<\/h3>/);
-  assert.match(html, /<h3>Cómo funciona<\/h3>/);
+  // Section titles are the panel's one group heading (admin-title.mjs groupHtml).
+  assert.match(html, /<div class="adm-group"><h3 class="adm-group-h">Qué ganás<\/h3><\/div>/);
+  assert.match(html, /<div class="adm-group"><h3 class="adm-group-h">Cómo funciona<\/h3><\/div>/);
   assert.match(html, /No diagnostica ni aconseja\./);
   assert.match(html, /hasta unas 8 preguntas/);
   assert.match(html, /En la puerta son 4 o 5\./);
@@ -39,9 +42,8 @@ test("el bloque muestra qué hace, qué gana el médico, un ejemplo y los datos"
   assert.match(html, /<span class="queue-triage queue-triage--amarillo">Amarillo<\/span>/);
   assert.match(html, /<a href="\/privacy\.html"[^>]*>Política de privacidad<\/a>/);
   assert.match(Explainer.html(fallback), /<div class="ix-action"><\/div>/);
-  const folded = Explainer.details(fallback, { className: "x-y", open: true });
-  assert.match(folded, /^<details class="ix-details x-y" open><summary>Qué es la captura de síntomas<\/summary><div class="ix"/);
-  assert.doesNotMatch(Explainer.details(fallback), / open>/);
+  // Every screen opens it from an icon; no folded variant is left.
+  assert.equal(Explainer.details, undefined);
 });
 
 test("cada texto tiene su clave con el mismo castellano, y en inglés", () => {
@@ -73,7 +75,7 @@ test("los tres lugares que encienden la captura pintan el mismo bloque", () => {
   assert.match(read("app/core/static_fingerprint.py"), /"platform\/intake-explainer\.mjs"/);
 });
 
-test("la pestaña Síntomas tiene un solo botón: Activar lleno, o Activa + Desactivar", () => {
+test("la pestaña Entrevista previa tiene un solo botón: Activar lleno, o Activa + Desactivar", () => {
   const src = read("static/platform/admin-content.mjs");
   const fn = /function renderMedicoIntake[\s\S]*?\n  \}\n/.exec(src)[0];
   assert.match(fn, /class="btn btn-ok" data-med-intake-enabled="1"/);
@@ -93,16 +95,24 @@ test("Pacientes de hoy: el ícono «¿Qué es?» de la línea del interruptor ab
   const head = /function entrevistaHeaderHtml\(\)[\s\S]*?\n  \}\n/.exec(src)[0];
   assert.match(head, /var queEs = Explainer \? Explainer\.summary\(T\) : "";/);
   assert.match(head, /data-cola-explainer="1" aria-expanded="' \+ EXPLAINER_OPEN \+ '" aria-label="' \+ esc\(queEs\)/);
-  assert.match(src, /entrevistaHeaderHtml\(\) \+ entrevistaExplainerHtml\(\) \+ avisoIAHtml\(\) \+ entrevistasSinTurnoHtml\(\);/);
-  assert.equal(Explainer.summary((k, v, fallback) => fallback), "Qué es la captura de síntomas");
+  // 2026-11-28: the switch's line is in the control row; the block opens under the row.
+  assert.match(src, /dateNavHtml\(\) \+ entrevistaHeaderHtml\(\)/);
+  assert.match(src, /\+ entrevistaExplainerHtml\(\) \+ entrevistasSinTurnoHtml\(\);/);
+  assert.equal(Explainer.summary((k, v, fallback) => fallback), "Qué es la entrevista previa");
 });
 
-test("Sistema: el bloque se pinta una vez arriba de la tabla, abierto si nadie la tiene activa", () => {
+// Admin review 2026-11-08, C3: the screen opened on the explainer and the
+// list sat at the bottom (on 390, on the third screen).
+test("Sistema: «qué es» es un ícono en la línea del título; la búsqueda y la lista van primero", () => {
   const src = read("app/modules/intake/admin-entrevistas.mjs");
-  assert.match(src, /function renderExplainer\(\)/);
-  assert.match(src, /host\.firstChild\) return;/);
-  assert.match(src, /Explainer\.details\(T, \{ className: "ent-explainer", open: !anyOn \}\)/);
-  assert.match(read("app/modules/intake/admin_entrevistas.html"), /<div id="ent-explainer"><\/div>\s*<section id="sec-entrevistas"/);
+  const tpl = read("app/modules/intake/admin_entrevistas.html");
+  assert.match(tpl, /\{% block title_band %\}\s*<button type="button" class="cnt-gear-btn adm-tool adm-title-action" id="ent-explainer-open" aria-expanded="false" aria-controls="ent-explainer" aria-label="\{\{ t\('admin\.intake\.explainer\.summary', 'Qué es la entrevista previa'\) \}\}"[^>]*><span class="adm-icon adm-icon-info" aria-hidden="true"><\/span><\/button>/);
+  // Closed until the icon opens it, above the list.
+  assert.match(tpl, /<div id="ent-explainer" class="ent-explainer" hidden><\/div>\s*<section id="sec-entrevistas"/);
+  assert.match(src, /host\.innerHTML = Explainer\.html\(T\);/);
+  assert.match(src, /var open = host\.hidden;\s*host\.hidden = !open;\s*btn\.setAttribute\("aria-expanded", String\(open\)\);/);
+  assert.doesNotMatch(src, /anyOn/);
+  assert.match(read("static/root/admin-direct.css"), /\.cnt-gear-btn \.adm-icon\.adm-icon-info\{-webkit-mask-image:url\(\/static\/icons\/info-sf-regular\.svg\);mask-image:url\(\/static\/icons\/info-sf-regular\.svg\);\}/);
 });
 
 test("el aviso de traducciones de la IA sólo acompaña la pestaña con traducciones del médico", () => {

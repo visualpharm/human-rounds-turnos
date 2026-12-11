@@ -89,7 +89,7 @@ the same admin, so a value replayed by the tab alone cannot pass.
 | User tab: create with password, link existing user, reset password, reset 2FA | POST users/actions/* | OPEN | reset password needs a doctor email; the rest is the same panel as invite/disable |
 | «Invitar médico» form | POST content/doctors {_invitar} | ADDED | catalog «Invitar médico form…» |
 | Bulk invite, bulk symptom capture | POST users/actions/invite, intake/settings | ADDED | catalog «bulk invite and bulk symptom capture…», «bulk symptom capture saves the complete doctors…» |
-| Síntomas tab switch | POST intake/settings | ADDED | catalog «Síntomas tab…» |
+| Entrevista previa tab switch | POST intake/settings | ADDED | catalog «Doctors: the Entrevista previa tab button…» |
 | Entrevistas per-doctor checkbox | POST intake/settings | FULL | admin-forms-roundtrip |
 | Entrevistas shift-range and select-all | POST intake/settings | ADDED | catalog «Entrevistas…» |
 | Preparations: edit | PUT preparations/{id} | FULL | admin-screen |

@@ -79,7 +79,7 @@ class TestWahaRemotoCeroTransporte(_Base):
 
     def setUp(self):
         super().setUp()
-        _env.set_env(self, OTP_WAHA_URL="http://192.168.1.156:3005", OTP_WAHA_API_KEY="k")
+        _env.set_env(self, OTP_WAHA_URL="http://192.168.0.120:3005", OTP_WAHA_API_KEY="k")
 
     def test_enviar_whatsapp_directo_no_toca_la_red(self):
         with self._urlopen_prohibido():

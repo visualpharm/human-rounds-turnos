@@ -5,6 +5,7 @@
    entry owns bounded import recovery and page-exit/restoration, without
    publishing another global. #}
 {% extends "admin/base.html" %}
+{% from "admin/partials/empty.html" import empty_state %}
 
 {% block title %}{{ t('admin.content.preparations.title', 'Cómo prepararse') }}{% endblock %}
 
@@ -18,8 +19,7 @@
 
 {% block scripts %}
 <template id="preparations-load-recovery">
-  <p class="adm-empty" role="alert">{{ t('admin.content.preparations.load_error', 'No se pudo cargar.') }}</p>
-  <button type="button" class="btn" data-retry>{{ t('admin.content.common.reload', 'Recargar') }}</button>
+  {{ empty_state(t('admin.content.preparations.load_error', 'No se pudo cargar.'), kind='error', action={'label': t('admin.content.common.reload', 'Recargar'), 'attrs': {'data-retry': true}}) }}
 </template>
 <script type="module">
   import { bootScreen } from "{{ static('platform/screen-boot.mjs') }}";

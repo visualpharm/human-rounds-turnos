@@ -667,6 +667,11 @@ class TestAdversarialRaces(_MemoTest):
         state = {"calls": 0, "fire_on": None}
 
         def loc_wrapper(kind, rows, lang=None):
+            # Only the services' own pass counts: localizing them reads the
+            # centers' names through a nested localize("centros") call, which
+            # would move the counter past the call this test fires on.
+            if kind != "servicios":
+                return real_loc(kind, rows, lang)
             state["calls"] += 1
             out = real_loc(kind, rows, lang)
             if state["calls"] == state["fire_on"]:

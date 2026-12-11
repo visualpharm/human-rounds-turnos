@@ -28,7 +28,17 @@ export function mount(host, options = {}) {
   var datesReady = window.SANA_STATIC && window.SANA_STATIC["platform/dates.mjs"]
     ? importStatic("platform/dates.mjs").then(function (m) { Dates = m; })
     : Promise.resolve();
+  // The HSI centers row draws the panel's one centers list (hsi-sync.mjs
+  // centrosHtml, also /admin/hsi and Conectores). Optional: without it the
+  // row keeps the server's plain-text reading.
+  var HsiSync = null;
+  var hsiSyncReady = window.SANA_STATIC && window.SANA_STATIC["platform/hsi-sync.mjs"]
+    ? importStatic("platform/hsi-sync.mjs").then(function (m) { HsiSync = m; }, function () { HsiSync = null; })
+    : Promise.resolve();
 
+  // Group headings come from the panel's one renderer (admin-title.mjs groupHtml).
+  var Title = null;
+  var titleReady = importStatic("platform/admin-title.mjs").then(function (m) { Title = m; return m; });
   var I18n = null;
   var i18nReady = importStatic("platform/i18n.mjs").then(function (m) { I18n = m; return m; });
   function T(key, vars, fallback) {
@@ -41,8 +51,6 @@ export function mount(host, options = {}) {
     st.id = "sistema-css";
     st.textContent = [
       ".sis-card{background:var(--panel);border:1px solid var(--border,#e4e4e0);border-radius:12px;padding:18px 20px;margin:0 0 16px;}",
-      ".sis-card-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:12px;}",
-      ".sis-card-head h2{font-size:17px;margin:0;font-weight:650;}",
       // Everything healthy: one closed line at the end of the screen.
       ".sis-rest{border-top:1px solid var(--border,#e4e4e0);}",
       ".sis-rest>summary{cursor:pointer;padding:12px 0;min-height:44px;box-sizing:border-box;font-size:17px;font-weight:650;color:var(--text,#1c1c1c);}",
@@ -66,8 +74,13 @@ export function mount(host, options = {}) {
       ".sis-td-val{color:var(--text,#1c1c1c);}",
       ".sis-td-val .sis-dot{margin-right:8px;position:relative;top:-1px;}",
       ".sis-detalle{display:block;color:var(--text,#20231f);font-size:16px;margin-top:2px;overflow-wrap:anywhere;}",
-      ".sis-fix{color:var(--accent,#0e8b50);font-size:13px;font-weight:600;text-decoration:none;}",
-      ".sis-fix:hover{color:var(--accent-hover);}",
+      // Its own line, at body size, with the panel's base link look.
+      ".sis-fix{display:block;width:fit-content;margin-top:4px;font-size:16px;}",
+      // The centers list keeps its own table rows inside the card's table
+      // (whose td/tr rules, block on a phone, would otherwise reach it).
+      ".sis-centros{margin-top:6px;}.sis-centros .cnt-table-wrap{margin:0;}",
+      ".sis-centros .cnt-table tr{display:table-row;padding:0;border-top:0;}",
+      ".sis-centros .cnt-table :is(td,th){display:table-cell;padding:7px 12px 7px 0;border-top:0;vertical-align:top;}",
       "@media(max-width:640px){.sis-tabla td{display:block;border-top:0;padding:2px 0;}",
       ".sis-tabla tr{display:block;border-top:1px solid var(--border,#eee);padding:8px 0;}",
       ".sis-tabla tr:first-child{border-top:0;}.sis-td-lab{width:auto;padding-right:0;}",
@@ -104,19 +117,19 @@ export function mount(host, options = {}) {
   function render(data) {
     var sec = host;
     if (!alive()) return;
-    if (!data) { sec.innerHTML = '<p class="adm-empty">' + esc(T("admin.system.common.loading", null, "Cargando…")) + '</p>'; return; }
+    if (!data) { sec.innerHTML = window.sanaEmptyState({ kind: "loading", title: T("admin.system.common.loading", null, "Cargando…") }); return; }
     var clusters = data.clusters || [];
     actualizarBadge(data);
     // The screen opens on what asks for something: each cluster with a
-    // warning or an error shows those rows only. Everything healthy waits
-    // behind ONE closed line at the end. No «N de M en verde» counter and no
+    // warning or an error shows those rows only, errors first. Everything
+    // healthy waits behind ONE closed line at the end. No «N de M en verde» counter and no
     // dot on a green row: the only marks are the ones that need a hand.
     var top = [], rest = [];
     clusters.forEach(function (c) {
       var filas = (c.items || []).map(function (it) {
         var detail = it.detalle || "";
         if (Dates && it.backup && it.backup.last_success) {
-          detail = Dates.relativo(it.backup.last_success) + (detail ? " · " + detail : "");
+          detail = Dates.relativo(it.backup.last_success) + (detail ? ", " + detail : "");
         }
         // `cuando` is an instant with the installation's offset: «hace 5
         // minutos» while fresh, then the installation's day and hour — never
@@ -124,20 +137,25 @@ export function mount(host, options = {}) {
         var valor = it.valor;
         if (Dates && Dates.instanteServidor && it.cuando) valor = Dates.instanteServidor(it.cuando) || it.valor;
         var det = detail ? '<span class="sis-detalle">' + esc(detail) + "</span>" : "";
+        var lista = Array.isArray(it.centros) && HsiSync && HsiSync.centrosHtml
+          ? HsiSync.centrosHtml(it.centros, { marcar: !!it.marcar }) : "";
+        if (lista) det = '<div class="sis-centros">' + lista + "</div>";
         // Un item en rojo/amarillo con un campo de Settings detrás: link
         // directo a ese campo, no sólo el nombre del problema (responsable del producto, fase 4:
         // "cada item en rojo linkea a su campo de Settings").
         var settingsHref = "/admin/settings?field=" + encodeURIComponent(it.campo || "");
+        // The link sits on its own line under the value and its detail, never
+        // glued to the reading it fixes.
         var link = (it.campo && it.estado !== "ok")
-          ? ' <a class="sis-fix" href="' + settingsHref + '">' + esc(T("admin.system.sistema.configure_link", null, "Configurar →")) + '</a>' : "";
-        if (it.ai_register) link = ' <a class="sis-fix" href="/admin/ai-register">' + esc(T("ai.register.title", null, "Registro de IA")) + '</a>';
-        // A row may name the screen that shows it in full («Ver por centro →»):
-        // a same-site admin path with its text, both from the server.
+          ? '<a class="sis-fix" href="' + settingsHref + '">' + esc(T("admin.system.sistema.configure_link", null, "Configurar")) + '</a>' : "";
+        if (it.ai_register) link = '<a class="sis-fix" href="/admin/ai-register">' + esc(T("ai.register.title", null, "Registro de IA")) + '</a>';
+        // A row may name the screen that shows it in full: a same-site admin
+        // path with its text, both from the server.
         if (it.enlace && /^\/admin\/[a-z0-9/-]*$/.test(it.enlace.href || "") && it.enlace.texto) {
-          link = ' <a class="sis-fix" href="' + esc(it.enlace.href) + '">' + esc(it.enlace.texto) + '</a>';
+          link = '<a class="sis-fix" href="' + esc(it.enlace.href) + '">' + esc(it.enlace.texto) + '</a>';
         }
         var value = "<td class='sis-td-val'" + (sameAsTitle(it, c) ? " colspan='2'" : "") + ">" +
-          dot(it.estado) + esc(valor) + link + det + "</td>";
+          dot(it.estado) + esc(valor) + det + link + "</td>";
         // A row labelled like its own cluster («Dominio» under «Dominio»)
         // keeps only the value.
         return "<tr>" + (sameAsTitle(it, c) ? "" : "<td class='sis-td-lab'>" + esc(it.label) + "</td>") + value + "</tr>";
@@ -146,16 +164,35 @@ export function mount(host, options = {}) {
       // Only the title: the cluster's `resumen` repeated what its own rows
       // already say («Email sin conectar» over «Sin configurar») — critical
       // review 08.11, D10 (responsable del producto: no small print under titles).
-      function card(rows) {
-        return '<div class="sis-card" data-cluster="' + esc(c.clave || "") + '"><div class="sis-card-head"><h2>' +
-          esc(c.titulo) + "</h2></div>" + table(rows) + "</div>";
+      // ONE element per cluster carries `data-cluster` (the cluster itself);
+      // the healthy half folded away from a flagged cluster is marked
+      // `data-cluster-rest`, so `[data-cluster="hsi"]` always finds one card.
+      function card(rows, attr) {
+        return '<div class="sis-card" ' + (attr || "data-cluster") + '="' + esc(c.clave || "") + '">' +
+          Title.groupHtml({ text: c.titulo }) + table(rows) + "</div>";
       }
-      // One card per cluster: a cluster that asks for something (as a whole
-      // or in any row) goes on top whole, so its flagged row keeps its
-      // context; the dot marks only the flagged rows.
-      var flagged = asks(c.estado) || (c.items || []).some(function (it) { return asks(it.estado); });
-      (flagged ? top : rest).push(card(filas));
+      // A cluster's flagged rows go on top under its title; its healthy rows
+      // wait in «Sin novedades» under the same title (ui-expert review 16.11:
+      // five healthy rows of a flagged cluster stood above the first one that
+      // asks for a hand). Healthy means green («ok»): a neutral row («na»,
+      // like «Modo: Desactivado» over the HSI centers' warning) is the
+      // context of the flag and stays with it. A cluster flagged as a whole
+      // with no flagged row keeps all its rows on top. Errors first.
+      var items = c.items || [];
+      var pick = function (want) { return filas.filter(function (_, i) { return (items[i].estado !== "ok") === want; }); };
+      var askRows = pick(true), okRows = pick(false);
+      if (items.some(function (it) { return asks(it.estado); })) {
+        top.push({ rank: (c.estado === "error" || items.some(function (it) { return it.estado === "error"; })) ? 0 : 1, html: card(askRows) });
+        if (okRows.length) rest.push(card(okRows, "data-cluster-rest"));
+      } else if (asks(c.estado)) {
+        top.push({ rank: c.estado === "error" ? 0 : 1, html: card(filas) });
+      } else {
+        rest.push(card(filas));
+      }
     });
+    // Array#sort is stable: errors first, each group in the server's order.
+    top = top.sort(function (a, b) { return a.rank - b.rank; })
+      .map(function (t) { return t.html; });
     sec.innerHTML = top.join("") + (rest.length
       ? '<details class="sis-rest"' + (top.length ? "" : " open") + "><summary>" +
         esc(T("admin.system.sistema.rest", null, "Sin novedades")) + "</summary>" + rest.join("") + "</details>"
@@ -165,7 +202,7 @@ export function mount(host, options = {}) {
   function cargar(session) {
     if (!alive()) return;
     var sec = host;
-    if (!sec.innerHTML) sec.innerHTML = '<p class="adm-empty">' + esc(T("admin.system.common.loading", null, "Cargando…")) + '</p>';
+    if (!sec.innerHTML) sec.innerHTML = window.sanaEmptyState({ kind: "loading", title: T("admin.system.common.loading", null, "Cargando…") });
     request = new AbortController();
     return fetch("/api/admin/system", { credentials: "same-origin", signal: request.signal })
       .then(function (r) {
@@ -188,7 +225,7 @@ export function mount(host, options = {}) {
   }
 
   mounts.set(host, dispose);
-  var dependencies = Promise.all([sessionReady, i18nReady, datesReady]);
+  var dependencies = Promise.all([sessionReady, i18nReady, titleReady, datesReady, hsiSyncReady]);
   // The page's load deadline ends when the dependencies are in; the first
   // reads after that are the screen's own waiting and failure states.
   dispose.loaded = dependencies.then(function () { return true; }, function () { return false; });
@@ -200,7 +237,7 @@ export function mount(host, options = {}) {
   }).catch(function (error) {
     if (!alive()) return;
     if (options.onError) options.onError(error);
-    else host.innerHTML = '<p class="adm-empty" role="alert">' + esc(T("admin.system.sistema.load_error", null, "No se pudo cargar el estado del sistema.")) + '</p>';
+    else host.innerHTML = window.sanaEmptyState({ kind: "error", title: T("admin.system.sistema.load_error", null, "No se pudo cargar el estado del sistema.") });
   });
   return dispose;
 }

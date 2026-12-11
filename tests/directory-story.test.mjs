@@ -111,11 +111,12 @@ test("the full story renders through the real renderer with the fixture's data",
   // case the module CSS is written for.
   assert.match(html, /<h3>Endocrinología, diabetes y nutrición<\/h3>/);
 
-  // n_medicos is consumed twice: 7 -> "7 médicos" (the portrait-less
-  // doctors are counted there, never in a «+N» badge), and 1 -> the singular
-  // "1 médico" branch.
-  assert.match(html, /7 médicos<\/div>/);
-  assert.match(html, /1 médico<\/div>/);
+  // The card's line is the server's wait phrase, never a count of doctors;
+  // a specialty with no free appointment keeps an empty line.
+  assert.match(html, /<div class="dc-sub">Turno en ~3 días<\/div>/);
+  assert.match(html, /<div class="dc-sub">Turno mañana<\/div>/);
+  assert.match(html, /<h3>Endocrinología, diabetes y nutrición<\/h3><div class="dc-sub"><\/div>/);
+  assert.doesNotMatch(html, /médicos?<\/div>/);
   assert.doesNotMatch(html, /dc-av--more/);
 
   // Icon-only rubros (top but no portraits) never become cards: they appear

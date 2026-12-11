@@ -33,6 +33,10 @@ export function mount(host, options = {}) {
 
   var I18n = null;
   var i18nReady = importStatic("platform/i18n.mjs").then(function (m) { I18n = m; return m; });
+  // The panel's one group heading (admin-title.mjs groupHtml).
+  var Title = null;
+  var titleReady = importStatic("platform/admin-title.mjs").then(function (m) { Title = m; return m; });
+  function groupHtml(opts) { return Title.groupHtml(opts); }
   function T(key, vars, fallback) {
     return I18n ? I18n.t(key, vars, fallback) : (fallback || key);
   }
@@ -68,7 +72,6 @@ export function mount(host, options = {}) {
       ".rm-dot--now{background:var(--info);}",
       ".rm-dot--wait{background:var(--warn);}",
       ".rm-dot--future{background:var(--text-4);}",
-      ".rm-h2{font-size:17px;font-weight:650;margin:30px 0 4px;}",
       ".rm-h2sub{color:var(--hint-ink);font-size:14px;margin:0 0 12px;}",
       ".rm-lista{columns:2;column-gap:34px;font-size:14px;margin:10px 0 0;padding-left:20px;}",
       ".rm-lista li{margin-bottom:5px;break-inside:avoid;}",
@@ -110,15 +113,15 @@ export function mount(host, options = {}) {
     '<div class="rm-node rm-node--ok"><h3>' + T("admin.system.roadmap.flow.ready_title", null, "El sistema ya está listo") + "</h3>" +
     "<p>" + T("admin.system.roadmap.flow.ready_desc", null, "La página de turnos funciona completa, en el servidor del proyecto.") + "</p></div>" +
     '<div class="rm-arrow">→</div>' +
-    '<div class="rm-node rm-node--wait"><h3>' + T("admin.system.roadmap.flow.step1_title", null, "Paso 1 · La Municipalidad") + "</h3>" +
+    '<div class="rm-node rm-node--wait"><h3>' + T("admin.system.roadmap.flow.step1_title", null, "Paso 1: La Municipalidad") + "</h3>" +
     "<p>" + (EMR_SYNC_ACTIVE
       ? T("admin.system.roadmap.flow.step1_desc", null, "Conexión con el HSI, la dirección oficial y la fecha de lanzamiento.")
       : T("admin.system.roadmap.flow.step1_desc_no_emr", null, "La dirección oficial y la fecha de lanzamiento.")) + "</p></div>" +
     '<div class="rm-arrow">→</div>' +
-    '<div class="rm-node rm-node--now"><h3>' + T("admin.system.roadmap.flow.step2_title", null, "Paso 2 · WhatsApp y accesos") + "</h3>" +
+    '<div class="rm-node rm-node--now"><h3>' + T("admin.system.roadmap.flow.step2_title", null, "Paso 2: WhatsApp y accesos") + "</h3>" +
     "<p>" + T("admin.system.roadmap.flow.step2_desc", null, "Número oficial de WhatsApp del hospital y apertura de la página.") + "</p></div>" +
     '<div class="rm-arrow">→</div>' +
-    '<div class="rm-node rm-node--now"><h3>' + T("admin.system.roadmap.flow.step3_title", null, "Paso 3 · El equipo del hospital") + "</h3>" +
+    '<div class="rm-node rm-node--now"><h3>' + T("admin.system.roadmap.flow.step3_title", null, "Paso 3: El equipo del hospital") + "</h3>" +
     "<p>" + T("admin.system.roadmap.flow.step3_desc", null, "Usuarios y una capacitación corta para el personal.") + "</p></div>" +
     '<div class="rm-arrow">→</div>' +
     '<div class="rm-node rm-node--future"><h3>' + T("admin.system.roadmap.flow.launch_title", null, "Lanzamiento en Pinamar") + "</h3>" +
@@ -151,7 +154,7 @@ export function mount(host, options = {}) {
   }
 
   function simpleHtml() {
-    return '<h2 class="rm-h2">' + T("admin.system.roadmap.simple.done_title", null, "Qué ya funciona") + '</h2>' +
+    return groupHtml({ html: T("admin.system.roadmap.simple.done_title", null, "Qué ya funciona") }) +
     '<ul class="rm-lista rm-lista--done">' +
     "<li>" + T("admin.system.roadmap.simple.done1", null, "Los vecinos ven los 134 servicios de los 10 centros de salud, con los horarios reales") + "</li>" +
     "<li>" + T("admin.system.roadmap.simple.done2", null, "El turno se saca desde el celular; la orden médica se sube con una foto y el sistema la lee solo") + "</li>" +
@@ -165,7 +168,7 @@ export function mount(host, options = {}) {
     "<li>" + T("admin.system.roadmap.simple.done10", null, "Todo esto ya funciona en el servidor del proyecto") + "</li>" +
     "</ul>" +
 
-    '<h2 class="rm-h2">' + T("admin.system.roadmap.simple.step1_title", null, "Paso 1 — junto con la Municipalidad") + '</h2>' +
+    groupHtml({ html: T("admin.system.roadmap.simple.step1_title", null, "Paso 1 — junto con la Municipalidad") }) +
     '<p class="rm-h2sub">' + T("admin.system.roadmap.simple.step1_sub", null, "Esta parte no la podemos hacer solos: cada pieza necesita la cooperación de la Municipalidad.") + '</p>' +
     '<div class="rm-cards">' +
     (EMR_SYNC_ACTIVE ? card(st("wait", T("admin.system.roadmap.simple.step1c1_st", null, "Pendiente — lo más importante")), T("admin.system.roadmap.simple.step1c1_title", null, "Conexión con el HSI del hospital"),
@@ -178,7 +181,7 @@ export function mount(host, options = {}) {
       T("admin.system.roadmap.simple.step1c4_body", null, "La presentación ya se hizo. Cuándo se lanza y cómo se les cuenta a los vecinos se define más adelante, sin apuro.")) +
     "</div>" +
 
-    '<h2 class="rm-h2">' + T("admin.system.roadmap.simple.step2_title", null, "Paso 2 — lo que hacemos nosotros") + '</h2>' +
+    groupHtml({ html: T("admin.system.roadmap.simple.step2_title", null, "Paso 2 — lo que hacemos nosotros") }) +
     '<div class="rm-cards">' +
     card(st("now", T("admin.system.roadmap.simple.step2c1_st", null, "En construcción")), T("admin.system.roadmap.simple.step2c1_title", null, "Verificación por WhatsApp"),
       T("admin.system.roadmap.simple.step2c1_body", null, "El sistema verifica la identidad por WhatsApp: un código al crear la cuenta y para recuperar la contraseña. Hoy corre con un número de prueba.")) +
@@ -188,7 +191,7 @@ export function mount(host, options = {}) {
       T("admin.system.roadmap.simple.step2c3_body", null, "Hoy está protegida con una clave provisoria para que nadie entre antes de tiempo. Sacarla lleva minutos.")) +
     "</div>" +
 
-    '<h2 class="rm-h2">' + T("admin.system.roadmap.simple.step3_title", null, "Paso 3 — el equipo del hospital") + '</h2>' +
+    groupHtml({ html: T("admin.system.roadmap.simple.step3_title", null, "Paso 3 — el equipo del hospital") }) +
     '<div class="rm-cards">' +
     card(st("now", T("admin.system.roadmap.simple.step3c1_st", null, "Listo para arrancar")), T("admin.system.roadmap.simple.step3c1_title", null, "Usuarios para el personal administrativo"),
       T("admin.system.roadmap.simple.step3c1_body", null, "Rosa Vázquez, Rosa Rivero y Natalia Cobas ya tienen su rol definido. Falta crearles el usuario y una capacitación corta.")) +
@@ -198,10 +201,10 @@ export function mount(host, options = {}) {
       T("admin.system.roadmap.simple.step3c3_body", null, "Servicios, horarios y vacaciones se editan desde este panel; ya no dependen de una planilla.")) +
     "</div>" +
 
-    '<h2 class="rm-h2">' + T("admin.system.roadmap.simple.launch_title", null, "Lanzamiento en Pinamar") + '</h2>' +
+    groupHtml({ html: T("admin.system.roadmap.simple.launch_title", null, "Lanzamiento en Pinamar") }) +
     '<p class="rm-fin">' + T("admin.system.roadmap.simple.launch_body", null, "Con los tres pasos cumplidos, se saca la clave provisoria, se les avisa a los vecinos y seguimos el uso día a día desde los reportes de este panel.") + '</p>' +
 
-    '<h2 class="rm-h2">' + T("admin.system.roadmap.simple.later_title", null, "Más adelante") + '</h2>' +
+    groupHtml({ html: T("admin.system.roadmap.simple.later_title", null, "Más adelante") }) +
     '<p class="rm-h2sub">' + T("admin.system.roadmap.simple.later_sub", null, "Ideas para después del lanzamiento, todavía no se están construyendo.") + '</p>' +
     '<div class="rm-cards">' +
     card(st("future", T("admin.system.roadmap.simple.later_badge", null, "Más adelante")), T("admin.system.roadmap.simple.later1_title", null, "Teleconsulta (turno por videollamada)"),
@@ -212,7 +215,7 @@ export function mount(host, options = {}) {
   }
 
   function tecnicoHtml() {
-    return '<h2 class="rm-h2">' + T("admin.system.roadmap.tec.built_title", null, "Ya construido") + '</h2>' +
+    return groupHtml({ html: T("admin.system.roadmap.tec.built_title", null, "Ya construido") }) +
     '<ul class="rm-lista rm-lista--done">' +
     "<li>" + T("admin.system.roadmap.tec.built1", null, "4 modos de atención, 134 servicios, 10 centros, 99 profesionales (planilla oficial de la Secretaría importada)") + "</li>" +
     "<li>" + T("admin.system.roadmap.tec.built2", null, "Wizard con lectura de la orden por IA (Gemini Flash), soft-lock de turnos, lista de espera y cancelaciones") + "</li>" +
@@ -226,7 +229,7 @@ export function mount(host, options = {}) {
     "<li>" + T("admin.system.roadmap.tec.built10", null, "Deploy automático con cada push, corriendo en el servidor del proyecto; sitio detrás de una clave previa al lanzamiento") + "</li>" +
     "</ul>" +
 
-    '<h2 class="rm-h2">' + T("admin.system.roadmap.tec.step1_title", null, "Paso 1 — junto con la Municipalidad") + '</h2>' +
+    groupHtml({ html: T("admin.system.roadmap.tec.step1_title", null, "Paso 1 — junto con la Municipalidad") }) +
     '<p class="rm-h2sub">' + T("admin.system.roadmap.tec.step1_sub", null, "El camino crítico: estas piezas son de la Municipalidad (the reference-deployment counterpart / la Secretaría) y se arman junto con ellos; los caminos de código ya existen y degradan con gracia.") + '</p>' +
     '<div class="rm-cards">' +
     (EMR_SYNC_ACTIVE ? card(st("wait", T("admin.system.roadmap.tec.step1c1_st", null, "Pendiente — el requisito duro")), T("admin.system.roadmap.tec.step1c1_title", null, "Acceso al HSI productivo"),
@@ -239,7 +242,7 @@ export function mount(host, options = {}) {
       T("admin.system.roadmap.tec.step1c4_body", null, "Presentación hecha (semana del 13/7) y el personal de agendas ya nombrado (reunión del 17/7). Falta la fecha de lanzamiento y quién lo anuncia.")) +
     "</div>" +
 
-    '<h2 class="rm-h2">' + T("admin.system.roadmap.tec.step2_title", null, "Paso 2 — identidad y mensajes, de nuestro lado") + '</h2>' +
+    groupHtml({ html: T("admin.system.roadmap.tec.step2_title", null, "Paso 2 — identidad y mensajes, de nuestro lado") }) +
     '<div class="rm-cards">' +
     card(st("now", T("admin.system.roadmap.tec.step2c1_st", null, "Próxima construcción")), T("admin.system.roadmap.tec.step2c1_title", null, "Verificación por WhatsApp"),
       T("admin.system.roadmap.tec.step2c1_body", null, "Código al registrarse y para recuperar la contraseña — el sistema está diseñado sobre WhatsApp. Faltan la plantilla de autenticación aprobada por Meta, la verificación del negocio y el número real; el resto se construye ya contra el número de prueba.")) +
@@ -251,7 +254,7 @@ export function mount(host, options = {}) {
       T("admin.system.roadmap.tec.step2c4_body", null, "Un cambio de configuración. Webhooks, MCP y export ya están exentos, así que nada más se mueve.")) +
     "</div>" +
 
-    '<h2 class="rm-h2">' + T("admin.system.roadmap.tec.step3_title", null, "Paso 3 — personas, no código") + '</h2>' +
+    groupHtml({ html: T("admin.system.roadmap.tec.step3_title", null, "Paso 3 — personas, no código") }) +
     '<div class="rm-cards">' +
     card(st("now", T("admin.system.roadmap.tec.step3c1_st", null, "Listo para ejecutar")), T("admin.system.roadmap.tec.step3c1_title", null, "Cuentas de operador + capacitación"),
       T("admin.system.roadmap.tec.step3c1_body", null, "Rosa Vázquez, Rosa Rivero y Natalia Cobas reciben su login de operador (el rol está desplegado desde el 17/7). Una guía de 1 página + una sesión práctica: cola, agendas y vacaciones.")) +
@@ -261,7 +264,7 @@ export function mount(host, options = {}) {
       T("admin.system.roadmap.tec.step3c3_body", null, "La planilla importada fue el arranque; desde el lanzamiento el panel es la fuente de verdad y la Secretaría es dueña de altas y bajas de profesionales.")) +
     "</div>" +
 
-    '<h2 class="rm-h2">' + T("admin.system.roadmap.tec.week_title", null, "Cómo avanzar esta semana") + '</h2>' +
+    groupHtml({ html: T("admin.system.roadmap.tec.week_title", null, "Cómo avanzar esta semana") }) +
     '<ol class="rm-pasos">' +
     "<li><b>" + T("admin.system.roadmap.tec.week1_bold", null, "Un solo pedido agrupado a la contraparte técnica") + "</b>: " +
       (EMR_SYNC_ACTIVE
@@ -279,7 +282,7 @@ export function mount(host, options = {}) {
       " <span class='rm-quien'>— " + T("admin.system.roadmap.tec.week4_who", null, "nosotros, ahora") + "</span></li>" +
     "</ol>" +
 
-    '<h2 class="rm-h2">' + T("admin.system.roadmap.tec.later_title", null, "Más adelante — evaluado, sin construir") + '</h2>' +
+    groupHtml({ html: T("admin.system.roadmap.tec.later_title", null, "Más adelante — evaluado, sin construir") }) +
     '<p class="rm-h2sub">' + T("admin.system.roadmap.tec.later_sub", null, "No forma parte del lanzamiento. Bocetos de diseño en docs/roadmap/.") + '</p>' +
     '<div class="rm-cards">' +
     card(st("future", T("admin.system.roadmap.simple.later_badge", null, "Más adelante")), T("admin.system.roadmap.tec.later1_title", null, "Teleconsulta"),
@@ -338,7 +341,7 @@ export function mount(host, options = {}) {
   mounts.set(host, dispose);
   window.addEventListener("popstate", onPopstate);
   document.addEventListener("click", onClick);
-  dispose.ready = i18nReady.then(function () {
+  dispose.ready = Promise.all([i18nReady, titleReady]).then(function () {
     if (!alive()) return;
     ready = true;
     route();
@@ -346,7 +349,7 @@ export function mount(host, options = {}) {
     ready = false;
     if (!alive()) return;
     if (options.onError) options.onError(error);
-    else host.innerHTML = '<p class="adm-empty" role="alert">' + esc(T("admin.system.common.load_error", null, "No se pudo cargar esta sección.")) + '</p>';
+    else host.innerHTML = window.sanaEmptyState({ kind: "error", title: T("admin.system.common.load_error", null, "No se pudo cargar esta sección.") });
   });
   return dispose;
 }

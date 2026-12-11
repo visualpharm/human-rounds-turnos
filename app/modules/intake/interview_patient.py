@@ -200,11 +200,15 @@ def _client_ip(headers, client_host):
     return turnstile.client_ip_from(headers, client_host)
 
 
-def _allowed(ip):
-    """Sliding-window per-IP limit — mismo patrón que chat_api._allowed,
+def _allowed(ip, patient=None):
+    """Sliding-window limit — mismo patrón que chat_api._allowed,
     bucket propio (la entrevista no compite por cupo con el chat de
-    turnos)."""
-    return rate_window.allow(_HITS, ip, _per_hour(), _HOUR)
+    turnos). Counts the signed-in patient (`patient`, her DNI) when there is
+    one, else the IP: on salud every patient shares the portal gateway's
+    address (2026-11-18)."""
+    from app.ai import abuse_guard
+    return rate_window.allow(_HITS, abuse_guard.identity(ip, None, patient=patient),
+                             _per_hour(), _HOUR)
 
 
 _CASE_HITS = {}
@@ -217,13 +221,16 @@ def _case_per_hour():
         return 20
 
 
-def allowed_case_start(ip):
-    """«Contanos tu caso»: new conversations per IP per hour, in their own
-    bucket. Only a start counts — the answers inside one conversation are
+def allowed_case_start(ip, patient=None):
+    """«Contanos tu caso»: new conversations per hour, in their own
+    bucket — the signed-in patient's (`patient`) when there is one, else the
+    IP's. Only a start counts — the answers inside one conversation are
     already capped by code (interview_agent._case_turn), and counting
     them in the interview's 12/h left a third patient behind one mobile
     carrier's shared address without the chat."""
-    return rate_window.allow(_CASE_HITS, ip, _case_per_hour(), _HOUR)
+    from app.ai import abuse_guard
+    return rate_window.allow(_CASE_HITS, abuse_guard.identity(ip, None, patient=patient),
+                             _case_per_hour(), _HOUR)
 
 
 # ---- GET /entrevista/<request_id> ------------------------------------------
@@ -232,6 +239,25 @@ def _esc(s):
     return (str(s or "")
             .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             .replace('"', "&quot;"))
+
+
+def _doctor_attrs(doc):
+    """The door chat's own doctor, for the urgent notice («Dr. X already sees
+    your message»): the surname and, when the name gives a clear signal, the
+    sex that picks Dr./Dra. Empty attributes when unknown — the notice then
+    says «your doctor». Never breaks the page."""
+    try:
+        from app.patient_web import site_doctors
+        nombre = str((doc or {}).get("nombre") or "")
+        # «Pérez, María» already leads with the surname.
+        antes, coma, _resto = nombre.partition(",")
+        partes = [p for p in (antes if coma else nombre).split()
+                  if p and p[0].isalpha() and p not in ("Dr./Dra.", "Dr.", "Dra.", "Lic.")]
+        apellido = (" ".join(partes) if coma else partes[-1] if len(partes) > 1 else "")
+        sexo = (site_doctors._doctor_genero(doc) or site_doctors._guess_sex(nombre) or "") if apellido else ""
+    except Exception:  # noqa: BLE001
+        apellido, sexo = "", ""
+    return f' data-doctor="{_esc(apellido)}" data-doctor-sex="{_esc(sexo)}"'
 
 
 def denied_html(mensaje, href, label):
@@ -272,7 +298,7 @@ def interview_shell_body(interview):
     token = _esc(interview.get("patient_token") or "")
     return f"""
   <div id="iv-host" data-token="{token}" data-mode="post_booking">
-    <p style="color:var(--text-3);font-size:14px;">Cargando…</p>
+    <p style="color:var(--text-3);font-size:var(--fs-body);">Cargando…</p>
   </div>
   <script src="{static_fingerprint.module_url('modules/intake/entrevista.js')}" defer></script>
 """
@@ -462,16 +488,16 @@ def resolve_qr_page(door_token, usuario):
         interview = _crear_entrevista_qr_de_sesion(doc, usuario)
         token = _esc(interview.get("patient_token") or "")
         return f"""
-  <div id="iv-host" data-token="{token}" data-mode="qr">
-    <p style="color:var(--text-3);font-size:14px;">Cargando…</p>
+  <div id="iv-host" data-token="{token}" data-mode="qr"{_doctor_attrs(doc)}>
+    <p style="color:var(--text-3);font-size:var(--fs-body);">Cargando…</p>
   </div>
   <script src="{static_fingerprint.module_url('modules/intake/entrevista.js')}" defer></script>
 """
     token = _esc(door_token)
     next_url = _esc(f"/e/{door_token}")
     return f"""
-  <div id="iv-host" data-qr-start="{token}" data-account-next="{next_url}" data-mode="qr">
-    <p style="color:var(--text-3);font-size:14px;">Cargando…</p>
+  <div id="iv-host" data-qr-start="{token}" data-account-next="{next_url}" data-mode="qr"{_doctor_attrs(doc)}>
+    <p style="color:var(--text-3);font-size:var(--fs-body);">Cargando…</p>
   </div>
   <script src="{static_fingerprint.module_url('modules/intake/entrevista.js')}" defer></script>
 """
@@ -581,6 +607,10 @@ def _mensajes_publicos(clave):
         fila = {"role": role, "texto": texto}
         if opciones:
             fila["opciones"] = opciones
+        # The urgent closing travels marked, so the chat paints it as an
+        # alert and not as one more grey answer.
+        if role == "assistant" and isinstance(m, dict) and m.get("intake_outcome") == "urgent":
+            fila["urgente"] = True
         out.append(fila)
     return out
 
@@ -591,7 +621,7 @@ def transcript_payload(interview, ip_allowed):
     (`_allowed(_client_ip(...))`, request-dependent) for the ONE
     model turn a first-ever visit may spend seeding the opening question —
     this is the ONLY read path that can spend a model call, so it counts
-    against the same per-IP cupo as sending a message (red-team 2026-08-01:
+    against the same cupo as sending a message (the patient's, else the IP's) (red-team 2026-08-01:
     this was the one route without a limit). Past the cupo it's not an
     error: the conversation is returned as-is and the greeting appears on
     the next attempt. Reads `_mensajes_publicos` twice on purpose, exactly
@@ -660,10 +690,17 @@ def message_payload(interview, body):
 
     from app.modules.intake import interview_agent
     resultado = interview_agent.run_turn(interview, texto, imagen=imagen)
-    return {
+    salida = {
         "texto": resultado["texto"], "fin": bool(resultado["fin"]),
         "opciones": resultado.get("opciones") or [],
     }
+    if salida["fin"]:
+        # Only a closing turn can be the urgent one: read its stored outcome.
+        clave = interview.get("session_key") or f"interview:{interview.get('id')}"
+        ultimos = _mensajes_publicos(clave)
+        if ultimos and ultimos[-1].get("urgente"):
+            salida["urgente"] = True
+    return salida
 
 
 # ---- POST /api/intake/t/<token>/reopen -------------------------------------

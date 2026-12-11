@@ -55,6 +55,7 @@ PERMISSIONS = {
     "medicos": "Puede editar los médicos: sus horarios, sus días de atención y sus cierres de agenda.",
     "servicios": "Puede editar los servicios, los centros de salud y las preparaciones para estudios.",
     "reportes": "Puede ver los informes y las estadísticas.",
+    "animales": "Puede ver los animales de Zoonosis con sus dueños y sus visitas.",
     "asistente": "Puede editar lo que sabe el asistente y cómo responde, y leer sus conversaciones.",
     "apariencia": "Puede cambiar el aspecto del sitio y la forma de ingresar al panel.",
     "configuracion": "Puede cambiar la configuración del sitio: idiomas, ubicación y claves de servicios externos.",
@@ -97,7 +98,22 @@ BUILTIN_ROLES = {
         "description": "Sólo entra a Reportes: ocupación, tiempos de atención y estadística mensual.",
         "permissions": ("reportes",),
     },
+    # Zoonosis is its own world (2026-11-26): these two presets exist only for a
+    # centre marked `animales`; they never hold pacientes, HSI or settings.
+    "zoonosis_admin": {
+        "name": "Administrador de Zoonosis",
+        "description": "Administra Zoonosis: turnos, solicitudes, animales, servicios, veterinarios y personal de su centro.",
+        "permissions": ("solicitudes", "cola", "crear_turnos", "animales", "medicos", "servicios",
+                        "reportes", "usuarios"),
+    },
+    "zoonosis_mesa": {
+        "name": "Mesa de Zoonosis",
+        "description": "Ve las solicitudes y los turnos de Zoonosis y puede cargar turnos.",
+        "permissions": ("solicitudes", "cola", "crear_turnos", "animales"),
+    },
 }
+
+ZOONOSIS_ROLES = ("zoonosis_admin", "zoonosis_mesa", "medico")
 
 # The four values `operators.role` (and its frozen CHECK) can hold. Any other
 # slug is stored in `operator_access.role_slug` over the base below.
@@ -153,6 +169,15 @@ _PREFIXES = {
     # «Descargar» of a small table: the SCREEN it comes from then decides
     # with its own permission (admin_panel/table_export.py)
     "/api/admin/table-export": ANY,
+    # the «Ayuda» button (Chatwoot support chat): on every screen, every role
+    "/api/admin/support-chat": ANY,
+    # A staff action's background job answers only the account that asked it (core/admin_jobs.py).
+    "/api/admin/trabajos": ANY,
+    # «Tu opinión»: every staff role tells us what the system lacks
+    "/admin/opinion": ANY,
+    "/api/admin/opinion": ANY,
+    # «Novedades»: what changed for the people it touches; the page itself filters by role and center
+    "/admin/novedades": ANY,
     # solicitudes
     "/admin/solicitudes": "solicitudes",
     "/api/admin/requests": "solicitudes",
@@ -166,6 +191,8 @@ _PREFIXES = {
     "/api/admin/appointments": "crear_turnos",
     "/api/admin/refeps": "crear_turnos",
     "/api/admin/patients": "crear_turnos",
+    # the desk reads a DNI photo to fill the new-patient form: same hands as creating one
+    "/api/admin/dni-photo": "crear_turnos",
     # a new temporary password: the same hands that create the patient (TASK-50)
     "/api/admin/patients/{dni}/temp-password": "crear_turnos",
     # pacientes
@@ -202,6 +229,10 @@ _PREFIXES = {
     "/admin/services": "servicios",
     "/admin/centers": "servicios",
     "/admin/preparations": "servicios",
+    # animales (Zoonosis)
+    "/admin/animales": "animales",
+    "/api/admin/animals": "animales",
+    "/api/admin/animal-questions": "animales",
     # reportes
     "/admin/reportes": "reportes",
     "/api/admin/reports": "reportes",

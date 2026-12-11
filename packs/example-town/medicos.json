@@ -1,6 +1,6 @@
 {
   "nota": "Médicos ficticios de ejemplo (Sampleton), sólo para demostrar el motor sin datos reales de ninguna municipalidad. Generado por scripts/generate_example_town_catalog.py — NO editar a mano, correr el script de nuevo.",
-  "nota_agendas": "68 médicos ficticios. Cada uno atiende en la agenda de los servicios que lo programan (la copia el generador); los que ningún servicio con agenda programa conservan una de las 9 plantillas de _PLANTILLAS.",
+  "nota_agendas": "70 médicos ficticios. Cada uno atiende en la agenda de los servicios que lo programan (la copia el generador); los que ningún servicio con agenda programa conservan una de las 9 plantillas de _PLANTILLAS.",
   "fuente": "packs/example-town — datos inventados",
   "medicos": [
     {
@@ -3313,11 +3313,10 @@
             {
               "dias": [
                 2,
-                4,
-                6
+                4
               ],
               "desde": "08:30",
-              "hasta": "11:30",
+              "hasta": "10:00",
               "cada_min": 20
             }
           ],
@@ -3329,11 +3328,10 @@
           {
             "dias": [
               2,
-              4,
-              6
+              4
             ],
             "desde": "08:30",
-            "hasta": "11:30",
+            "hasta": "10:00",
             "cada_min": 20
           }
         ],
@@ -4395,6 +4393,110 @@
       },
       "matricula": {
         "numero": "51591",
+        "provincia": "Buenos Aires",
+        "estado": "Activo",
+        "confianza": "high",
+        "fuente": "ficticio"
+      }
+    },
+    {
+      "id": "bravo-lorena",
+      "nombre_pila": "Lorena",
+      "apellido": "Bravo",
+      "nombre": "Lorena Bravo",
+      "genero": "f",
+      "especialidad": "Diagnóstico por imágenes",
+      "cluster": "diagnostico",
+      "centro": "maternity-center",
+      "centros": [
+        {
+          "centro": "maternity-center",
+          "franjas": [
+            {
+              "dias": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "desde": "14:00",
+              "hasta": "18:00",
+              "cada_min": 20,
+              "servicio": "ecografia-mamaria-maternity"
+            }
+          ],
+          "excepciones": []
+        }
+      ],
+      "agenda": {
+        "franjas": [
+          {
+            "dias": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "desde": "14:00",
+            "hasta": "18:00",
+            "cada_min": 20,
+            "servicio": "ecografia-mamaria-maternity"
+          }
+        ],
+        "excepciones": []
+      },
+      "matricula": {
+        "numero": "51764",
+        "provincia": "Buenos Aires",
+        "estado": "Activo",
+        "confianza": "high",
+        "fuente": "ficticio"
+      }
+    },
+    {
+      "id": "varela-tomas",
+      "nombre_pila": "Tomás",
+      "apellido": "Varela",
+      "nombre": "Tomás Varela",
+      "genero": "m",
+      "especialidad": "Diagnóstico por imágenes",
+      "cluster": "diagnostico",
+      "centro": "maternity-center",
+      "centros": [
+        {
+          "centro": "maternity-center",
+          "franjas": [
+            {
+              "dias": [
+                3
+              ],
+              "desde": "09:00",
+              "hasta": "12:00",
+              "cada_min": 20,
+              "servicio": "monitoreo-fetal-maternity"
+            }
+          ],
+          "excepciones": []
+        }
+      ],
+      "agenda": {
+        "franjas": [
+          {
+            "dias": [
+              3
+            ],
+            "desde": "09:00",
+            "hasta": "12:00",
+            "cada_min": 20,
+            "servicio": "monitoreo-fetal-maternity"
+          }
+        ],
+        "excepciones": []
+      },
+      "matricula": {
+        "numero": "51937",
         "provincia": "Buenos Aires",
         "estado": "Activo",
         "confianza": "high",

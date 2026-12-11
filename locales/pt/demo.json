@@ -7,5 +7,8 @@
   "demo.banner.link_doctor_demo": "Painel médico",
   "demo.banner.link_patient_demo": "Paciente",
   "demo.banner.link_public_site": "Site público",
-  "demo.banner.public": "Demo. Todos os dados são fictícios."
+  "demo.banner.link_zoonosis": "Painel Zoonoses",
+  "demo.banner.public": "Demo. Todos os dados são fictícios.",
+  "demo.banner.link_doctor_short": "Médico",
+  "demo.banner.link_zoonosis_short": "Zoonoses"
 }

@@ -36,5 +36,5 @@
   "admin.intake.explainer.privacy": "before the text goes to the AI, the name, ID number, phone and address are replaced with labels. A photo the patient attaches is sent as is.",
   "admin.intake.explainer.privacy_link": "Privacy policy",
   "admin.intake.explainer.privacy_strong": "Data:",
-  "admin.intake.explainer.summary": "What symptom intake is"
+  "admin.intake.explainer.summary": "What the pre-visit interview is"
 }

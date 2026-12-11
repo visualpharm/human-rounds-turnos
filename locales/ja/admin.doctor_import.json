@@ -14,6 +14,7 @@
   "admin.doctor_import.row_email": "メールアドレスが正しくありません。",
   "admin.doctor_import.row_center": "センター名が不明か、重複しています。",
   "admin.doctor_import.row_specialty": "専門科目が不明です。",
+  "admin.doctor_import.row_name_person": "医療従事者の氏名を入力してください。",
   "admin.doctor_import.row_email_taken": "このメールアドレスは既に他の医師が使用しています。",
   "admin.doctor_import.row_portal_email": "このシステム設定では、ポータルアカウントとしてメールアドレスが必要です。",
   "admin.doctor_import.row_duplicate": "リスト内で重複しています。",

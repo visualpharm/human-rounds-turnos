@@ -14,6 +14,7 @@
   "admin.doctor_import.row_email": "电子邮箱格式无效。",
   "admin.doctor_import.row_center": "中心名称未知或重复。",
   "admin.doctor_import.row_specialty": "科室名称未知。",
+  "admin.doctor_import.row_name_person": "请输入医务人员的姓名。",
   "admin.doctor_import.row_email_taken": "该电子邮箱已被其他医生使用。",
   "admin.doctor_import.row_portal_email": "此系统安装需要电子邮箱：它是门户网站的账号。",
   "admin.doctor_import.row_duplicate": "在列表中重复。",

@@ -207,9 +207,14 @@ test("Wiki stalled initial read offers usable reload instead of permanent inert"
   await holdKnowledgeRead(page, g);
   await page.goto("/admin/knowledge", { waitUntil: "domcontentloaded" });
   await g.arrived;
+  // The title's «Nuevo artículo» sits outside the inert root: a form it opened mid-read was
+  // wiped by the editor the read publishes when it ends.
+  const titleNew = page.locator('.adm-h1row > [data-kn-new="articulo"]');
+  await expect(titleNew, "no new form while the list is still being read").toBeDisabled();
   await expect(page.locator("#sec-knowledge [data-kn-retry]")).toBeVisible();
   expect(await page.locator("#sec-knowledge").getAttribute("inert")).toBeNull();
   expect(await page.locator("#sec-knowledge").getAttribute("aria-busy")).toBeNull();
+  await expect(titleNew, "a failed read gives the button back").toBeEnabled();
   const retry = page.locator("[data-kn-retry]");
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
@@ -401,27 +406,29 @@ test("Settings: each general card persists through its real independent save and
     ["location", "SITE_ID_HOSPITAL", "Synthetic Roundtrip Hospital"],
     ["chat", "CHAT_GREETING_ES", "Hola. Prueba sintética persistente."],
     ["turnos", "MAX_ACTIVE_REQUESTS", "3"],
-    ["seguridad", "IPS_EXENTAS", "127.0.0.1\n::1"],
+    // The one «Guardar» posts only the sections that changed, so every value
+    // here differs from the harness default (loopback is already exempt).
+    ["seguridad", "IPS_EXENTAS", "127.0.0.1\n::1\n192.0.2.10"],
   ]) {
     await page.goto("/admin/settings");
     const input = page.locator('[data-key="' + key + '"]'); await expect(input).toBeVisible();
     await input.fill(value);
-    await write(page, "/api/admin/settings", () => page.locator('.set-card[data-grupo="' + group + '"] .set-guardar').click());
-    await expect(page.locator('[data-msg="' + group + '"]').filter({ hasText: "Guardado" })).toBeVisible();
+    await write(page, "/api/admin/settings", () => page.locator('[data-guardar-todo]').click());
+    await expect(page.locator('[data-msg="general"]').filter({ hasText: "Guardado" })).toBeVisible();
     await page.reload(); await expect(input).toBeVisible();
     await expect(input).toHaveValue(value);
   }
   const english = page.locator('[data-lang-check][value="en"]');
   const languageBefore = await english.isChecked();
   await english.setChecked(!languageBefore);
-  await write(page, "/api/admin/settings", () => page.locator('.set-card[data-grupo="languages"] .set-guardar').click());
-  await expect(page.locator('[data-msg="languages"]').filter({ hasText: "Guardado" })).toBeVisible();
+  await write(page, "/api/admin/settings", () => page.locator('[data-guardar-todo]').click());
+  await expect(page.locator('[data-msg="general"]').filter({ hasText: "Guardado" })).toBeVisible();
   await page.reload();
   await expect(english).toBeChecked({ checked: !languageBefore });
   const photo = page.locator('[data-key="TURNOS_PHOTO_AUTO_ENHANCE"]');
   const before = await photo.isChecked(); await photo.setChecked(!before);
-  await write(page, "/api/admin/settings", () => page.locator('.set-card[data-grupo="turnos"] .set-guardar').click());
-  await expect(page.locator('[data-msg="turnos"]').filter({ hasText: "Guardado" })).toBeVisible();
+  await write(page, "/api/admin/settings", () => page.locator('[data-guardar-todo]').click());
+  await expect(page.locator('[data-msg="general"]').filter({ hasText: "Guardado" })).toBeVisible();
   await page.reload();
   await expect(photo).toBeChecked({ checked: !before });
 });
@@ -437,6 +444,8 @@ test("Settings: every available integration card saves locally; synthetic secret
     puco: ["TURNOS_SISA_URL", "https://example.invalid/ws"],
     renaper: ["TURNOS_RENAPER_LABEL", "Synthetic identity provider"],
     b2: ["TURNOS_B2_PREFIX", "synthetic/forms/"],
+    feedback: ["TURNOS_FEEDBACK_FORWARD_TO", "off"],
+    support_chat: ["TURNOS_SUPPORT_CHAT_URL", "https://chat.example.invalid"],
     // The dictation card holds one field and it is a secret: what survives the reload is
     // «configured» (the delete control), never the value.
     fal: ["FAL_KEY", "synthetic-nonfunctional-key", "secret"],
@@ -580,7 +589,10 @@ test("Appointment modal: embedded new-patient form persists before a real schedu
   await expect(page.locator(".ct-prop-cuando").first()).toBeVisible();
   // The service owns its schedule and has several doctors: the desk names one
   // (launch plan P1) — the first of the service's list.
-  if (await page.locator("#ct-med-turno").count()) await page.selectOption("#ct-med-turno", { index: 1 });
+  if (await page.locator("#ct-med-turno").count()) {
+    await page.click("#ct-med-turno");
+    await page.locator(".ct-med-turno .cmb-it").first().click();
+  }
   const bookingRequest = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/admin/appointments" && request.method() === "POST");
   const booked = await write(page, "/api/admin/appointments", () => page.click("#ct-ok"), true);
   expect(booked.ok).toBe(true);
@@ -591,6 +603,8 @@ test("Appointment modal: embedded new-patient form persists before a real schedu
   expect(stored.medico_asignado).toBe(selected.medico || null);
   expect(new Date(stored.turno_dt).getTime()).toBe(new Date(selected.dia + "T" + selected.hora + ":00-03:00").getTime());
   await page.goto("/admin/cola"); await page.reload();
+  // The server draws the group buttons too; their click is heard once the controller mounts.
+  await expect(page.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached();
   await page.locator("[data-cola-buscar]").fill(selected.dia);
   const savedRow = page.locator('[data-cola-row="' + booked.id + '"]');
   const group = page.locator('button[data-cola-doctor="' + (stored.medico_asignado_id || "_sin_medico") + '"]');
@@ -701,6 +715,9 @@ test("Doctor onboarding: profile, own schedule and local portrait save and cold 
   // security step (bb0df62e); the doctor's own queue is one click away.
   await page.waitForURL((url) => url.pathname === "/admin/account");
   await page.goto("/admin/cola");
+  // The switch waits in the settings menu of the day's row (2026-11-28); the
+  // menu stays open through the day's repaints, a reload closes it.
+  await page.click("[data-cola-settings]");
   await expect(page.locator("[data-entrevista-toggle]")).toBeVisible();
   await page.evaluate(() => {
     window.__formToasts = [];
@@ -719,6 +736,7 @@ test("Doctor onboarding: profile, own schedule and local portrait save and cold 
     await expect(page.locator('[data-entrevista-toggle="' + Number(enabled) + '"]')).toBeVisible();
     await write(page, "/api/admin/intake/my-settings", () => page.click("[data-entrevista-toggle]"));
     await page.reload();
+    await page.click("[data-cola-settings]");
     await expect(page.locator('[data-entrevista-toggle="' + Number(!enabled) + '"]')).toBeVisible();
     const persisted = await (await staff.request.get("/api/admin/intake/my-settings")).json();
     expect(persisted.override).toBe(enabled); expect(persisted.efectivo).toBe(enabled);
@@ -731,6 +749,7 @@ test("Doctor onboarding: profile, own schedule and local portrait save and cold 
   // Storage is shared by the local server, so use a unique synthetic doctor
   // namespace and remove only this run's generated files after the browser.
   cleanup(async () => {
+    await fs.rm(new URL("../../data/medico-fotos/" + id, import.meta.url), { force: true, recursive: true });
     await fs.rm(new URL("../../data/medico-fotos/" + id + ".webp", import.meta.url), { force: true });
     await fs.rm(new URL("../../data/medico-fotos/.originals/" + id, import.meta.url), { force: true, recursive: true });
   });
@@ -795,7 +814,7 @@ test("Usability: actual finding create, edit and bulk status persist after hard 
   const fixture = await launchApp({ dbName: "sana_turnos_test_forms_usability", env: { TURNOS_STUDY: "1", TURNOS_DEMO_MODE: "1" } });
   const context = await openContext(browser, fixture.baseUrl, cleanup);
   const page = await context.newPage();
-  await loginAdmin(page, fixture.baseUrl);
+  await loginAdmin(page, fixture.baseUrl, undefined, undefined, undefined, { ownerForm: true });
   await page.goto("/admin/usability?tab=findings");
   await page.locator("#usability .ux-actions").first().locator("button").last().click();
   await page.fill("#ux-title", "Synthetic persistence finding");

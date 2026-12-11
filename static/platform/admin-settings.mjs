@@ -23,6 +23,12 @@ export function mount(host, options = {}) {
   var pending = new WeakSet();
   var pendingCards = pendingByHost.get(host) || new Set();
   pendingByHost.set(host, pendingCards);
+  // Datos e idiomas: the sections its one «Guardar» saves, in screen order;
+  // per section, the values the server last acknowledged (JSON).
+  var GRUPOS_GENERALES = ["location", "languages", "chat", "turnos", "feriados", "seguridad"];
+  var MSG_GUARDAR = '[data-msg="general"]';
+  var guardado = {};
+  var guardandoTodo = false;
   function cardKey(card) { return card.getAttribute("data-integracion-card") || card.getAttribute("data-grupo"); }
   function refreshPending() {
     if (!alive()) return;
@@ -30,6 +36,8 @@ export function mount(host, options = {}) {
       var card = button.closest(".set-card");
       if (card) button.disabled = pendingCards.has(cardKey(card));
     });
+    var todo = $("[data-guardar-todo]", host);
+    if (todo) todo.disabled = guardandoTodo || GRUPOS_GENERALES.some(function (grupo) { return pendingCards.has(grupo); });
     $$('[data-connector-hsi]', host).forEach(function (input) { input.disabled = pendingCards.has("connectors"); });
   }
   function releaseCard(key) {
@@ -48,11 +56,10 @@ export function mount(host, options = {}) {
         drafts[el.getAttribute("data-key")] = !!el.checked;
         return;
       }
-      drafts[el.getAttribute("data-key")] = el.multiple
-        ? $$("option", el).filter(function (option) { return option.selected; }).map(function (option) { return option.value; })
-        : el.value;
+      drafts[el.getAttribute("data-key")] = el.value;
     });
     $$('[data-lang-check]', host).forEach(function (el) { drafts["lang:" + el.value] = !!el.checked; });
+    $$('[data-pack-check]', host).forEach(function (el) { drafts["pack:" + el.value] = !!el.checked; });
     host.__settingsDraft = drafts;
   }
   function restoreDrafts() {
@@ -63,14 +70,10 @@ export function mount(host, options = {}) {
         el.checked = drafts[key] === true;
         return;
       }
-      if (el.multiple) {
-        var selected = Array.isArray(drafts[key]) ? drafts[key] : String(drafts[key]).split(",");
-        $$("option", el).forEach(function (option) { option.selected = selected.indexOf(option.value) !== -1; });
-      }
-      else el.value = drafts[key];
+      el.value = drafts[key];
     });
-    $$('[data-lang-check]', host).forEach(function (el) {
-      var key = "lang:" + el.value;
+    $$('[data-lang-check], [data-pack-check]', host).forEach(function (el) {
+      var key = (el.hasAttribute("data-pack-check") ? "pack:" : "lang:") + el.value;
       if (Object.prototype.hasOwnProperty.call(drafts, key)) el.checked = drafts[key];
     });
   }
@@ -98,6 +101,18 @@ export function mount(host, options = {}) {
   var datesReady = window.SANA_STATIC && window.SANA_STATIC["platform/dates.mjs"]
     ? importStatic("platform/dates.mjs").then(function (m) { Dates = m; }, function () { Dates = null; })
     : Promise.resolve();
+  // The centers' HSI numbers under Conectores: the panel's one list
+  // (hsi-sync.mjs centrosHtml, also /admin/hsi and Estado). Optional like
+  // dates — without it the card keeps the switch and the sentence.
+  var HsiSync = null;
+  var hsiSyncReady = window.SANA_STATIC && window.SANA_STATIC["platform/hsi-sync.mjs"]
+    ? importStatic("platform/hsi-sync.mjs").then(function (m) { HsiSync = m; }, function () { HsiSync = null; })
+    : Promise.resolve();
+
+  // The panel's one group heading (admin-title.mjs groupHtml): each card's title.
+  var Title = null;
+  var titleReady = importStatic("platform/admin-title.mjs").then(function (m) { Title = m; return m; });
+  function groupHtml(opts) { return Title.groupHtml(opts); }
 
   var I18n = null;
     var i18nReady = importStatic("platform/i18n.mjs").then(function (m) { I18n = m; return m; });
@@ -130,37 +145,49 @@ export function mount(host, options = {}) {
       "padding:10px 14px;font-size:14px;margin:0 0 18px;}",
       ".set-card{background:var(--panel);border:1px solid var(--border,#e4e4e0);border-radius:12px;",
       "padding:18px 20px;margin:0 0 16px;}",
-      ".set-card h2{font-size:17px;margin:0 0 4px;font-weight:650;}",
       ".set-card .set-lede{font-size:16px;line-height:1.4;color:var(--hint-ink,var(--text-2,#666));margin:0 0 14px;}",
       ".set-row{display:grid;grid-template-columns:220px minmax(0,1fr);gap:6px 14px;align-items:start;padding:9px 0;}",
       ".set-row>label{text-align:left;font-size:16px;line-height:1.25;color:var(--hint-ink,var(--text-2,#555));padding-top:13px;}",
       ".set-field{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;}",
       ".set-field input:not([type=checkbox]):not([type=radio]),.set-field select,.set-field textarea{font-size:16px;line-height:1.2;min-height:40px;padding:8px 12px;",
-      ".set-field textarea.set-grow{resize:none;overflow:hidden;line-height:1.4;}",
       "border:1px solid var(--border,#ccc);font-family:inherit;",
-      "border-radius:8px;background:var(--panel,#fff);color:var(--text,#1c1c1c);min-width:0;width:100%;max-width:100%;flex:1 1 220px;box-sizing:border-box;}",
+      // background-color, not the shorthand: the shorthand would wipe the
+      // chevron .adm-sel draws as its background image.
+      "border-radius:8px;background-color:var(--panel,#fff);color:var(--text,#1c1c1c);min-width:0;width:100%;max-width:100%;flex:1 1 220px;box-sizing:border-box;}",
+      ".set-field textarea.set-grow{resize:none;overflow:hidden;line-height:1.4;}",
+      // Single choices are the panel's own dropdown (.adm-sel, admin-direct.css):
+      // the text clears its chevron.
+      ".set-field select.adm-sel{padding-right:36px;}",
+      // The pack chain reads one place per line, general first.
+      ".set-checks.set-chain{flex-direction:column;gap:0;}",
+      // Beside its label (wide screens) the first place sits on the label's line.
+      "@media(min-width:721px){.set-checks.set-chain label{box-sizing:border-box;padding-top:11px;}}",
       ".set-estado{font-size:16px;color:var(--hint-ink);white-space:nowrap;}",
       ".set-estado.set-ok{color:var(--done);}",
       // .set-mini is the panel's secondary button: its look lives in
       // admin-direct.css (one button system, 2026-11-08).
       ".set-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:14px;}",
       ".set-actions .btn{min-height:var(--adm-btn-h,36px);padding:0 16px;font-size:var(--adm-btn-font,14px);}",
+      // Datos e idiomas: its one «Guardar» closes the screen, in the page flow
+      // (no sticky save bars, ui-rules).
+      ".set-savebar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:8px;padding:12px 0;}",
+      ".set-savebar .btn{min-height:var(--adm-btn-h,36px);padding:0 16px;font-size:var(--adm-btn-font,14px);}",
       ".set-msg{font-size:16px;color:var(--done);}",
       ".set-msg.err{color:var(--danger);}",
       ".set-checks{display:flex;flex-wrap:wrap;gap:14px 20px;}",
       // align-items:flex-start: si la etiqueta envuelve a dos líneas, el
       // control queda arriba en vez de irse al medio.
       ".set-checks label{display:flex;align-items:flex-start;min-height:44px;gap:8px;font-size:16px;line-height:22px;color:var(--text,#1c1c1c);cursor:pointer;}",
-      ".set-toggle{display:flex;align-items:flex-start;min-height:44px;gap:10px;font-size:16px;line-height:22px;color:var(--text,#1c1c1c);cursor:pointer;}",
-      ".set-field input[type=checkbox],.set-field input[type=radio],.set-toggle input[type=checkbox]{width:20px;height:20px;min-height:20px;margin:0;margin-top:1px;padding:0;flex:0 0 20px;font-size:20px;}",
-      ".set-toggle span{line-height:1.4;}",
-      ".set-hsi{font-size:16px;line-height:1.5;color:var(--text,#1c1c1c);margin:0 0 8px;}",
-      ".set-hsi a{color:var(--accent,#0e8b50);font-weight:600;}",
+      ".set-field input[type=checkbox],.set-field input[type=radio]{width:20px;height:20px;min-height:20px;margin:0;margin-top:1px;padding:0;flex:0 0 20px;font-size:20px;}",
+      // On/off settings: the panel's switch (switchHtml), name at body size.
+      ".set-switch input{font-size:16px;}",
+      ".set-switch{display:flex;align-items:center;gap:12px;min-height:44px;margin:6px 0 8px;font-size:16px;line-height:22px;color:var(--text,#1c1c1c);cursor:pointer;}",
+      ".set-hsi{font-size:16px;line-height:1.5;color:var(--text,#1c1c1c);margin:0 0 8px;max-width:68ch;}",
+      ".set-sub{font-size:14px;font-weight:600;color:var(--hint-ink,var(--text-2,#666));margin:18px 0 2px;}",
       ".set-hol-list{display:flex;flex-direction:column;gap:8px;}",
       ".set-hol-row{display:grid;grid-template-columns:170px minmax(0,1fr) auto auto;gap:8px 12px;align-items:center;}",
       ".set-hol-row input{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;border:1px solid var(--border,#ccc);border-radius:8px;background:var(--panel,#fff);color:var(--text,#1c1c1c);min-width:0;box-sizing:border-box;}",
       ".set-hol-count{font-size:16px;font-weight:600;color:var(--text,#1c1c1c);white-space:nowrap;}",
-      ".set-hol-empty{font-size:16px;color:var(--text,#1c1c1c);margin:0;}",
       // On a phone a row wraps to two lines (name, then date + Quitar): a rule
       // between rows and more air around it keep each date with its own name.
       "@media(max-width:720px){.set-hol-list{gap:0;}.set-hol-row{display:flex;flex-wrap:wrap;padding:16px 0;border-top:1px solid var(--border,#ccc);}.set-hol-row:first-child{border-top:0;padding-top:0;}.set-hol-row input[type=date]{flex:1 1 150px;}.set-hol-row input[type=text]{flex:1 1 100%;order:-1;}}",
@@ -169,7 +196,7 @@ export function mount(host, options = {}) {
       "@keyframes set-flash{0%,100%{background:transparent;}30%,70%{background:var(--accent-soft,#fff3cd);}}",
       ".set-row.set-highlight{animation:set-flash 1.6s ease;border-radius:8px;}",
       "@media(max-width:720px){.set-row{grid-template-columns:1fr;gap:4px;}.set-row>label{padding-top:0;}}",
-      "@media(pointer:coarse){.set-field input:not([type=checkbox]):not([type=radio]),.set-field select,.set-field textarea,.set-actions .btn{min-height:44px;}.set-chain-hint{display:none;}}",
+      "@media(pointer:coarse){.set-field input:not([type=checkbox]):not([type=radio]),.set-field select,.set-field textarea,.set-actions .btn,.set-savebar .btn{min-height:44px;}}",
     ].join("");
     document.head.appendChild(st);
   }
@@ -214,8 +241,30 @@ export function mount(host, options = {}) {
       for (var cur = p, guard = 0; cur && guard < 10; cur = porId[cur.parent], guard++) nombres.unshift(cur.name || cur.id);
       return nombres.join(" › ");
     }
-    var opciones = disponibles.map(function (p) {
-      return '<option value="' + esc(p.id) + '"' + (chain.indexOf(p.id) !== -1 ? ' selected' : '') + '>' + esc(rutaPack(p)) + "</option>";
+    function hondura(p) {
+      var d = 0;
+      for (var cur = porId[p.parent], guard = 0; cur && guard < 10; cur = porId[cur.parent], guard++) d++;
+      return d;
+    }
+    // The chain is a multiple choice: the panel's checkbox list (the same
+    // control as «Idiomas»). The save reads the checked boxes in screen
+    // order and that order is the override priority (data_packs.active_chain,
+    // lowest first), so the places already in the chain come first in their
+    // saved order; the rest follow general first.
+    var ordenados = disponibles.map(function (p, i) {
+      return { p: p, d: typeof p.level === "number" ? p.level : hondura(p), r: rutaPack(p), i: i, c: chain.indexOf(p.id) };
+    })
+      .sort(function (a, b) {
+        if (a.c !== -1 || b.c !== -1) {
+          if (a.c === -1) return 1;
+          if (b.c === -1) return -1;
+          return a.c - b.c;
+        }
+        return a.d - b.d || (a.r < b.r ? -1 : a.r > b.r ? 1 : a.i - b.i);
+      });
+    var opciones = ordenados.map(function (o) {
+      return '<label><input type="checkbox" data-pack-check value="' + esc(o.p.id) + '"' +
+        (chain.indexOf(o.p.id) !== -1 ? " checked" : "") + ">" + esc(o.r) + "</label>";
     }).join("");
     var idFields = [
       ["hospital", T("admin.system.settings.field.hospital", null, "Nombre del hospital/red")],
@@ -247,18 +296,17 @@ export function mount(host, options = {}) {
           esc(c.nombre) + "</option>";
       }).join("");
     filas += row("SITE_ID_MAIN_CENTER", T("admin.system.settings.field.main_center", null, "Centro principal"),
-      '<select data-key="SITE_ID_MAIN_CENTER">' + opcionesCentro + "</select>");
-    return '<div class="set-card" data-grupo="location"><h2>' + esc(T("admin.system.settings.location.title", null, "Ubicación")) + '</h2>' +
+      '<select class="adm-sel" data-key="SITE_ID_MAIN_CENTER">' + opcionesCentro + "</select>");
+    // An installation that reads one data folder (no packs) has no chain to
+    // choose: the list came out as empty boxes that saving would not apply
+    // (admin review 2026-11-22), so the block is not drawn there.
+    var cadena = loc.modo_paquetes === false ? "" :
       '<div class="set-sub">' + esc(T("admin.system.settings.location.pack_sub", null, "Paquete de datos")) + '</div>' +
       row("PACK_CHAIN", T("admin.system.settings.location.chain_label", null, "Cadena activa"),
-        '<select data-key="PACK_CHAIN" multiple size="' + Math.min(6, Math.max(3, disponibles.length)) + '">' +
-        opciones + "</select>") +
-      '<p class="set-lede set-chain-hint" style="margin:4px 0 0;">' +
-      esc(T("admin.system.settings.location.chain_hint", null,
-        "Ctrl/Cmd+click para elegir varios.")) + "</p>" +
-      '<div class="set-sub">' + esc(T("admin.system.settings.location.identity_sub", null, "Identidad")) + '</div>' + filas +
-      '<div class="set-actions"><button type="button" class="btn btn-accent set-guardar" data-grupo="location">' +
-      esc(T("admin.system.common.save", null, "Guardar")) + '</button><span class="set-msg" data-msg="location"></span></div></div>';
+        '<div class="set-checks set-chain">' + opciones + "</div>");
+    return '<div class="set-card" data-grupo="location">' + groupHtml({ text: T("admin.system.settings.location.title", null, "Ubicación") }) +
+      cadena +
+      '<div class="set-sub">' + esc(T("admin.system.settings.location.identity_sub", null, "Identidad")) + '</div>' + filas + "</div>";
   }
 
   function row(key, label, controlHtml) {
@@ -291,12 +339,10 @@ export function mount(host, options = {}) {
       return '<option value="' + m[0] + '" ' + (m[0] === lang.modo_switcher ? "selected" : "") + ">" +
         esc(m[1]) + "</option>";
     }).join("");
-    return '<div class="set-card" data-grupo="languages"><h2>' + esc(T("admin.system.settings.languages.title", null, "Idiomas")) + '</h2>' +
+    return '<div class="set-card" data-grupo="languages">' + groupHtml({ text: T("admin.system.settings.languages.title", null, "Idiomas") }) +
       row("LANGUAGES", T("admin.system.settings.languages.enabled_label", null, "Habilitados"), '<div class="set-checks">' + checks + "</div>") +
-      row("LANG_DEFAULT", T("admin.system.settings.languages.default_label", null, "Idioma inicial"), '<select data-key="LANG_DEFAULT">' + opcionesDefault + "</select>") +
-      row("LANG_SWITCHER_MODE", T("admin.system.settings.languages.switcher_label", null, "Selector visible"), '<select data-key="LANG_SWITCHER_MODE">' + opcionesModo + "</select>") +
-      '<div class="set-actions"><button type="button" class="btn btn-accent set-guardar" data-grupo="languages">' +
-      esc(T("admin.system.common.save", null, "Guardar")) + '</button><span class="set-msg" data-msg="languages"></span></div></div>';
+      row("LANG_DEFAULT", T("admin.system.settings.languages.default_label", null, "Idioma inicial"), '<select class="adm-sel" data-key="LANG_DEFAULT">' + opcionesDefault + "</select>") +
+      row("LANG_SWITCHER_MODE", T("admin.system.settings.languages.switcher_label", null, "Selector visible"), '<select class="adm-sel" data-key="LANG_SWITCHER_MODE">' + opcionesModo + "</select>") + "</div>";
   }
 
   // ---- render: AI chat ---------------------------------------------------
@@ -311,16 +357,14 @@ export function mount(host, options = {}) {
         '<textarea class="set-grow" data-key="' + esc(item.key) + '" rows="7" maxlength="' +
         esc(String(chat.max_length || 1200)) + '">' + esc(item.value || "") + "</textarea>");
     }).join("");
-    return '<div class="set-card" data-grupo="chat"><h2>' +
-      esc(T("admin.system.settings.chat.title", null, "Chat con IA")) + '</h2>' +
+    return '<div class="set-card" data-grupo="chat">' +
+      groupHtml({ text: T("admin.system.settings.chat.title", null, "Chat con IA") }) +
       fields +
-      '<p class="set-lede set-chain-hint" style="margin:4px 0 0;">' +
+      '<p class="set-lede" style="margin:4px 0 0;">' +
       esc(T("admin.system.settings.chat.brand_hint", null,
         "Escribí {brand} donde va el nombre de la instalación.")) + " " +
       esc(T("admin.system.settings.chat.reset_hint", null,
-        "Borrá el contenido de un campo y guardá para restaurar la traducción incluida.")) + '</p>' +
-      '<div class="set-actions"><button type="button" class="btn btn-accent set-guardar" data-grupo="chat">' +
-      esc(T("admin.system.common.save", null, "Guardar")) + '</button><span class="set-msg" data-msg="chat"></span></div></div>';
+        "Borrá el contenido de un campo y guardá para restaurar la traducción incluida.")) + "</p></div>";
   }
 
   // ---- render: Turnos -----------------------------------------------------
@@ -330,7 +374,7 @@ export function mount(host, options = {}) {
 
   function renderTurnos() {
     var t = data.turnos || {};
-    return '<div class="set-card" data-grupo="turnos"><h2>' + esc(T("admin.system.settings.turnos.title", null, "Turnos")) + '</h2>' +
+    return '<div class="set-card" data-grupo="turnos">' + groupHtml({ text: T("admin.system.settings.turnos.title", null, "Turnos") }) +
       row("MAX_ACTIVE_REQUESTS", T("admin.system.settings.turnos.max_label", null, "Máximo de reservas web por paciente"),
           '<input type="number" min="1" max="60" data-key="MAX_ACTIVE_REQUESTS" value="' +
           esc(String(t.max_activos || 1)) + '">') +
@@ -338,10 +382,12 @@ export function mount(host, options = {}) {
           '<input type="number" min="1" max="365" data-key="BOOKING_HORIZON_DAYS" value="' + esc(String(t.dias_anticipacion || 31)) + '">') +
       row("BOOKING_OPENS_AT", T("admin.settings.opening_time", null, "Hora de apertura de turnos"),
           '<input type="time" data-key="BOOKING_OPENS_AT" value="' + esc(t.apertura_turnos || '') + '">') +
-      '<label class="set-toggle" data-admin-binary="editable"><input type="checkbox" data-key="TURNOS_PHOTO_AUTO_ENHANCE"' +
-      (t.photo_auto_enhance !== false ? ' checked' : '') + '><span>' + esc(T('admin.doctor.auto_enhance', null, 'Mejorar fotos automáticamente')) + '</span></label>' +
-      '<div class="set-actions"><button type="button" class="btn btn-accent set-guardar" data-grupo="turnos">' +
-      esc(T("admin.system.common.save", null, "Guardar")) + '</button><span class="set-msg" data-msg="turnos"></span></div></div>';
+      switchHtml('data-key="TURNOS_DOCTORS_MAY_BOOK"', t.medicos_dan_turnos !== false,
+        T('admin.settings.doctors_may_book', null, 'Los médicos pueden dar turnos')) +
+      switchHtml('data-key="TURNOS_DOCTORS_EDIT_SCHEDULE"', t.medicos_editan_agenda !== false,
+        T('admin.settings.doctors_edit_schedule', null, 'Los médicos editan su agenda')) +
+      switchHtml('data-key="TURNOS_PHOTO_AUTO_ENHANCE"', t.photo_auto_enhance !== false,
+        T('admin.doctor.auto_enhance', null, 'Mejorar fotos automáticamente')) + "</div>";
   }
 
   // ---- render: Feriados -----------------------------------------------------
@@ -380,13 +426,13 @@ export function mount(host, options = {}) {
       ? '<button type="button" class="set-mini" data-feriados-nacionales>' +
         esc(T("admin.settings.holidays.load_national", null, "Cargar feriados nacionales")) + "</button>"
       : "";
-    return '<div class="set-card" data-grupo="feriados"><h2>' + esc(T("admin.settings.holidays.title", null, "Feriados")) + "</h2>" +
+    return '<div class="set-card" data-grupo="feriados">' + groupHtml({ text: T("admin.settings.holidays.title", null, "Feriados") }) +
       // With no holiday the card is its «+ Agregar feriado» button alone.
       (items.length ? '<div class="set-hol-list">' + items.map(feriadoRowHtml).join("") + "</div>" : "") +
       '<div class="set-actions"><button type="button" class="set-mini" data-feriado-agregar>' +
-      esc(T("admin.settings.holidays.add", null, "+ Agregar feriado")) + "</button>" + nacional + "</div>" +
-      '<div class="set-actions"><button type="button" class="btn btn-accent" data-feriados-guardar>' +
-      esc(T("admin.system.common.save", null, "Guardar")) + '</button><span class="set-msg" data-msg="feriados"></span></div></div>';
+      esc(T("admin.settings.holidays.add", null, "+ Agregar feriado")) + "</button>" + nacional +
+      // «Cargar feriados nacionales» saves on its own: its answer reads here, next to it.
+      '<span class="set-msg" data-msg="feriados" role="status" aria-live="polite"></span></div></div>';
   }
 
   function syncFeriados(card) {
@@ -409,31 +455,43 @@ export function mount(host, options = {}) {
     return next;
   }
 
-  function guardarFeriados(card, valores, btn) {
-    if (!alive() || pendingCards.has("feriados")) return;
+  // Resolves true when the server acknowledged the holidays (the screen's one
+  // «Guardar» goes on to the next changed section only then). The answer reads
+  // where the save was asked: the card's own line for «Cargar feriados
+  // nacionales», the foot of the screen for the one «Guardar».
+  function guardarFeriados(card, valores, btn, msgSel) {
+    if (!alive() || pendingCards.has("feriados")) return Promise.resolve(false);
+    msgSel = msgSel || MSG_GUARDAR;
     pendingCards.add("feriados");
     refreshPending();
     if (btn) btn.disabled = true;
     var token = epoch, view = viewEpoch;
-    fetch("/api/admin/settings", {
+    return fetch("/api/admin/settings", {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ grupo: "feriados", valores: valores }),
     }).then(function (response) { return outcome(response, token, view); }).then(function (res) {
-      if (!owns(token, view) || res.stale || res.transitioned) return;
+      if (!owns(token, view) || res.stale || res.transitioned) return false;
       if (!res.response.ok || !validAcknowledgement(res.body, "feriados")) {
-        msg(card, '[data-msg="feriados"]', errText(res.body, T("admin.system.common.save_error", null, "No se pudo guardar.")), false);
-        return;
+        msg(host, msgSel, errText(res.body, T("admin.system.common.save_error", null, "No se pudo guardar.")), false);
+        return false;
       }
       data.feriados = res.body.feriados;
-      var next = repaintFeriados(card);
-      msg(next, '[data-msg="feriados"]', T("admin.system.common.saved", null, "Guardado."), true);
+      repaintFeriados(card);
+      guardado.feriados = JSON.stringify(valoresFeriados());
+      msg(host, msgSel, T("admin.system.common.saved", null, "Guardado."), true);
+      return true;
     }).catch(function () {
-      if (owns(token, view)) msg(host, '[data-msg="feriados"]', T("admin.system.common.save_error", null, "No se pudo guardar."), false);
+      if (owns(token, view)) msg(host, msgSel, T("admin.system.common.save_error", null, "No se pudo guardar."), false);
+      return false;
     }).finally(function () {
       releaseCard("feriados");
       if (owns(token, view) && btn && btn.isConnected) btn.disabled = false;
     });
+  }
+
+  function valoresFeriados() {
+    return { items: feriadosItems().map(function (h) { return { fecha: h.fecha, nombre: h.nombre }; }) };
   }
 
   function wireFeriados(card) {
@@ -456,13 +514,12 @@ export function mount(host, options = {}) {
         return;
       }
       var nacionales = target.closest("[data-feriados-nacionales]");
-      var guardarBtn = target.closest("[data-feriados-guardar]");
-      if (!nacionales && !guardarBtn) return;
+      if (!nacionales) return;
       syncFeriados(card);
       // Loading the national list also saves what was typed, so no edit is lost.
-      var valores = { items: feriadosItems().map(function (h) { return { fecha: h.fecha, nombre: h.nombre }; }) };
-      if (nacionales) valores.nacionales = true;
-      guardarFeriados(card, valores, nacionales || guardarBtn);
+      var valores = valoresFeriados();
+      valores.nacionales = true;
+      guardarFeriados(card, valores, nacionales, '[data-msg="feriados"]');
     });
   }
 
@@ -476,11 +533,9 @@ export function mount(host, options = {}) {
   function renderSeguridad() {
     var s = data.seguridad || {};
     var ips = (s.ips_exentas || []).join("\n");
-    return '<div class="set-card" data-grupo="seguridad"><h2>' + esc(T("admin.system.settings.security.title", null, "Seguridad")) + '</h2>' +
+    return '<div class="set-card" data-grupo="seguridad">' + groupHtml({ text: T("admin.system.settings.security.title", null, "Seguridad") }) +
       row("IPS_EXENTAS", T("admin.system.settings.security.ips_label", null, "IPs exentas"),
-          '<textarea data-key="IPS_EXENTAS" rows="4">' + esc(ips) + "</textarea>") +
-      '<div class="set-actions"><button type="button" class="btn btn-accent set-guardar" data-grupo="seguridad">' +
-      esc(T("admin.system.common.save", null, "Guardar")) + '</button><span class="set-msg" data-msg="seguridad"></span></div></div>';
+          '<textarea data-key="IPS_EXENTAS" rows="4">' + esc(ips) + "</textarea>") + "</div>";
   }
 
   // ---- render: API keys ---------------------------------------------------
@@ -505,13 +560,13 @@ export function mount(host, options = {}) {
         hosted_jurisdiction: T("admin.system.settings.inference.profile_hosted_jurisdiction", null, "Alojado en tu jurisdicción"),
         self_hosted_vllm: T("admin.system.settings.inference.profile_self_hosted", null, "Autogestionado")
       };
-      return '<select data-key="' + esc(c.clave) + '" data-inference-profile>' +
+      return '<select class="adm-sel" data-key="' + esc(c.clave) + '" data-inference-profile>' +
         ["cloud_shared", "hosted_jurisdiction", "self_hosted_vllm"].map(function (profile) {
           return '<option value="' + profile + '"' + (selected === profile ? " selected" : "") + ">" + esc(labels[profile]) + "</option>";
         }).join("") + "</select>";
     }
     if (c.tipo === "choice") {
-      return '<select data-key="' + esc(c.clave) + '" data-tipo="text">' +
+      return '<select class="adm-sel" data-key="' + esc(c.clave) + '" data-tipo="text">' +
         (c.opciones || []).map(function (o) {
           return '<option value="' + esc(o.valor) + '"' + (o.valor === (c.valor || "") ? " selected" : "") + ">" + esc(o.etiqueta) + "</option>";
         }).join("") + "</select>";
@@ -553,7 +608,7 @@ export function mount(host, options = {}) {
         '</button><div data-recovery-panel style="width:100%"></div></div></div>';
     }
     return '<div class="set-card" data-grupo="api_keys" data-integracion-card="' + esc(grp.id) + '">' +
-      "<h2>" + esc(grp.titulo) + "</h2>" + filas + recovery +
+      groupHtml({ text: grp.titulo }) + filas + recovery +
       '<div class="set-actions"><button type="button" class="btn btn-accent set-guardar" ' +
       'data-grupo="api_keys" data-card="' + esc(grp.id) + '">' + esc(T("admin.system.common.save", null, "Guardar")) + '</button>' + probar +
       '<span class="set-msg" data-msg="api_keys-' + esc(grp.id) + '"></span></div></div>';
@@ -582,8 +637,10 @@ export function mount(host, options = {}) {
   // parts that exist, never the zeros.
   function hsiStateHtml(estado) {
     if (!estado || typeof estado !== "object") return "";
-    var out = '<p class="set-hsi"><b>' + esc(estado.modo_texto || "") + "</b>" +
-      (estado.motivo_texto ? " " + esc(estado.motivo_texto) : "") + "</p>";
+    // One sentence: the reason already names how the turnos reach HSI, so
+    // the mode's own words stand alone only when there is no reason.
+    var frase = estado.motivo_texto || estado.modo_texto || "";
+    var out = frase ? '<p class="set-hsi" data-hsi-mode="' + esc(estado.modo || "") + '">' + esc(frase) + "</p>" : "";
     var diario = estado.diario;
     if (diario && typeof diario === "object") {
       var partes = [];
@@ -598,25 +655,36 @@ export function mount(host, options = {}) {
       if (Number(diario.en_cola) > 0) partes.push(T("admin.system.settings.connectors.hsi_queue", { n: Number(diario.en_cola) }, "{n} en cola"));
       if (Number(diario.errores) > 0) partes.push(T("admin.system.settings.connectors.hsi_errors", { n: Number(diario.errores) }, "{n} con error"));
       out += '<p class="set-hsi">' + (partes.length
-        ? esc(partes.join(" · "))
+        ? esc(partes.join(", "))
         : esc(T("admin.system.settings.connectors.hsi_none_yet", null, "Todavía ninguna transmisión."))) + "</p>";
     }
-    if (Number(estado.total) > 0) {
-      out += '<p class="set-hsi"><a href="/admin/hsi">' + esc(estado.centros_texto || "") + "</a>" +
-        (estado.centros_detalle ? " · " + esc(estado.centros_detalle) : "") + "</p>";
+    // Each center on its own row with its HSI number, or the link that opens
+    // the center on that field (the extension reads it: the warning dot).
+    var lista = HsiSync && HsiSync.centrosHtml && Array.isArray(estado.centros)
+      ? HsiSync.centrosHtml(estado.centros, { marcar: estado.modo === "extension" }) : "";
+    if (lista) {
+      out += '<h3 class="set-sub">' + esc(T("admin.hsi.centers_heading", null, "Instituciones en HSI")) + "</h3>" + lista;
     }
     return out;
+  }
+
+  // Every on/off setting is the panel's switch (.hor-switch in
+  // admin-direct.css — the queue's «Captura de síntomas» and the hours
+  // editor use the same one), its name beside it at body size. `attrs` are
+  // static attribute literals, never data.
+  function switchHtml(attrs, checked, label) {
+    return '<label class="set-switch" data-admin-binary="editable"><span class="hor-switch"><input type="checkbox" role="switch" ' +
+      attrs + (checked ? " checked" : "") + '><span></span></span>' + esc(label) + "</label>";
   }
 
   function renderConnectors() {
     var emr = (data.connectors || {}).emr_sync || {};
     return '<div class="set-card" data-grupo="connectors">' +
-      '<h2>' + esc(T("admin.system.settings.connectors.title", null, "Sistema clínico")) + '</h2>' +
+      groupHtml({ text: T("admin.system.settings.connectors.title", null, "Sistema clínico") }) +
+      switchHtml('name="HSI_ENABLED" data-connector-hsi', !!emr.hsi_enabled,
+        T("admin.system.settings.connectors.hsi_label", null, "Sincronización de turnos con HSI")) +
       hsiStateHtml((data.connectors || {}).hsi) +
-      '<label class="set-toggle" data-admin-binary="editable"><input type="checkbox" name="HSI_ENABLED" data-connector-hsi' +
-      (emr.hsi_enabled ? " checked" : "") + '><span>' +
-      esc(T("admin.system.settings.connectors.hsi_label", null, "Sincronización de turnos con HSI")) +
-      '</span></label><p class="set-msg" data-msg="connectors" role="status" aria-live="polite"></p></div>';
+      '<p class="set-msg" data-msg="connectors" role="status" aria-live="polite"></p></div>';
   }
 
   // ---- render completo ---------------------------------------------------
@@ -624,7 +692,7 @@ export function mount(host, options = {}) {
   function render() {
     var sec = host;
     if (!alive()) return;
-    if (!data) { sec.innerHTML = '<p class="adm-empty">' + esc(T("admin.system.common.loading", null, "Cargando…")) + '</p>'; return; }
+    if (!data) { sec.innerHTML = window.sanaEmptyState({ kind: "loading", title: T("admin.system.common.loading", null, "Cargando…") }); return; }
     var lock = data.lock
       ? '<p class="set-lock">' + esc(T("admin.system.settings.lock_banner", null,
         "La configuración está bloqueada en el servidor: los cambios se guardan, pero no se aplican hasta que se quite el bloqueo.")) + "</p>" : "";
@@ -632,7 +700,8 @@ export function mount(host, options = {}) {
       ? renderApiKeys()
       : VISTA === "connectors"
         ? renderConnectors()
-        : renderUbicacion() + renderIdiomas() + renderChat() + renderTurnos() + renderFeriados() + renderSeguridad());
+        : renderUbicacion() + renderIdiomas() + renderChat() + renderTurnos() + renderFeriados() + renderSeguridad() + renderGuardar());
+    if (VISTA === "general") tomarGuardado(sec);
     restoreDrafts();
     cablear(sec);
     crecer(sec);
@@ -665,14 +734,12 @@ export function mount(host, options = {}) {
       if (a.getAttribute("data-settings-view") === VISTA) a.setAttribute("aria-current", "page");
       else a.removeAttribute("aria-current");
     });
+    // One title for every tab: the selected tab already names the section right
+    // below it (critical review 2026-11-08, D6), and the status hints say «Ajustes › …».
     var h1 = document.getElementById("adm-h1");
     if (h1) {
       h1.style.display = "";
-      h1.textContent = VISTA === "integrations"
-        ? T("admin.system.settings.nav.integrations", null, "Integraciones")
-        : VISTA === "connectors"
-          ? T("admin.system.settings.nav.connectors", null, "Conectores")
-          : T("admin.system.settings.nav.general", null, "Datos e idiomas");
+      h1.textContent = T("admin.system.settings.title", null, "Ajustes");
     }
   }
 
@@ -698,13 +765,16 @@ export function mount(host, options = {}) {
     $$("[data-key]", root).forEach(function (el) {
       if (el.disabled) return;
       if (el.type === "checkbox") { out[el.getAttribute('data-key')] = el.checked ? '1' : '0'; return; }
-      out[el.getAttribute("data-key")] = el.multiple
-        ? $$("option", el).filter(function (o) { return o.selected; }).map(function (o) { return o.value; }).join(",")
-        : el.value;
+      out[el.getAttribute("data-key")] = el.value;
     });
     var checks = $$("[data-lang-check]", root);
     if (checks.length) {
       out.LANGUAGES = checks.filter(function (c) { return c.checked; }).map(function (c) { return c.value; }).join(",");
+    }
+    // The chain saves in screen order: general first, the lowest level first.
+    var packs = $$("[data-pack-check]", root);
+    if (packs.length) {
+      out.PACK_CHAIN = packs.filter(function (c) { return c.checked; }).map(function (c) { return c.value; }).join(",");
     }
     return out;
   }
@@ -732,9 +802,10 @@ export function mount(host, options = {}) {
     });
   }
 
+  // Resolves true when the server acknowledged this group's values.
   function guardar(card, grupo, msgSel, btn) {
     var key = cardKey(card);
-    if (!alive() || pending.has(card) || pendingCards.has(key)) return;
+    if (!alive() || pending.has(card) || pendingCards.has(key)) return Promise.resolve(false);
     pending.add(card);
     pendingCards.add(key);
     refreshPending();
@@ -742,25 +813,85 @@ export function mount(host, options = {}) {
     var token = epoch;
     var view = viewEpoch;
     var body = { grupo: grupo, valores: valoresDe(card) };
-    fetch("/api/admin/settings", {
+    return fetch("/api/admin/settings", {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }).then(function (response) { return outcome(response, token, view); })
       .then(function (res) {
-        if (!owns(token, view) || res.stale || res.transitioned) return;
+        if (!owns(token, view) || res.stale || res.transitioned) return false;
         var sec = host;
         if (res.response.ok) {
           if (!validAcknowledgement(res.body, grupo)) throw new Error("Invalid Settings save response");
           if (res.body[grupo]) data[grupo === "api_keys" ? "api_keys" : grupo] = res.body[grupo];
           captureDrafts();
+          if (GRUPOS_GENERALES.indexOf(grupo) !== -1) guardado[grupo] = JSON.stringify(body.valores);
           if (grupo === "api_keys" && JSON.stringify(valoresDe(card)) === JSON.stringify(body.valores)) refreshIntegrationCard(sec, card.getAttribute("data-integracion-card"));
           msg(sec, msgSel, T("admin.system.common.saved", null, "Guardado."), true);
-        } else {
-          msg(sec, msgSel, errText(res.body, T("admin.system.common.save_error", null, "No se pudo guardar.")), false);
+          return true;
         }
+        msg(sec, msgSel, errText(res.body, T("admin.system.common.save_error", null, "No se pudo guardar.")), false);
+        return false;
       })
-      .catch(function () { if (owns(token, view)) msg(host, msgSel, T("admin.system.common.save_error", null, "No se pudo guardar."), false); })
+      .catch(function () {
+        if (owns(token, view)) msg(host, msgSel, T("admin.system.common.save_error", null, "No se pudo guardar."), false);
+        return false;
+      })
       .finally(function () { pending.delete(card); releaseCard(key); if (owns(token, view) && btn && btn.isConnected) btn.disabled = false; });
+  }
+
+  // ---- one «Guardar» for Datos e idiomas (admin review 2026-11-08, D5) ------
+  // The screen had one filled «Guardar» per section. One button at its foot
+  // (in the page's flow, not a sticky bar) saves every section whose values
+  // differ from what the server last acknowledged, one POST per section in
+  // screen order (the server's groups are unchanged); it stops at the first
+  // refusal and shows that section's message.
+
+  function valoresGrupo(sec, grupo) {
+    var card = $('.set-card[data-grupo="' + grupo + '"]', sec);
+    if (!card) return null;
+    if (grupo === "feriados") { syncFeriados(card); return valoresFeriados(); }
+    return valoresDe(card);
+  }
+
+  // What the server holds, read off the freshly painted sections before any
+  // draft is put back. A section keeps its mark across repaints until a save
+  // or a new load replaces it (holidays edit data in place while unsaved).
+  function tomarGuardado(sec) {
+    GRUPOS_GENERALES.forEach(function (grupo) {
+      if (Object.prototype.hasOwnProperty.call(guardado, grupo)) return;
+      var valores = valoresGrupo(sec, grupo);
+      if (valores) guardado[grupo] = JSON.stringify(valores);
+    });
+  }
+
+  function renderGuardar() {
+    return '<div class="set-savebar"><button type="button" class="btn btn-accent" data-guardar-todo>' +
+      esc(T("admin.system.common.save", null, "Guardar")) + '</button><span class="set-msg" data-msg="general" role="status" aria-live="polite"></span></div>';
+  }
+
+  function guardarTodo() {
+    var sec = host;
+    if (!alive() || guardandoTodo) return;
+    var token = epoch, view = viewEpoch;
+    var cambiados = GRUPOS_GENERALES.filter(function (grupo) {
+      var valores = valoresGrupo(sec, grupo);
+      return valores && JSON.stringify(valores) !== guardado[grupo];
+    });
+    msg(sec, MSG_GUARDAR, "", true);
+    if (!cambiados.length) { msg(sec, MSG_GUARDAR, T("admin.system.common.saved", null, "Guardado."), true); return; }
+    guardandoTodo = true;
+    refreshPending();
+    cambiados.reduce(function (prev, grupo) {
+      return prev.then(function (ok) {
+        if (!ok || !owns(token, view)) return false;
+        var card = $('.set-card[data-grupo="' + grupo + '"]', host);
+        if (!card) return false;
+        return grupo === "feriados" ? guardarFeriados(card, valoresFeriados(), null) : guardar(card, grupo, MSG_GUARDAR, null);
+      });
+    }, Promise.resolve(true)).finally(function () {
+      guardandoTodo = false;
+      refreshPending();
+    });
   }
 
   function borrarCampo(clave, btn) {
@@ -795,6 +926,16 @@ export function mount(host, options = {}) {
       }).finally(function () { pending.delete(btn); releaseCard(key); if (owns(token, view) && btn.isConnected) btn.disabled = false; });
   }
 
+  // GET a JSON answer of the panel; throws on an error status (its body's error, or the status).
+  function pedirJson(url) {
+    return fetch(url, { credentials: "same-origin" }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) throw new Error(j.error || String(r.status));
+        return j;
+      });
+    });
+  }
+
   function probar(integracion, btn) {
     if (!alive() || pending.has(btn)) return;
     pending.add(btn);
@@ -808,6 +949,12 @@ export function mount(host, options = {}) {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ integracion: integracion }),
     }).then(function (response) { return outcome(response, token, view); }).then(function (result) {
+        // Where the probe is a staff job (core/admin_jobs.py): the same «Probando…» until its result.
+        if (!(result && result.body && result.body.estado === "trabajando")) return result;
+        return importStatic("platform/admin-jobs.mjs").then(function (Jobs) {
+          return Jobs.esperarTrabajo(result.body, pedirJson, { mensaje: T("admin.system.settings.probe.error", null, "No se pudo probar.") });
+        }).then(function (j) { return { response: { ok: true }, body: j }; });
+      }).then(function (result) {
         if (!owns(token, view) || result.stale || result.transitioned) return;
         var j = result.body;
         msg(sec, sel, result.response.ok && j.ok ? (j.detalle || T("admin.system.settings.probe.works", null, "Funciona.")) +
@@ -940,6 +1087,8 @@ export function mount(host, options = {}) {
       input.addEventListener("change", function () { guardarConector(input); });
     });
     wireFeriados($('.set-card[data-grupo="feriados"]', sec));
+    var todo = $("[data-guardar-todo]", sec);
+    if (todo) todo.addEventListener("click", guardarTodo);
     refreshPending();
   }
 
@@ -1020,7 +1169,7 @@ export function mount(host, options = {}) {
     if (!alive() || loadRequest) return;
     var token = epoch;
     var sec = host;
-    if (sec && !sec.innerHTML) sec.innerHTML = '<p class="adm-empty">' + esc(T("admin.system.common.loading", null, "Cargando…")) + '</p>';
+    if (sec && !sec.innerHTML) sec.innerHTML = window.sanaEmptyState({ kind: "loading", title: T("admin.system.common.loading", null, "Cargando…") });
     loadRequest = new AbortController();
     return fetch("/api/admin/settings", { credentials: "same-origin", signal: loadRequest.signal })
       .then(function (r) {
@@ -1034,6 +1183,7 @@ export function mount(host, options = {}) {
         if (!owns(token) || !result || result.stale || result.transitioned) return;
         if (result.data) {
           data = result.data;
+          guardado = {};
           applyDirectState(true);
           actualizarChrome();
           render();
@@ -1042,7 +1192,7 @@ export function mount(host, options = {}) {
       .catch(function (error) {
         if (!owns(token)) return;
         if (options.onError) options.onError(error);
-        else if (sec) sec.innerHTML = '<p class="adm-empty" role="alert">' + esc(T("admin.system.common.load_error", null, "No se pudo cargar esta sección.")) + '</p>';
+        else if (sec) sec.innerHTML = window.sanaEmptyState({ kind: "error", title: T("admin.system.common.load_error", null, "No se pudo cargar esta sección.") });
       })
       .finally(function () { if (token === epoch) loadRequest = null; });
   }
@@ -1083,7 +1233,7 @@ export function mount(host, options = {}) {
   window.addEventListener("popstate", onPopstate);
   window.addEventListener("resize", onResizeGrow);
   document.addEventListener("click", onClick);
-  var dependencies = Promise.all([sessionReady, i18nReady, datesReady]);
+  var dependencies = Promise.all([sessionReady, i18nReady, titleReady, datesReady, hsiSyncReady]);
   // The page's load deadline ends when the dependencies are in; the first
   // reads after that are the screen's own waiting and failure states.
   dispose.loaded = dependencies.then(function () { return true; }, function () { return false; });
@@ -1093,7 +1243,7 @@ export function mount(host, options = {}) {
   }).catch(function (error) {
     if (!alive()) return;
     if (options.onError) options.onError(error);
-    else host.innerHTML = '<p class="adm-empty" role="alert">' + esc(T("admin.system.common.load_error", null, "No se pudo cargar esta sección.")) + '</p>';
+    else host.innerHTML = window.sanaEmptyState({ kind: "error", title: T("admin.system.common.load_error", null, "No se pudo cargar esta sección.") });
   });
   return dispose;
 }

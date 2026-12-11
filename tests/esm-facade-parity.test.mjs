@@ -19,8 +19,8 @@ const hoursFacade = await import("../static/platform/hours.mjs");
 
 test("format.mjs is canonical ESM with the complete named API and no compatibility global", () => {
   const expected = [
-    "contactoHtml", "contactoIconoHtml", "contactoQuienHtml", "digits", "dni", "dniHtml", "edad", "edadTexto", "emailHtml", "fechaCorta", "medicosLista", "medicosTexto", "medicosTitulo",
-    "nombre", "numero", "personaEdad", "porcentaje", "resueltaPor", "scheduleBand", "telE164", "telHref", "telHtml", "telNacional", "telPartes", "telTexto", "telValido", "telWa",
+    "coincide", "contactoHtml", "contactoIconoHtml", "contactoQuienHtml", "digits", "dni", "dniHtml", "edad", "edadFrase", "edadTexto", "emailHtml", "estadoHtml", "estadoTexto", "estadoTono", "fechaCorta", "medicosLista", "medicosTexto", "medicosTitulo",
+    "nombre", "numero", "personaEdad", "plegado", "porcentaje", "resueltaPor", "scheduleBand", "serviceShortNames", "telE164", "telHref", "telHtml", "telNacional", "telPartes", "telTexto", "telValido", "telWa", "triajeHtml", "triajeTexto",
   ];
   assert.deepEqual(Object.keys(facade).filter((k) => k !== "default").sort(), expected);
   assert.deepEqual(Object.keys(facade.default).sort(), expected);
@@ -56,12 +56,14 @@ test("dates.mjs is canonical ESM with the complete named API and no compatibilit
   assert.equal(existsSync(new URL(["../dates", ".js"].join(""), import.meta.url)), false);
   assert.deepEqual(
     Object.keys(datesFacade).filter((k) => k !== "default").sort(),
-    ["ahoraInstalacion", "amigable", "conHusoInstalacion", "corta", "cortaFija", "delServidor", "dia", "diaFechado", "hoyIsoInstalacion",
+    ["ahoraInstalacion", "amigable", "amigableSemana", "antiguedad", "conHusoInstalacion", "corta", "cortaFija", "cortaSemana", "cortaServidor", "cortaSinDia", "delServidor", "dia",
+     "diaFechado", "diaSemana", "hace", "hoyIsoInstalacion",
      "instanteServidor", "larga", "nacimiento", "paredInstalacion", "pasada", "relativo"],
   );
   assert.deepEqual(
     Object.keys(datesFacade.default).sort(),
-    ["ahoraInstalacion", "amigable", "conHusoInstalacion", "corta", "cortaFija", "delServidor", "dia", "diaFechado", "hoyIsoInstalacion",
+    ["ahoraInstalacion", "amigable", "amigableSemana", "antiguedad", "conHusoInstalacion", "corta", "cortaFija", "cortaSemana", "cortaServidor", "cortaSinDia", "delServidor", "dia",
+     "diaFechado", "diaSemana", "hace", "hoyIsoInstalacion",
      "instanteServidor", "larga", "nacimiento", "paredInstalacion", "pasada", "relativo"],
   );
   assert.equal(globalThis["Sana" + "Dates"], undefined);
@@ -78,9 +80,9 @@ test("hours.mjs is canonical ESM with the complete named API and no compatibilit
   assert.equal(existsSync(new URL(["../hours", ".js"].join(""), import.meta.url)), false);
   assert.deepEqual(
     Object.keys(hoursFacade).filter((k) => k !== "default").sort(),
-    ["estado", "frase", "parse"],
+    ["closedDays", "diaInstalacion", "estado", "frase", "hora", "lowersWeekdays", "masTarde", "notas", "parse", "ventana"],
   );
-  assert.deepEqual(Object.keys(hoursFacade.default).sort(), ["estado", "frase", "parse"]);
+  assert.deepEqual(Object.keys(hoursFacade.default).sort(), ["closedDays", "diaInstalacion", "estado", "frase", "hora", "lowersWeekdays", "masTarde", "notas", "parse", "ventana"]);
   assert.equal(globalThis["Sana" + "Schedules"], undefined);
 });
 

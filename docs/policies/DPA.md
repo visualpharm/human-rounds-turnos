@@ -51,7 +51,7 @@ agreement.
 A processor is active only if the installation configures it; an
 unconfigured one degrades softly ([docs/connectors.md](../connectors.md)).
 
-- **OpenRouter → Google Gemini 3 Flash** (`app/core/ai_policy.py`, one
+- **OpenRouter → GLM 5.3 Flash hosted by Fireworks AI (zero retention; fallback only to Together AI or DeepInfra, also zero retention, never another provider)** (`app/core/ai_policy.py`, one
   reading): referral orders, DNI OCR, booking chat, pre-consult interview,
   chart summary, lab reports, translation. Leaves: masked text; whole referral
   file, DNI photo and interview images. Off: no `OPENROUTER_API_KEY`, or

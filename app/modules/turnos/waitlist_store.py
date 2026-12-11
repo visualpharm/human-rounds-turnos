@@ -65,7 +65,7 @@ from app.core import db, sqlcore
 from app.core import db_slots
 from app.core import db_values
 from app.core import db_wire
-from app.core.schema_model import appointment_offers, waitlist
+from app.core.schema_model import appointment_offers, booking_requests, waitlist
 
 
 # ---- waitlist (the queue of patients wanting something sooner) ------------
@@ -103,13 +103,21 @@ def queue_for_slot(servicio_id, centro_slug, slot_dt, exclude_ids):
     OWN appointment is later than the released one (the slot is an
     improvement), minus the waitlist ids already offered it. The orchestrator
     passes the already-offered set (`ya_ofrecidos`) so an expired/rejected
-    offer doesn't loop back to the same patient."""
+    offer doesn't loop back to the same patient.
+    Only an APPROVED request is offered a slot, measured against the time it
+    holds now (round 21 J5): a patient may opt in while the request is still
+    under review, from the time they picked, and the desk may approve it at
+    another time — the opt-in waits for the approval and follows its time."""
+    bk = booking_requests
+    when = func.coalesce(bk.c.appointment_at, waitlist.c.appointment_at)
     with db._connect() as conn, conn.cursor() as cur:
-        rows = db_wire._wire_all(sqlcore.run(cur, select(waitlist).where(
+        rows = db_wire._wire_all(sqlcore.run(cur, select(waitlist).select_from(
+            waitlist.join(bk, bk.c.id == waitlist.c.request_id)).where(
             waitlist.c.active,
+            bk.c.status == "aprobada",
             waitlist.c.service_id == servicio_id,
             waitlist.c.center_slug == centro_slug,
-            waitlist.c.appointment_at > db_values._coerce_dt(slot_dt),
+            when > db_values._coerce_dt(slot_dt),
         ).order_by(waitlist.c.created)).fetchall(), "waitlist")
     return [r for r in rows if r["id"] not in exclude_ids]
 

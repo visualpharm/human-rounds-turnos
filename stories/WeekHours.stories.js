@@ -19,7 +19,7 @@ function mount(horario, titulo) {
   return host;
 }
 
-// Cinco días idénticos colapsan a un solo bloque ancho.
+// Cinco días idénticos son una sola línea.
 export const LunesAViernes = () =>
   mount("Lunes a viernes de 8 a 14", "Cuándo atiende");
 
@@ -28,7 +28,7 @@ export const LunesAViernes = () =>
 export const DosAperturasEnElDia = () =>
   mount("Martes 8 y 16 h; jueves 8 y 14 h", "Cuándo atiende");
 
-// Un día sin atención sigue en tinta con "No atiende" en gris — no desaparece.
+// Un día sin atención no tiene línea; los días sueltos con las mismas horas comparten una (2026-11-16).
 export const ConDiasCerrados = () =>
   mount("Lunes, miércoles y viernes de 8 a 13", "Cuándo atiende");
 

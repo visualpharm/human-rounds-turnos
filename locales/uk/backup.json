@@ -51,5 +51,9 @@
   "backup.probe_ok_kept": "З'єднання перевірено. Тестовий об'єкт залишається в бакеті: у цій інсталяції застосунок нічого не видаляє.",
   "backup.rotation_ignored.label": "Ротація копій",
   "backup.rotation_ignored.value": "Ігнорується в цій інсталяції",
-  "backup.rotation_ignored.detail": "TURNOS_BACKUP_RETENTION_APPLY=1 у цій інсталяції ігнорується: застосунок не видаляє і не перезаписує копії (ротацію муніципалітет виконує сам). Встановіть 0."
+  "backup.rotation_ignored.detail": "TURNOS_BACKUP_RETENTION_APPLY=1 у цій інсталяції ігнорується: застосунок не видаляє і не перезаписує копії (ротацію муніципалітет виконує сам). Встановіть 0.",
+  "backup.key_copy.label": "Друга копія ключа",
+  "backup.key_copy.never": "Не перевірено",
+  "backup.key_copy.days": "Перевірено {n} дн. тому",
+  "backup.key_copy.detail": "Зберігайте ключ поза сервером і перевіряйте його командою python3 -m app.manage backup key-check (кожні 90 днів і після кожної ротації)."
 }

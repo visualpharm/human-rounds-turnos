@@ -34,7 +34,7 @@ const APP = readFileSync(new URL('../static/root/admin-app.js', import.meta.url)
 
 test('the line under the service is what the patient tried to book, never the received date', () => {
   const start = APP.indexOf('const pedidoPartes = [];');
-  const end = APP.indexOf("{v: pedidoPartes.join(' · ')}", start);
+  const end = APP.indexOf("{v: pedidoPartes.join(', ')}", start);
   assert.ok(start > 0 && end > start, 'pedidoPartes block not found in admin-app.js');
   const block = APP.slice(start, end);
   // order: slot (its hold) · center · requested doctor, each only when known

@@ -120,6 +120,9 @@ def _patched_db(fake):
 
 class SetupTestCase(unittest.TestCase):
     def setUp(self):
+        # A fresh install: no owner password, secret or demo switch in the process (the
+        # one-process run inherits the admin password many other files set at import).
+        _env.set_env(self, TURNOS_ADMIN_PASS=None, TURNOS_ADMIN_SECRET=None, TURNOS_DEMO_MODE=None)
         config._reset_cache_para_tests()
         self._env_path = config.ENV_PATH
         config.ENV_PATH = ""

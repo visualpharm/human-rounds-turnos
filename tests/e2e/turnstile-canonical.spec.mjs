@@ -30,7 +30,12 @@ async function assertCanonical(page, path, ready) {
   await page.goto(path, { waitUntil: "load", timeout: 15_000 });
   await expect(page.locator(ready)).toBeVisible({ timeout: 10_000 });
 
-  if (path === "/account" && await page.locator("#sc-nombre").count()) await page.locator("#sc-swap").click();
+  // Sign-up opens first and keeps «Crear cuenta» hidden until the DNI photo is read: go to the
+  // login form, whose submit is always there.
+  if (path === "/account" && await page.locator("#sc-nombre").count()) {
+    await page.locator("#sc-swap").click();
+    await expect(page.locator("#sc-submit")).toBeVisible({ timeout: 10_000 });
+  }
   expect(await page.evaluate(() => window.SanaTurnstile)).toBeUndefined();
   const moduleUrl = await page.evaluate(() => window.SANA_STATIC?.["platform/turnstile.mjs"] || "");
   expect(moduleUrl).toMatch(/\/static\/platform\/turnstile\.[a-f0-9]{8}\.mjs$/);
@@ -65,7 +70,7 @@ test("referral booking uses canonical Turnstile at 1280px", async ({ page }) => 
   await assertCanonical(page, "/service/electrocardiograma-hospital/book", "#wz-upzone");
 });
 
-for (const [path, ready] of [["/admin/login", "#gate-btn"], ["/account", "#sc-submit"]]) {
+for (const [path, ready] of [["/admin/login", "#gate-btn"], ["/account", "#sc-swap"]]) {
   test(`login uses the shared interaction-only widget: ${path}`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.route("**/api/admin/config", (route) => route.fulfill({ json: { turnstile_sitekey: "synthetic-key" } }));

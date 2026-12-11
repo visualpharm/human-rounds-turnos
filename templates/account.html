@@ -19,36 +19,38 @@
      su propio container query (ver my-requests.js). */
   .wrap{max-width:1120px;margin:0 auto;padding:26px 24px 80px;}
   #cuenta-host{min-height:min(760px,calc(100vh - 180px));}
-  .h1{margin:26px 0 8px;font-size:clamp(30px,4.1vw,44px);line-height:1.14;font-weight:700;letter-spacing:-.02em;color:#111;}
-  .lede{margin:0 0 6px;font-size:20px;line-height:1.5;color:#1f1f1f;max-width:620px;}
+  .h1{margin:26px 0 8px;font-size:var(--fs-display);line-height:1.14;font-weight:700;letter-spacing:-.02em;color:#111;}
+  .lede{margin:0 0 6px;font-size:var(--fs-block);line-height:1.5;color:#1f1f1f;max-width:620px;}
   /* The native Account module can fail before it injects its component
      styles. This is an error, not a navigational affordance: use the shared
      danger token rather than the link accent, and announce it immediately. */
-  .account-load-error{margin:18px 0 0;font-size:16px;line-height:1.5;color:var(--danger);}
   a.stz-link{color:var(--link,var(--accent));}
   a.stz-link:hover{color:var(--accent-hover);}
   /* logout / vista sin sesión: la tarjeta de registro sigue simple */
   .acc-card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:20px 22px;margin-top:18px;max-width:520px;}
-  .acc-sec-s{margin:0 0 10px;font-size:13.5px;line-height:1.5;color:var(--text-2);}
-  .dcard-p.acc-mcp-lede,.acc-sec-s.acc-mcp-note{color:var(--text);font-size:15px;}
-  .acc-mcp-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:0 0 8px;font-size:13.5px;}
-  .acc-mcp-row code{font:500 12.5px "JetBrains Mono",monospace;background:var(--panel-2,#faf9f6);border:1px solid var(--border);border-radius:6px;padding:2px 7px;word-break:break-all;}
-  .acc-mcp-row a{font-size:13px;}
-  .acc-links{display:flex;justify-content:flex-end;margin-top:18px;padding-top:16px;border-top:1px solid var(--border);}
+  .acc-sec-s{margin:0 0 10px;font-size:var(--fs-body);line-height:1.5;color:var(--text-2);}
+  .dcard-p.acc-mcp-lede,.acc-sec-s.acc-mcp-note{color:var(--text);font-size:var(--fs-body);}
+  .acc-mcp-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px;font-size:var(--fs-body);}
+  /* A command of this tab is a button, never a link without an address (2026-11-29). */
+  .acc-btn2{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;font-size:var(--fs-body);}
+  .sc-actions.acc-mcp-actions{flex-wrap:wrap;margin-top:10px;}
+  .acc-mcp-row code{font:500 var(--fs-body) "JetBrains Mono",monospace;background:var(--panel-2,#faf9f6);border:1px solid var(--border);border-radius:6px;padding:2px 7px;word-break:break-all;}
+  .acc-links{display:flex;justify-content:flex-end;margin-top:18px;padding-top:16px;}
   .acc-out{border:0;background:none;color:var(--accent);cursor:pointer;
-    font:600 13px var(--font);padding:0;}
+    font:600 var(--fs-body) var(--font);padding:0;}
   .acc-out:hover{color:var(--accent-hover);}
   /* ===== Dashboard "Mi cuenta" (design system Claude Design 2026-07-16):
      riel de identidad + menú a la izquierda, panel de contenido a la derecha. */
   .dash{display:grid;grid-template-columns:280px minmax(0,1fr);gap:28px;margin-top:26px;align-items:start;}
-  .rail{position:sticky;top:24px;align-self:start;background:var(--panel);border:1px solid var(--border);
+  /* where it sticks: the shared `.side-menu` rule of human-rounds.css */
+  .rail{align-self:start;background:var(--panel);border:1px solid var(--border);
     border-radius:18px;padding:24px 20px;box-shadow:var(--shadow-pop);}
   .rail-id{display:flex;flex-direction:column;align-items:center;text-align:center;}
   /* 70px y sin la línea de DNI (handoff Mis Turnos 2026-07-21: identidad
      mínima — el detalle vive en Datos personales). */
   .rail-av{position:relative;width:70px;height:70px;border-radius:50%;overflow:hidden;
     background:linear-gradient(135deg,var(--av-hero-a,#17a46a),var(--av-hero-b,#0e8b50));color:#fff;
-    display:flex;align-items:center;justify-content:center;font:700 26px var(--font);
+    display:flex;align-items:center;justify-content:center;font:700 var(--fs-title) var(--font);
     box-shadow:0 4px 14px -8px var(--av-hero-sh,rgba(14,26,18,.3));}
   /* Con foto real la sombra pasa a gris neutro — el tinte verde es del degradé
      de iniciales (avatar por defecto), no tiene sentido debajo de una foto. */
@@ -59,34 +61,33 @@
   .rail-av-ov{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
     gap:3px;background:rgba(10,22,15,.6);opacity:0;transition:opacity .14s;}
   .rail-av:hover .rail-av-ov,.rail-av:focus-within .rail-av-ov{opacity:1;}
-  .rail-av-ov a{color:#fff;font:600 11px var(--font);cursor:pointer;text-decoration:none;}
+  .rail-av-ov a{color:#fff;font:600 var(--fs-body) var(--font);cursor:pointer;text-decoration:none;}
   .rail-av-ov a:hover{opacity:.85;}
-  .rail-name{font-size:20px;font-weight:700;color:var(--text);letter-spacing:-.01em;margin:14px 0 0;}
+  .rail-name{font-size:var(--fs-block);font-weight:700;color:var(--text);letter-spacing:-.01em;margin:14px 0 0;}
   /* Sin divisores en el riel (divider hook + handoff 2026-07-21): el
      whitespace ya separa identidad / menú / Cerrar sesión. */
   .rail-nav{margin-top:20px;display:flex;flex-direction:column;gap:3px;}
   .rail-btn{display:flex;align-items:center;gap:11px;width:100%;text-align:left;border:0;background:none;cursor:pointer;
-    font:400 15px var(--font);color:#4a524b;padding:11px 13px;border-radius:10px;transition:background .12s,color .12s;}
+    font:400 var(--fs-body) var(--font);color:#4a524b;padding:11px 13px;border-radius:10px;transition:background .12s,color .12s;}
   .rail-btn svg{flex-shrink:0;}
+  .rail-btn[hidden]{display:none;}.wz-check{display:flex;align-items:center;gap:10px;margin:12px 0;font:500 var(--fs-body)/1.35 var(--font);}.wz-check input{width:22px;height:22px;}
   .rail-btn:hover{background:var(--hover-bg);color:var(--hover-ink);}
   .rail-btn.on{background:var(--accent-soft);color:var(--accent-hover);}
-  /* Badge verde sólido (mockup Mis Turnos, design-loop 2026-07-19). */
-  .rail-badge{margin-left:auto;font:600 12px var(--font);background:var(--accent);color:#fff;
-    border-radius:999px;padding:2px 8px;min-width:20px;height:20px;display:inline-flex;
-    align-items:center;justify-content:center;}
+  .rail-switch{display:none;}
   .rail-foot{margin-top:14px;text-align:center;}
   .rail-out{width:auto;border:0;background:none;color:var(--text);cursor:pointer;
-    font:500 15px var(--font);padding:10px 13px;min-height:44px;border-radius:10px;transition:background .12s,color .12s;}
+    font:500 var(--fs-body) var(--font);padding:10px 13px;min-height:44px;border-radius:10px;transition:background .12s,color .12s;}
   .rail-out:hover{color:var(--hover-ink);background:var(--hover-bg);}
   .dash-col{display:flex;flex-direction:column;gap:20px;min-width:0;}
   .dcard{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:26px 28px;box-shadow:var(--shadow-card);}
-  .dcard-h{font-size:19px;font-weight:700;color:var(--text);letter-spacing:-.01em;margin:0 0 4px;}
-  .dcard-p{font-size:15px;color:var(--text-2);margin:0 0 18px;}
+  .dcard-h{font-size:var(--fs-block);font-weight:700;color:var(--text);letter-spacing:-.01em;margin:0 0 4px;}
+  .dcard-p{font-size:var(--fs-body);color:var(--text-2);margin:0 0 18px;}
   /* One section heading across the account: Mis turnos, Datos, Cobertura,
      Resultados, Personas a cargo and the assistant share size and weight
      (review 2026-11-15, item 18). Scoped to .dash-col so it outranks the
      module-injected rules. */
-  .dash-col .mt-h1,.dash-col .dcard-h,.dash-col .sc-card-h,.dash-col .dep h2{font-size:24px;font-weight:700;letter-spacing:-.015em;line-height:1.2;color:var(--text);}
+  .dash-col .mt-h1,.dash-col .dcard-h,.dash-col .sc-card-h,.dash-col .dep h2{font-size:var(--fs-title);font-weight:700;letter-spacing:-.015em;line-height:1.2;color:var(--text);}
+  .dash-col .dcard[data-animal] .dcard-h{font-size:var(--fs-block);}
   /* Un link suelto dentro de un párrafo del dashboard (el CTA del estado
      vacío de laboratorio, la nota al pie con "sacá turno con un clínico")
      no traía ninguna regla propia — sin un a{} global en human-rounds.css
@@ -106,33 +107,49 @@
   @media(max-width:900px){
     .dash{grid-template-columns:1fr;margin-top:12px;gap:16px;}
     .rail{position:static;display:flex;align-items:center;gap:4px;padding:6px;border-radius:14px;
-      box-shadow:none;overflow-x:auto;scrollbar-width:none;}
-    .rail::-webkit-scrollbar{display:none;}
+      box-shadow:none;flex-wrap:wrap;}
     .rail-id{display:none;}
-    .rail-nav{margin-top:0;flex-direction:row;gap:4px;flex:0 0 auto;}
-    .rail-btn{width:auto;white-space:nowrap;min-height:44px;font-size:16px;padding:10px 12px;}
+    /* The strip WRAPS: scrolling sideways with no scrollbar cut it at
+       «Cobe…» and hid four sections, «Mis animales» among them (usability
+       study 2026-11-26). */
+    /* One row: a switcher naming the open section + «Cerrar sesión». The full list
+       opens under it on tap, one section per line (2026-11-30). */
+    .rail-switch{display:flex;align-items:center;justify-content:space-between;gap:10px;flex:1 1 0;min-width:0;
+      min-height:44px;padding:10px 12px;border:0;border-radius:10px;background:var(--accent-soft);
+      color:var(--accent-hover);font:600 var(--fs-body) var(--font);cursor:pointer;text-align:left;}
+    .rail-switch span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    .rail-chev{flex:0 0 auto;width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;
+      transform:rotate(45deg) translate(-2px,-2px);transition:transform .15s;}
+    .rail.open .rail-chev{transform:rotate(225deg) translate(-2px,-2px);}
+    .rail-nav{display:none;margin-top:0;flex-direction:column;gap:2px;flex:1 1 100%;order:3;}
+    .rail.open .rail-nav{display:flex;}
+    .rail-btn{width:100%;white-space:nowrap;min-height:44px;font-size:var(--fs-body);padding:10px 12px;}
     .rail-btn svg{display:none;}
-    .rail-badge{margin-left:6px;}
+    /* Server-drawn placeholder: no switcher yet, show only the open section. */
+    .dash-pre .rail-nav{display:flex;flex:1 1 0;}
+    .dash-pre .rail-btn:not(.on){display:none;}
+    .dash-pre .rail-btn .ph{display:none;}
     .rail-foot{margin:0;flex:0 0 auto;}
-    .rail-out{white-space:nowrap;font-size:16px;}
+    .rail-out{white-space:nowrap;font-size:var(--fs-body);}
   }
   /* Standard site-footer styling, aligned with templates/_site_footer.html.
      /account previously had a separate link-row/note variant with a muted
      “What's new” link. */
-  footer.site{border-top:1px solid var(--border-strong);margin-top:52px;padding-top:24px;display:flex;flex-direction:column;gap:12px;}
-  footer.site .fmision{margin:0;font-size:13.5px;color:var(--text-3);line-height:1.55;}
+  footer.site{margin-top:52px;padding-top:24px;display:flex;flex-direction:column;gap:12px;}
+  footer.site .fmision{margin:0;font-size:var(--fs-body);color:var(--text-3);line-height:1.55;}
   footer.site .flinks{display:flex;flex-wrap:wrap;gap:8px 24px;}
-  footer.site a{display:inline-flex;align-items:center;min-height:44px;color:var(--link,var(--accent));font-size:15px;}
+  footer.site a{display:inline-flex;align-items:center;min-height:44px;color:var(--link,var(--accent));font-size:var(--fs-body);}
   footer.site a:hover{color:var(--link-hover,var(--accent-hover));}
-  @media(max-width:600px){.wrap{padding:18px 16px 60px;}}
+  @media(max-width:600px){.wrap{padding:18px 16px 60px;}.dcard{padding:20px 16px;}}
 </style>
+<script>window.SANA_COUNTRY_PHONE={{ country_phone_json() }};</script>
 <script>window.__ACCOUNT_BOOTSTRAP__={{ account_bootstrap | default('null') }};window.__ACCOUNT_CANONICAL_PATH__={{ account_canonical | default('null') }};{% if account_portal %}window.__ACCOUNT_PORTAL__={{ account_portal }};{% endif %}</script></head>
 <body>
-<header id="stznav" data-section=""></header>
+<header id="stznav" data-section="">{{ nav_brand() }}</header>
 <script type="module" src="{{ static('platform/nav.mjs') }}"></script>
 {% include "_chat_bootstrap.html" %}
 <main class="wrap">
-  <div id="cuenta-head">
+  <div id="cuenta-head"{% if account_signed_in %} style="display:none"{% endif %}>
     {%- if portal_head == 'refused' %}
     <h1 class="h1" id="cuenta-title">{{ t('account.form.portal.refused_heading', 'No pudimos abrir tu cuenta') }}</h1>
     <p class="lede" id="cuenta-lede" hidden></p>
@@ -140,11 +157,55 @@
     <h1 class="h1" id="cuenta-title">{{ t('account.login.title', 'Ingresar') }}</h1>
     <p class="lede" id="cuenta-lede" hidden></p>
     {%- else %}
-    <h1 class="h1" id="cuenta-title">{{ t('account.register.title', 'Crear cuenta') }}</h1>
-    <p class="lede" id="cuenta-lede">{{ t('account.register.lede', 'Creá una cuenta para sacar turnos. Podés ver los centros y servicios sin registrarte.') }}</p>
+    <h1 class="h1" id="cuenta-title" data-login="{{ t('account.login.title', 'Ingresar') }}">{{ t('account.register.title', 'Crear cuenta') }}</h1>
+    <p class="lede" id="cuenta-lede" data-login="{{ t('account.login.lede', 'Entrá con tu DNI o email y contraseña para ver y sacar turnos.') }}">{{ t('account.register.lede', 'Creá una cuenta para sacar turnos. Podés ver los centros y servicios sin registrarte.') }}</p>
+    {#- The form opens on «Ingresar» for ?mode=login or a browser that already
+        knows a DNI (account.mjs mountAuth): name it so from the first paint. #}
+    <script>(function () {
+      try {
+        var p = new URLSearchParams(location.search), m = p.get("mode") || p.get("modo");
+        var known = (JSON.parse(localStorage.getItem("st_identity") || "null") || {}).dni;
+        if (!(m === "login" || (m !== "registro" && known))) return;
+        ["cuenta-title", "cuenta-lede"].forEach(function (id) {
+          var el = document.getElementById(id);
+          el.textContent = el.getAttribute("data-login");
+        });
+      } catch (e) {}
+    })();</script>
     {%- endif %}
   </div>
-  <div id="cuenta-host"></div>
+  <div id="cuenta-host">
+  {%- if account_pre %}
+    {#- The static part of the signed-in screen, drawn by the server so it is
+        on screen with the first answer (the rail, the section title, the
+        place of the cards). account.mjs replaces it as soon as its modules
+        are in; it takes no input and is hidden from assistive tech until then. #}
+    <div class="dash dash-pre" aria-hidden="true">
+      <aside class="rail side-menu">
+        <div class="rail-id">
+          <div class="rail-av"><span class="rail-av-init">{{ account_pre.initials }}</span></div>
+          <div class="rail-name">{{ account_pre.name }}</div>
+        </div>
+        <nav class="rail-nav">
+          {%- for tab in account_pre.tabs %}
+          <span class="rail-btn{% if loop.first %} on{% endif %}" style="cursor:default;pointer-events:none"><span class="ph" style="width:18px;height:18px;flex-shrink:0"></span><span>{{ tab }}</span></span>
+          {%- endfor %}
+        </nav>
+      </aside>
+      <div class="dash-col">
+        <div class="dpanel on">
+          <div class="mt-titlerow" style="display:flex;align-items:center;margin:0 0 26px"><h1 class="mt-h1" style="margin:0">{{ account_pre.title }}</h1></div>
+          <div class="req-list" aria-busy="true" role="status"><p class="req-loading" style="margin:0;font-size:var(--fs-body);color:var(--text)">{{ account_pre.loading }}</p></div>
+        </div>
+      </div>
+    </div>
+    <script>
+      /* The server cannot see the #fragment: a deep link to another section
+         must not flash «Mis turnos» first. */
+      (function () { var h = location.hash; if (h && h !== "#turnos") { var s = document.querySelector(".dash-pre"); if (s) s.remove(); } })();
+    </script>
+  {%- endif %}
+  </div>
   {% include "_site_footer.html" %}
 </main>
 <template id="account-load-recovery">
@@ -183,7 +244,7 @@ function start(freshSession) {
   // slow phone or server never leaves the page stuck on «reload». Never drawn
   // over an account that already rendered.
   function slow() {
-    if (owner !== generation || host.children.length) return;
+    if (owner !== generation || (host.children.length && !host.querySelector(".dash-pre"))) return;
     showRecovery();
   }
   timer = setTimeout(slow, 8000);

@@ -22,7 +22,9 @@
   "directory.wait.none": "Нет онлайн-записи",
   "directory.wait.today": "Запись на сегодня",
   "directory.wait.tomorrow": "Запись на завтра",
-  "directory.wait.week_one": "Запись через ~{n} неделю",
+  "directory.wait.weeks_one": "Запись через ~{n} неделю",
+  "directory.wait.weeks_few": "Запись через ~{n} недели",
+  "directory.wait.weeks_many": "Запись через ~{n} недель",
   "directory.wait.weeks": "Запись через ~{n} недели",
   "directory.walkin_sub": "Без записи, в порядке очереди"
 }

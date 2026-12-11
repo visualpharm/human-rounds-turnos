@@ -1375,6 +1375,14 @@ def sections_payload_for_role(rol, permissions=None):
     if permissions is None and admin_auth.active_role() == rol:
         permissions = frozenset(admin_auth.active_permissions())
 
+    # A Zoonosis account's menu goes through the same path rule as the gate
+    # (`admin_auth.zoo_path_denied`): a screen the gate answers 404 is not listed.
+    zoo = (admin_auth.active_role() == rol
+           and admin_auth.is_zoonosis_identity(admin_auth.active_identity()))
+
+    def _zoo_hidden(section_path):
+        return bool(zoo and section_path and admin_auth.zoo_world_denies(section_path))
+
     def _section_visible(section_path):
         """True if section_path's permission is visible to this role."""
         if permissions is None:
@@ -1400,6 +1408,8 @@ def sections_payload_for_role(rol, permissions=None):
 
         # Check permission visibility for platform sections
         section_path = _PLATFORM_ADMIN_SCREEN_PATHS.get(name)
+        if _zoo_hidden(section_path):
+            continue
         if is_universal:
             out.append(name)
         elif permissions is not None:
@@ -1421,6 +1431,8 @@ def sections_payload_for_role(rol, permissions=None):
             continue
         for s in _project_admin_sections(m):
             if not _section_connector_available(s):
+                continue
+            if _zoo_hidden((s.get("screen") or {}).get("path")):
                 continue
             if permissions is None:
                 if not _section_allowed_for_role(s, rol):

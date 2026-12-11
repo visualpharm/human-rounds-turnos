@@ -132,27 +132,32 @@ test("Settings query navigation owns direct links, history, and exact field focu
   expect(await domain.evaluate((node) => node === document.activeElement)).toBe(true);
 });
 
-test("Settings saves exactly its location POST and preserves an unsaved sibling-card draft", async ({ adminPage: page }) => {
+// One «Guardar» for Datos e idiomas (D5): it posts each changed section on
+// its own, in screen order, each POST carrying only that section's values.
+test("Settings saves each changed section in its own POST, in screen order", async ({ adminPage: page }) => {
   const received = [];
   await page.route("**/api/admin/settings", async (route) => {
     if (route.request().method() === "GET") return settingsGet(route);
     const request = route.request().postDataJSON();
     received.push(request);
-    return json(route, 200, { ok: true, location: copy(FIXTURE.location) });
+    return json(route, 200, { ok: true, [request.grupo]: copy(FIXTURE[request.grupo]) });
   });
   await render(page);
-  expect(await page.locator('[data-key="PACK_CHAIN"] option:checked').evaluateAll((options) => options.map((option) => option.value))).toEqual(["global", "example-town"]);
+  expect(await page.locator('[data-campo="PACK_CHAIN"] [data-pack-check]:checked').evaluateAll((boxes) => boxes.map((box) => box.value))).toEqual(["global", "example-town"]);
   await page.locator('[data-campo="SITE_ID_HOSPITAL"] input').fill("Saved Example Hospital");
   // «Centro principal» offers the installation's own centers, current one selected.
   const mainCenter = page.locator('[data-campo="SITE_ID_MAIN_CENTER"] select');
   await expect(mainCenter).toHaveValue("example-hospital");
   await mainCenter.selectOption("example-clinic");
   await page.locator('[data-campo="IPS_EXENTAS"] textarea').fill("127.0.0.1\n::1");
-  const response = page.waitForResponse((response) => response.request().method() === "POST"
-    && new URL(response.url()).pathname === "/api/admin/settings");
-  await page.locator('.set-card[data-grupo="location"] .set-guardar').click();
-  expect((await response).ok(), "the originating save POST acknowledges successfully").toBe(true);
-  expect(received, "save belongs only to Location: it must omit the unsaved Security-card draft and all secret fields").toEqual([{
+  await page.locator('[data-guardar-todo]').click();
+  await expect.poll(() => received.length).toBe(2);
+  await expect(page.locator('[data-guardar-todo]')).toBeEnabled();
+  await expect(page.locator('[data-msg="general"]').getByText("Guardado.")).toBeVisible();
+  expect(received.map((request) => request.grupo), "only the two changed sections, in screen order").toEqual(["location", "seguridad"]);
+  expect(received[1].valores.IPS_EXENTAS).toBe("127.0.0.1\n::1");
+  expect(Object.keys(received[1].valores).some((key) => key.startsWith("SITE_ID_")), "each POST carries only its own section").toBe(false);
+  expect(received.slice(0, 1), "the Location POST omits the Security draft and all secret fields").toEqual([{
     grupo: "location",
     valores: {
       PACK_CHAIN: "global,example-town", SITE_ID_HOSPITAL: "Saved Example Hospital",
@@ -161,8 +166,7 @@ test("Settings saves exactly its location POST and preserves an unsaved sibling-
       SITE_ID_EMERGENCY_NUMBER: "000", SITE_ID_MAIN_CENTER: "example-clinic",
     },
   }]);
-  await expect(page.locator('[data-msg="location"]').getByText("Guardado.")).toBeVisible();
-  expect(received.length, "one click creates one owned mutation").toBe(1);
+  expect(received.length, "one click creates one owned mutation per changed section").toBe(2);
   await expect(page.locator('[data-campo="IPS_EXENTAS"] textarea')).toHaveValue("127.0.0.1\n::1");
 });
 
@@ -272,8 +276,8 @@ test("Settings stale confirmed expiry after pagehide cannot redirect or repaint 
   });
   await render(page);
   await page.locator('[data-campo="SITE_ID_CITY"] input').fill("Held mutation");
-  await page.locator('.set-card[data-grupo="location"] .set-guardar').click();
-  await expect(page.locator('.set-card[data-grupo="location"] .set-guardar')).toBeDisabled();
+  await page.locator('[data-guardar-todo]').click();
+  await expect(page.locator('[data-guardar-todo]')).toBeDisabled();
   await whoamiStarted.promise;
   await restore(page);
   await expect(page.locator("#sec-settings .set-card").first()).toBeVisible();
@@ -282,7 +286,7 @@ test("Settings stale confirmed expiry after pagehide cannot redirect or repaint 
   await whoamiProcessed.promise;
   await expect(page.locator('[data-campo="SITE_ID_CITY"] input')).toHaveValue("Held mutation");
   expect(new URL(page.url()).pathname).toBe("/admin/settings");
-  expect(await page.locator('[data-msg="location"]').textContent()).toBe("");
+  expect(await page.locator('[data-msg="general"]').textContent()).toBe("");
   expect(posts).toBe(1);
 });
 
@@ -307,17 +311,17 @@ test("pending Settings writes stay single across local navigation and retain new
   });
   await render(page);
   await page.locator('[data-campo="SITE_ID_CITY"] input').fill("First edit");
-  await page.locator('.set-card[data-grupo="location"] .set-guardar').click();
+  await page.locator('[data-guardar-todo]').click();
   await page.locator('[data-settings-view="connectors"]').click();
   await page.locator('[data-settings-view="general"]').click();
-  const save = page.locator('.set-card[data-grupo="location"] .set-guardar');
+  const save = page.locator('[data-guardar-todo]');
   expect(await save.isDisabled(), "same operation remains pending after card replacement").toBe(true);
   await page.locator('[data-campo="SITE_ID_CITY"] input').fill("Newer edit");
   held.resolve();
   await expect(save).toBeEnabled();
   expect(posts).toBe(1);
   await expect(page.locator('[data-campo="SITE_ID_CITY"] input')).toHaveValue("Newer edit");
-  expect(await page.locator('[data-msg="location"]').textContent(), "obsolete view may not claim its old save acknowledged current input").toBe("");
+  expect(await page.locator('[data-msg="general"]').textContent(), "obsolete view may not claim its old save acknowledged current input").toBe("");
 });
 
 test("connector save needs its own acknowledgement before refreshing or displaying success", async ({ adminPage: page }) => {

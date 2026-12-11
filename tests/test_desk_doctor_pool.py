@@ -33,6 +33,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+import _clock  # noqa: E402
 import _env  # noqa: E402
 _env.process_set(TURNOS_FAKE_AI="1", TURNOS_SKIP_HSI="1", MAIL_ENABLED="0")
 _env.process_defaults(TURNOS_ADMIN_PASS="test-pass-123")
@@ -44,6 +45,7 @@ from app.core import db_accounts  # noqa: E402
 from app.auth import admin_auth  # noqa: E402
 from app.patient_web import catalog  # noqa: E402
 from app.admin_panel import admin_appointments, admin_appointments_router, admin_content  # noqa: E402
+from app.core import clock as _core_clock  # noqa: E402
 from app.core import tz  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -153,9 +155,11 @@ class DeskDoctorPoolTestCase(unittest.TestCase):
         return _CLIENT.request("POST", "/api/admin/appointments", json=body,
                                headers=headers or _admin_headers())
 
-    def _slots(self, servicio_id, medico=None, headers=None):
+    def _slots(self, servicio_id, medico=None, headers=None, calendario=False):
         from urllib.parse import quote
         path = "/api/admin/appointment-slots?servicio_id=" + quote(servicio_id)
+        if calendario:
+            path += "&calendario=1"   # «Crear turno»: the desk's whole window
         if medico:
             path += "&medico=" + quote(medico)
         return _CLIENT.request("GET", path, headers=headers or _admin_headers())
@@ -250,9 +254,123 @@ class DeskDoctorPoolTestCase(unittest.TestCase):
                 esperado = {(t["dia"], t["hora"])
                             for b in site_availability._appointments_for_doctor(servicio, did).get("medicos") or []
                             for t in b["turnos"]}
-            desk = {(t["dia"], t["hora"]) for t in self._slots(sid, medico).json()["libres"]}
+            desk = {(t["dia"], t["hora"])
+                    for t in self._slots(sid, medico, calendario=True).json()["libres"]}
             self.assertTrue(esperado, sid)
             self.assertEqual(desk, esperado, sid)
+            # without `calendario` (the approval's list): its first six days
+            corto = {(t["dia"], t["hora"]) for t in self._slots(sid, medico).json()["libres"]}
+            self.assertEqual(corto, {k for k in esperado
+                                     if k[0] in sorted({d for d, _h in esperado})[:site_availability._SLOTS_DAYS]}, sid)
+
+    def test_jueves_cada_10_minutos_con_turnos_de_la_grilla_vieja_ofrece_el_primer_jueves(self):
+        # Salud 30.11 (Carrizo, Ecografía): one Thursday window 14:00-15:50 edited
+        # in place from 20 to 10 minutes, four turnos left on the old 20-minute
+        # grid. The desk list must open on the FIRST Thursday with the free
+        # 10-minute minutes between them; the booked minutes are the only ones
+        # missing (a turno holds its own minute, not 20 minutes).
+        # A Wednesday noon: on a Thursday itself the desk list opens on TODAY's
+        # still-free window, not on the Thursday of the week after.
+        _clock.freeze(self, "2026-12-02T15:00:00Z")
+        franja = {"dias": [4], "desde": "14:00", "hasta": "15:50", "cada_min": 10, "servicio": "eco-hosp"}
+        medicos = {"medicos": _MEDICOS["medicos"] + [_doc("feli", "Feli Carrizo", "Ecografista", "diagnostico", franjas=[franja])]}
+        with open(os.path.join(self._tmp, "webdata", "medicos.json"), "w", encoding="utf-8") as f:
+            json.dump(medicos, f)
+        catalog._JSON_CACHE.clear()
+        catalog.invalidate()
+        hoy = _core_clock.today() + timedelta(days=1)
+        while hoy.isoweekday() != 4:
+            hoy += timedelta(days=1)
+        for hora in ("14:40", "15:00", "15:20", "15:40"):
+            r = self._crear({"dni": "30111222", "servicio_id": "eco-hosp", "dia": hoy.isoformat(),
+                             "hora": hora, "medico": "Feli Carrizo"})
+            self.assertEqual(r.status_code, 200, (hora, r.json()))
+        libres = self._slots("eco-hosp", "Feli Carrizo").json()["libres"]
+        self.assertTrue(libres, "the desk list is empty")
+        self.assertEqual(libres[0]["dia"], hoy.isoformat(), libres[:3])
+        del_dia = [t["hora"] for t in libres if t["dia"] == hoy.isoformat()]
+        self.assertEqual(del_dia[:5], ["14:00", "14:10", "14:20", "14:30", "14:50"])
+        self.assertNotIn("15:00", del_dia)
+        self.assertIn("15:10", del_dia)
+
+    # ---- two ecographists: a minute is taken per DOCTOR, not per service -----
+
+    def _dos_ecografistas(self):
+        franja = {"dias": [1, 2, 3, 4, 5], "desde": "14:00", "hasta": "15:50", "cada_min": 10,
+                  "servicio": "eco-hosp"}
+        medicos = {"medicos": _MEDICOS["medicos"] + [
+            _doc("eco-a", "Ana Eco", "Ecografista", "diagnostico", franjas=[dict(franja)]),
+            _doc("eco-b", "Beto Eco", "Ecografista", "diagnostico", franjas=[dict(franja)])]}
+        with open(os.path.join(self._tmp, "webdata", "medicos.json"), "w", encoding="utf-8") as f:
+            json.dump(medicos, f)
+        catalog._JSON_CACHE.clear()
+        catalog.invalidate()
+        from app.modules.turnos import slot_holds
+        slot_holds._TAKEN_CACHE["ts"] = 0
+        return _un_dia_habil()
+
+    def _horas(self, medico, dia):
+        return [t["hora"] for t in self._slots("eco-hosp", medico).json()["libres"] if t["dia"] == dia]
+
+    def test_cuatro_turnos_de_un_ecografista_no_tapan_los_minutos_del_otro(self):
+        dia = self._dos_ecografistas()
+        for hora in ("14:00", "14:10", "14:20", "14:30"):
+            r = self._crear({"dni": "30111222", "servicio_id": "eco-hosp", "dia": dia,
+                             "hora": hora, "medico": "Ana Eco"})
+            self.assertEqual(r.status_code, 200, (hora, r.json()))
+        from app.modules.turnos import slot_holds
+        slot_holds._TAKEN_CACHE["ts"] = 0
+        # the desk: Ana lost her four minutes, Beto kept every one
+        self.assertNotIn("14:00", self._horas("Ana Eco", dia))
+        for hora in ("14:00", "14:10", "14:20", "14:30"):
+            self.assertIn(hora, self._horas("Beto Eco", dia))
+        # the second turno of the same minute on Beto is accepted too
+        r = self._crear({"dni": "30111222", "servicio_id": "eco-hosp", "dia": dia,
+                         "hora": "14:00", "medico": "Beto Eco"})
+        self.assertEqual(r.status_code, 200, r.json())
+        # the wizard (service without a doctor): the minute is still offered while Beto is free…
+        from app.patient_web import site_availability
+        from app.modules.turnos import booking_horizon
+        servicio = next(s for s in catalog.services() if s["id"] == "eco-hosp")
+        with booking_horizon.staff():
+            por_doctor = site_availability._appointments_for_doctor(servicio, "eco-a")
+        propios = {(t["dia"], t["hora"]) for b in por_doctor.get("medicos") or [] for t in b["turnos"]}
+        self.assertNotIn((dia, "14:10"), propios)
+
+    def test_una_reserva_sin_medico_tapa_el_minuto_de_los_dos(self):
+        dia = self._dos_ecografistas()
+        from app.modules.turnos import slot_holds
+        self.assertTrue(slot_holds.try_take("eco-hosp", dia, "14:00", "tok-1"))
+        slot_holds._TAKEN_CACHE["ts"] = 0
+        self.assertFalse(slot_holds.try_take("eco-hosp", dia, "14:00", "tok-2"))
+        self.assertFalse(slot_holds.try_take("eco-hosp", dia, "14:00", "tok-3", doctor_id="eco-b"))
+
+    def test_capacidad_del_minuto_es_el_numero_de_medicos_libres(self):
+        dia = self._dos_ecografistas()
+        from app.modules.turnos import slot_holds
+        when = datetime.fromisoformat(dia + "T14:00:00")
+        self.assertGreaterEqual(slot_holds.capacity_at("eco-hosp", when), 2)
+
+    def test_dos_tomas_a_la_vez_del_mismo_minuto(self):
+        import threading
+        dia = self._dos_ecografistas()
+
+        def lanzar(medicos):
+            res = []
+            def uno(m):
+                res.append(self._crear({"dni": "30111222", "servicio_id": "eco-hosp", "dia": dia,
+                                        "hora": "15:00", "medico": m}).status_code)
+            hilos = [threading.Thread(target=uno, args=(m,)) for m in medicos]
+            for h in hilos:
+                h.start()
+            for h in hilos:
+                h.join()
+            return sorted(res)
+
+        # same doctor, same minute: exactly one wins
+        self.assertEqual(lanzar(["Ana Eco", "Ana Eco"]), [200, 409])
+        # same minute, two doctors: both win
+        self.assertEqual(lanzar(["Ana Eco", "Beto Eco"])[0], 200)
 
     # ---- the desk does not book a doctor of another specialty ---------------
 

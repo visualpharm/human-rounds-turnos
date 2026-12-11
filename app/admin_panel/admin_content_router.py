@@ -97,7 +97,7 @@ async def _content_sub_action(
     if (tipo, sub) not in (("knowledge", "properties"), ("knowledge", "golden")):
         return not_found_response()
     try:
-        await gate(request, solo_admin=True)
+        identity = await gate(request, solo_admin=True)
     except ApiError as exc:
         return json_response(exc.payload, exc.status)
     if sub == "golden":
@@ -107,12 +107,12 @@ async def _content_sub_action(
         return json_response(await run_in_threadpool(knowledge_golden.run))
     body = await pending.read()
     try:
-        result = await api_body.run(
-            body, admin_content.knowledge_properties, body.value,
+        status, result = await api_body.run(
+            body, admin_content.knowledge_properties_request, body.value, identity,
             expected=(admin_content.ContentError,))
     except admin_content.ContentError as exc:
         return json_response(exc.payload, status=exc.status)
-    return json_response(result)
+    return json_response(result, status=status)
 
 
 async def _restore_content(tipo: str, item_id: str, request: Request):
@@ -176,7 +176,7 @@ async def _doctors_import(
     """«Cargar lista» in Médicos: a raw CSV/TSV/TXT/XLSX body (not JSON), read with a hard
     size cap; `dry_run` defaults to the preview. Same hands as creating one doctor."""
     try:
-        await gate(request, solo_admin=True)
+        identity = await gate(request, solo_admin=True)
     except ApiError as exc:
         return json_response(exc.payload, exc.status)
     try:
@@ -193,13 +193,13 @@ async def _doctors_import(
     if declared > doctor_import.MAX_BYTES or size > doctor_import.MAX_BYTES:
         return json_response({"error": doctor_import.oversize_message()}, 413)
     try:
-        result = await run_in_threadpool(
-            doctor_import.import_file, b"".join(chunks), filename[:200], dry_run.lower() != "false")
+        status, result = await run_in_threadpool(
+            doctor_import.import_request, b"".join(chunks), filename[:200], dry_run.lower() != "false", identity)
     except RosterError as err:
         return json_response(err.body, err.status)
     except db.DbUnavailable:
         return deps.answer_db_unavailable()
-    return json_response(result)
+    return json_response(result, status)
 
 
 # Before the {tipo} routes: a fixed path, its own permission (core.permissions).

@@ -1,4 +1,6 @@
 {
   "_comment": "Info pages (patient_web/info_pages.py): the source line under a block. El castellano es el texto EXACTO que ya estaba.",
-  "info_page.source": "来源：{link}（查询日期：{date}）"
+  "info_page.source": "来源：{link}（查询日期：{date}）",
+  "info_page.where_in_city": "在{city}哪里办理",
+  "info_page.where": "在哪里办理"
 }

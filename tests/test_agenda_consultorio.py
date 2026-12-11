@@ -28,6 +28,7 @@ from app.patient_web import catalog    # noqa: E402
 from app.core import i18n  # noqa: E402
 from app.patient_web import (
     site_availability,
+    site_doctor_schedule,
     site_base,
     site_catalog,
     site_doctors,
@@ -99,7 +100,7 @@ class AgendaConsultorioTestCase(unittest.TestCase):
         site_base._CACHE.clear()
 
     def _lineas(self, mid):
-        return site_availability._schedule_lines(site_doctors._doctor_by_id(mid))
+        return site_doctor_schedule._schedule_lines(site_doctors._doctor_by_id(mid))
 
     # ---- días en texto ------------------------------------------------
 
@@ -169,7 +170,131 @@ class AgendaConsultorioTestCase(unittest.TestCase):
 
     def test_sin_agenda_no_hay_tabla(self):
         self.assertEqual(self._lineas("sin-agenda"), [])
-        self.assertEqual(site_availability._schedule_table_html(site_doctors._doctor_by_id("sin-agenda")), "")
+        self.assertEqual(site_doctor_schedule._schedule_table_html(site_doctors._doctor_by_id("sin-agenda")), "")
+
+    def _cerrado_con_extra(self):
+        # Tuesday weekly hours closed until 20 Dec, one extra Monday after
+        # (the HSI mirror's shape, hr-patient r10)
+        return {"id": "zz-extra", "nombre": "Raúl Mena", "especialidad": "Endocrinología",
+                "cluster": "generalista", "centro": "caps-valeria",
+                "centros": [{"centro": "caps-valeria", "franjas": [
+                    {"dias": [2], "desde": "12:00", "hasta": "13:30", "cada_min": 20}],
+                    "excepciones": [
+                        {"tipo": "cerrado", "desde_fecha": "2026-11-30", "hasta_fecha": "2026-12-20"},
+                        {"tipo": "extra", "fecha": "2026-12-21", "desde": "08:00", "hasta": "12:00",
+                         "cada_min": 20}]}]}
+
+    def test_un_dia_extra_despues_de_un_cierre_se_nombra_por_su_fecha(self):
+        now = datetime.datetime(2026, 11, 30, 10, 0)
+        filas = site_doctor_schedule._schedule_lines(self._cerrado_con_extra(), now=now)
+        # the Tuesday hours that come back the next day keep their weekday
+        self.assertEqual(sorted((f["fecha"], f["dias"], f["desde"]) for f in filas),
+                         [("", [2], "12:00"), ("2026-12-21", [1], "08:00")])
+        html = site_doctor_schedule._schedule_table_html(self._cerrado_con_extra(), now=now)
+        # under the week it says it is an extra day (usability round 20, J5)
+        self.assertIn("Además, el lunes 21 de diciembre", html)
+        self.assertNotIn(">Lunes<", html)
+
+    def test_al_volver_de_un_cierre_largo_los_dias_siguen_siendo_de_la_semana(self):
+        m = self._cerrado_con_extra()
+        m["centros"][0]["franjas"] = [{"dias": [1, 3, 5], "desde": "08:00", "hasta": "12:00", "cada_min": 20}]
+        m["centros"][0]["excepciones"] = [{"tipo": "cerrado", "desde_fecha": "2026-11-30",
+                                            "hasta_fecha": "2026-12-08"}]
+        filas = site_doctor_schedule._schedule_lines(m, now=datetime.datetime(2026, 11, 30, 10, 0))
+        self.assertEqual([(f["fecha"], f["dias"]) for f in filas], [("", [1, 3, 5])])
+
+    def test_un_dia_extra_no_se_suma_a_una_semana_abierta(self):
+        m = self._cerrado_con_extra()
+        m["centros"][0]["excepciones"] = [{"tipo": "extra", "fecha": "2026-12-21", "desde": "08:00",
+                                            "hasta": "12:00", "cada_min": 20}]
+        filas = site_doctor_schedule._schedule_lines(m, now=datetime.datetime(2026, 11, 30, 10, 0))
+        # the week stays Tuesday; the extra Monday is said by its date, never as a weekly Monday
+        # (usability round 51, J1: an open week used to hide the extra day it books)
+        self.assertEqual(sorted((f["fecha"], f["dias"]) for f in filas), [("", [2]), ("2026-12-21", [1])])
+
+    def test_el_centro_lista_al_medico_que_atiende_ahi_con_su_servicio(self):
+        from app.patient_web import site_page_centers
+        profs = site_catalog._professionals()
+        visitas = site_page_centers._visiting_services("caps-ostende", profs)
+        self.assertEqual({k: v["id"] for k, v in visitas.items()}, {"dos-sedes": "medicina-general-ostende"})
+        # a doctor whose home is this center is not a visitor
+        self.assertEqual(site_page_centers._visiting_services("caps-valeria", profs), {})
+        html = site_page_centers._page_center("caps-ostende").decode("utf-8")
+        self.assertIn("Luis Rivas", html)
+        self.assertNotIn("Andrea Funes", html)
+
+    def test_el_centro_lista_a_quien_visita_aunque_su_casa_tenga_servicio_etiquetado(self):
+        """Usability round 11 J15: a cardiologist whose home hours are tagged
+        with the home center's Cardiología and whose hours at another center
+        carry no tag was on neither that center's page nor its Cardiología."""
+        from app.patient_web import site_page_centers, site_page_service
+        webdir = os.path.join(self._tmp, "webdata")
+        servicios = {"servicios": _SERVICIOS["servicios"] + [
+            {"id": "cardio-ostende", "nombre": "Cardiología", "centro": "caps-ostende",
+             "cluster": "cardiologia", "modo": "solicitud"},
+            {"id": "cardio-valeria", "nombre": "Cardiología", "centro": "caps-valeria",
+             "cluster": "cardiologia", "modo": "solicitud"},
+        ]}
+        medicos = {"medicos": _MEDICOS["medicos"] + [
+            {"id": "cardio-visita", "nombre": "Diana Sosa", "especialidad": "Cardiología",
+             "cluster": "cardiologia", "centro": "caps-ostende",
+             "centros": [
+                 {"centro": "caps-ostende", "franjas": [{"dias": [1], "desde": "08:00", "hasta": "10:00",
+                                                         "cada_min": 20, "servicio": "cardio-ostende"}]},
+                 {"centro": "caps-valeria", "franjas": [{"dias": [3], "desde": "08:00", "hasta": "10:00",
+                                                         "cada_min": 20}]},
+             ]},
+        ]}
+        for name, doc in (("servicios.json", servicios), ("medicos.json", medicos)):
+            with open(os.path.join(webdir, name), "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+        self._clear_caches()
+        profs = site_catalog._professionals()
+        visitas = site_page_centers._visiting_services("caps-valeria", profs)
+        self.assertEqual({k: v["id"] for k, v in visitas.items()}, {"cardio-visita": "cardio-valeria"})
+        svc = next(s for s in catalog.services() if s["id"] == "cardio-valeria")
+        doctors, _tagged = site_page_service.service_doctors(svc)
+        self.assertIn("cardio-visita", [m.get("id") for m in doctors])
+        # its home Cardiología keeps it too
+        home = next(s for s in catalog.services() if s["id"] == "cardio-ostende")
+        self.assertIn("cardio-visita", [m.get("id") for m in site_page_service.service_doctors(home)[0]])
+
+    def test_la_visita_reserva_la_cardiologia_de_ese_centro_y_no_la_que_ya_termino(self):
+        """Review of round 11: a differently named service of the visited
+        center is still found (the same name at home does not win), and hours
+        there that already ended bring nobody."""
+        from app.patient_web import site_page_centers
+        webdir = os.path.join(self._tmp, "webdata")
+        servicios = {"servicios": _SERVICIOS["servicios"] + [
+            {"id": "cardio-ostende", "nombre": "Cardiología", "centro": "caps-ostende",
+             "cluster": "cardiologia", "modo": "solicitud"},
+            {"id": "cardio-adultos-valeria", "nombre": "Consultorio de cardiología adultos",
+             "centro": "caps-valeria", "cluster": "cardiologia", "modo": "solicitud"},
+        ]}
+        medicos = {"medicos": _MEDICOS["medicos"] + [
+            {"id": "cardio-visita", "nombre": "Diana Sosa", "especialidad": "Cardiología",
+             "cluster": "cardiologia", "centro": "caps-ostende",
+             "centros": [
+                 {"centro": "caps-ostende", "franjas": [{"dias": [1], "desde": "08:00", "hasta": "10:00",
+                                                         "cada_min": 20}]},
+                 {"centro": "caps-valeria", "franjas": [{"dias": [3], "desde": "08:00", "hasta": "10:00",
+                                                         "cada_min": 20}]},
+             ]},
+            {"id": "cardio-fin", "nombre": "Pablo Iturre", "especialidad": "Cardiología",
+             "cluster": "cardiologia", "centro": "caps-ostende",
+             "centros": [
+                 {"centro": "caps-ostende", "franjas": [{"dias": [2], "desde": "08:00", "hasta": "10:00",
+                                                         "cada_min": 20}]},
+                 {"centro": "caps-valeria", "franjas": [{"dias": [4], "desde": "08:00", "hasta": "10:00",
+                                                         "cada_min": 20, "vigente_hasta": "2020-01-31"}]},
+             ]},
+        ]}
+        for name, doc in (("servicios.json", servicios), ("medicos.json", medicos)):
+            with open(os.path.join(webdir, name), "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+        self._clear_caches()
+        visitas = site_page_centers._visiting_services("caps-valeria", site_catalog._professionals())
+        self.assertEqual({k: v["id"] for k, v in visitas.items()}, {"cardio-visita": "cardio-adultos-valeria"})
 
     def test_las_filas_salen_ordenadas_por_dia_y_hora(self):
         filas = self._lineas("funes")
@@ -179,7 +304,7 @@ class AgendaConsultorioTestCase(unittest.TestCase):
     # ---- la tabla ------------------------------------------------------
 
     def test_distintos_consultorios_se_agrupan_y_linkean_al_servicio(self):
-        html = site_availability._schedule_table_html(site_doctors._doctor_by_id("funes"))
+        html = site_doctor_schedule._schedule_table_html(site_doctors._doctor_by_id("funes"))
         self.assertIn("Cuándo atiende", html)
         # The band names the service, never «Consultorio <service>» (review 2026-11-15).
         self.assertNotIn("Consultorio", html)
@@ -187,14 +312,14 @@ class AgendaConsultorioTestCase(unittest.TestCase):
         self.assertIn('href="/service/medicina-general"', html)
 
     def test_un_consultorio_comun_no_se_repite(self):
-        html = site_availability._schedule_table_html(site_doctors._doctor_by_id("sin-etiqueta"))
+        html = site_doctor_schedule._schedule_table_html(site_doctors._doctor_by_id("sin-etiqueta"))
         self.assertNotIn("Consultorio", html)
         self.assertNotIn("Medicina general", html)
         self.assertIn("CAPS Valeria del Mar", html)
         self.assertIn("Miércoles a viernes", html)
 
     def test_centro_comun_va_antes_de_sus_dias(self):
-        html = site_availability._schedule_table_html(site_doctors._doctor_by_id("dos-sedes"))
+        html = site_doctor_schedule._schedule_table_html(site_doctors._doctor_by_id("dos-sedes"))
         self.assertLess(html.index("CAPS Valeria del Mar"), html.index("Lunes"))
         self.assertLess(html.index("CAPS Ostende"), html.index("Jueves"))
 
@@ -205,28 +330,36 @@ class AgendaConsultorioTestCase(unittest.TestCase):
         se traduce: el mismo texto en los dos idiomas."""
         _, tok = i18n.bind_lang("en")
         try:
-            html = site_availability._schedule_table_html(site_doctors._doctor_by_id("funes"))
-            self.assertIn("8:00 – 12:00", html)
+            html = site_doctor_schedule._schedule_table_html(site_doctors._doctor_by_id("funes"))
+            self.assertIn("08:00–12:00", html)
             self.assertNotIn("08:00 a 12:00", html)
         finally:
             i18n.unbind(tok)
-        html = site_availability._schedule_table_html(site_doctors._doctor_by_id("funes"))
-        self.assertIn("8:00 – 12:00", html)
+        html = site_doctor_schedule._schedule_table_html(site_doctors._doctor_by_id("funes"))
+        self.assertIn("de 8 a 12", html)
         self.assertNotIn("08:00 a 12:00", html)
 
-    # ---- semana en bloques (diseño A, responsable del producto 2026-10-06) --------------
+    # ---- solo los días que atiende (responsable del producto 2026-11-16) ----
+    # «when he does not see patients, show nothing»: a closed day has no line, the same
+    # hours share one line, «Hoy» marks the line holding today.
 
     _MARTES = datetime.datetime(2026, 10, 6, 10, 0)
+    _JUEVES = datetime.datetime(2026, 10, 8, 10, 0)
 
-    def test_dias_seguidos_con_el_mismo_horario_son_un_bloque(self):
+    def test_solo_los_dias_que_atiende_tienen_linea(self):
         filas = [{"dias": [3], "desde": "08:00", "hasta": "14:00"},
                  {"dias": [4], "desde": "08:00", "hasta": "14:00"}]
-        bloques = site_schedule._week_blocks(filas, 1)
-        self.assertEqual([b["label"] for b in bloques],
-                         ["Lunes y martes", "Miércoles y jueves", "Viernes a domingo"])
-        self.assertEqual([len(b["pos"]) for b in bloques], [2, 2, 3])
-        self.assertEqual(bloques[1]["horas"], "8:00 – 14:00")
-        self.assertEqual(bloques[0]["horas"], "")
+        lineas = site_schedule._week_lines(filas, 1)
+        self.assertEqual([(li["label"], li["horas"]) for li in lineas],
+                         [("Miércoles y jueves", "de 8 a 14")])
+
+    def test_dias_no_seguidos_con_las_mismas_horas_comparten_linea(self):
+        filas = [{"dias": [1, 3, 5], "desde": "08:00", "hasta": "12:00"},
+                 {"dias": [2], "desde": "14:00", "hasta": "18:00"}]
+        lineas = site_schedule._week_lines(filas, 0)
+        self.assertEqual([(li["label"], li["horas"]) for li in lineas],
+                         [("Lunes, miércoles y viernes", "de 8 a 12"),
+                          ("Martes", "de 14 a 18")])
 
     def test_franjas_superpuestas_se_unen(self):
         """Caso real (Dra. Lorenzini, 2026-10-06): miércoles 08-14 y 10-12,
@@ -235,34 +368,66 @@ class AgendaConsultorioTestCase(unittest.TestCase):
                  {"dias": [3], "desde": "10:00", "hasta": "12:00"},
                  {"dias": [4], "desde": "08:00", "hasta": "12:00"},
                  {"dias": [4], "desde": "08:00", "hasta": "14:00"}]
-        bloques = site_schedule._week_blocks(filas, 1)
-        self.assertEqual(bloques[1]["label"], "Miércoles y jueves")
-        self.assertEqual(bloques[1]["horas"], "8:00 – 14:00")
+        lineas = site_schedule._week_lines(filas, 1)
+        self.assertEqual(len(lineas), 1)
+        self.assertEqual(lineas[0]["label"], "Miércoles y jueves")
+        self.assertEqual(lineas[0]["horas"], "de 8 a 14")
 
     def test_dos_tramos_separados_van_con_coma(self):
         self.assertEqual(site_schedule._day_hours_text([("08:00", "12:00"), ("16:00", "19:00")]),
-                         "8:00 – 12:00, 16:00 – 19:00")
+                         "de 8 a 12, de 16 a 19")
 
-    def test_hoy_completo_en_bloque_y_solo_hoy_en_dia_suelto(self):
-        filas = [{"dias": [2], "desde": "08:00", "hasta": "12:00"}]
-        solo = site_schedule._week_blocks(filas, 1)
-        self.assertEqual([b["hoy"] for b in solo if b["hoy"]], ["Hoy"])
-        junto = site_schedule._week_blocks(filas, 3)
-        self.assertEqual([b["hoy"] for b in junto if b["hoy"]], ["Hoy, jueves"])
+    def test_la_hora_lleva_dos_cifras_como_en_el_resto_del_sitio(self):
+        """Demo review 2026-11-16 (Dr. Wu, miércoles): the strip said
+        «de 9 a 12» while every client grid says «09:00»; the strip now
+        prints through format.hour_text, the twin of hours.mjs `hora`."""
+        self.assertEqual(site_schedule._day_hours_text([("09:00", "12:00")]), "de 9 a 12")
+        self.assertEqual(site_schedule._day_hours_text([("07:30", "09:15")]), "de 7:30 a 9:15")
+        filas = [{"dias": [3], "desde": "09:00", "hasta": "12:00"}]
+        self.assertEqual(site_schedule._week_lines(filas, 1)[0]["horas"], "de 9 a 12")
 
-    def test_la_tabla_marca_hoy_y_dice_no_atiende(self):
-        html = site_availability._schedule_table_html(site_doctors._doctor_by_id("funes"),
+    def test_hoy_solo_en_la_linea_que_tiene_el_dia_de_hoy(self):
+        filas = [{"dias": [1, 2, 3, 4, 5], "desde": "08:00", "hasta": "12:00"},
+                 {"dias": [6], "desde": "09:00", "hasta": "11:00"}]
+        martes = site_schedule._week_lines(filas, 1)
+        self.assertEqual([li["hoy"] for li in martes], ["Hoy", ""])
+        sabado = site_schedule._week_lines(filas, 5)
+        self.assertEqual([li["hoy"] for li in sabado], ["", "Hoy"])
+        domingo = site_schedule._week_lines(filas, 6)
+        self.assertEqual([li["hoy"] for li in domingo], ["", ""])
+
+    def test_la_tabla_marca_hoy_sin_pintar_dias_ni_decir_no_atiende(self):
+        html = site_doctor_schedule._schedule_table_html(site_doctors._doctor_by_id("funes"),
                                                  now=self._MARTES)
-        self.assertIn('<span class="mp-ag-hoy">Hoy</span>', html)
-        self.assertIn("No atiende", html)
-        self.assertIn("mp-ag-b--on", html)
+        self.assertEqual(html.count('<span class="mp-ag-hoy">Hoy</span>'), 1)
+        self.assertLess(html.index("Medicina general"), html.index("mp-ag-hoy"))
+        self.assertNotIn("No atiende", html)
+        self.assertNotIn("mp-ag-b", html)
+        for cerrado in ("Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"):
+            self.assertNotIn(cerrado, html)
+
+    def test_un_dia_sin_atencion_no_lleva_hoy(self):
+        html = site_doctor_schedule._schedule_table_html(site_doctors._doctor_by_id("funes"),
+                                                 now=self._JUEVES)
+        self.assertNotIn("mp-ag-hoy", html)
+
+    def test_cada_servicio_trae_sus_dias_y_horas_sin_encabezado_de_dia(self):
+        html = site_doctor_schedule._schedule_table_html(site_doctors._doctor_by_id("funes"),
+                                                       now=datetime.datetime(2026, 10, 6, 10, 0))
+        self.assertEqual(html.count('class="mp-ag-svc mp-ag-svc--named"'), 2)
+        self.assertLess(html.index("Anticoncepción"), html.index("Lunes"))
+        self.assertLess(html.index("Lunes"), html.index("Medicina general"))
+        self.assertLess(html.index("Medicina general"), html.index("Martes"))
+        self.assertIn('<span class="mp-ag-d">Martes</span>, '
+                      '<span class="mp-ag-h">de 8 a 12</span>', html)
+        self.assertNotIn("mp-ag-sub", html)
 
     def test_con_un_solo_centro_se_nombra_una_vez(self):
-        html = site_availability._schedule_table_html(site_doctors._doctor_by_id("funes"))
+        html = site_doctor_schedule._schedule_table_html(site_doctors._doctor_by_id("funes"))
         self.assertEqual(html.count("CAPS Valeria del Mar"), 1)
 
     def test_con_dos_centros_cada_uno_se_nombra_una_vez(self):
-        html = site_availability._schedule_table_html(site_doctors._doctor_by_id("dos-sedes"))
+        html = site_doctor_schedule._schedule_table_html(site_doctors._doctor_by_id("dos-sedes"))
         self.assertEqual(html.count("CAPS Ostende"), 1)
         self.assertEqual(html.count("CAPS Valeria del Mar"), 1)
 
@@ -343,7 +508,7 @@ class LugarEnElWizardTestCase(AgendaConsultorioTestCase):
         catalog.invalidate()
         site_base._CACHE.clear()
         lugar = site_availability._place_of(site_catalog._service_by_id("fono"))
-        self.assertEqual(lugar["lugar"], "Desarrollo Infantil · CAPS Ostende")
+        self.assertEqual(lugar["lugar"], "CAPS Ostende, Desarrollo Infantil")
         self.assertEqual(lugar["sede"], "Desarrollo Infantil")
         self.assertEqual(lugar["centro_nombre"], "CAPS Ostende")
 

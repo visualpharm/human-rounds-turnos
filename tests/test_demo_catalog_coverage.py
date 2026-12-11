@@ -39,7 +39,56 @@ class TestDemoCatalogCoverage(unittest.TestCase):
                if str(s.get("modo") or "").startswith("solicitud") and not pool.get(s["id"])]
         # The one deliberate gap: a study with no specialist at its centre
         # (tests/e2e/journey-j16 pins what the desk sees then).
-        self.assertEqual(sin, ["ecocardiograma-anexo"])
+        # The Zoonosis services have nobody in the PACK: their veterinarian is the row the demo
+        # seed adds (the test below).
+        self.assertEqual(sorted(sin), ["antirrabica-zoonosis", "castracion-gato-zoonosis",
+                               "castracion-perro-zoonosis", "ecocardiograma-anexo"])
+
+    def test_the_seeded_veterinarian_is_the_pool_of_the_castration_services(self):
+        """The request card of a castration said «No hay médicos de Castración…»: the pack had
+        neither the cluster nor the specialty that put the veterinarian in the pool (2026-11-27)."""
+        from unittest import mock
+        from app.patient_web import catalog
+        from app.modules.turnos import booking_queue
+        from scripts import seed_demo_all as sd
+        self.assertEqual(catalog._specialty_cluster("Veterinaria"), "zoonosis")
+        from app.patient_web import site_catalog
+        self.assertIn("zoonosis", [c.get("id") for c in site_catalog._clusters()])
+        con_ella = list(catalog.doctors()) + [sd._veterinaria_doc()]
+        with mock.patch.object(catalog, "doctors", lambda: con_ella):
+            pool = booking_queue._doctor_pool_by_service()
+        for sid in sd._CASTRACION.values():
+            self.assertEqual(pool[sid], [sd._VETERINARIA_ID], sid)
+        # and she is in no pool of the hospital
+        self.assertEqual([sid for sid, ids in pool.items()
+                          if sd._VETERINARIA_ID in ids and not sid.endswith("-zoonosis")], [])
+
+    def test_same_day_walkin_pool_never_works_outside_the_service_hours(self):
+        """The same-day slots of a walk-in service come from its doctors' windows:
+        the laboratory (Mon-Fri 7-10) offered «Sacar hoy» on a Saturday through a
+        technician with Saturday hours (2026-11-28)."""
+        import sys
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+        import generate_example_town_catalog as gen
+        from app.patient_web import catalog, site_catalog
+        from app.modules.turnos import schedule_policy
+        docs = list(catalog.doctors())
+        vistos = 0
+        for s in site_catalog._services():
+            if not (s.get("apertura_mismo_dia") and s.get("modo") in gen._NO_APPOINTMENT_MODES):
+                continue
+            dias_s, desde_s, hasta_s = gen._ventana_de_horario(s["horario"])
+            for m in docs:
+                if not schedule_policy.belongs(m, s, peers=docs):
+                    continue
+                vistos += 1
+                for c in m["centros"]:
+                    if c["centro"] != s["centro"]:
+                        continue
+                    for f in c["franjas"]:
+                        self.assertTrue(set(f["dias"]) <= set(dias_s), (s["id"], m["id"], f))
+                        self.assertTrue(desde_s <= f["desde"] and f["hasta"] <= hasta_s, (s["id"], m["id"], f))
+        self.assertGreater(vistos, 0)
 
     # A week with no exceptions in the pack: Sunday 8 … Saturday 14 November 2026.
     WEEK = [date(2026, 11, 8) + timedelta(days=n) for n in range(7)]
@@ -50,11 +99,11 @@ class TestDemoCatalogCoverage(unittest.TestCase):
         and the printed day sheet read (`agenda_print.day_windows`). The
         demo had 51 of 68 doctors disagree — Sánchez «domingo 9–12» on his
         page, Tuesday and Thursday in the agenda."""
-        from app.patient_web import catalog, site_availability
+        from app.patient_web import catalog, site_doctor_schedule
         from app.modules.turnos import agenda_print
         distintos = []
         for m in catalog.doctors():
-            filas = site_availability._schedule_lines(m)
+            filas = site_doctor_schedule._schedule_lines(m)
             for dia in self.WEEK:
                 semana = dia.isoweekday() % 7
                 # a set: the page has a row per office, so two services booked in the

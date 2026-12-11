@@ -45,11 +45,11 @@ class TestStaffResponseDocs(unittest.TestCase):
         cls.area = rm.area_operations(cls.schema, app_module.app)
 
     def test_the_area_is_read_from_the_schema(self):
-        self.assertEqual(len(self.area), 52)
+        self.assertEqual(len(self.area), 66)
         ops = {(method, path) for method, path, _o in self.area}
         for key in (("get", "/api/admin/requests"), ("post", "/api/admin/requests/{req_id}/approve"),
                     ("get", "/api/admin/patients"), ("get", "/api/admin/day-queue"),
-                    ("get", "/api/admin/doctor-profile")):
+                    ("get", "/api/admin/doctor-profile"), ("get", "/api/admin/dni-photo/{lectura}")):
             self.assertIn(key, ops)
         self.assertFalse(ops & rm.NOT_THIS_AREA)
 

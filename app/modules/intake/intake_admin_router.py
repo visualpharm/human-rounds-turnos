@@ -20,7 +20,8 @@ the auth check ahead of `_maybe_lang_switch`, a real behavior change.
   GET      /api/admin/intake/alerts/count
   GET      /api/admin/intake/alerts
   POST     /api/admin/intake/alerts/{aid}/ack
-  GET      /api/admin/intake/door/{code}             (poster; Jinja-rendered)
+  GET      /api/admin/intake/door/{code}             (poster; Jinja-rendered; `?format=pdf` — where the
+                                                      heavy-queue worker runs, the staff job `door.pdf`)
   POST     /api/admin/intake/door/{code}/regenerate
 
 `{aid}` is FastAPI's loosest path converter (any non-slash string), but the
@@ -36,7 +37,6 @@ from starlette.responses import Response
 from app.core import ai_register, api_body, db, deps, i18n, jinja_env, native_gate, site_identity
 from app.core.site_identity_router import _maybe_lang_switch
 from app.modules.intake import api_models, intake_admin
-from app.patient_web import catalog
 from app.modules.intake._native_support import (
     ApiError, gate, json_response, terminal_not_found_response,
 )
@@ -54,15 +54,14 @@ def _esc(value):
     return Markup(html.escape("" if value is None else str(value), quote=True))
 
 
-def _render_poster(doc, url, qr_svg, matricula=None):
-    especialidad = _esc(doc.get("especialidad"))
-    matricula = _esc(matricula)
+def _render_poster(doc, url, qr_svg):
     from markupsafe import Markup
     # qr_svg: SVG generado por el servidor (segno) — markup de confianza que
     # el template inyecta tal cual; Markup para que autoescape no lo rompa.
+    # The sheet is one headline and the QR (2026-11-29); the name is the title.
     return jinja_env.render(
         "modules/intake/door_poster.html", lang=i18n.active(),
-        nombre=_esc(doc.get("nombre")), especialidad=especialidad, matricula=matricula,
+        nombre=_esc(doc.get("nombre")),
         url=_esc(url), qr_svg=Markup(qr_svg) if qr_svg else "",
     ).rstrip("\n")
 
@@ -160,7 +159,10 @@ async def _alert_ack(request: Request, aid: str):
 
 async def _door_endpoint(request: Request, code: str, fmt: str | None = Query(
         None, alias="format", description="`pdf`: the poster as a PDF to print (only while the interview is "
-        "on for the doctor) instead of the HTML page", json_schema_extra={"enum": ["pdf"]})):
+        "on for the doctor) instead of the HTML page", json_schema_extra={"enum": ["pdf"]}), como: str | None = Query(
+        None, description="With `format=pdf`, `trabajo`: the panel asks how the PDF comes — `{\"directo\": true}` "
+        "(download this same URL) or, where the heavy-queue worker draws it, the staff job's id",
+        json_schema_extra={"enum": ["trabajo"]})):
     switch = await _maybe_lang_switch(request)
     if switch is not None:
         return switch
@@ -189,6 +191,14 @@ async def _door_endpoint(request: Request, code: str, fmt: str | None = Query(
     if fmt == "pdf":
         if not await run_in_threadpool(intake_admin.enabled_for, doc):
             return json_response({"error": "no encontrado"}, status=404)
+        # Where the heavy-queue worker runs, the staff job `door.pdf` draws it (core/admin_jobs.py) and the
+        # panel downloads it from /api/admin/trabajos/<id>/archivo.
+        from app.core import jobs
+        if jobs.queued_mode():
+            status, body = await run_in_threadpool(intake_admin.door_pdf_request, code, url, identity)
+            return json_response(body, status=status)
+        if como == "trabajo":
+            return json_response({"directo": True})
         try:
             pdf = await run_in_threadpool(intake_admin.door_poster_pdf, doc, url)
         except intake_admin.IntakeAdminError as exc:
@@ -198,8 +208,7 @@ async def _door_endpoint(request: Request, code: str, fmt: str | None = Query(
                         headers={"Content-Disposition": 'attachment; filename="%s"' % filename})
 
     qr_svg = await run_in_threadpool(intake_admin._qr_svg, url)
-    matricula = await run_in_threadpool(catalog.license_number, doc)
-    body = _render_poster(doc, url, qr_svg, matricula)
+    body = _render_poster(doc, url, qr_svg)
     return Response(content=body.encode("utf-8"), media_type="text/html; charset=utf-8")
 
 

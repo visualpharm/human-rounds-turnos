@@ -15,7 +15,20 @@
     if (c.recientes) pintar(c.recientes.newValue || []);
   });
 
+  // The whole name and DNI of a load that did not save, from session memory
+  // alone (never disk): the operator must find that turno by hand. Without
+  // them (the browser restarted) the reduced form stays.
+  var turnoDePintar = 0;
   function pintar(lista) {
+    // Two quick changes must not draw out of order: only the last one paints.
+    var mio = ++turnoDePintar;
+    chrome.storage.session.get({ dnis: {}, nombres: {} }).then(function (s) { return s; }, function () {
+      return { dnis: {}, nombres: {} };
+    }).then(function (s) { if (mio === turnoDePintar) dibujar(lista, s || {}); });
+  }
+
+  function dibujar(lista, memoria) {
+    var S = self.HRShared;
     var ol = document.getElementById("cargas");
     ol.textContent = "";
     // The three steps and the video are always one touch away. With nothing
@@ -35,7 +48,10 @@
       var li = document.createElement("li");
       var quien = document.createElement("span");
       quien.className = "quien";
-      quien.textContent = [fila.quien, fila.dni].filter(Boolean).join(" · ");
+      var entero = fila.estado === "error"
+        ? [S.nombreCompleto((memoria.nombres || {})[fila.id]), S.dniCompleto((memoria.dnis || {})[fila.id])].filter(Boolean)
+        : [];
+      quien.textContent = entero.length ? entero.join(" · ") : [fila.quien, fila.dni].filter(Boolean).join(" · ");
       var hora = document.createElement("span");
       hora.className = "hora";
       hora.textContent = fila.hora || "";

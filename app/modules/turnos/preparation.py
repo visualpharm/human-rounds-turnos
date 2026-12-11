@@ -88,11 +88,13 @@ def _best_match(texto_norm):
         return None
     best, best_len = None, 0
     for e in _studies():
+        if e.get("animales"):
+            continue  # a guide for animals (Zoonosis): a person's referral never names it
         for kw in e.get("match", []):
             k = ai_referral._norm(kw)
             if not k:
                 continue
-            hit = (k in texto_norm) or (len(texto_norm) <= 5 and texto_norm in k)
+            hit = prep_model.keyword_in(k, texto_norm) or (len(texto_norm) <= 5 and texto_norm in k)
             if hit and len(k) > best_len:
                 best, best_len = e, len(k)
     return best
@@ -141,6 +143,7 @@ def _signature(e):
     for clave, _titulo, _tono in prep_model.SECCIONES:
         if clave != "antes":
             firma[clave] = e.get(clave) or []
+    firma["orden"] = e.get("orden") or {}
     return json.dumps(firma, sort_keys=True, ensure_ascii=False)
 
 
@@ -192,7 +195,9 @@ def _care_href(matched, servicio_id=None):
         return f"/service/{quote(servicio_id)}"
     if not matched:
         return None
-    grupos = {site_studies._study_group(e.get("nombre")) for e in matched}
+    # The group is asked of the PACK-LANGUAGE name (the entry's own arrives translated).
+    canon = {r.get("id"): r.get("nombre") for r in site_catalog.canonical_rows("preparaciones")}
+    grupos = {site_studies._study_group(canon.get(e.get("id")) or e.get("nombre")) for e in matched}
     q = "laboratorio" if "Laboratorio" in grupos else (matched[0].get("nombre") or "")
     return "/?q=" + quote(q) if q else None
 
@@ -253,6 +258,15 @@ def _upload_order_page(qs):
 
     sub_hidden = " hidden" if not subtitle else ""
     contacto = _contact_html(centro)
+    # A service that books without an order: a way back to booking for the
+    # person who has none yet (usability round 16, J7). Outside #prep-host, so
+    # every redraw of the upload step keeps it.
+    sin_orden = ""
+    if servicio and servicio.get("id") and servicio.get("modo") not in prep_model.ORDER_MODES:
+        sin_orden = (
+            f'<p class="prep-sin-orden" style="margin:20px 0 0;font-size:var(--fs-body);">'
+            f'<a class="lnk" href="/service/{site_base._esc(servicio["id"])}/book">'
+            f'{site_base._esc(i18n.t_or("upload.no_order_yet", "No tengo la orden todavía", lang))}</a></p>')
 
     # AI down (daily cap exhausted / OpenRouter down): this assistant has NO
     # function without AI (it reads the referral and tells you which
@@ -262,17 +276,25 @@ def _upload_order_page(qs):
     # reviews.
     try:
         from app.ai import ai_health
-        ia_ok = ai_health.available()
+        ia_ok = ai_health.referral_reading_available()
     except Exception:  # noqa: BLE001
         ia_ok = True
     h1 = i18n.t_or("page.wizard.upload_order", "Subí tu orden", lang)
     if not ia_ok:
-        banner = i18n.t_or("upload.ai_down.banner",
-                            "El lector automático de órdenes no está disponible en este momento.", lang)
+        # Reading switched off for the installation (TURNOS_AI_REFERRAL_READING=0) is permanent, not
+        # "right now": the staff review every referral. An outage keeps the "right now" texts.
+        reading_off = not ai_referral.reading_enabled()
+        if reading_off:
+            banner = i18n.t_or("upload.reading_off.banner",
+                               "Este sitio no lee las órdenes automáticamente: una persona "
+                               "revisa cada una.", lang)
+        else:
+            banner = i18n.t_or("upload.ai_down.banner",
+                               "El lector automático de órdenes no está disponible en este momento.", lang)
         cuerpo = i18n.t_or(
             "upload.ai_down.body",
             "Podés sacar el turno igual: elegí el servicio, subí la orden en el paso "
-            "correspondiente y el hospital la revisa. No hace falta esperar.", lang)
+            "correspondiente y la revisa una persona. No hace falta esperar.", lang)
         cta = i18n.t_or("upload.ai_down.cta", "Ver servicios y sacar turno", lang)
         body = f"""
   {breadcrumb}
@@ -280,13 +302,16 @@ def _upload_order_page(qs):
   <p class="svc-sub" id="prep-sub"{sub_hidden}>{subtitle}</p>
   <div class="sec">
     <div class="wz-soft" style="color:var(--accent)">{site_base._esc(banner)}</div>
-    <p style="margin:14px 0 0;font-size:15px;color:var(--text-2);line-height:1.5;">
+    <p style="margin:14px 0 0;font-size:var(--fs-body);color:var(--text-2);line-height:1.5;">
       {site_base._esc(cuerpo)}</p>
     <p style="margin:16px 0 0;"><a class="lnk" href="/">{site_base._esc(cta)}</a></p>
   </div>
 """
         return site_shell._shell(
             f"{h1} | {theme.brand_name()}", "orden", body,
+            i18n.t_or("upload.reading_off.meta_desc",
+                      "Podés sacar el turno subiendo la orden: la revisa una persona.", lang)
+            if reading_off else
             i18n.t_or("upload.ai_down.meta_desc",
                       "El lector de órdenes no está disponible ahora. Podés sacar el turno subiendo la orden.",
                       lang),
@@ -306,13 +331,13 @@ def _upload_order_page(qs):
   {breadcrumb}
   <h1 class="h1" id="prep-title">{site_base._esc(h1)}</h1>
   <p class="svc-sub" id="prep-sub"{sub_hidden}>{subtitle}</p>
-  <!-- Reserved height: upload-order.js draws the step after the first
-       paint, and without this the whole body jumps when it appears.
-       `:empty` clears it as soon as there's content (see .lst-slot in
-       patient_web/site_*.py). -->
-  <style>#prep-host:empty{{min-height:420px}}</style>
-  <p data-ai-notice="order" style="font-size:16px;color:var(--text);">{site_base._esc(ai_register.notice("ai.notice.order"))}</p>
-  <div id="prep-host"></div>
+  <p data-ai-notice="order" style="font-size:var(--fs-body);color:var(--text);">{site_base._esc(ai_register.notice("ai.notice.order"))}</p>
+  <!-- The upload step as upload-order.mjs stepUpload() draws it: the page
+       opens on the zone, not on a reserved blank the module fills later and
+       the footer jumps over (no-flash, 2026-11-19). Until the module loads
+       the boot capture opens the chooser and keeps the file. -->
+  <div id="prep-host"><div class="sec">{site_listing._upload_zone_html(notice=False)}<div id="prep-ts" style="margin-top:16px;display:none;"></div><div id="prep-result"></div></div></div>
+  {sin_orden}
   <script id="prep-data" type="application/json">{data}</script>
   <script type="module" src="{static_fingerprint.url('platform/photo-zoom.mjs')}"></script>
   {site_listing._LISTING_SCRIPT}

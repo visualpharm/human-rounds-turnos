@@ -10,5 +10,7 @@
   "zoonosis.rodent_h": "Beuge durch Nagetiere übertragenen Krankheiten vor",
   "zoonosis.whatsapp_lead": "WhatsApp",
   "zoonosis.nota_default": "Dies ist ein städtischer Gesundheitsdienst — Termine für Haustiere werden nicht über dieses Portal vergeben.",
-  "zoonosis.landline": "Festnetztelefon"
+  "zoonosis.landline": "Festnetztelefon",
+  "zoonosis.nota_mesa": "Du kannst den Termin für die Kastration direkt hier im Namen des Besitzers anfragen: Wähle einfach deinen Hund oder deine Katze und den gewünschten Tag aus. Für alle anderen Anliegen schreibe uns bitte per WhatsApp oder rufe uns an.",
+  "zoonosis.book_cta": "Termin für Kastration anfragen"
 }

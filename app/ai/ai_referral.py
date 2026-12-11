@@ -12,7 +12,7 @@ decides whether to approve. Any network/parse failure => verdict
 'revision_manual', it never blocks the request.
 
 TURNOS_FAKE_AI=1 => deterministic result, no network (tests / CI).
-TURNOS_AI_MODEL   => model override (default: Gemini 3 Flash, 1 reading).
+TURNOS_AI_MODEL   => model override (default: GLM 5.3 Flash, 1 reading).
 """
 
 import os
@@ -23,16 +23,19 @@ import hashlib
 import base64
 import io
 import math
+import tempfile
 import threading
 import urllib.error
 from collections import Counter
 from datetime import datetime
 
 from app.ai import prompts
+from app.core import concurrency
 from app.core import config
 from app.core import paths
 from app.core import theme
 from app.ai import ai_client
+from app.core import scan_mask
 from app.core import text_fold
 from app.core import tz as _tz
 from app.core.text_fold import fold_words as _norm
@@ -40,7 +43,7 @@ from app.core.text_fold import fold_words as _norm
 _ART = _tz.tzinfo()  # installation timezone (zoneinfo, DST-safe — see tz.py)
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-# Gemini 3 Flash, a SINGLE reading (the product owner, 2026-07-19: "One reading with Gemini
+# GLM 5.3 Flash, a SINGLE reading (the product owner, 2026-07-19: "One reading with Gemini
 # Flash 3. That's it." — 3 passes tripled the cost per referral).
 from app.core.ai_policy import DEFAULT_MODEL
 # BACKUP model for when the main one fails on the key's quota (OpenRouter
@@ -67,6 +70,22 @@ def _fallback_model():
 def _any_api_key():
     """Profile-neutral "is inference configured" guard for legacy callers."""
     return ai_client.available()
+
+
+def reading_enabled():
+    """TURNOS_AI_REFERRAL_READING (on unless 0): off, no referral or studies file goes to the AI — not even
+    the simulated reading — and every upload waits for the desk's manual review."""
+    from app.core import settings
+    return settings.AiSettings.current().referral_reading
+
+
+_READING_OFF = "La lectura automática de órdenes está apagada en esta instalación: la revisa el personal."
+
+
+def reading_off_text():
+    """The reading-off note in the visitor's language (Spanish fallback = `_READING_OFF`)."""
+    from app.core import i18n
+    return i18n.t_or("ai.referral.reading_off", _READING_OFF, i18n.active())
 
 
 # ---- normalization / comparison -------------------------------------------
@@ -312,16 +331,27 @@ def _crop_blank_margins(image):
     return image.crop(box) if new_area <= old_area * 0.97 else image
 
 
-def _image_for_model(path, mime):
+def _image_for_model(path, mime, people=None, local=None):
     """(bytes, mime, metadata) normalized for Gemini, best-effort.
 
     Fixes EXIF, crops white margins and fits the image to a max of two 768px
     tiles. If Pillow can't open it, keeps the original: an optimization must
     never make a referral fail to arrive.
+
+    The identifiers of the patient are blacked out locally first
+    (scan_mask.py). `people` = what we know of the person, `local` receives what
+    the local OCR read before blacking it out (dni, paciente). If it cannot be
+    masked the installation's checkbox decides (scan_mask.send_anyway, ON by
+    default): the image goes as is — one log line, `local["sin_tapar"]` — or
+    scan_mask.MaskUnavailable (an OSError) is raised and the caller falls back
+    to manual review.
     """
     with open(path, "rb") as f:
         original = f.read()
     original_mime = mime or "image/jpeg"
+    masking = scan_mask.enabled()
+    if masking:
+        original, original_mime = scan_mask.mask_or_pass(original, original_mime, people, local, path)
     if "pdf" in original_mime.lower():
         return original, original_mime, None
     try:
@@ -372,22 +402,32 @@ def _image_for_model(path, mime):
         return original, original_mime, None
 
 
-def _pdf_to_png(pdf_path):
+# At most one pdftoppm per CPU, process-wide (patient uploads in up to 40 request threads): same rule as
+# tesseract's `scan_mask._OCR_SLOTS`; TURNOS_PDF_SLOTS overrides the number.
+_PDF_SLOTS = concurrency.subprocess_slots("TURNOS_PDF_SLOTS")
+
+
+def _pdf_to_png(pdf_path, workdir):
     """First page of the PDF to PNG, best-effort: pdftoppm (poppler, in the
     Docker image) or sips (macOS). Returns the PNG path or None (→ falls back
     to the file-part path and, if that fails, revision_manual — never
-    blocks)."""
+    blocks).
+
+    The page is a copy of the patient's document: it goes to `workdir`, a
+    throwaway directory of the caller (`tempfile.TemporaryDirectory`), never
+    next to the stored file — nothing else deletes it (retention and the
+    erasure remove only the one path the request points at, and the backup
+    would carry it away)."""
     import shutil
     import subprocess
-    out_base = pdf_path + ".page1"
+    out_base = os.path.join(workdir, os.path.basename(pdf_path) + ".page1")
     out_png = out_base + ".png"
-    if os.path.exists(out_png):
-        return out_png
     try:
         if shutil.which("pdftoppm"):
-            subprocess.run(["pdftoppm", "-png", "-scale-to", str(PX_PAGE),
-                            "-f", "1", "-l", "1", "-singlefile", pdf_path, out_base],
-                           check=True, capture_output=True, timeout=30)
+            with _PDF_SLOTS:
+                subprocess.run(["pdftoppm", "-png", "-scale-to", str(PX_PAGE),
+                                "-f", "1", "-l", "1", "-singlefile", pdf_path, out_base],
+                               check=True, capture_output=True, timeout=30)
         elif shutil.which("sips"):
             subprocess.run(["sips", "-s", "format", "png", pdf_path, "--out", out_png],
                            check=True, capture_output=True, timeout=30)
@@ -407,32 +447,33 @@ def _pdf_to_png(pdf_path):
 MAX_PDF_PAGES = 3
 
 
-def _pdf_pages(pdf_path, max_pages=MAX_PDF_PAGES):
+def _pdf_pages(pdf_path, workdir, max_pages=MAX_PDF_PAGES):
     """Up to `max_pages` pages of the PDF as PNG, in order. Returns [] if
     there's no converter (→ falls back to the file-part path). Only
     pdftoppm can do this; `sips` only converts the first page, so we fall
-    back to one there."""
+    back to one there. The pages go to `workdir` (see `_pdf_to_png`)."""
     import shutil
     import subprocess
     if not shutil.which("pdftoppm"):
-        uno = _pdf_to_png(pdf_path)
+        uno = _pdf_to_png(pdf_path, workdir)
         return [uno] if uno else []
     # Own prefix + "-N.png" glob: pdftoppm numbers pages as "<base>-1.png".
     # Careful shortening it — with base ".pg" the pattern ".pg*.png" also
     # matches the ".page1.png" that _pdf_to_png leaves behind, and a
     # duplicate page (or one from another run) would sneak into the list.
-    out_base = pdf_path + ".hoja"
+    out_base = os.path.join(workdir, os.path.basename(pdf_path) + ".hoja")
     try:
         # JPEG, not PNG: a 2000px scan comes out ~1.7MB as PNG and ~300KB as
         # JPEG. With two or three pages the PNG POST weighs several MB and
         # cuts itself off (BrokenPipe, seen here) — plus it costs more
         # tokens. For reading a referral, JPEG 85 is indistinguishable.
-        subprocess.run(["pdftoppm", "-jpeg", "-jpegopt", "quality=85",
-                        "-scale-to", str(PX_PAGE),
-                        "-f", "1", "-l", str(max_pages), pdf_path, out_base],
-                       check=True, capture_output=True, timeout=60)
+        with _PDF_SLOTS:
+            subprocess.run(["pdftoppm", "-jpeg", "-jpegopt", "quality=85",
+                            "-scale-to", str(PX_PAGE),
+                            "-f", "1", "-l", str(max_pages), pdf_path, out_base],
+                           check=True, capture_output=True, timeout=60)
     except Exception:  # noqa: BLE001
-        uno = _pdf_to_png(pdf_path)
+        uno = _pdf_to_png(pdf_path, workdir)
         return [uno] if uno else []
     import glob
     import re
@@ -593,6 +634,8 @@ def analyze_referral(orden_path, orden_mime, solicitud):
     (optional) 'especialidad' (requested service name, for comparison).
     Never raises: on any problem it returns verdict 'revision_manual'.
     """
+    if not reading_enabled():
+        return _manual(reading_off_text())
     if _env("TURNOS_FAKE_AI") == "1":
         return _fake_result(solicitud)
 
@@ -609,10 +652,19 @@ def analyze_referral(orden_path, orden_mime, solicitud):
         return _manual("No se pudo leer el archivo de la orden.")
 
     mime = orden_mime or "image/jpeg"
+    local = {}
+    masking = scan_mask.enabled()
+    if masking:
+        # same policy as the 3-pass path (the checkbox decides when it fails)
+        try:
+            raw, mime = scan_mask.mask_or_pass(raw, mime, _known_people(solicitud), local, orden_path)
+        except scan_mask.MaskUnavailable:
+            return _manual("No se pudieron ocultar los datos personales de la orden antes de analizarla: revisala a mano.")
     data_uri = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
     filename = os.path.basename(orden_path)
     model = _model()
-    content = _build_content(_prompt(), data_uri, mime, filename)
+    content = _build_content(_prompt() + (_MASK_NOTE if masking and not local.get("sin_tapar") else ""),
+                             data_uri, mime, filename)
 
     try:
         data = _call_openrouter(content, model, None)
@@ -636,7 +688,7 @@ def analyze_referral(orden_path, orden_mime, solicitud):
     if not leido:
         return _manual("No se pudo interpretar la lectura de la orden.", model)
 
-    result = _verdict_from(leido, solicitud, model)
+    result = _verdict_from(_apply_local(leido, local), solicitud, model)
     # real OpenRouter cost if present (for traceability, optional).
     try:
         cost = data.get("usage", {}).get("cost")
@@ -649,7 +701,7 @@ def analyze_referral(orden_path, orden_mime, solicitud):
 
 # ============================================================================
 # SINGLE reading (the product owner, 2026-07-19 — it used to be 3 passes at different
-# temperatures; a single Gemini 3 Flash reading is enough and costs a third).
+# temperatures; a single GLM 5.3 Flash reading is enough and costs a third).
 # The verdict and comparisons are still built IN CODE in _verdict_3pass, which
 # tolerates N readings — the name *_3pass stays for call-site compatibility,
 # but N is 1. This is the analysis the new wizard and the admin consume; the
@@ -752,7 +804,12 @@ def _manual_3pass(resumen, model="revision_manual", costo=0.0):
 # it's back. It's NOT a rejection nor "manual review": it's "not analyzed
 # yet".
 _PENDING_AI_SUMMARY = ("El análisis automático no está disponible en este momento. "
-                         "La orden quedó guardada y el hospital la revisa.")
+                         "La orden quedó guardada y la revisa una persona.")
+
+
+def reading_off_3pass():
+    """TURNOS_AI_REFERRAL_READING=0: not «pending» — nothing will reprocess it — but the desk's manual review."""
+    return _manual_3pass(reading_off_text())
 
 
 def pending_ai_3pass():
@@ -1082,6 +1139,49 @@ def _verdict_3pass(leidos, solicitud, model, costo):
     }
 
 
+# Added to the prompt when the image went through scan_mask: the model must not
+# read the black boxes as damage nor invent what is under them.
+_MASK_NOTE = (
+    "\n\nNOTA: los datos personales del paciente (nombre, DNI, telefono, email, "
+    "domicilio, fecha de nacimiento) estan tapados con rectangulos negros a "
+    "proposito, antes de enviarte la imagen. No es un dano del documento: no lo "
+    "marques como ilegible por eso. Deja paciente y dni en null; el resto "
+    "(medico, matricula, estudio o especialidad pedida, fecha, diagnostico, sello) "
+    "leelo normalmente."
+)
+
+
+def _known_people(solicitud):
+    """What we know of the person, to black it out of the scan: the request's
+    own fields plus the account (phone, email, address, birth date)."""
+    people = []
+    if isinstance(solicitud, dict):
+        people.append(solicitud)
+        dni = _digits(solicitud.get("dni"))
+        if dni:
+            try:
+                from app.core import db_accounts
+                acct = db_accounts.get_user(dni)
+                if isinstance(acct, dict):
+                    people.append(acct)
+            except Exception:  # noqa: BLE001 - a missing account only means less to hide
+                pass
+    return people
+
+
+def _apply_local(leido, local):
+    """The order's name/DNI were read LOCALLY (OCR before the blackout); they
+    replace what the model could not see, so the check against the request
+    keeps working without sending the identifiers out."""
+    if not isinstance(leido, dict) or not local:
+        return leido
+    if local.get("dni"):
+        leido["dni"] = local["dni"]
+    if local.get("paciente"):
+        leido["paciente"] = local["paciente"]
+    return leido
+
+
 def analyze_referral_3pass(orden_path, orden_mime, solicitud):
     """Analyzes the referral with 3 model readings and reconciles in code.
 
@@ -1095,6 +1195,8 @@ def analyze_referral_3pass(orden_path, orden_mime, solicitud):
     if not orden_path or not os.path.exists(orden_path):
         return _manual_3pass("No se adjuntó una orden para analizar.")
 
+    if not reading_enabled():
+        return _manual_3pass(reading_off_text())
     if _env("TURNOS_FAKE_AI") == "1":
         return _fake_result_3pass(solicitud)
 
@@ -1109,32 +1211,48 @@ def analyze_referral_3pass(orden_path, orden_mime, solicitud):
     # back of the same referral, and keeping only the first one lost the
     # stamp and signature.
     extras = []
-    if "pdf" in mime.lower():
-        pgs = _pdf_pages(orden_path)
-        if pgs:
-            # The converter returns JPEG; the single-page fallback, PNG.
-            orden_path = pgs[0]
-            mime = "image/png" if orden_path.lower().endswith(".png") else "image/jpeg"
-            extras = pgs[1:]
+    masking = scan_mask.enabled()
+    people = _known_people(solicitud) if masking else None
+    local = {}
+    # The pages of a PDF are copies of the patient's document: they live in a
+    # directory that goes away when the reading ends (see `_pdf_to_png`).
+    with tempfile.TemporaryDirectory(prefix="orden-pgs-") as workdir:
+        if "pdf" in mime.lower():
+            pgs = _pdf_pages(orden_path, workdir)
+            if pgs:
+                # The converter returns JPEG; the single-page fallback, PNG.
+                orden_path = pgs[0]
+                mime = "image/png" if orden_path.lower().endswith(".png") else "image/jpeg"
+                extras = pgs[1:]
 
-    try:
-        raw, mime, _image_meta = _image_for_model(orden_path, mime)
-    except OSError:
-        return _manual_3pass("No se pudo leer el archivo de la orden.")
-
-    data_uri = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
-    extra_uris = []
-    for pg in extras:
         try:
-            pg_mime = "image/png" if pg.lower().endswith(".png") else "image/jpeg"
-            pg_raw, pg_mime, _pg_meta = _image_for_model(pg, pg_mime)
-            extra_uris.append(f"data:{pg_mime};base64,"
-                              + base64.b64encode(pg_raw).decode("ascii"))
-        except OSError:  # a page that couldn't be read doesn't abort the analysis
-            pass
-    filename = os.path.basename(orden_path)
+            raw, mime, _image_meta = _image_for_model(orden_path, mime, people, local)
+        except scan_mask.MaskUnavailable:
+            return _manual_3pass("No se pudieron ocultar los datos personales de la orden antes de analizarla: revisala a mano.")
+        except OSError:
+            return _manual_3pass("No se pudo leer el archivo de la orden.")
+
+        data_uri = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+        extra_uris = []
+        for pg in extras:
+            pg_local = {}
+            try:
+                pg_mime = "image/png" if pg.lower().endswith(".png") else "image/jpeg"
+                pg_raw, pg_mime, _pg_meta = _image_for_model(pg, pg_mime, people, pg_local)
+                extra_uris.append(f"data:{pg_mime};base64,"
+                                  + base64.b64encode(pg_raw).decode("ascii"))
+                for k in ("dni", "paciente", "sin_tapar"):
+                    if not local.get(k) and pg_local.get(k):
+                        local[k] = pg_local[k]
+            except scan_mask.MaskUnavailable:
+                # a page we cannot hide never goes out, and neither do the others
+                return _manual_3pass("No se pudieron ocultar los datos personales de la orden antes de analizarla: revisala a mano.")
+            except OSError:  # a page that couldn't be read doesn't abort the analysis
+                pass
+        filename = os.path.basename(orden_path)
     model = _model()
-    content = _build_content(_prompt(), data_uri, mime, filename, extra_uris)
+    prompt = _prompt() + (_MASK_NOTE if masking and not local.get("sin_tapar") else "")
+    content = _build_content(prompt, data_uri, mime, filename, extra_uris)
 
     leidos, costo, hubo_svc = [], 0.0, False
     try:
@@ -1142,7 +1260,7 @@ def analyze_referral_3pass(orden_path, orden_mime, solicitud):
         costo += cost or 0.0
         hubo_svc = svc
         if leido:
-            leidos.append(leido)
+            leidos.append(_apply_local(leido, local))
     except Exception:  # noqa: BLE001
         pass
 
@@ -1157,7 +1275,7 @@ def analyze_referral_3pass(orden_path, orden_mime, solicitud):
             costo += cost or 0.0
             hubo_svc = hubo_svc or svc
             if leido:
-                return _verdict_3pass([leido], solicitud, fb, costo)
+                return _verdict_3pass([_apply_local(leido, local)], solicitud, fb, costo)
         # If the failure was a SERVICE error (cap/network/5xx) or ai_health
         # already marked it down, the referral stays 'pendiente_ia' — it
         # gets reprocessed once the AI is back, instead of going to "manual
@@ -1221,6 +1339,8 @@ def read_studies(orden_path, orden_mime, context=None):
     which treats it as "couldn't read it" — never as a rejection).
     """
     context = context or {}
+    if not reading_enabled():
+        return _read_studies_failure()
     if _env("TURNOS_FAKE_AI") == "1":
         return _fake_read_studies(context)
 
@@ -1231,18 +1351,21 @@ def read_studies(orden_path, orden_mime, context=None):
         return _read_studies_failure()
 
     mime = orden_mime or "image/jpeg"
-    if "pdf" in mime.lower():
-        png = _pdf_to_png(orden_path)
-        if png:
-            orden_path, mime = png, "image/png"
+    # The page of a PDF is a copy of the patient's document: it goes away with
+    # this directory, never stays beside the stored order (see `_pdf_to_png`).
+    with tempfile.TemporaryDirectory(prefix="orden-pgs-") as workdir:
+        if "pdf" in mime.lower():
+            png = _pdf_to_png(orden_path, workdir)
+            if png:
+                orden_path, mime = png, "image/png"
 
-    try:
-        raw, mime, _image_meta = _image_for_model(orden_path, mime)
-    except OSError:
-        return _read_studies_failure()
+        try:
+            raw, mime, _image_meta = _image_for_model(orden_path, mime)
+        except OSError:
+            return _read_studies_failure()
+        filename = os.path.basename(orden_path)
 
     data_uri = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
-    filename = os.path.basename(orden_path)
     content = _build_content(prompts.text("orden_estudios"), data_uri, mime,
                              filename)
 

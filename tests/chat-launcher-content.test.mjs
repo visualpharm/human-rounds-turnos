@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 
 const widget = readFileSync(new URL("../static/platform/chat-widget.mjs", import.meta.url), "utf8");
 const boot = readFileSync(new URL("../templates/_chat_bootstrap.html", import.meta.url), "utf8");
-const MENU_RULE = "body:has(#stznav.open) #stz-chat-launcher:not(.stzc-booking-inline){display:none;}";
+const MENU_RULE = "body:has(#stznav.open) #stz-chat-launcher{display:none;}";
 
 test("the open site menu hides the floating button, before and after the widget loads", () => {
   assert.ok(boot.includes(MENU_RULE), "bootstrap CSS lacks the menu-open rule");
@@ -18,7 +18,7 @@ test("the open site menu hides the floating button, before and after the widget 
 
 test("the button steps aside for any content under it, measured by line boxes", () => {
   assert.doesNotMatch(widget, /LAUNCHER_ASIDE_ROWS/, "the old fixed row list is back");
-  assert.match(widget, /function contentUnder\(r\)/);
+  assert.match(widget, /function contentUnder\(box\)/);
   assert.match(widget, /elementsFromPoint/);
   assert.match(widget, /range\.getClientRects\(\)/);
   assert.match(widget, /ASIDE_MEDIA = \/\^\(IMG\|SVG/);

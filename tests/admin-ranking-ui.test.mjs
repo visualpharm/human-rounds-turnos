@@ -16,28 +16,29 @@ const app = readFileSync(join(ROOT, 'static', 'root', 'admin-app.js'), 'utf8');
 test('la lista de pacientes tiene columna de asistencia y se puede ordenar por ella', () => {
   // Un ranking que no se puede ordenar no es un ranking.
   assert.match(pac, /key:\s*"ranking",\s*label:\s*T\("admin\.queue\.patients\.col\.attendance",\s*null,\s*"Asistencia"\)/);
-  assert.match(pac, /th\[data-sort\]/);
-  assert.match(pac, /aria-sort=/);
+  // La cabecera (data-sort, aria-sort) es la única del panel.
+  assert.match(pac, /Filters\.headHtml\(activas, ORDEN\)/);
+  assert.match(pac, /Filters\.sortKeyOf\(e\)/);
 });
 
 test('ordenar también funciona con teclado', () => {
   // La mesa de admisión incluye a una persona que usa lector de pantalla:
   // ordenar sólo con el mouse la deja afuera de la columna.
+  // Enter y Espacio los decide la cabecera única (Filters.sortKeyOf).
   assert.match(pac, /keydown/);
-  assert.match(pac, /e\.key !== "Enter" && e\.key !== " "/);
+  assert.match(pac, /ordenarPor\(Filters\.sortKeyOf\(e\)\)/);
 });
 
 test('sin historial no se muestra número', () => {
   // El puntaje de quien no tiene historia es el promedio del hospital. Verlo
   // repetido en veinte filas se lee como veinte notas puestas a gente que
   // todavía no hizo nada.
-  // Ahora la asistencia son tres barras sin número en la celda: sin historia no
-  // hay barra llena (BARRAS no tiene nivel) y el globo lo dice con palabras.
+  // Ahora la asistencia son las tres barras del panel sin número en la celda:
+  // sin historia no hay nivel (Forecast.level) y el globo lo dice con palabras.
   assert.ok(!/pat-rank-n/.test(pac), 'la celda ya no escribe el porcentaje');
-  assert.match(pac, /var llenas = BARRAS\[r\.nivel\] \|\| 0;/);
-  // Y sin barra llena no se dibuja nada (2026-11-05): tres barras vacías en
+  // Y sin nivel no se dibuja nada (2026-11-05): tres barras vacías en
   // la mitad de las filas eran un «nada» repetido.
-  assert.match(pac, /var llenas = BARRAS\[r\.nivel\] \|\| 0;\n\s*if \(!llenas\) return "";/);
+  assert.match(pac, /if \(!Forecast\.level\(r\)\) return "";\n\s*return Forecast\.barsHtml\(r, T, \{ cls: "pat-bars", title: rankTitulo\(r\), none: "" \}\);/);
   assert.match(pac, /if \(r\.sin_historial\) return T\("admin\.queue\.patients\.no_attendance_history"/);
 });
 
@@ -61,11 +62,20 @@ test('el ranking se calcula en el server, no en el cliente', () => {
   assert.ok(!/PRIOR/.test(pac), 'el prior no vive en el cliente');
 });
 
-test('Pacientes de hoy no tiene columnas Historial ni Asistencia: las barras van junto al nombre', () => {
-  // Product owner, 2026-10-26: «show the prognosis as the bars»; 2026-11-09: next to
-  // the name, like a phone's signal, and Atendió / No vino only in the card.
-  assert.doesNotMatch(cola, /key:\s*"(?:historial|asistencia)"/);
-  assert.match(cola, /'<span class="queue-pat-line">' \+ pac \+ historialBarrasHtml\(t\)/);
+test('Pacientes de hoy: las barras del historial tienen su columna; Atendió / No vino siguen en la ficha', () => {
+  // Product owner, 2026-10-26: «show the prognosis as the bars»; 2026-11-09:
+  // Atendió / No vino only in the card; 2026-11-28: the bars in a column of
+  // their own («his attendance rating»), never a choice in the gear.
+  assert.doesNotMatch(cola, /key:\s*"historial"/);
+  assert.match(cola, /\{ key: "asistencia", [^}]*fija: true \}/);
+  const celda = /function barrasCellHtml\(t\) \{[\s\S]*?\n  \}/.exec(cola);
+  assert.ok(celda, 'barrasCellHtml existe');
+  // 2026-11-29: the column exists only without the arrival column; with the
+  // arrival, the bars live in its cell (llegadaCellHtml), whose export keeps the line.
+  assert.match(celda[0], /data-export="' \+ esc\(Forecast\.patientLine\(t\.ranking, T\)\)/);
+  assert.match(cola, /barras \? Forecast\.patientLine\(t\.ranking, T\) : ""/);
+  assert.doesNotMatch(celda[0], /data-valor|botonesHtml|marcadoHtml/);
+  assert.doesNotMatch(cola, /pac \+ historialBarrasHtml\(t\)/);
 });
 
 test('en la cola el historial se dibuja con barras de la pieza compartida; el número no se pinta', () => {
@@ -82,8 +92,11 @@ test('tres bandas en todas las listas: «Suele venir» no se ofrece y un filtro 
   const pac = readFileSync(join(ROOT, 'static/platform/admin-patients.mjs'), 'utf8');
   const mis = readFileSync(join(ROOT, 'static/platform/admin-my-appointments.mjs'), 'utf8');
   for (const src of [pac, mis, cola]) assert.doesNotMatch(src, /suele-venir"\s*[:,]|usually_comes/);
-  const bandas = /BANDAS = \[([\s\S]*?)\];/.exec(pac);
-  assert.ok(bandas, 'la lista del filtro existe');
-  assert.deepEqual([...bandas[1].matchAll(/\["([a-z-]+)"/g)].map(x => x[1]), ['viene-siempre', 'falta-a-veces', 'falta-seguido', 'sin-historial']);
+  // The filter's choices are the bars' own bands (attendance-forecast.mjs bandOptions).
+  assert.match(pac, /BANDAS = Forecast\.bandOptions\(T\)\.map\(/, 'la lista del filtro sale de la pieza compartida');
+  const forecast = readFileSync(join(ROOT, 'static/platform/attendance-forecast.mjs'), 'utf8');
+  const slugs = [...forecast.matchAll(/slug: "([a-z-]+)"/g)].map(x => x[1]);
+  assert.deepEqual(slugs, ['viene-siempre', 'falta-a-veces', 'falta-seguido', 'sin-historial']);
+  assert.match(forecast, /return BANDS\.concat\(\[NO_HISTORY\]\)\.map\(/);
   assert.match(pac, /if \(FILTROS\.banda === "suele-venir"\) FILTROS\.banda = "viene-siempre";/);
 });

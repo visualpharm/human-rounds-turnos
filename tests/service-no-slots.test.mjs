@@ -29,6 +29,10 @@ function el() {
     addEventListener(type, fn) { listeners[type] = fn; },
     fire(type) { listeners[type] && listeners[type]({ target: this }); },
     focus() { this.focused = true; },
+    // the button rests in the off look until the case has words (round 12)
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    removeAttribute(k) { delete this.attrs[k]; },
   };
 }
 
@@ -41,6 +45,7 @@ function chatStub(palabras, token = "tok") {
     focused: false, terminado: 0, token,
     activo: () => true, focus() { this.focused = true; },
     palabras: () => palabras, terminar() { this.terminado += 1; },
+    plazo: () => (/ · (Esta semana)$/.exec(palabras) || [])[1] || null,
   };
 }
 
@@ -53,7 +58,7 @@ function run(apiPayload, { mode = "turno", catalog = {}, chat = null } = {}) {
       ctx.wiz.casoChatToken = chat.token;
       return chat;
     },
-    wiz: {}, MODE: mode, Dates, Format, sub: "", advanced: 0, SUB_EL: null,
+    wiz: {}, MODE: mode, CAMBIO: "", Dates, Format, sub: "", advanced: 0, SUB_EL: null,
     host: { innerHTML: "" },
     T: (k, v, f) => I18n.t(k, v, f),
     esc: (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])),
@@ -126,7 +131,7 @@ test("option 2: the case is required without an order, then travels as wiz.caso"
   const { ctx, els } = run(payload);
   els["#wz-horario-next"].fire("click");
   assert.equal(ctx.advanced, 0);
-  assert.equal(els["#wz-caso-msg"].textContent, "Escribí tu caso para que el hospital lo evalúe.");
+  assert.equal(els["#wz-caso-msg"].textContent, "Escribí tu caso para que lo podamos evaluar.");
   assert.ok(els["#wz-caso"].focused);
   els["#wz-caso"].value = "  Tengo un control post operatorio la semana que viene.  ";
   els["#wz-horario-next"].fire("click");
@@ -152,7 +157,7 @@ test("the conversation: Continuar asks for an answer, then sends the patient's w
   assert.notEqual(first.els["#wz-caso"].hidden, false, "the plain box stays hidden while the chat runs");
   first.els["#wz-horario-next"].fire("click");
   assert.equal(first.ctx.advanced, 0);
-  assert.equal(first.els["#wz-caso-msg"].textContent, "Contestá en la conversación para que el hospital evalúe tu caso.");
+  assert.equal(first.els["#wz-caso-msg"].textContent, "Contestá en la conversación para que podamos evaluar tu caso.");
   assert.ok(vacio.focused);
   assert.equal(vacio.terminado, 0);
 
@@ -163,6 +168,8 @@ test("the conversation: Continuar asks for an answer, then sends the patient's w
   assert.equal(ctx.advanced, 1);
   assert.equal(ctx.wiz.caso, "Tengo resultados para mostrar · Esta semana");
   assert.equal(ctx.wiz.casoChat, "tok-1");
+  // the timing she tapped travels to «Pediste» (round 15, J2)
+  assert.equal(ctx.wiz.preferencia, "Cualquier horario · Esta semana");
   assert.equal(respondido.terminado, 1, "the summary is computed once, on leaving the step");
   assert.match(src, /if \(!wiz\.slotDia && wiz\.sinTurno && wiz\.casoChat\) payload\.caso_chat = wiz\.casoChat;/);
 });
@@ -227,4 +234,34 @@ test("submit sends the case only for a slotless request, and the desk renders ev
   assert.match(src, /if \(!wiz\.slotDia && wiz\.sinTurno && wiz\.caso\) payload\.caso = wiz\.caso;/);
   const admin = readFileSync(new URL("../static/platform/admin-solicitudes.mjs", import.meta.url), "utf8");
   assert.match(admin, /d\.pide\.slice\(2\)\.map/);
+});
+
+/* Usability round 14, J5: «Contanos tu caso» on a no-slots band opened
+   «Subí tu orden» first. The band now opens ?slots=1 (the case first) and,
+   once the case is written, the referral step offers «Seguir sin la orden»
+   (to the account, the request goes as it is) instead of the «you need an
+   order» remedy. */
+test("round 14: after a written case the referral is optional", () => {
+  const fStart = src.indexOf("    function casoSinOrden() {");
+  const fEnd = src.indexOf("\n    }\n", fStart) + "\n    }\n".length;
+  const ctx = { MODE: "orden", wiz: {} };
+  vm.createContext(ctx);
+  vm.runInContext(src.slice(fStart, fEnd), ctx);
+  const casoSinOrden = vm.runInContext("casoSinOrden", ctx);
+  assert.equal(casoSinOrden(), false, "no case yet: the order step is the usual one");
+  ctx.wiz.sinTurno = true; ctx.wiz.caso = "Me falta el aire hace una semana";
+  assert.equal(casoSinOrden(), true);
+  ctx.wiz.token = "t";
+  assert.equal(casoSinOrden(), false, "an uploaded order is no longer skipped");
+  ctx.wiz.token = null; ctx.MODE = "turno";
+  assert.equal(casoSinOrden(), false);
+
+  const orden = src.slice(src.indexOf("    function stepOrden() {"), src.indexOf("    function ordenPrep() {"));
+  assert.match(orden, /casoSinOrden\(\)\s*\n?\s*\/\/[^\n]*\n[^\n]*\n\s*\? '<a class="wz-altcard" id="wz-sinorden"/);
+  assert.match(orden, /sinOrden\.addEventListener\("click", function \(e\) \{ e\.preventDefault\(\); stepCuenta\(\); \}\)/);
+});
+
+test("round 14: the calendar names the first greyed day and when it opens (J2)", () => {
+  assert.match(src, /m\.siguiente && m\.siguiente\.texto \? '<p class="wz-calendar-next">' \+ esc\(m\.siguiente\.texto\)/);
+  assert.match(src, /\.wz-calendar-next\{[^}]*font-size:var\(--fs-body\);[^}]*color:var\(--text\);/);
 });

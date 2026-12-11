@@ -36,6 +36,7 @@ async function fixture(t) {
     querySelector() { return null; },
     closest(selector) { return selector === '.cnt-table-wrap' ? medium : selector.startsWith('section') ? { id: 'screen' } : null; },
     matches: selector => selector === '#owned',
+    hasAttribute: () => false,
   };
   const fonts = Object.assign(events(), { forEach() {} });
   const document = Object.assign(events(), {
@@ -75,7 +76,11 @@ async function fixture(t) {
   // Import the unchanged complete production ES module; no rewritten exports.
   const mod = await import(new URL(`../static/platform/admin-table.mjs?disposal=${++sequence}`, import.meta.url));
   return {
-    mod, table, window, document, frames, observers, writes,
+    mod, table, window, document, frames, writes,
+    // The engine's module-wide list-width observer (table-or-card switch) watches the
+    // `.cnt-table-wrap`s it finds — none in this fixture — so the observers that observe
+    // something are the instance's own medium observers.
+    get observers() { return observers.filter(o => o.target); },
     create() { return mod.crear({ clave: 'owned', selector: '#owned', tablas: () => [table],
       cols: () => headers.map((h, i) => ({ key: String(i), min: 20, resizable: false })) }); },
     flushFrames() { const work = [...frames.values()]; frames.clear(); work.forEach(fn => fn()); },

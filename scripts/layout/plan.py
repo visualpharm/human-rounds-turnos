@@ -101,6 +101,7 @@ FROZEN_STRINGS = frozenset({
     "connectors.hsi.hsi_sync.tick",
     "notifications.reminders.sweep",
     "ai.chart_summary.pregen_sweep",
+    "ai.health.reprocess_pending",
     "worker.maintenance.remove_old_jobs",
     "worker.maintenance.retry_stalled_jobs",
     "worker.maintenance.hsi_sync_watchdog",

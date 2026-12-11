@@ -68,13 +68,13 @@ export function aptoPorEdad(servicio, edad) {
   var e = _edadObj(servicio);
   if (e.min != null && edad < e.min) {
     var motivoMin = (e.min === 1)
-      ? T("intake.age.min_or_more_one", { n: e.min }, "es para personas de " + e.min + " años o más")
+      ? T("intake.age.min_or_more_one", { n: e.min }, "es para personas de " + e.min + " año o más")
       : T("intake.age.min_or_more_other", { n: e.min }, "es para personas de " + e.min + " años o más");
     return { ok: false, motivo: motivoMin };
   }
   if (e.max != null && edad > e.max) {
     var motivoMax = (e.max === 1)
-      ? T("intake.age.max_up_to_one", { n: e.max }, "es para chicos de hasta " + e.max + " años")
+      ? T("intake.age.max_up_to_one", { n: e.max }, "es para chicos de hasta " + e.max + " año")
       : T("intake.age.max_up_to_other", { n: e.max }, "es para chicos de hasta " + e.max + " años");
     return { ok: false, motivo: motivoMax };
   }

@@ -259,7 +259,8 @@ class TestTema(unittest.TestCase):
         self.assertTrue(hasattr(notifications, "_accent"))
 
     # ---- per-theme avatar tokens -----------------------------------------------
-    # The initials circles (.lst-av--N, .mp-av--N, .avx--N, .cnt-foto-av--N)
+    # The panel's initials circles (.avx--N, .cnt-foto-av--N; the patient
+    # site paints one neutral --av-ph circle since 2026-11-30)
     # and the My-account rail avatar read var(--avN-*) / var(--av-hero-*) from
     # human-rounds.css. If a theme block loses these tokens, that theme inherits
     # the other one's palette — this test requires the full set in EACH theme

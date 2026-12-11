@@ -11,12 +11,14 @@ This router is the only HTTP path to `_process_core`.
 "turnos"))` gates the router, same as before.
 
   POST /api/ocr-dni
+  GET  /api/ocr-dni/{lectura}   the reading as a background job (`dni.read`)
 
 No session required (this runs BEFORE registration) — Turnstile + fair-use
 + `ai_health.available()` all still run from inside `_process_core()`,
-unchanged."""
+unchanged. The poll needs only the token the upload answered."""
 
 from fastapi import APIRouter, Depends, Request
+from starlette.concurrency import run_in_threadpool
 
 from app.core import api_body, deps
 from app.cuentas import api_models, ocr_dni
@@ -36,5 +38,12 @@ async def _ocr_dni_endpoint(
     return result.to_response()
 
 
+async def _ocr_dni_state_endpoint(lectura: str):
+    result = await run_in_threadpool(ocr_dni.state_core, lectura)
+    return result.to_response()
+
+
 router.add_api_route("/api/ocr-dni", _ocr_dni_endpoint, methods=["POST"],
                      openapi_extra=api_body.docs(post=(api_models.OcrDniIn, api_models.OcrDniOut)))
+router.add_api_route("/api/ocr-dni/{lectura}", _ocr_dni_state_endpoint, methods=["GET"],
+                     openapi_extra=api_body.docs(get=(None, api_models.OcrDniOut)))

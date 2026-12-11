@@ -118,13 +118,13 @@ class TestDayQueueEvents(DbCase):
         self.assertIs(type(got), int)
         self.assertEqual(got, max(r["id"] for r in _sql("SELECT id FROM day_queue_events")))
 
-    def test_events_after_the_cursor_in_id_order_with_the_five_columns(self):
+    def test_events_after_the_cursor_in_id_order_with_the_routing_columns(self):
         self._events(4)
         ids = [r["id"] for r in _sql("SELECT id FROM day_queue_events ORDER BY id")]
         got = db_slots.day_queue_events_after(ids[1])
         self.assertEqual([e["id"] for e in got], ids[2:])
-        self.assertEqual(list(got[0]), ["id", "appointment_day", "center_slug",
-                                        "assigned_doctor_id", "assigned_doctor"])
+        self.assertEqual(list(got[0]), ["id", "appointment_day", "appointment_at", "center_slug",
+                                        "assigned_doctor_id", "assigned_doctor", "day", "revision"])
         self.assertEqual(got[0]["center_slug"], "c2")
         self.assertEqual(got[0]["assigned_doctor_id"], "d2")
         self.assertEqual(got[0]["assigned_doctor"], "Doc 2")
@@ -159,12 +159,258 @@ class TestDayQueueEvents(DbCase):
         self.assertEqual(len(db_slots.day_queue_events_after(0)), 128)
         self.assertEqual(len(db_slots.day_queue_events_after(0, limit=100000)), 512)
 
+    def _age(self, days, ids):
+        _sql("UPDATE day_queue_events SET created = now() - %s * interval '1 day' WHERE id = ANY(%s)",
+             (days, list(ids)))
+
+    def test_purge_drops_only_the_notices_older_than_the_window(self):
+        self._events(4)
+        ids = [r["id"] for r in _sql("SELECT id FROM day_queue_events ORDER BY id")]
+        self._age(3, ids[:2])
+        self._age(1, ids[2:3])
+        self.assertEqual(db_slots.purge_old_day_queue_events(days=2), 2)
+        self.assertEqual([r["id"] for r in _sql("SELECT id FROM day_queue_events ORDER BY id")], ids[2:])
+        self.assertEqual(db_slots.purge_old_day_queue_events(days=2), 0)   # a re-run deletes nothing new
+
+    def test_purge_is_bounded_and_takes_the_oldest_first(self):
+        self._events(5)
+        ids = [r["id"] for r in _sql("SELECT id FROM day_queue_events ORDER BY id")]
+        self._age(5, ids)
+        self.assertEqual(db_slots.purge_old_day_queue_events(days=2, limit=3), 3)
+        self.assertEqual([r["id"] for r in _sql("SELECT id FROM day_queue_events ORDER BY id")], ids[3:])
+
+    def test_the_cursor_keeps_counting_after_a_purge(self):
+        # A feed that reconnects with an id the purge removed only reads newer rows: ids never reuse.
+        stale_cursor = db_slots.day_queue_event_high_water()
+        self._events(2)
+        old = [r["id"] for r in _sql("SELECT id FROM day_queue_events")]
+        self._age(5, old)
+        self._events(1)
+        young = [r["id"] for r in _sql("SELECT id FROM day_queue_events")
+                 if r["id"] not in old]
+        last = db_slots.day_queue_event_high_water()
+        self.assertEqual(db_slots.purge_old_day_queue_events(days=2), 2)
+        # A cursor from before the purged rows skips the gap and reads the survivor only.
+        self.assertEqual([r["id"] for r in db_slots.day_queue_events_after(stale_cursor)], young)
+        self.assertEqual(db_slots.day_queue_events_after(last), [])
+        self._events(1)
+        self.assertGreater(db_slots.day_queue_events_after(last)[0]["id"], last)
+
     def test_null_optional_columns_are_returned_as_none(self):
         _insert("day_queue_events", appointment_day=date(2030, 2, 2))
         row = db_slots.day_queue_events_after(0)[0]
         self.assertIsNone(row["center_slug"])
         self.assertIsNone(row["assigned_doctor_id"])
         self.assertIsNone(row["assigned_doctor"])
+
+
+# ---- day revisions (Alembic 0047) -------------------------------------------------------
+
+class TestDayRevision(DbCase):
+    """Every write of an appointment raises the revision of its local day, in the
+    same transaction; «Pacientes de hoy» never applies an answer below the one it
+    shows."""
+
+    def setUp(self):
+        super().setUp()
+        _sql("TRUNCATE day_queue_revisions")
+
+    def test_a_day_nobody_wrote_is_zero_and_a_bad_day_too(self):
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 0)
+        for bad in (None, "", "mañana", "2032-13-40"):
+            with self.subTest(bad=bad):
+                self.assertEqual(db_slots.day_revision(bad), 0)
+
+    def test_insert_update_and_delete_each_raise_it_a_no_op_update_does_not(self):
+        at = _art(2032, 6, 1, 10)
+        sid = _req(estado="aprobada", turno=at)
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 1)
+        _sql("UPDATE booking_requests SET attendance = 'presente' WHERE id = %s", [sid])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 2)
+        _sql("UPDATE booking_requests SET status = status WHERE id = %s", [sid])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 2)
+        _sql("DELETE FROM booking_requests WHERE id = %s", [sid])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 3)
+        self.assertEqual(db_slots.day_revision("2032-06-02"), 0)
+
+    def test_a_request_without_an_appointment_raises_no_day(self):
+        _req(estado="pendiente", turno=None)
+        self.assertEqual(_sql("SELECT count(*) AS n FROM day_queue_revisions"), [{"n": 0}])
+
+    def test_moving_a_turno_raises_the_day_it_left_and_the_day_it_reaches(self):
+        sid = _req(estado="aprobada", turno=_art(2032, 6, 1, 10))
+        _sql("UPDATE booking_requests SET appointment_at = %s WHERE id = %s", [_art(2032, 6, 8, 10), sid])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 2)
+        self.assertEqual(db_slots.day_revision("2032-06-08"), 1)
+
+    def test_a_late_evening_turno_counts_for_its_local_day(self):
+        # 23:30 in the installation is already the next UTC date.
+        _req(estado="aprobada", turno=_art(2032, 6, 1, 23, 30))
+        self.assertEqual(_sql("SELECT utc_day::text AS d, revision AS n FROM day_queue_revisions"),
+                         [{"d": "2032-06-02", "n": 1}])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 1)
+
+    def test_a_turno_at_22_30_in_the_installation_counts_for_its_local_day(self):
+        # 22:30 ART is 01:30 UTC of the next date: the counter keeps UTC dates,
+        # the revision of a local day sums every UTC date it covers.
+        sid = _req(estado="aprobada", turno=_art(2032, 6, 1, 22, 30))
+        self.assertEqual(_sql("SELECT utc_day::text AS d FROM day_queue_revisions"), [{"d": "2032-06-02"}])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 1)
+        _sql("UPDATE booking_requests SET attendance = 'presente' WHERE id = %s", [sid])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 2)
+        self.assertEqual(db_slots.day_revision("2032-05-31"), 0)
+
+    def test_a_write_the_day_queue_does_not_show_raises_nothing(self):
+        # Reminders, the confirmation token, HSI's sync state, the case chat:
+        # nothing «Pacientes de hoy» reads changes, so no desk rereads its day.
+        sid = _req(estado="aprobada", turno=_art(2032, 6, 1, 10))
+        before = db_slots.day_revision("2032-06-01")
+        events = _sql("SELECT count(*) AS n FROM day_queue_events")
+        for sql in ("UPDATE booking_requests SET reminder_at = now() WHERE id = %s",
+                    "UPDATE booking_requests SET interview_reminder_at = now() WHERE id = %s",
+                    "UPDATE booking_requests SET reminder_skipped = true WHERE id = %s",
+                    "UPDATE booking_requests SET confirm_token = 'tok' WHERE id = %s",
+                    "UPDATE booking_requests SET case_chat = '[]' WHERE id = %s"):
+            with self.subTest(sql=sql):
+                _sql(sql, [sid])
+                self.assertEqual(db_slots.day_revision("2032-06-01"), before)
+                self.assertEqual(_sql("SELECT count(*) AS n FROM day_queue_events"), events)
+        _sql("UPDATE booking_requests SET reminder_at = now(), attendance = 'presente' WHERE id = %s", [sid])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), before + 1, "a column it shows still counts")
+
+    def test_the_hsi_push_result_raises_the_day_revision(self):
+        # The queue shows the HSI push result and the HSI autocancel (Alembic 0051):
+        # a change of only hsi_status / hsi_appointment_id reaches the other desks.
+        sid = _req(estado="aprobada", turno=_art(2032, 6, 1, 10))
+        for sql in ("UPDATE booking_requests SET hsi_status = 'pendiente' WHERE id = %s",
+                    "UPDATE booking_requests SET hsi_appointment_id = 'hsi-77' WHERE id = %s"):
+            with self.subTest(sql=sql):
+                before = db_slots.day_revision("2032-06-01")
+                events = _sql("SELECT count(*) AS n FROM day_queue_events")
+                _sql(sql, [sid])
+                self.assertEqual(db_slots.day_revision("2032-06-01"), before + 1)
+                self.assertNotEqual(_sql("SELECT count(*) AS n FROM day_queue_events"), events)
+
+    def test_a_request_the_queue_does_not_list_raises_nothing_until_approved(self):
+        # The queue, its free hours and the calendar show approved turnos only:
+        # a pending request with a time, its AI reading, its rejection or its
+        # deletion change no desk's day. Approving it does, and so does
+        # cancelling it afterwards.
+        events = _sql("SELECT count(*) AS n FROM day_queue_events")
+        sid = _req(estado="pendiente", turno=_art(2032, 6, 1, 10))
+        _sql("UPDATE booking_requests SET ai_json = '{}' WHERE id = %s", [sid])
+        _sql("UPDATE booking_requests SET appointment_at = %s WHERE id = %s", [_art(2032, 6, 1, 11), sid])
+        gone = _req(estado="pendiente", turno=_art(2032, 6, 1, 12))
+        _sql("UPDATE booking_requests SET status = 'rechazada' WHERE id = %s", [gone])
+        _sql("DELETE FROM booking_requests WHERE id = %s", [gone])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 0)
+        self.assertEqual(_sql("SELECT count(*) AS n FROM day_queue_events"), events)
+        _sql("UPDATE booking_requests SET status = 'aprobada' WHERE id = %s", [sid])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 1)
+        _sql("UPDATE booking_requests SET status = 'cancelada' WHERE id = %s", [sid])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 2)
+        _sql("DELETE FROM booking_requests WHERE id = %s", [sid])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), 2)
+
+    def test_one_statement_over_many_rows_of_a_day_raises_it_once_per_row(self):
+        for hh in (9, 10, 11):
+            _req(estado="aprobada", turno=_art(2032, 6, 1, hh))
+        before = db_slots.day_revision("2032-06-01")
+        _sql("UPDATE booking_requests SET attendance = 'ausente'")
+        self.assertEqual(db_slots.day_revision("2032-06-01"), before + 3)
+
+    def test_the_raise_lands_with_the_commit_never_before(self):
+        sid = _req(estado="aprobada", turno=_art(2032, 6, 1, 10))
+        before = db_slots.day_revision("2032-06-01")
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE booking_requests SET attendance = 'presente' WHERE id = %s", [sid])
+            self.assertEqual(db_slots.day_revision("2032-06-01"), before)
+        self.assertEqual(db_slots.day_revision("2032-06-01"), before + 1)
+
+    def test_an_open_write_does_not_hold_another_write_of_the_same_day(self):
+        # The counter is raised at commit: a transaction still open after
+        # changing one turno locks no row of the day, so another desk's write
+        # of the same day (and the reverse-order case that would deadlock)
+        # goes through at once.
+        a = _req(estado="aprobada", turno=_art(2032, 6, 1, 10))
+        b = _req(estado="aprobada", turno=_art(2032, 6, 1, 11))
+        before = db_slots.day_revision("2032-06-01")
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE booking_requests SET attendance = 'presente' WHERE id = %s", [a])
+            with db._connect() as other, other.cursor() as cur2:
+                cur2.execute("SET LOCAL lock_timeout = '2s'")
+                cur2.execute("UPDATE booking_requests SET attendance = 'ausente' WHERE id = %s", [b])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), before + 2)
+
+    def test_two_writes_of_the_same_two_days_in_opposite_order_do_not_deadlock(self):
+        # One transaction changes a turno of day A and then one of day B, another
+        # one of B and then one of A. Each raise locks its day's counter, so the
+        # raises of a transaction take one lock first and then the days: the
+        # second transaction waits instead of deadlocking. SET CONSTRAINTS ...
+        # IMMEDIATE fires the raises of each step where a commit would fire them
+        # all, which interleaves the two transactions deterministically.
+        a1 = _req(estado="aprobada", turno=_art(2032, 6, 1, 10))
+        a2 = _req(estado="aprobada", turno=_art(2032, 6, 1, 11))
+        b1 = _req(estado="aprobada", turno=_art(2032, 6, 8, 10))
+        b2 = _req(estado="aprobada", turno=_art(2032, 6, 8, 11))
+        before_a = db_slots.day_revision("2032-06-01")
+        before_b = db_slots.day_revision("2032-06-08")
+        fire = "SET CONSTRAINTS day_queue_revisions_bump IMMEDIATE"
+        defer = "SET CONSTRAINTS day_queue_revisions_bump DEFERRED"
+        mark = "UPDATE booking_requests SET attendance = %s WHERE id = %s"
+        pid = {}
+        first_raise_done = threading.Event()
+        errors = []
+
+        def other_desk():
+            try:
+                with db._connect() as conn, conn.cursor() as cur:
+                    cur.execute("SELECT pg_backend_pid() AS pid")
+                    pid["other"] = cur.fetchone()["pid"]
+                    cur.execute("SET LOCAL lock_timeout = '10s'")
+                    cur.execute(mark, ["ausente", b2])
+                    cur.execute(fire)
+                    first_raise_done.set()
+                    cur.execute(defer)
+                    cur.execute(mark, ["ausente", a2])
+                    cur.execute(fire)
+            except Exception as e:  # noqa: BLE001 - reported below
+                errors.append(e)
+            finally:
+                first_raise_done.set()
+
+        with db._connect() as conn, conn.cursor() as cur:
+            cur.execute("SET LOCAL lock_timeout = '10s'")
+            cur.execute(mark, ["presente", a1])
+            cur.execute(fire)
+            cur.execute(defer)
+            t = threading.Thread(target=other_desk)
+            t.start()
+            # Go on once the other transaction raised its day B or waits for a lock.
+            while not first_raise_done.wait(0.05):
+                if "other" not in pid:
+                    continue
+                with db._connect() as probe, probe.cursor() as pc:
+                    pc.execute("SELECT wait_event_type FROM pg_stat_activity WHERE pid = %s",
+                               [pid["other"]])
+                    row = pc.fetchone()
+                if row and row["wait_event_type"] == "Lock":
+                    break
+            cur.execute(mark, ["presente", b1])
+            cur.execute(fire)
+        t.join(30)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(db_slots.day_revision("2032-06-01"), before_a + 2)
+        self.assertEqual(db_slots.day_revision("2032-06-08"), before_b + 2)
+
+    def test_at_reads_the_local_day_of_an_instant(self):
+        _req(estado="aprobada", turno=_art(2032, 6, 1, 23, 30))
+        self.assertEqual(db_slots.day_revision_answer(_art(2032, 6, 1, 8)),
+                         {"revision": db_slots.day_revision("2032-06-01"), "revision_dia": "2032-06-01"})
+        self.assertEqual(db_slots.day_revision_answer(_art(2032, 6, 1, 22, 30))["revision_dia"], "2032-06-01")
+        self.assertEqual(db_slots.day_revision_answer(None), {})
+        self.assertEqual(db_slots.day_revision_answer("2032-06-01"), {})
 
 
 # ---- waitlist lookups -----------------------------------------------------------------
@@ -751,8 +997,12 @@ class TestDoctorOtherReferences(DbCase):
         _insert("day_queue_events", appointment_day=date(2030, 1, 1), assigned_doctor_id="med-2")
         got = db_slots.doctor_other_references("med-1")
         self.assertIs(type(got), int)
-        self.assertEqual(got, 6)
-        self.assertEqual(db_slots.doctor_other_references("med-2"), 2)
+        self.assertEqual(got, 5)
+        self.assertEqual(db_slots.doctor_other_references("med-2"), 1)
+
+    def test_day_queue_notices_are_routing_not_references(self):
+        _insert("day_queue_events", appointment_day=date(2030, 1, 1), assigned_doctor_id="med-1")
+        self.assertEqual(db_slots.doctor_other_references("med-1"), 0)
 
     def test_booking_requests_are_not_part_of_it(self):
         _req(assigned_doctor_id="med-1")
@@ -765,7 +1015,8 @@ class TestDoctorOtherReferences(DbCase):
         self.assertEqual(db_slots.doctor_other_references(None), 0)
 
     def test_the_columns_are_the_published_constant(self):
-        self.assertEqual(len(db_slots.DOCTOR_ID_COLUMNS), 5)
+        self.assertEqual(len(db_slots.DOCTOR_ID_COLUMNS), 4)
+        self.assertEqual(db_slots.DOCTOR_ID_ROUTING_COLUMNS, (("day_queue_events", "assigned_doctor_id"),))
 
 
 class TestDoctorUpcomingAppointments(DbCase):
@@ -1283,8 +1534,10 @@ class TestUnavailableDatabaseContract(unittest.TestCase):
         "holds_release_booking_request": ((1,), None),
         "hold_of_booking_request": ((1,), None),
         "active_booking_request_by_slot": (("1", "s", DIA, "09:00"), None),
+        "day_revision_answer": ((FUTURE,), {}),
     }
     PROPAGATED = {
+        "day_revision": ("2032-06-01",),
         "day_queue_event_high_water": (),
         "day_queue_events_after": (0,),
         "waitlist_get": (1,),

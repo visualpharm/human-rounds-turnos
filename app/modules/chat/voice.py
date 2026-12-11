@@ -7,14 +7,21 @@ Routes:
   POST /api/admin/chat-voice  {model} -> saved model
 
 The browser never receives FAL_KEY. Audio is bounded, transcribed through
-fal.ai's queue API, and not written to disk. The selected model is stored in
-the existing catalogo config overlay; TURNOS_VOICE_MODEL supplies the default.
+fal.ai's queue API, and not written to disk — except where the heavy-queue
+worker runs (core.jobs.queued_mode; the owner, 2026-11-30: heavy work never in
+the web process): there the recording waits in the file store (`voz/<token>`)
+only while the job `voice.transcribe` cleans and transcribes it, the upload
+answers {"estado": "transcribiendo", "lectura": <token>} and
+GET /api/chat/transcribe/<token> answers what the upload answered before.
+The selected model is stored in the existing catalogo config overlay;
+TURNOS_VOICE_MODEL supplies the default.
 """
 
 import base64
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -23,7 +30,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote
 
-from app.core import ai_policy, config, i18n
+from app.core import ai_policy, concurrency, config, file_store, i18n, jobs, paths
 from app.core import rate_window
 
 DEFAULT_MODEL = ai_policy.DEFAULT_VOICE_MODEL
@@ -70,8 +77,13 @@ def save_model(value):
     return model
 
 
-def _allowed(ip):
-    return rate_window.allow(_HITS, ip, 20, _HOUR, prune_above=None)
+def _allowed(ip, patient=None):
+    """20 dictations an hour: the signed-in patient's own (`patient`, her DNI),
+    else the IP's — on salud every patient shares the portal gateway's address
+    (2026-11-18)."""
+    from app.ai import abuse_guard
+    return rate_window.allow(_HITS, abuse_guard.identity(ip, None, patient=patient),
+                             20, _HOUR, prune_above=None)
 
 
 def _json_request(url, key, method="GET", payload=None, timeout=20):
@@ -82,6 +94,10 @@ def _json_request(url, key, method="GET", payload=None, timeout=20):
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
+        # On the submit: Fal keeps neither the request's input nor its output in the request
+        # history; the status poll and the result fetch stay plain queue reads. The uploaded
+        # audio itself expires on the lifecycle set in `_fal_upload_audio`.
+        headers["X-Fal-Store-IO"] = "0"
     request = urllib.request.Request(
         url, data=data, headers=headers, method=method)
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -178,6 +194,11 @@ def _fal_transcribe(audio_bytes, mime, model, key):
     raise TimeoutError("la transcripción tardó demasiado")
 
 
+# At most one ffmpeg/ffprobe per CPU, process-wide (dictations arrive in request threads): same rule as
+# tesseract's `scan_mask._OCR_SLOTS`; TURNOS_AV_SLOTS overrides the number.
+_AV_SLOTS = concurrency.subprocess_slots("TURNOS_AV_SLOTS")
+
+
 def _run_av(command, args, timeout=35):
     executable = shutil.which(command)
     if not executable:
@@ -186,14 +207,15 @@ def _run_av(command, args, timeout=35):
             if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 executable = candidate
                 break
-    return subprocess.run(
-        [executable or command, *args],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    with _AV_SLOTS:
+        return subprocess.run(
+            [executable or command, *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
 
 
 def _probe_duration(path):
@@ -319,7 +341,8 @@ def _audio(body):
 
 def transcribe_result(body):
     """Pure tail of POST /api/chat/transcribe given an ALREADY-decoded
-    request dict and an ALREADY-passed per-IP rate check (the caller's job
+    request dict and an ALREADY-passed rate check (per patient, per IP when
+    anonymous; the caller's job
     — see the native router; calling `_allowed()` twice per
     request would double-count hits against the sliding window). Returns
     (status, payload)."""
@@ -335,35 +358,123 @@ def transcribe_result(body):
             'ai.voice.disabled', 'El dictado por voz está desactivado. Podés escribir el mensaje.', i18n.active())}
     if _fake():
         return 200, {'texto': i18n.t_or('ai.voice.fake', 'Dictado simulado.', i18n.active())}
+    if jobs.queued_mode():
+        return _ask_job(audio_bytes, mime)
+    return _transcribe(audio_bytes, mime)
+
+
+_NO_SPEECH = {"error": "sin_voz", "mensaje": "No escuchamos una frase clara. Probá de nuevo o escribila."}
+_NOT_CONFIGURED = {"error": "voz_no_configurada", "mensaje": "El dictado por voz todavía no está disponible."}
+_FAILED = {"error": "transcripcion", "mensaje": "No pudimos transcribir el audio. Podés escribir el mensaje."}
+
+
+def _transcribe(audio_bytes, mime):
+    """The work: the audio cleaned (ffmpeg) and sent to the transcription service. (status, payload)."""
     try:
         audio_bytes, mime = _prepare_audio(audio_bytes, mime)
     except NoSpeechError:
-        return 422, {
-            "error": "sin_voz",
-            "mensaje": "No escuchamos una frase clara. Probá de nuevo o escribila.",
-        }
+        return 422, dict(_NO_SPEECH)
 
     key = _env("FAL_KEY")
     if not key:
-        return 503, {
-            "error": "voz_no_configurada",
-            "mensaje": "El dictado por voz todavía no está disponible.",
-        }
+        return 503, dict(_NOT_CONFIGURED)
     try:
         text = _fal_transcribe(
             audio_bytes, mime, current_model(), key)
     except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError,
             OSError, RuntimeError, ValueError, json.JSONDecodeError):
-        return 502, {
-            "error": "transcripcion",
-            "mensaje": "No pudimos transcribir el audio. Podés escribir el mensaje.",
-        }
+        return 502, dict(_FAILED)
     if not text:
-        return 422, {
-            "error": "sin_voz",
-            "mensaje": "No escuchamos una frase clara. Probá de nuevo o escribila.",
-        }
+        return 422, dict(_NO_SPEECH)
     return 200, {"texto": text[:MAX_TEXT_CHARS]}
+
+
+# ---- the transcription as a job of the heavy queue ---------------------------
+
+VOICE_DIR = paths.project_path("data", "voz")
+_AREA = file_store.Area("voz/", lambda: VOICE_DIR)
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{16,64}")
+_LEFTOVER_S = 3600
+
+
+def _ask_job(audio_bytes, mime):
+    """The recording to the store and the job asked: «transcribiendo» with the token to poll. Without a
+    key nothing is queued; a full queue or a store that does not answer could not transcribe."""
+    if not _env("FAL_KEY"):
+        return 503, dict(_NOT_CONFIGURED)
+    _barrer()
+    token = secrets.token_urlsafe(16)
+    try:
+        _AREA.put(token, audio_bytes, mime)
+    except OSError:  # file_store.Unavailable is one
+        _quitar(token)
+        return 502, dict(_FAILED)
+    if jobs.submit("voice.transcribe", token, {"mime": mime})["state"] == "failed":  # the queue is full
+        _quitar(token)
+        return 502, dict(_FAILED)
+    return 200, {"estado": "transcribiendo", "lectura": token}
+
+
+@jobs.body("voice.transcribe")
+def _transcribe_job(token, mime):
+    """The job: the recording out of the store, transcribed as in the request, then removed."""
+    try:
+        audio = _AREA.get(token)
+    except file_store.Missing:
+        raise jobs.Failed("archivo_ausente") from None
+    except file_store.Unavailable:
+        raise jobs.Transient("store") from None
+    try:
+        status, payload = _transcribe(audio, mime)
+        return {"status": status, "payload": payload}
+    finally:
+        _quitar(token)
+
+
+def transcription_state(token):
+    """GET /api/chat/transcribe/<token>: (status, payload) — «transcribiendo», or what the upload answered
+    before (the text, no speech, could not transcribe). 404 for an unknown token, another kind of job or
+    an expired one."""
+    if not _TOKEN.fullmatch(str(token or "")):
+        return 404, {"error": "no_encontrado"}
+    st = jobs.status_of("voice.transcribe", token)
+    if st is None:
+        return 404, {"error": "no_encontrado"}
+    if st["state"] in ("queued", "running"):
+        return 200, {"estado": "transcribiendo", "lectura": token}
+    if st["state"] == "done":
+        return int(st["result"]["status"]), st["result"]["payload"]
+    return 502, dict(_FAILED)
+
+
+def _quitar(token):
+    try:
+        _AREA.delete(token)
+    except OSError:  # the store down: the sweep takes it later
+        pass
+
+
+def purge_leftovers(max_age_s=_LEFTOVER_S):
+    """Recordings left in the store past `max_age_s` — a job that never ran to its end. Returns how
+    many went."""
+    cutoff, n = time.time() - max_age_s, 0
+    for name, when in _AREA.entries():
+        if when is not None and when < cutoff:
+            try:
+                _AREA.delete(name)
+                n += 1
+            except OSError:
+                continue
+    return n
+
+
+def _barrer():
+    """At each queued recording: what is left of old ones goes. Never fails the upload."""
+    try:
+        purge_leftovers()
+        jobs.purge_expired(kind="voice.transcribe")
+    except Exception:  # noqa: BLE001 — a sweep that fails now runs at the next upload
+        pass
 
 
 def admin_status_payload():

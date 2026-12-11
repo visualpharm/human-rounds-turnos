@@ -81,8 +81,8 @@ test("direct template declares only the native cohort and owns host, status and 
   assert.match(template, /<div id="sec-configuracion"><\/div>/);
   assert.match(template, /id="configuracion-status"[^>]*role="status"[^>]*aria-live="polite"[^>]*hidden/);
   assert.match(template, /<template id="appearance-load-recovery">/);
-  assert.match(template, /<p class="adm-empty" role="alert">/);
-  assert.match(template, /<button type="button" class="btn" data-retry>/);
+  assert.match(template, /\{\{ empty_state\(t\('[^']+', '[^']+'\), kind='error', action=\{'label': t\('admin\.content\.common\.reload', '[^']+'\), 'attrs': \{'data-retry': true\}\}\) \}\}/,
+    "the recovery is the shared empty state with its retry button");
   assert.equal((template.match(/<script/g) || []).length, 1, "one script: the module bootstrap");
   assertSharedShellContract(assert, template, ["platform/admin-appearance.mjs"]);
   assert.equal((template.match(/static\('/g) || []).length, 2, "no extra assets: the shared loader and the controller");

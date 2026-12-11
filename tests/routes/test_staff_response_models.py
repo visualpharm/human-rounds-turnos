@@ -148,7 +148,8 @@ class TestRequestsAnswers(_AreaCase):
         self.assertEqual(sorted(expected - set(_ANSWERED)), [])
         self.assertEqual(sorted(set(_ANSWERED) - described), [])
 
-    @answers(("get", "/api/admin/requests"), ("get", "/api/admin/requests/{req_id}/case-chat"))
+    @answers(("get", "/api/admin/requests"), ("get", "/api/admin/requests/{req_id}/case-chat"),
+             ("get", "/api/admin/requests/{req_id}"))
     def test_the_queue(self):
         from app.core import db_chat
         self._patient()
@@ -167,6 +168,9 @@ class TestRequestsAnswers(_AreaCase):
         chat = self._answer("get", "/api/admin/requests/{req_id}/case-chat",
                             f"/api/admin/requests/{pending}/case-chat")
         self.assertEqual(len(chat["mensajes"]), 2)
+        one = self._answer("get", "/api/admin/requests/{req_id}", f"/api/admin/requests/{pending}")
+        self.assertEqual(one["solicitud"]["id"], pending)
+        self.assertTrue(one["solicitud"]["caso_chat"])
 
     @answers(("post", "/api/admin/requests/{req_id}/cancel"), ("post", "/api/admin/requests/{req_id}/restore"),
              ("post", "/api/admin/requests/{req_id}/attendance"))
@@ -183,6 +187,70 @@ class TestRequestsAnswers(_AreaCase):
         for mark in ("presente", "ausente"):
             self._answer("post", "/api/admin/requests/{req_id}/attendance",
                          f"/api/admin/requests/{past}/attendance", body={"asistencia": mark})
+
+    @answers(("post", "/api/admin/requests/{req_id}/reschedule"))
+    def test_the_desk_moves_an_appointment(self):
+        self._patient()
+        sid = self._approved(when=_free_slot(self))
+        status, _hdrs, raw = self._request(
+            "GET", f"/api/admin/appointment-slots?servicio_id={_SERVICIO}&medico={_MEDICO_ID}",
+            headers=admin_cookie())
+        self.assertEqual(status, 200, raw)
+        free = json.loads(raw)["libres"][0]
+        moved = self._answer("post", "/api/admin/requests/{req_id}/reschedule",
+                             f"/api/admin/requests/{sid}/reschedule",
+                             body={"dia": free["dia"], "hora": free["hora"]})
+        self.assertEqual(moved["solicitud"]["estado"], "aprobada")
+
+    @answers(("get", "/api/admin/requests/group-reschedule"),
+             ("post", "/api/admin/requests/group-reschedule"))
+    def test_the_group_reschedule(self):
+        self._patient()
+        self._approved(when=_free_slot(self))
+        for query in ("", "?solo=total", "?propuesta=1"):
+            listed = self._answer("get", "/api/admin/requests/group-reschedule",
+                                  "/api/admin/requests/group-reschedule" + query)
+            self.assertIn("total", listed)
+            if query == "?propuesta=1":
+                for turno in listed.get("turnos") or []:
+                    self.assertIsInstance(turno.get("avisos"), list)
+        done = self._answer("post", "/api/admin/requests/group-reschedule", body={"movimientos": [{"id": 1}]})
+        self.assertEqual(done["movidos"], 0)
+
+    @answers(("get", "/api/admin/requests/{req_id}/assign-options"))
+    def test_the_doctors_a_doctorless_turno_may_take(self):
+        self._patient()
+        sid = self._pending()
+        db_booking.approve(sid, _free_slot(self), resuelta_por="routes.tier.test")  # confirmed, nobody named
+        offered = self._answer("get", "/api/admin/requests/{req_id}/assign-options",
+                               f"/api/admin/requests/{sid}/assign-options")
+        self.assertTrue(offered["ok"])
+        self.assertIsInstance(offered["medicos"], list)
+
+    @answers(("get", "/api/admin/requests/{req_id}/changes"),
+             ("post", "/api/admin/requests/{req_id}/changes/{change_id}/restore"))
+    def test_the_log_of_the_patients_data(self):
+        self._patient()
+        sid = self._approved(when=_free_slot(self))
+        self._answer("post", "/api/admin/requests/{req_id}/patient-data",
+                     f"/api/admin/requests/{sid}/patient-data", body={"nombre": "Otro"})
+        log = self._answer("get", "/api/admin/requests/{req_id}/changes",
+                           f"/api/admin/requests/{sid}/changes")
+        self.assertEqual(len(log["items"]), 1)
+        self._answer("post", "/api/admin/requests/{req_id}/changes/{change_id}/restore",
+                     f"/api/admin/requests/{sid}/changes/{log['items'][0]['id']}/restore")
+
+    @answers(("get", "/api/admin/patients/{dni}/changes"),
+             ("post", "/api/admin/patients/{dni}/changes/{change_id}/restore"))
+    def test_the_log_of_the_patients_data_from_the_patient_file(self):
+        self._patient()
+        sid = self._approved(when=_free_slot(self))
+        self._answer("post", "/api/admin/requests/{req_id}/patient-data",
+                     f"/api/admin/requests/{sid}/patient-data", body={"nombre": "Otro"})
+        log = self._answer("get", "/api/admin/patients/{dni}/changes", f"/api/admin/patients/{_DNI}/changes")
+        self.assertEqual(len(log["items"]), 1)
+        self._answer("post", "/api/admin/patients/{dni}/changes/{change_id}/restore",
+                     f"/api/admin/patients/{_DNI}/changes/{log['items'][0]['id']}/restore")
 
     @answers(("get", "/api/admin/refeps"))
     def test_a_license_lookup(self):
@@ -212,6 +280,13 @@ class TestRequestsAnswers(_AreaCase):
         off = self._answer("get", "/api/admin/patient-external-history",
                            f"/api/admin/patient-external-history?dni={_DNI}")
         self.assertEqual(off["reason"], "flag_off")
+
+
+    @answers(("post", "/api/admin/opinion"))
+    def test_the_staff_opinion(self):
+        sent = self._answer("post", "/api/admin/opinion",
+                            body={"message": "Me falta ver la agenda de la semana", "page": "/admin/cola"})
+        self.assertTrue(sent["ok"])
 
 
 class TestEmrAnswers(_AreaCase):
@@ -330,6 +405,35 @@ class TestPatientsAnswers(_AreaCase):
             self._answer("get", "/api/admin/patients", f"/api/admin/patients?{query}")
         self._answer("get", "/api/admin/patients/{dni}", f"/api/admin/patients/{_DNI}")
         self._answer("get", "/api/admin/patients/{dni}/access-log", f"/api/admin/patients/{_DNI}/access-log")
+
+    @answers(("post", "/api/admin/dni-photo"))
+    def test_the_desk_reads_the_front_of_a_dni(self):
+        _env.set_env(self, TURNOS_FAKE_AI="1")
+        got = self._answer("post", "/api/admin/dni-photo", body={
+            "imageDataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="})
+        self.assertTrue(got["ok"])
+        self.assertEqual(got["patient"]["dni"], "30123456")
+        self.assertNotIn("bbox", got)
+
+    @answers(("get", "/api/admin/dni-photo/{lectura}"))
+    def test_the_desk_polls_the_reading_of_a_dni(self):
+        import tempfile
+        from app.core import jobs
+        from app.cuentas import ocr_dni
+        _env.set_env(self, TURNOS_FAKE_AI="1", TURNOS_QUEUE_WORKER="1", TURNOS_WORKER_GROUPS=None)
+        photos = tempfile.mkdtemp(prefix="response-models-dni-")
+        self.addCleanup(__import__("shutil").rmtree, photos, True)
+        self.enterContext(patch.object(ocr_dni, "DNI_DIR", photos))
+        deferred = []
+        real = jobs.submit
+        self.enterContext(patch.object(jobs, "submit", lambda *a, **k: real(
+            *a, defer=lambda job_result_id, conn: deferred.append(job_result_id), **k)))
+        asked = ocr_dni.leer("data:image/png;base64,iVBORw0KGgo=", "image/png", "frente", "staff:x", mesa=True)
+        path = f"/api/admin/dni-photo/{asked['lectura']}"
+        self.assertEqual(self._answer("get", "/api/admin/dni-photo/{lectura}", path)["estado"], "leyendo")
+        jobs.run(deferred[0])
+        got = self._answer("get", "/api/admin/dni-photo/{lectura}", path)
+        self.assertEqual((got["estado"], got["patient"]["dni"]), ("listo", "30123456"))
 
     @answers(("get", "/api/admin/dni-claims"), ("post", "/api/admin/dni-claims/{claim_id}/resolve"))
     def test_the_desk_resolves_a_dni_claim(self):

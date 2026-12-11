@@ -15,5 +15,12 @@
   "admin.reset.db_unavailable": "データベースを利用できません。",
   "admin.reset.expired": "リンクの有効期限が切れているか、既に使用されています。新しいものをリクエストしてください。",
   "admin.reset.invalid_json": "無効なJSONです。",
-  "admin.reset.username": "ユーザー名"
+  "admin.reset.username": "ユーザー名",
+  "admin.reset.register_title": "アカウントを作成してください",
+  "admin.reset.register_save": "ログイン",
+  "admin.reset.email": "メールアドレス",
+  "admin.reset.password_choose": "パスワードを設定してください（8文字以上）",
+  "admin.reset.email_taken": "このメールアドレスは既に登録されています。別のものを使用してください。",
+  "admin.reset.show": "表示する",
+  "admin.reset.hide": "非表示にする"
 }

@@ -27,6 +27,11 @@ MODELS = {
     'google/gemini-3-flash-preview': {'input': '0.5', 'output': '3', 'max_tokens': 500, 'effort': ''},
     'google/gemini-3.8-flash': {'input': '0.825', 'output': '4.125', 'max_tokens': 2048, 'effort': 'low'},
     'google/gemini-4-argon': {'input': '2', 'output': '10', 'max_tokens': 2048, 'effort': 'low'},
+    # Candidates read off the LMArena price/score frontier on 2026-11-28 (OpenRouter prices of that day).
+    'xiaomi/mimo-v2.6-pro': {'input': '0.435', 'output': '0.87', 'max_tokens': 2048, 'effort': 'low'},
+    'z-ai/glm-5.3-flash': {'input': '0.15', 'output': '0.5', 'max_tokens': 2048, 'effort': 'low'},
+    'qwen/qwen3.8-flash': {'input': '0.15', 'output': '0.47', 'max_tokens': 2048, 'effort': 'low'},
+    'openai/gpt-6-luna': {'input': '0.1', 'output': '0.5', 'max_tokens': 2048, 'effort': 'low'},
 }
 MAX_INPUT_UNITS = 24000  # UTF-8 bytes + message framing reserve, not chars/4.
 MAX_ATTEMPTS = 99       # 10 cases, 33 scripted turns, 3 models; includes retries.

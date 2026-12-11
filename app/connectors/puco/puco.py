@@ -566,16 +566,24 @@ def _per_hour():
         return 30
 
 
-def _permitido(ip):
-    return rate_window.allow(_HITS, ip, _per_hour(), _HOUR)
+def _permitido(ip, patient=None):
+    """The hourly lookup window: the signed-in patient's own (`patient`, her
+    DNI), else the IP's — on salud every patient shares the portal gateway's
+    address (2026-11-18)."""
+    from app.ai import abuse_guard
+    return rate_window.allow(_HITS, abuse_guard.identity(ip, None, patient=patient),
+                             _per_hour(), _HOUR)
 
 
-def procesar_consulta(dni_crudo, ip):
+def procesar_consulta(dni_crudo, ip, patient=None):
     """Domain logic pura de POST /api/puco: recibe el DNI tal cual vino en
     el body y la IP ya resuelta por el transporte (turnstile/abuse_guard-
     style header parsing) y devuelve (status, payload) — mismo orden y
     mismos mensajes que el endpoint `POST /api/puco` (que delega en esta
-    función)."""
+    función). `patient`: the DNI of the signed-in patient (not the one
+    looked up), which the window counts instead of the IP — or a zero-arg
+    callable resolving it, called only when the window is consulted (it
+    reads the session from Postgres)."""
     dni = _ids.dni(dni_crudo)
     if not format.dni_valid_length(dni):
         return 400, {"error": "DNI inválido"}
@@ -584,7 +592,7 @@ def procesar_consulta(dni_crudo, ip):
         return 200, {"disponible": False}
 
     en_cache, _ = _cache_get(dni)
-    if not en_cache and not _permitido(ip):
+    if not en_cache and not _permitido(ip, patient() if callable(patient) else patient):
         return 429, {"error": "demasiadas consultas, esperá un rato"}
 
     ok, obras = consultar(dni)

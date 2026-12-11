@@ -107,7 +107,7 @@ test('a known empty bootstrap keeps «Mis turnos» as the open tab, without a re
   } finally { dispose?.(); env.restore(); }
 });
 
-test('the «Mis turnos» badge counts only live requests, not cancelled or past ones', async () => {
+test('«Mis turnos» carries no counter, whatever the requests are', async () => {
   const env = installEnvironment({
     bootstrap: { usuario: { nombre: 'Badge account' }, solicitudes: [
       { id: 1, estado: 'aprobada', turno_pasado: false },
@@ -124,24 +124,8 @@ test('the «Mis turnos» badge counts only live requests, not cancelled or past 
     const host = env.document.getElementById('cuenta-host');
     dispose = Account.mount(host);
     await settle();
-    assert.match(host.innerHTML, /class="rail-badge">2</);
-  } finally { dispose?.(); env.restore(); }
-});
-
-test('no badge when every request is cancelled or past', async () => {
-  const env = installEnvironment({
-    bootstrap: { usuario: { nombre: 'Badge account' }, solicitudes: [
-      { id: 3, estado: 'cancelada' }, { id: 5, estado: 'aprobada', turno_pasado: true },
-    ] },
-    map: baseMap(),
-    fetchImpl: () => response({ servicios: [], centros: [] }),
-  });
-  let dispose;
-  try {
-    const host = env.document.getElementById('cuenta-host');
-    dispose = Account.mount(host);
-    await settle();
-    assert.doesNotMatch(host.innerHTML, /class="rail-badge"/);
+    assert.doesNotMatch(host.innerHTML, /rail-badge/);
+    assert.match(host.innerHTML, /id="rail-switch"/, 'one switcher names the open section');
   } finally { dispose?.(); env.restore(); }
 });
 
@@ -483,6 +467,8 @@ function baseMap(extra = {}) {
     'platform/dependents.mjs': dependents,
     'platform/dates.mjs': dates,
     'platform/prep.mjs': prep,
+    // The real card: Requests draws every turno through it.
+    'platform/appointment-card.mjs': new URL('../static/platform/appointment-card.mjs', import.meta.url).href,
     'platform/listing.mjs': listing,
     ...extra,
   };
@@ -613,6 +599,42 @@ test('a held real Requests import cannot write old data into a fresh Account rem
   } finally {
     env.restore();
     delete globalThis.__requestsGate;
+  }
+});
+
+// Review of round 6: the relationship wording comes from dependents.mjs, an
+// optional import. A stalled one must leave a working list (names only), and
+// when it lands it words the lines already on screen without repainting them.
+test('a stalled dependents import never holds «Mis turnos»; when it lands it words the rows in place', async () => {
+  const gate = deferred();
+  globalThis.__dependentsGate = gate.promise;
+  const held = dataModule('await globalThis.__dependentsGate; export function vinculoMeta(v) { return v === "madre" ? "Madre" : ""; }');
+  const env = installEnvironment({ map: baseMap({ 'platform/dependents.mjs': held }) });
+  let dispose;
+  try {
+    const host = env.document.getElementById('cuenta-host');
+    dispose = Requests.mount(host, {
+      catalogo: { servicios: { cardio: 'Cardiología' }, centros: {} },
+      requests: [
+        { id: 1, estado: 'pendiente', servicio_id: 'cardio', paciente_nombre: 'Elsa Prueba', paciente_vinculo: 'madre' },
+        { id: 2, estado: 'pendiente', servicio_id: 'cardio', paciente_nombre: 'Laura Prueba', paciente_vinculo: null },
+      ],
+    });
+    await settle();
+    // (this file's i18n seam returns the fallback uninterpolated)
+    assert.match(host.innerHTML, /data-vinculo="madre">Para \{nombre\}<\/div>/, 'the list is on screen, the person line without a relationship, while the import is stalled');
+    assert.match(host.innerHTML, /Para vos/);
+    const painted = host.innerHTML;
+    const line = host.querySelector('[data-vinculo="madre"]');
+    assert.ok(line, 'the line is marked for wording');
+    gate.resolve();
+    await settle();
+    assert.equal(host.innerHTML, painted, 'no second paint of the list');
+    assert.match(line.textContent, /, Madre$/);
+  } finally {
+    dispose?.();
+    env.restore();
+    delete globalThis.__dependentsGate;
   }
 });
 

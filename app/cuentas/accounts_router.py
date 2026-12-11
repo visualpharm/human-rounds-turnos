@@ -72,6 +72,31 @@ def lang_switch_response(request: Request):
     )
 
 
+def _demo_opens_by_itself(request):
+    """The public demo shows no password form: every anonymous way into
+    `/account` (`?mode=login`, the bare address, the address with a tab hash
+    the server never sees) opens the demo patient. Only the sign-up page
+    (`?mode=register`) stays a form, and `?password=1` keeps the sign-in form
+    for a visitor who wants to try another account."""
+    from app.ops import demo_installation  # lazy: ops sits above cuentas
+    q = request.query_params
+    mode = q.get("mode") or q.get("modo")
+    return (demo_installation.enabled()
+            and mode not in ("register", "registro")
+            and q.get("password") != "1"
+            and not accounts.portal_identity.patient_login_enabled()
+            # a demo whose patient is not seeded yet keeps the form
+            and demo_installation.patient_seeded())
+
+
+def _demo_entry(request):
+    """The demo patient's entry, carrying a safe `next` along (the account
+    page follows it once the session is open)."""
+    from urllib.parse import quote
+    nxt = accounts._return_path(request.query_params.get("next"))
+    return "/account/demo-access" + ("?next=" + quote(nxt, safe="") if nxt else "")
+
+
 def render_account(request: Request, bootstrap_user=None, set_cookie=None,
                    canonical_path=None):
     if bootstrap_user is None:
@@ -79,6 +104,8 @@ def render_account(request: Request, bootstrap_user=None, set_cookie=None,
         destino = accounts.auth_redirect_target(current_user, "/account")
         if destino:
             return _redirect_response(destino)
+        if current_user is None and _demo_opens_by_itself(request):
+            return _redirect_response(_demo_entry(request))
     body = accounts.render_account_body(
         request, bootstrap_user=bootstrap_user, canonical_path=canonical_path)
     return _html_response(body, set_cookie=set_cookie)
@@ -271,8 +298,10 @@ async def _reset_otp_endpoint(
     return result.to_response()
 
 
-async def _otp_send_endpoint(body: api_body.Body = Depends(api_body.body(api_models.BODY, api_models.OtpSendIn))):
-    result = await api_body.run(body, accounts._guarded, accounts._otp_send_core, body.value)
+async def _otp_send_endpoint(
+        request: Request, body: api_body.Body = Depends(api_body.body(api_models.BODY, api_models.OtpSendIn))):
+    ip = turnstile.client_ip_from(request.headers, _client_host(request))
+    result = await api_body.run(body, accounts._guarded, accounts._otp_send_core, body.value, ip)
     return result.to_response()
 
 
@@ -329,7 +358,7 @@ router.add_api_route("/api/account/reset", _reset_endpoint, methods=["POST"], de
                      openapi_extra=api_body.docs(post=(api_models.ResetIn, api_models.AccountOut)))
 router.add_api_route("/api/account/reset_otp", _reset_otp_endpoint, methods=["POST"], dependencies=_PORTAL_ONLY,
                      openapi_extra=api_body.docs(post=(api_models.ResetOtpIn, api_models.AccountOut)))
-router.add_api_route("/api/account/otp/send", _otp_send_endpoint, methods=["POST"],
+router.add_api_route("/api/account/otp/send", _otp_send_endpoint, methods=["POST"], dependencies=_PORTAL_ONLY,
                      openapi_extra=api_body.docs(post=(api_models.OtpSendIn, api_models.OkOut)))
 router.add_api_route("/api/account/otp/verify", _otp_verify_endpoint, methods=["POST"],
                      openapi_extra=api_body.docs(post=(api_models.OtpVerifyIn, api_models.OkOut)))

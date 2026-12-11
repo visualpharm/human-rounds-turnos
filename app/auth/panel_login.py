@@ -312,6 +312,25 @@ def contenido_payload(lang="es"):
             "consejos": [_con_dims(c) for c in (CONSEJOS if lang == "es" else CONSEJOS_EN)]}
 
 
+# The tips a doctor's account can act on: the rest name desk screens
+# (Solicitudes, Médicos) that the doctor's menu does not have.
+_DOCTOR_TIPS = frozenset({"feed-medico"})
+
+
+def tips(lang="es", rol=None):
+    """The «Consejos de uso» for the panel's «Ayuda» window (base.html,
+    staff round 5 H2): the tips the login side shows, in the visitor's
+    language — title, text (`<b>` written by this module) and where it
+    lives. No pictures: the mnemonics are the login's, and six of them
+    would be over a megabyte on a screen opened for one answer. A doctor
+    reads only the tips of its own screens (staff round 6 K1: «Ayuda» sent
+    a doctor to «Médicos → Horarios de atención», which it cannot open);
+    every other role, and the login side (no role), reads all of them."""
+    return [{"id": c["id"], "titulo": c["titulo"], "texto": c["texto"], "donde": c.get("donde") or ""}
+            for c in (CONSEJOS if lang == "es" else CONSEJOS_EN)
+            if rol != "medico" or c["id"] in _DOCTOR_TIPS]
+
+
 # ---- POST /api/login-panel/event --------------------------------------------
 
 class EventoInvalido(ValueError):

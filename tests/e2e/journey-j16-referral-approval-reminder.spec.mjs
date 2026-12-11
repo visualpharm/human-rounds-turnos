@@ -223,6 +223,7 @@ test("J16 — referral to approval to reminder to the patient's one-click answer
     // answer («Confirmó») is in the appointment card the name opens.
     const queue = desk.page;
     await queue.goto("/admin/cola", { waitUntil: "load" });
+    await expect(queue.locator("#sec-cola #cola-live:not([data-queue-server-rendered])")).toBeAttached();
     const search = queue.locator("[data-cola-buscar]");
     await expect(search).toBeVisible();
     await search.fill(`${parseInt(run.when.date.slice(8), 10)}/${parseInt(run.when.date.slice(5, 7), 10)}`);

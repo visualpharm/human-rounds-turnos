@@ -128,14 +128,14 @@ class TestRutasSirvenElRedirect(unittest.TestCase):
         self.assertTrue(loc.startswith("/auth/renaper?next="))
         self.assertEqual(
             auth_renaper._sanitizar_next(unquote(loc.split("next=", 1)[1])),
-            "/my-requests",
+            "/my-requests?turno=123",
         )
 
     def test_request_id_password_mode_sigue_igual(self):
         with mock.patch("app.cuentas.auth_renaper.metodos", return_value=_PASSWORD_ONLY):
             response = _CLIENT.get("/request/123")
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.headers.get("Location"), "/my-requests")
+        self.assertEqual(response.headers.get("Location"), "/my-requests?turno=123")
 
     def test_account_anonimo_renaper_va_directo_sin_pintar_el_formulario(self):
         with mock.patch("app.cuentas.auth_renaper.metodos", return_value=_RENAPER_ON), \

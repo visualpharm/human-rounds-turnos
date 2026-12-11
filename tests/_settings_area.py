@@ -80,10 +80,10 @@ def area_operations(schema, app):
 _CLASSES = (
     ("an HTML page (text/html)", ("get",), (
         "/", "/about.html", "/account", "/account/demo-access", "/account/reset", "/admin/account",
-        "/admin/ai-register", "/admin/ai-register/print", "/admin/appearance", "/admin/centers",
+        "/admin/ai-register", "/admin/ai-register/print", "/admin/animales", "/admin/appearance", "/admin/centers",
         "/admin/chats", "/admin/cola", "/admin/cola/print", "/admin/consult", "/admin/doctors",
         "/admin/entrevistas", "/admin/hsi", "/admin/knowledge", "/admin/legal", "/admin/login",
-        "/admin/mis-turnos", "/admin/my-patients", "/admin/my-schedules", "/admin/onboarding",
+        "/admin/mis-turnos", "/admin/my-patients", "/admin/my-schedules", "/admin/novedades", "/admin/onboarding", "/admin/opinion",
         "/admin/pacientes", "/admin/plan", "/admin/preparations", "/admin/prompts", "/admin/reportes",
         "/admin/reset-password", "/admin/roles", "/admin/services", "/admin/settings",
         "/admin/solicitudes", "/admin/system", "/admin/usability", "/admin/users",
@@ -97,10 +97,11 @@ _CLASSES = (
     )),
     ("a redirect (3xx with Location, no body) to the current address", ("get",), (
         "/account/portal-login", "/admin", "/admin/demo-access", "/admin/demo-doctor-access",
+        "/admin/demo-vet-access", "/admin/demo-zoonosis-access",
         "/admin/users/import", "/app", "/app.html", "/app/", "/auth/renaper", "/clinica/{rest}",
         "/clinicas", "/clinicas/", "/cobertura/{rest}", "/directorio", "/directorio.html",
         "/directorio/", "/my-requests", "/my-requests/", "/obras-sociales", "/obras-sociales/",
-        "/panel", "/panel.html", "/panel/", "/request/{rest}",
+        "/panel", "/panel.html", "/panel/", "/photo/{code}", "/request/{rest}",
     )),
     ("a file: an image, a calendar (text/calendar), XML, plain text or the stored document", ("get",), (
         "/account/lab-results/open", "/appointment/{token}.ics", "/avatar-sprite/{h}.webp",
@@ -121,6 +122,7 @@ _LEGACY_REASON = "an old Spanish address, kept as a permanent redirect to the cu
 # Under /api/ (area d's own), and why.
 _API_EXCLUDED = {
     ("post", "/api/admin/table-export"): "the panel's table as a CSV file for Excel (text/csv attachment), not JSON",
+    ("get", "/api/admin/trabajos/{lectura}/archivo"): "the file a staff job left (the patient-data zip), not JSON",
 }
 
 EXCLUDED = dict(_API_EXCLUDED)

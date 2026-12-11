@@ -73,7 +73,7 @@ FIELDS = {
     # "pami" es la nota para pacientes con esa cobertura (2026-08-04: se
     # traducía el cartel pero no esta nota, y la demo en inglés la dejaba en
     # castellano en /service/<id>).
-    "servicios": ("nombre", "top_label", "descripcion", "cartel", "nota", "palabras", "pami"),
+    "servicios": ("nombre", "grupo", "variante", "top_label", "descripcion", "cartel", "nota", "palabras", "pami"),
     # `name` first, `nombre` for packs that spell it that way — either field
     # a centre's display name lives in is content, see the rule above.
     "centros": ("name", "nombre", "description", "jtbd", "jobs"),
@@ -95,21 +95,25 @@ FIELDS = {
     # carry one, e.g. "sólo el transesofágico pide ayuno"); the sibling keys
     # of that same object (`required`/`horas`/`agua_permitida`) are booleans
     # and numbers, not translatable text, so only `nota` is listed.
+    # `orden.opcional`/`orden.requerida` are the two wordings of the guide's
+    # order line in «Qué llevar»; the service's mode picks one (prep_model.traer).
     "preparaciones": ("nombre", "resumen", "antes", "preparacion", "traer",
-                       "avisar", "no_hace_falta", "despues", "ayuno.nota"),
+                       "avisar", "no_hace_falta", "despues", "ayuno.nota",
+                       "orden.opcional", "orden.requerida"),
     # enlaces.json (2026-08-27, hospital meeting — informational search
     # results: telemedicina/zoonosis/donar sangre). `palabras` is search
     # vocabulary, same exception as servicios' own `palabras` (an English
     # visitor's query has to hit the matcher too). The `pagina` bullet lists
-    # Lists are translated item by item by the generic walker below. Official
-    # link labels stay canonical because their target and label are authored
-    # together by the installation.
+    # Lists are translated item by item by the generic walker below. In the
+    # official links (`enlaces_oficiales`) only the `texto` label is text; the
+    # `href` is never touched.
     "enlaces": ("nombre", "descripcion", "palabras", "accion_texto", "disponibilidad",
                 "pagina.lede", "pagina.que_es", "pagina.para", "pagina.no_para",
                 "pagina.pasos", "pagina.no_es", "pagina.cta_texto", "pagina.cta_nota",
                 "pagina.servicios", "pagina.castracion", "pagina.roedores",
                 "pagina.mordedura", "pagina.nota", "pagina.cuerpo", "pagina.antes",
-                "pagina.quienes"),
+                "pagina.quienes", "pagina.quien", "pagina.costo", "pagina.horario",
+                "pagina.enlaces_oficiales"),
 }
 
 # Which field identifies a row inside its kind, in order of preference.
@@ -174,6 +178,9 @@ def entries(kind, rows):
                 for n, item in enumerate(value):
                     if isinstance(item, str) and item.strip():
                         out.append((key(kind, ident, field, n), item))
+                    elif isinstance(item, dict) and str(item.get("texto") or "").strip():
+                        # A list of {texto, href} links: only the label is text.
+                        out.append((key(kind, ident, field, n) + ".texto", item["texto"]))
     return out
 
 
@@ -190,11 +197,13 @@ def entries(kind, rows):
 # and 30 s is the same bound `translate.py`'s own read cache accepts.
 _MEMO_TTL_S = 30
 _memo = {}  # (kind, lang) -> (expires_at, ident_tuple, localized_rows)
+_center_memo = {}  # lang -> (centers' signature, localize()'s memo entry, center_names map)
 
 
 def invalidate_memo():
     """Drop localized copies and their source rows after explicit invalidation."""
     _memo.clear()
+    _center_memo.clear()
     translate.invalidate_rows()
 
 
@@ -227,6 +236,85 @@ def localize_state(kind, lang=None):
     return ("live", entry)
 
 
+def _center_rows():
+    """The live centers (pack + overlay), in the pack's language. Looked up at
+    call time: the catalog sits above this module."""
+    try:
+        from app.patient_web import catalog
+        return [c for c in (catalog.centers() or []) if isinstance(c, dict)]
+    except Exception:  # noqa: BLE001 — a name never takes a page down
+        return []
+
+
+def _center_display(row):
+    return str(row.get("name") or row.get("nombre") or "")
+
+
+def center_names(lang=None):
+    """{slug: (the pack's name, the name in `lang`)} for every center — THE
+    reading of a center's display name (usability round 28, J10). Every
+    patient surface that prints a center by its slug reads it here or from
+    `localize("centros", …)`, which this is built on: one name per language.
+
+    The map is kept per language and handed back as long as the centers read
+    the same (slug and name of each) and `localize()`'s own memo for them is
+    the one it was built from — a list of forty rows asks for a center's name
+    forty times (code review of round 28). Read it, never write into it."""
+    lang = lang or i18n.active()
+    rows = _center_rows()
+    firma = tuple((str(r.get("slug") or r.get("id") or ""), _center_display(r)) for r in rows)
+    hit = _center_memo.get(lang)
+    if hit is not None and hit[0] == firma:
+        label, entry = localize_state("centros", lang)
+        if label in ("no-fields", "canonical", "live") and entry is hit[1]:
+            return hit[2]
+    localized = localize("centros", rows, lang) or rows
+    out = {}
+    for own, shown in zip(rows, localized):
+        slug = str(own.get("slug") or own.get("id") or "")
+        if slug and slug not in out:  # two rows of one slug: the first is the center
+            out[slug] = (_center_display(own), _center_display(shown) or _center_display(own))
+    _center_memo[lang] = (firma, localize_state("centros", lang)[1], out)
+    return out
+
+
+def center_name(slug, lang=None):
+    """The center's display name in `lang` (default: this request's language);
+    the pack's own name while the sweep has not reached it; "" for a slug no
+    center has."""
+    if not slug:
+        return ""
+    return center_names(lang).get(str(slug), ("", ""))[1]
+
+
+def _center_renamer(lang):
+    """text -> text with every center's pack name replaced by its name in
+    `lang`, or None when no center reads differently there.
+
+    A service's sentence that names its center («…por orden de llegada, en
+    Sampleton Hospital.») is translated as a whole, and the translator keeps a
+    proper name as it found it — while the center's own name IS translated, so
+    one screen said «à Sampleton Hospital» over «Hôpital de Sampleton». Whole
+    names only, one pass (a replaced name is never read again), and a name
+    that already sits inside its translation («Sampleton Hospital» inside
+    «Sampleton Hospital Regional») is left alone."""
+    import re
+    pairs = {}
+    for own, shown in center_names(lang).values():
+        if own and shown and own != shown and own not in shown:
+            pairs[own] = shown
+    if not pairs:
+        return None
+    names = sorted(pairs, key=len, reverse=True)
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(n) for n in names) + r")(?!\w)")
+    return lambda text: pattern.sub(lambda m: pairs[m.group(0)], text)
+
+
+# The fields of a service where a center's name is part of a sentence. Its
+# search words are terms a person types, and stay as the sweep left them.
+_PROSE_WITH_CENTER = frozenset(("descripcion", "cartel", "nota", "pami"))
+
+
 def localize(kind, rows, lang=None):
     """`rows` with their patient-visible fields swapped for the cached
     translation into `lang` (default: this request's language).
@@ -250,6 +338,7 @@ def localize(kind, rows, lang=None):
     if cached and cached[0] > now and cached[1] == idents:
         return cached[2]
 
+    rename = _center_renamer(lang) if kind == "servicios" else None
     out = []
     for row in rows:
         ident = _ident(row)
@@ -263,12 +352,22 @@ def localize(kind, rows, lang=None):
                 swapped = translate.cached_text(
                     key(kind, ident, field), value, lang, pack_lang=pack_lang)
                 if swapped != value:
+                    if rename is not None and field in _PROSE_WITH_CENTER:
+                        swapped = rename(swapped)
                     copy = dict(row) if copy is None else copy
                     _set_field(copy, field, swapped)
             elif isinstance(value, list) and value:
                 items = list(value)
                 changed = False
                 for n, item in enumerate(items):
+                    if isinstance(item, dict) and str(item.get("texto") or "").strip():
+                        swapped = translate.cached_text(
+                            key(kind, ident, field, n) + ".texto", item["texto"],
+                            lang, pack_lang=pack_lang)
+                        if swapped != item["texto"]:
+                            items[n] = {**item, "texto": swapped}
+                            changed = True
+                        continue
                     if not (isinstance(item, str) and item.strip()):
                         continue
                     swapped = translate.cached_text(

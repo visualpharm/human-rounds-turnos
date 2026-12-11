@@ -131,8 +131,9 @@ test("English Week labels are native-rendered after the language switch", async 
     manifest: window.SANA_STATIC?.["platform/week.mjs"] || "",
   }));
   expect(proof.lang).toBe("en");
-  expect(proof.text).toMatch(/Monday/);
-  expect(proof.text).toMatch(/Closed/);
+  // the workshop's only day; a closed day has no line at all (product owner, 2026-11-16)
+  expect(proof.text).toMatch(/^Wednesday/);
+  expect(proof.text).not.toMatch(/Monday|Closed/);
   expect(proof.legacy).toBe("undefined");
   expect(proof.manifest).toMatch(MODULE_PATH);
   expect(seen.failures).toEqual([]);

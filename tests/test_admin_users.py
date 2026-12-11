@@ -946,6 +946,97 @@ class AdminUsuariosTestCase(unittest.TestCase):
         h = _CLIENT.request("GET", "/api/admin/content/services", headers=headers)
         self.assertEqual(h.status_code, 200)
 
+    # ---- «Invitar» = a one-use link, no email (2026-11-25) ----------------
+
+    def _invite_link(self, mid="med-1"):
+        with patch("app.notifications.mailgun.send", return_value=True) as send:
+            h = _CLIENT.request("POST", "/api/admin/users/actions/invite-link",
+                                json={"medico_ids": [mid]}, headers=_admin_headers())
+        self.assertEqual(h.status_code, 200, h.text)
+        self.assertEqual(h.json()["completados"], 1, h.text)
+        send.assert_not_called()   # nothing is ever emailed by this action
+        return h.json()["resultados"][0]
+
+    @staticmethod
+    def _token_of(result):
+        return result["enlace"].split("token=", 1)[1]
+
+    def test_invite_link_sends_nothing_and_names_the_doctor(self):
+        result = self._invite_link()
+        self.assertTrue(result["solo_enlace"])
+        self.assertFalse(result["email_enviado"])
+        self.assertEqual(result["nombre_pila"], "María")
+        self.assertEqual(result["dias"], 7)
+        self.assertIn("/admin/reset-password?token=", result["enlace"])
+        self.assertEqual(db_operators.operator_by_doctor_id("med-1")["cuenta_estado"], "invitado")
+
+    def test_invite_link_works_once_and_a_new_one_retires_the_old(self):
+        first = self._token_of(self._invite_link())
+        second = self._token_of(self._invite_link())
+        self.assertNotEqual(first, second)
+        self.assertFalse(db_auth.admin_reset_token_status(first))
+        self.assertTrue(db_auth.admin_reset_token_status(second))
+        done = _CLIENT.post("/api/admin/reset-password",
+                            json={"token": second, "password": "Synthetic-pass-1", "email": "maria@example.test"})
+        self.assertEqual(done.status_code, 200, done.text)
+        again = _CLIENT.post("/api/admin/reset-password",
+                             json={"token": second, "password": "Synthetic-pass-2", "email": "maria@example.test"})
+        self.assertEqual(again.status_code, 400)
+
+    def test_invite_link_expires_after_seven_days(self):
+        token = self._token_of(self._invite_link())
+        self.assertTrue(db_auth.admin_reset_token_status(token))
+        with db_auth.db._connect() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE admin_reset_tokens SET expires = now() - interval '1 minute'")
+        self.assertFalse(db_auth.admin_reset_token_status(token))
+        page = _CLIENT.get("/admin/reset-password", params={"token": token})
+        self.assertIn("El enlace venció", page.text)
+        late = _CLIENT.post("/api/admin/reset-password",
+                            json={"token": token, "password": "Synthetic-pass-1", "email": "maria@example.test"})
+        self.assertEqual(late.status_code, 400)
+
+    def test_registration_takes_the_doctors_own_email_and_password_in_one_step(self):
+        token = self._token_of(self._invite_link())
+        page = _CLIENT.get("/admin/reset-password", params={"token": token})
+        self.assertIn('id="reset-email"', page.text)
+        self.assertNotIn('id="reset-confirm"', page.text)   # no repeat field
+        # A bad or taken email leaves the link usable.
+        bad = _CLIENT.post("/api/admin/reset-password",
+                           json={"token": token, "password": "Synthetic-pass-1", "email": "not-an-email"})
+        self.assertEqual(bad.status_code, 400)
+        self.assertTrue(db_auth.admin_reset_token_status(token))
+        db_operators.operator_create("other-staff", "clave1234", "admisionista", email="taken@example.test")
+        taken = _CLIENT.post("/api/admin/reset-password",
+                             json={"token": token, "password": "Synthetic-pass-1", "email": "taken@example.test"})
+        self.assertEqual(taken.status_code, 400)
+        self.assertTrue(db_auth.admin_reset_token_status(token))
+        ok = _CLIENT.post("/api/admin/reset-password",
+                          json={"token": token, "password": "Synthetic-pass-1", "email": "Maria.Nueva@example.test"})
+        self.assertEqual(ok.status_code, 200, ok.text)
+        item = db_operators.operator_by_doctor_id("med-1")
+        self.assertEqual(item["email"].lower(), "maria.nueva@example.test")
+        self.assertFalse(db_auth.admin_reset_token_status(token))
+
+    def test_invite_link_is_for_admins_and_refuses_an_account_already_in_use(self):
+        db_operators.operator_create("dr-x", "clave1234", "medico", medico_id="med-3")
+        h = _CLIENT.request("POST", "/api/admin/users/actions/invite-link",
+                            json={"medico_ids": ["med-2"]}, headers=_cookie("dr-x", "medico"))
+        self.assertEqual(h.status_code, 403)
+        h = _CLIENT.request("POST", "/api/admin/users/actions/invite-link",
+                            json={"medico_ids": ["med-1"]}, headers=_cookie("mesa-1", "admisionista"))
+        self.assertEqual(h.status_code, 403)
+
+    def test_a_doctor_books_only_while_the_site_setting_allows_it(self):
+        db_operators.operator_create("dr-book", "clave1234", "medico", medico_id="med-1")
+        headers = _cookie("dr-book", "medico")
+        _env.set_env(self, TURNOS_DOCTORS_MAY_BOOK="0")
+        h = _CLIENT.request("POST", "/api/admin/appointments", json={}, headers=headers)
+        self.assertEqual(h.status_code, 403, h.text)
+        self.assertEqual(h.json()["error"], "Los turnos los da el mostrador.")
+        # The desk is never held by it: the same call reaches validation.
+        desk = _CLIENT.request("POST", "/api/admin/appointments", json={}, headers=_admin_headers())
+        self.assertNotEqual(desk.status_code, 403, desk.text)
+
 
 class AlcancePorCentroTestCase(AdminUsuariosTestCase):
     """Una cuenta puede quedar acotada a uno o varios centros de salud

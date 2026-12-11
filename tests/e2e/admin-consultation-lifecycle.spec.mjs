@@ -163,8 +163,8 @@ for (const lang of ["es", "en"]) for (const width of WIDTHS) {
     await page.goto("about:blank");
     await context.addCookies([{ name: "lang", value: lang, url: app.baseUrl }]);
     await sampleApi(page); await ready(page, app, `interview=fixture-consult&lang=${lang}`);
-    await page.locator(".cst-transcript summary").click();
-    await expect(page.locator(".cst-transcript")).toHaveAttribute("open", "");
+    // The interview is a card that is always open now (no summary to press).
+    await expect(page.locator(".cst-transcript .cst-transcript-scroll")).toBeVisible();
     await expect(page.locator(".cst-flag")).toHaveCount(1);
     await page.locator("[data-add-med]").click();
     await page.locator('[data-med-field="nombre"]').fill("Medicamento de prueba");
@@ -336,6 +336,10 @@ for (const [id, failFonts, locale] of [["C11", false], ["C12", true], ["C13", fa
     expect(await page.locator("#cst-review").count(), "do not paint the form in a font that will immediately reflow").toBe(0);
     gate.release();
     await expect(page.locator("#cst-review")).toBeVisible({ timeout: 12000 });
+    // The form paints the moment the FIRST font settles; faces the form itself is the first to use (other weights, the
+    // failed ones retried) start loading right after, so `status` is briefly "loading" again under load. The check is
+    // the same: the document must reach a real "loaded", polled with a bound instead of read once.
+    await expect.poll(() => page.evaluate(() => document.fonts.status), { timeout: 10000, message: "document.fonts settles to loaded" }).toBe("loaded");
     record.fontSettlement = await page.evaluate(() => ({ status: document.fonts.status, lang: document.documentElement.lang,
       shifts: [...window.__consultShifts, ...window.__consultObserver.takeRecords().filter((e) => !e.hadRecentInput).map(window.__consultShiftRecord)] }));
     expect(record.fontSettlement.status).toBe("loaded");

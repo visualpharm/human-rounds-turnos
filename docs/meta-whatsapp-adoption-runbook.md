@@ -211,6 +211,8 @@ for chat replies, and structurally insufficient for the rest:
 | Assistant chat reply | free text, in-window | nothing — stays free text |
 | Appointment confirmation (2026-10-21) | Utility template `turnos_confirmacion` (es_AR), behind `TURNOS_WA_NOTIFY` | the same template approved in the clinic's own WABA |
 | Day-before reminder | Utility template `turnos_recordatorio` (es_AR, quick replies Sí/No), behind `TURNOS_WA_NOTIFY` | the same template approved in the clinic's own WABA |
+| Desk cancel / HSI auto-cancel (2026-11-25) | Utility template `turnos_cancelacion` (es_AR), behind `TURNOS_WA_NOTIFY` | the same template approved in the clinic's own WABA |
+| Desk reschedule (2026-11-25) | Utility template `turnos_reprogramacion` (es_AR), behind `TURNOS_WA_NOTIFY` | the same template approved in the clinic's own WABA |
 | Rejection remedy | free text behind `TURNOS_WA_NOTIFY`; **delivers only if the patient wrote in the last 24h** | approved **Utility** template |
 
 The template bodies (their `{{1}}…{{8}}` order is `send._wa_fields`) are in

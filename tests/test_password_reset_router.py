@@ -74,8 +74,10 @@ class TestPasswordResetRouter(unittest.TestCase):
         r = self.client.get('/admin/reset-password',
                             params={"token": token, "usuario": "intruso.falso"})
         self.assertEqual(r.status_code, 200)
+        # A doctor who has not entered yet gets the registration form (own
+        # email + password); the username stays in the hidden field only.
         self.assertIn("diego.rivera", r.text)
-        self.assertIn("Tu usuario", r.text)
+        self.assertIn('id="reset-email"', r.text)
         self.assertNotIn("intruso.falso", r.text)
         db_auth.admin_reset_token_consume(token, "Synthetic-pass-1")
         used = self.client.get('/admin/reset-password', params={"token": token})

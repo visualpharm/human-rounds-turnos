@@ -130,3 +130,7 @@ def reports_searches_by_week(semanas=8):
 
 def list_approved_future(desde=None, hasta=None):
     return db_booking.list_approved_future(desde=desde, hasta=hasta)
+
+
+def reports_year_rows(desde_iso, hasta_iso):
+    return db_reports.reports_year_rows(desde_iso=desde_iso, hasta_iso=hasta_iso)

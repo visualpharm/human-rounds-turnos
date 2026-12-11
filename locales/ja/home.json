@@ -19,6 +19,7 @@
   "home.meta.description": "{{sitio.network}}の診療科、医師、検査、予防接種、グループを探せます。診療時間を確認してオンラインで予約しましょう。",
   "home.meta.title": "{{sitio.city}}の予約と公共サービス | {{sitio.brand}}",
   "home.results.empty": "“{q}” に一致するものは見つかりませんでした。他の言葉で試してみてください。",
+  "home.results.empty_guide": "「{q}」に一致するものは見つかりませんでした。どの診療科が必要かわからない場合は、まず一般内科を受診してください。適切な診療科を案内・紹介してくれます。",
   "home.results.unavailable": "現在、予約の検索ができません。ページを再読み込みしてもう一度お試しください。",
   "home.results.description": "説明",
   "home.results.info": "情報",

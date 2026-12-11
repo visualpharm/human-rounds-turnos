@@ -38,6 +38,7 @@ export function probe(term, services, doctors, centers, lang) {
     return {
       principal: [s.nombre],
       resto: [s.categoria, c.name, s.sede, s.horario].concat(s.palabras || []),
+      enteras: s.palabras || [],
       excluidas: s.palabras_excluidas || [],
     };
   }, lang);

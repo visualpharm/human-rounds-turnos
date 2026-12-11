@@ -63,11 +63,16 @@ export function mount(host, options) {
   var Session = null;
   var I18n = null;
   var Dates = null;
+  // RENAPER given-names dictionary: fills «Sexo» from «Nombre» (fail-open, null = ask as before).
+  var GivenNames = null;
   var Format = null;
   var Prefs = null;
   var Table = null;
   var Account = null;
   var Filters = null;        // admin-filter-controls — the shared disclosure rule
+  var Title = null;          // admin-title — the panel's one group heading
+  var Forecast = null;       // attendance-forecast — the panel's one attendance bars
+  var ChangeHistory = null;  // change-history — «Historial de cambios» + «Restaurar», the one shared component
 
   // Per-mount list state (the classic controller's module globals, scoped to
   // one mounted screen so a remount starts clean).
@@ -108,17 +113,17 @@ export function mount(host, options) {
     ownedStyle = doc().createElement('style');
     ownedStyle.textContent = `
       #sec-pacientes .claims{margin:0 0 16px;}
-      #sec-pacientes .claims h2{margin:0 0 8px;font-size:1rem;}
       #sec-pacientes .claims ul{list-style:none;margin:0;padding:0;}
       #sec-pacientes .claims .claim-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 0;}
       #sec-pacientes .claims .claim-row>span{flex:1 1 24ch;}
-      #sec-pacientes .cnt-toolbar-filters{flex-wrap:wrap;max-width:100%;}
-      #sec-pacientes .cnt-toolbar-filters .cnt-search{flex:0 0 27ch;min-width:27ch;max-width:100%;}
+      @media(min-width:1025px){
+        #sec-pacientes .cnt-toolbar-filters .cnt-search{flex:0 0 27ch;min-width:27ch;max-width:100%;}
+      }
       #sec-pacientes .pat-table th{white-space:normal;text-overflow:clip;}
       /* Sin overflow-wrap:anywhere en desktop: achica el min-content de la
          celda, la medición natural de la columna colapsa y el motor la fija
          en su piso — "Sin cobertura" quedaba en dos renglones. El anywhere
-         sólo en la pila (<640px), donde la tarjeta envuelve libre.
+         sólo en la tarjeta (tbl-cards, cuando la lista no entra), que envuelve libre.
          Email NO entra en este wrap (responsable del producto, 2026-09-15): una dirección normal
          no tiene dónde partir (sin espacio ni guión) y terminaba cortada a
          lo bruto sin puntos suspensivos. Se deja en la elipsis+globo por
@@ -128,14 +133,19 @@ export function mount(host, options) {
          las demás; recorta con elipsis y el globo. */
       /* A column the engine drops (width 0, see DROP) leaves the grid: its
          cells go too, so nothing of it is drawn or measured past the edge. */
-      @media(min-width:641px){
+      @media(min-width:1025px){
+        #sec-pacientes .pat-appts td:last-child{padding-right:0;}
+      }
+      /* The wide table: as long as the list itself is wider than the card's
+         760 px (the shared table-or-card switch, admin-table.mjs). */
+      @container tbl-wide (min-width:0){
         /* The engine measures each column's content with the table at its
            natural width (anchos(): medirClase); at 100% every column came out
            wider than its text and Paciente took 344 px for 221 of name. */
         #pat-table.pat-measuring .pat-table{table-layout:auto!important;width:auto!important;}
         /* One right edge (the product owner 04.11): the last column ends where the title
            button and the column gear end, as the first starts on the left one. */
-        #sec-pacientes .pat-table :is(th,td):last-child,#sec-pacientes .pat-appts td:last-child{padding-right:0;}
+        #sec-pacientes .pat-table :is(th,td):last-child{padding-right:0;}
         /* With no padding there, the last header's resize grip drew its line
            across the last letter («Turnos»); the table's edge is no column
            boundary, the previous grip sizes that column (as the queue's
@@ -143,20 +153,15 @@ export function mount(host, options) {
         #sec-pacientes .pat-table th:last-child .tbl-res{display:none;}
         #sec-pacientes .pat-table.pat-hide-estado [data-col="estado"],#sec-pacientes .pat-table.pat-hide-servicio [data-col="servicio"],#sec-pacientes .pat-table.pat-hide-turnos [data-col="turnos"],#sec-pacientes .pat-table.pat-hide-medico [data-col="medico"],#sec-pacientes .pat-table.pat-hide-dni [data-col="dni"],#sec-pacientes .pat-table.pat-hide-creado [data-col="creado"],#sec-pacientes .pat-table.pat-hide-localidad [data-col="localidad"],#sec-pacientes .pat-table.pat-hide-ultimo [data-col="ultimo"],#sec-pacientes .pat-table.pat-hide-sexo [data-col="sexo"],#sec-pacientes .pat-table.pat-hide-nacimiento [data-col="nacimiento"]{display:none;}
       }
-      #sec-pacientes .pat-table td[data-label]::before{color:var(--hint-ink,var(--text-2));text-transform:none;letter-spacing:normal;}
       #sec-pacientes .pat-table tbody td{border-bottom:0;}
       /* La persona es UNA línea, «Nombre Apellido, 48» (responsable del producto, 2026-11-02 y
          03): el DNI es su propia columna. */
       #sec-pacientes .pat-table .pat-person,#sec-pacientes #pat-deps .pat-person{display:block;}
-      #sec-pacientes .pat-table td[data-col="nombre"]::before{display:none;}
-      /* Asistencia: tres barras que crecen, llenas según el nivel. */
-      /* El responsable del producto 2026-11-04: chicas, del tamaño de los demás iconos, pegadas al
-         final del nombre y con el pie sobre la línea del texto: sin texto
-         propio, la línea base de un flex es el borde de abajo de su primer
-         hijo, que es el de todas (align-items:flex-end). */
-      .pat-bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px;vertical-align:baseline;margin-left:8px;}
-      .pat-bars i{display:block;width:4px;border-radius:1px;background:var(--border-strong,#c9ccd1);}
-      .pat-bars i:nth-child(1){height:6px;}.pat-bars i:nth-child(2){height:10px;}.pat-bars i:nth-child(3){height:14px;}
+      /* Asistencia: las barras del panel (attendance-forecast.mjs, su estilo en
+         admin-direct.css); acá sólo dónde van. El responsable del producto
+         2026-11-04: pegadas al final del nombre y con el pie sobre la línea
+         del texto. */
+      #sec-pacientes .pat-bars{vertical-align:baseline;margin-left:8px;}
       #sec-pacientes .pat-table td[data-col="ranking"] .pat-bars{margin-left:0;}
       #sec-pacientes .pat-nameline{display:block;}
       #sec-pacientes .pat-docs{display:flex;white-space:nowrap;overflow:hidden;}
@@ -169,96 +174,50 @@ export function mount(host, options) {
       #sec-pacientes .pat-table .pat-nameline .pat-bars{vertical-align:-1px;}
       /* El contador de turnos es una pastilla en la primera fila del paciente. */
       #sec-pacientes .pat-turnos-n{display:inline-block;min-width:24px;padding:1px 8px;border-radius:999px;background:var(--chip-bg,#eef0ee);color:var(--text);font-weight:600;font-size:14px;line-height:1.4;text-align:center;box-sizing:border-box;}
-      .pat-bars--good i.on{background:var(--done);}.pat-bars--warn i.on{background:var(--warn);}.pat-bars--bad i.on{background:var(--danger);}
       /* Acciones de la ficha («Agregar persona a cargo», «Ver el registro»,
          «Descargar sus datos»): botones de tamaño normal, no links de 13px.
          Las dos de «Quién abrió» van en una fila, también a 390px. */
       #sec-pacientes .pat-act{min-height:44px;font-size:var(--adm-btn-font,14px);white-space:nowrap;}
       #sec-pacientes .pat-acc-acts{gap:10px;}
       #sec-pacientes #pac-dep-add{margin:12px 0 0;}
-      #sec-pacientes .pat-deps--bare{margin-top:24px;}
-      #sec-pacientes .pat-deps--bare #pac-dep-add{margin-top:0;}
-      #sec-pacientes .pat-deps-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 10px;}
-      #sec-pacientes .pat-deps-head .pat-deps-h{flex:1 1 auto;margin:0;}
+      /* Nobody in charge: the section is only the place where the form opens;
+         its button is in the patient's title line (#pat-head-add). */
+      #sec-pacientes .pat-deps--bare[data-form]{margin-top:24px;}
+      #sec-pacientes .pat-head-add{display:contents;}
+      #sec-pacientes .pat-head-add>#pac-dep-add{margin:0 0 0 auto;}
+      #sec-pacientes .pat-head:has(#pac-dep-add) .pat-head-edit{margin-left:0;}
       #sec-pacientes .pat-deps-head #pac-dep-add{margin:0;}
       /* Progressive disclosure: while the new-person form is open it replaces
          the button that opened it. */
-      #sec-pacientes #pat-deps[data-form="new"] #pac-dep-add{display:none;}
+      #sec-pacientes:has(#pat-deps[data-form="new"]) #pac-dep-add{display:none;}
       /* «Quién abrió sus datos» a 390px: sin envolver, un usuario largo y
          «Resumen del paciente» empujaban el «Negado» fuera de la pantalla. */
       @media(max-width:640px){
         #sec-pacientes #pat-accesos .cnt-table td{white-space:normal;overflow-wrap:anywhere;}
       }
-      @media(max-width:768px){
+      /* The content wrap drops its side padding at 720 px (admin-direct.css):
+         from there down the section brings the gutter back itself. */
+      @media(max-width:720px){
         #sec-pacientes .cnt-toolbar,#sec-pacientes>#pat-modo-hint{margin-left:var(--adm-gutter);margin-right:var(--adm-gutter);}
-        #sec-pacientes .pat-table tr{padding-left:var(--adm-gutter);padding-right:var(--adm-gutter);box-sizing:border-box;}
+        #sec-pacientes .pat-table{--card-inset:var(--adm-gutter);}
       }
-      /* Tablet (2026-11-05): the filters keep the width of what they say and
-         share the search's line; the search takes what is left. They used to
-         grow from an 11rem base, so a filter that wrapped alone stretched
-         across the whole line (602-760 px for «Cobertura») and with three the
-         column gear fell to a third line. The box grows from 0, so the gear
-         always stays on the first line. The phone keeps the shared «Filtros»
-         toggle (admin-direct.css, max-width:640px). */
-      @media(min-width:641px) and (max-width:1024px){
-        #sec-pacientes .cnt-toolbar{align-items:flex-start;}
-        #sec-pacientes .cnt-toolbar-filters{display:flex;flex-wrap:wrap;flex:1 1 0;min-width:0;width:auto;container:pat-filtros / inline-size;}
-        #sec-pacientes .cnt-toolbar-filters .cnt-search{flex:1 1 240px;width:auto;min-width:0;}
-        #sec-pacientes .cnt-toolbar-filters .adm-sel{flex:0 0 auto;width:var(--control-fit-width,auto);min-width:var(--control-fit-width,max-content);grid-column:auto;}
-      }
-      /* Three filters beside a 240 px search need about 600 px; in a
-         narrower box the search takes its own line and the three the next,
-         not two and one. */
-      @container pat-filtros (max-width:599px){
-        #sec-pacientes .cnt-toolbar-filters:has(.adm-sel:not([hidden]) ~ .adm-sel:not([hidden]) ~ .adm-sel:not([hidden])) .cnt-search{flex-basis:100%;}
-      }
-      @media(max-width:640px){
-        #sec-pacientes .pat-table td[data-col="email"]{overflow-wrap:anywhere;}
-        #sec-pacientes .pat-table td{text-align:left;}
-        #sec-pacientes .pat-table td:empty{display:none;}
-      }
-      /* Phone card density (the product owner review, 2026-09-15): the stacked card keeps
-         the person (name, age) and — on a further line — the facts the desk
-         actually acts on: the contact icons, the doctor, the attendance bars
-         when they are not full. A normal coverage/status reads as noise and
-         disappears. */
-      @media(max-width:640px){
-        #sec-pacientes .pat-table .usr-badge{font-size:16px;}
-        #sec-pacientes .pat-table td[data-label]::before{font-size:16px;}
+      /* Tablet: the shared search-row rule in admin-direct.css (2026-11-30;
+         it is this screen's 2026-11-05 layout, now for every screen). */
+      /* The phone card is the panel's one (tbl-cards, the columns' card roles
+         below). Only what is Pacientes' own stays here: an active account is
+         no news; the card's last line keeps one height (2026-11-05: a long
+         service cut with an ellipsis past 60 %, the doctors fit and «+N»,
+         ajustarMedicos). */
+      @container tbl-card (min-width:0){
         #sec-pacientes .pat-table td[data-col="estado"]:has(.chip-activo){display:none;}
-        /* The facts line is spaced, not dotted: the shared " · " separator is
-           keyed on a hidden earlier cell (phone, email), so the first visible
-           fact started with a stray dot. Same size for every fact. */
-        #sec-pacientes .pat-table td[data-col]:not([data-col="nombre"]){font-size:14px;line-height:1.4;color:var(--text);white-space:nowrap;display:inline-block;vertical-align:middle;}
-        /* The card is a wrapping row: each fact is one unit that moves to the next
-           line whole (a cell that overflowed was clipped at the edge, "Turnos 3"). */
-        #sec-pacientes .pat-table tbody tr{display:flex;flex-wrap:wrap;align-items:center;column-gap:14px;}
-        /* Line 1: the name (with its attendance bars) and, at the right edge,
-           the Turnos pill (the product owner, 2026-11-04: no «Turnos N» repeated in every
-           card). */
-        #sec-pacientes .pat-table td[data-col="nombre"]{flex:1 1 calc(100% - 64px);min-width:0;}
-        #sec-pacientes .pat-table td[data-col="turnos"]{order:0;margin-left:auto;}
-        /* Line 2: DNI, contact icons, attendance column; the doctor (and
-           service) take a line of their own below. */
-        #sec-pacientes .pat-table td[data-col="dni"]{order:1;}
-        #sec-pacientes .pat-table td[data-col="contacto"]{order:2;}
-        #sec-pacientes .pat-table td[data-col="ranking"]{order:3;}
-        /* Line 3 (2026-11-05): service and doctor share ONE line, spaced like
-           line 2 — each on its own line, and a long service wrapping, made
-           cards of 73, 92, 93 and 113 px in one list. The service is cut
-           with an ellipsis past 60 %; the doctor cell shows the names that
-           fit and «+N» (ajustarMedicos). */
-        #sec-pacientes .pat-table tbody tr::after{content:"";order:4;flex:0 0 100%;height:0;}
-        #sec-pacientes .pat-table td[data-col="servicio"]{order:5;flex:0 1 auto;min-width:0;max-width:60%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;}
-        #sec-pacientes .pat-table td[data-col="medico"]{order:6;flex:1 1 0;min-width:0;box-sizing:border-box;}
-        #sec-pacientes .pat-table td[data-col]:not([data-col="nombre"])::before{content:none;}
-        /* An empty fact is no item: the inline-block above outweighed the
-           td:empty rule, so a patient without a service kept a 0 px cell and
-           its column-gap pushed the doctors 14 px off the card's left edge. */
-        #sec-pacientes .pat-table td[data-col]:not([data-col="nombre"]):empty{display:none;}
+        #sec-pacientes .pat-table td[data-col="servicio"]{max-width:60%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+        #sec-pacientes .pat-table td[data-col="medico"]{flex:1 1 0;}
+        #sec-pacientes .pat-table .pat-nameline .pat-asis{display:block;margin-top:2px;}
+        #sec-pacientes .pat-table .pat-nameline .pat-asis .pat-bars{margin-left:0;}
       }
-      /* Toolbar (phone, the product owner review 2026-09-15): the column-gear has nothing
-         to configure in stacked-card mode, and "Nuevo paciente" moves next
+      #sec-pacientes .pat-asis{white-space:nowrap;}
+      /* Toolbar (phone, the product owner review 2026-09-15): no column gear on a
+         phone, and "Nuevo paciente" moves next
          to the title (templates/admin/pacientes.html's title_band, class
          .pat-title-new) instead of sharing a row with the gear. */
       /* a.btn.pat-title-new (element+2 classes) outweighs admin-direct.css's
@@ -272,9 +231,11 @@ export function mount(host, options) {
       a.btn.pat-title-new{display:inline-flex;margin-left:auto;}
       /* Two auto margins in one flex row split the free space and leave the
          button floating mid-row: the bell that follows it keeps none, and the
-         phone's full-width title (admin-direct.css) shares the row instead. */
+         phone's full-width title (admin-direct.css) shares the row instead.
+         The title keeps the shared rule (admin-direct.css: flex 1 1 0,
+         min-width min-content): a per-screen min-width:0 here clipped
+         «Pacientes» to 73px under the button at 390 (2026-12-02). */
       a.btn.pat-title-new + .alert-bell-wrap{margin-left:0;}
-      .adm-h1row>.adm-h1:has(+ a.btn.pat-title-new){flex:1 1 0;min-width:0;}
       /* The product owner 2026-11-04: the title row aligns on the text baseline (the title
          and the button label share one line of type), the bell stays centred. */
       .adm-h1row:has(> a.btn.pat-title-new){align-items:baseline;}
@@ -340,6 +301,7 @@ export function mount(host, options) {
       #sec-pacientes .pat-head-dni{font-size:15px;color:var(--text);}
       #sec-pacientes .pat-head-meta{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 16px;min-width:0;}
       #sec-pacientes .pat-head-info{display:inline-flex;align-items:center;align-self:center;gap:0;}
+      #sec-pacientes .pat-head-read{display:flex;flex-wrap:wrap;gap:4px 16px;min-width:0;font-size:15px;color:var(--text);}
       /* The icons' touch area (44 on the phone, 32 here) is empty around a
          20 px glyph: without this the DNI stood 28-40 px from the phone icon
          while the rest of the line keeps 16 (2026-11-05). */
@@ -353,15 +315,13 @@ export function mount(host, options) {
       #sec-pacientes .pat-appt-l1.f2 .pat-appt-who{font-size:16px;}
       #sec-pacientes .pat-appt-l1.f2 .pat-appt-st{font-size:13px;}
       #sec-pacientes .pat-appt-l1.f2{gap:2px 8px;}
-      #sec-pacientes .pat-appt-st{display:inline-flex;align-items:baseline;gap:6px;font-size:14px;font-weight:600;color:var(--text);white-space:nowrap;}
-      #sec-pacientes .pat-appt-st::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--border-strong,#9aa09a);align-self:center;flex:0 0 auto;}
-      #sec-pacientes .pat-appt-st--ok::before{background:var(--done);}
-      #sec-pacientes .pat-appt-st--warn::before{background:var(--warn);}
-      #sec-pacientes .pat-appt-st--bad::before{background:var(--danger);}
+      #sec-pacientes .pat-appt-st{font-size:14px;font-weight:600;color:var(--text);}
       #sec-pacientes .pat-appt-who{font-size:17px;line-height:1.35;font-weight:600;color:var(--text);}
       #sec-pacientes .pat-appt-when{margin-right:4px;}
       #sec-pacientes .pat-appt-l2{font-size:14px;line-height:1.4;color:var(--hint-ink,#4a443d);margin-top:2px;}
       #sec-pacientes .pat-head-edit{margin-left:auto;}
+      #sec-pacientes .pat-new-appt{margin:0 0 16px;}
+      #sec-pacientes #pac-form input:disabled{background:var(--bg-2);}
       #sec-pacientes .pat-appt-acc{text-align:right;}
       #sec-pacientes .pat-appt-acc .btn{white-space:nowrap;}
       #sec-pacientes .pat-appt-acc .btn+.btn{margin-left:8px;}
@@ -375,6 +335,11 @@ export function mount(host, options) {
         #sec-pacientes .pat-head-name{flex:1 1 100%;}
         #sec-pacientes .pat-head-meta{order:2;flex:0 1 auto;}
         #sec-pacientes .pat-head-edit{margin-left:auto;order:3;}
+        #sec-pacientes .pat-head:has(#pac-dep-add) .pat-head-edit{margin-left:auto;}
+        /* The DNI line is full with «Editar datos»: the add button opens the
+           next line of the title block, at the left edge. */
+        #sec-pacientes .pat-head-add>#pac-dep-add{order:4;margin:0;}
+        #sec-pacientes .pat-head-read{order:5;flex:1 1 100%;}
         /* The last icon's empty touch margin counts as gap: without it an
            8-digit DNI line plus the button came 3 px over 390 and the button
            stood alone on a line of its own. */
@@ -494,8 +459,8 @@ export function mount(host, options) {
 
   function ecoFecha(iso) {
     return T("admin.queue.patient_form.birth_echo",
-      { fecha: fechaLista(iso), edad: Format.edad(iso) },
-      "{fecha} · {edad} años");
+      { fecha: fechaLista(iso), edad: Format.edadFrase(iso) },
+      "{fecha}, {edad}");
   }
 
   function wireFechaEco(selInput, selEco) {
@@ -562,7 +527,7 @@ export function mount(host, options) {
     var principal = (cob || {}).principal || sugerida || "";
     var html = '<div id="pac-cob">';
     html += obras.map(function (o, i) { return filaObraHtml(o, i, principal); }).join("");
-    if (!obras.length) html += '<p class="cnt-hint pat-coverage-empty">' + esc(T("admin.queue.coverage.empty", null, "Sin obra social cargada.")) + '</p>';
+    if (!obras.length) html += window.sanaEmptyState({ inline: true, title: T("admin.queue.coverage.empty", null, "Sin obra social cargada.") });
     html += '<button type="button" class="pat-coverage-add" id="pat-coverage-add">' + esc(T("admin.queue.coverage.add", null, "Agregar obra social")) + '</button>';
     html += '<div class="pat-coverage-row pat-coverage-private">'
       + '<label class="pat-coverage-main" title="' + esc(T("admin.queue.coverage.main_title", null, "Es la cobertura que se usa para este paciente")) + '">'
@@ -621,36 +586,18 @@ export function mount(host, options) {
     return it.ranking || { puntaje: 0, etiqueta: "—", nivel: "none", n: 0, motivos: [] };
   }
 
-  // La etiqueta se arma del `banda` del server con las claves del catálogo:
-  // la `etiqueta` que manda patient_ranking.py viene fija en castellano y se
-  // colaba entera en los otros idiomas (responsable del producto, 2026-09-16, screenshot del
-  // panel en italiano con "Viene siempre" sin traducir).
-  function bandaLabel(r) {
-    var mapa = {
-      "viene-siempre": "always_comes",
-      "falta-a-veces": "sometimes_misses",
-      "falta-seguido": "often_misses",
-      "sin-historial": "no_history"
-    };
-    var clave = mapa[r && r.banda];
-    return clave ? T("admin.queue.patients.band." + clave, null, r.etiqueta) : ((r && r.etiqueta) || "—");
-  }
-
-  // La asistencia es un nivel, no un texto: tres barritas (responsable del producto, 2026-11-03:
-  // «hacela con tres palitos») que se llenan según la banda — viene siempre
-  // las tres, falta a veces dos, falta seguido una, sin historial ninguna.
-  // El detalle (banda, porcentaje, motivos) va en el globo. El ranking ya sale
-  // de los turnos atendidos y ausentes (patient_ranking.py): sin turnos con
-  // asistencia registrada no hay nivel que mostrar.
-  var BARRAS = { good: 3, warn: 2, bad: 1 };
-
+  // La asistencia es un nivel, no un texto: las tres barras del panel
+  // (attendance-forecast.mjs, las mismas de «Mis turnos» y «Pacientes de
+  // hoy»), llenas según la banda. La banda sale de las claves del catálogo,
+  // nunca de la `etiqueta` fija en castellano (2026-09-16). El detalle
+  // (banda, porcentaje, motivos) va en el globo.
   function rankTitulo(r) {
     // Sin esta línea un nivel bajo se lee como una sanción, y no lo es: el
     // globo aclara que estima si vendrá al turno y no bloquea nada.
     var nota = T("admin.queue.patients.rank_note", null, "Estima si vendrá al turno; no bloquea nada.");
     if (r.sin_historial) return T("admin.queue.patients.no_attendance_history", null, "Sin turnos con asistencia registrada.") + "\n" + nota;
-    var cab = bandaLabel(r);
-    if (typeof r.puntaje === "number") cab += " · " + r.puntaje + "%";
+    var cab = Forecast.bandLabel(r, T) || "—";
+    if (typeof r.puntaje === "number") cab += ", " + r.puntaje + "%";
     return [cab].concat(r.motivos || [], [nota]).join("\n");
   }
 
@@ -658,16 +605,19 @@ export function mount(host, options) {
   // tres barras grises vacías en la mitad de las filas eran un «nada»
   // repetido, lo mismo que el «—» que la lista ya no escribe (02.11).
   function barrasHtml(r) {
-    var llenas = BARRAS[r.nivel] || 0;
-    if (!llenas) return "";
-    var titulo = rankTitulo(r);
-    var h = "";
-    for (var k = 1; k <= 3; k++) h += "<i" + (k <= llenas ? ' class="on"' : "") + "></i>";
-    return '<span class="pat-bars pat-bars--' + esc(r.nivel || "none") + '" role="img" title="' + esc(titulo)
-      + '" aria-label="' + esc(titulo.split("\n")[0]) + '">' + h + "</span>";
+    if (!Forecast.level(r)) return "";
+    return Forecast.barsHtml(r, T, { cls: "pat-bars", title: rankTitulo(r), none: "" });
   }
 
-  function rankCelda(it) { return barrasHtml(rankDe(it)); }
+  // On the phone card the bars say their level in words, as in My patients
+  // (Forecast.cardWordHtml, hidden in the wide table).
+  // The bars and the word are one piece (`pat-asis`, never wrapped inside):
+  // on the card it is a line of its own under the name (ui-expert 30.11).
+  function rankCelda(it) {
+    var r = rankDe(it);
+    if (!Forecast.level(r)) return "";
+    return '<span class="pat-asis">' + barrasHtml(r) + Forecast.cardWordHtml(r, T) + "</span>";
+  }
   function rankingActiva() {
     return !!(COLPICK && COLPICK.activas().some(function (c) { return c.key === "ranking"; }));
   }
@@ -719,9 +669,9 @@ export function mount(host, options) {
         // El archivado se marca junto al DNI (responsable del producto, 2026-11-02).
         cell: function (i) {
           return (Format.dniHtml(i.dni) || esc(fmtDni(i.dni)))
-            + (i.activo === false ? " · " + esc(T("admin.queue.patients.status_archived", null, "Archivado")) : "");
+            + (i.activo === false ? ", " + esc(T("admin.queue.patients.status_archived", null, "Archivado")) : "");
         } },
-      { key: "nacimiento", label: T("admin.queue.patients.col.birth", null, "Nacimiento"), min: 108,
+      { key: "nacimiento", label: T("admin.queue.patients.col.birth", null, "Nacimiento"), min: 108, card: "label",
         orden: function (i) { return i.nacimiento || ""; },
         cell: function (i) { return esc(fechaLista(i.nacimiento)); } },
       { key: "sexo", label: T("admin.queue.patients.col.sex", null, "Sexo"), min: 62,
@@ -745,15 +695,17 @@ export function mount(host, options) {
       // lidera con claridad (admin_patients.main_service_id); «todos por
       // poco» llega vacío y la celda no dice nada. El título dice qué es
       // (responsable del producto, 2026-11-05: no «Servicio» a secas, sino el que más usa).
-      { key: "servicio", label: T("admin.queue.patients.col.main_service", null, "Servicio más usado"), "default": true, ocultaVacia: true, min: 104, max: 240, flex: 0.01,
+      // Entero o nada (admin-1180, 1180 px): no envuelve en la compu y tampoco
+      // se corta; si su servicio más largo no entra, la columna cae (DROP).
+      { key: "servicio", label: T("admin.queue.patients.col.main_service", null, "Servicio más usado"), "default": true, ocultaVacia: true, min: 104, max: 240, flex: 0.01, completo: true, card: "break",
         orden: function (i) { return (i.servicio || "").toLowerCase(); },
-        cell: function (i) { return esc(i.servicio || ""); } },
+        cell: function (i) { return esc(i.servicio_vista || i.servicio || ""); } },
       { key: "localidad", label: T("admin.queue.patients.col.locality", null, "Localidad"), min: 110, max: 200, flex: 1,
         orden: function (i) { return (i.localidad || "").toLowerCase(); },
         cell: function (i) { return esc(i.localidad || ""); } },
       // Con qué médico(s) se atiende: el de más turnos y «+N» (responsable del producto,
       // 2026-11-03); los demás, en el globo. Formateador compartido.
-      { key: "medico", label: T("admin.queue.patients.col.doctor", null, "Médico"), "default": true, min: 120, max: 260, flex: 1,
+      { key: "medico", label: T("admin.queue.patients.col.doctor", null, "Médico"), "default": true, min: 120, max: 260, flex: 1, card: "break",
         orden: function (i) { return Format.medicosTexto(i.medicos).toLowerCase(); },
         // Todos los nombres van en la celda; ajustarMedicos() esconde los que
         // no entran en la línea y escribe «+N» sólo por ésos (responsable del producto,
@@ -769,7 +721,7 @@ export function mount(host, options) {
         } },
       { key: "ranking", label: T("admin.queue.patients.col.attendance", null, "Asistencia"), min: 84, max: 120,
         orden: function (i) { return rankDe(i).puntaje; }, cell: rankCelda },
-      { key: "turnos", label: T("admin.queue.patients.col.appointments", null, "Turnos"), "default": true, ocultaVacia: true, min: 74, numeric: true,
+      { key: "turnos", label: T("admin.queue.patients.col.appointments", null, "Turnos"), "default": true, ocultaVacia: true, min: 74, numeric: true, card: "end",
         // Los turnos OTORGADOS (aprobados, pasados o por venir), con el link a
         // la ficha donde están todos (Salud, 30.10: «no informa qué turnos se
         // le otorgaron»). Antes contaba solo los que dejaron huella de
@@ -783,13 +735,16 @@ export function mount(host, options) {
           // aparece al pasar el mouse o mantener el dedo: cuántos y cuál es
           // el próximo. La ficha, con todos, se abre desde el nombre.
           var tip = T("admin.queue.patients.appts_hint", { n: h }, "Turnos otorgados: {n}")
-            + (prox ? " · " + T("admin.queue.patients.next_appt", { cuando: Dates.amigable(prox, "") }, "Próximo: {cuando}") : "");
-          return '<span class="pat-turnos-n" title="' + esc(tip) + '" aria-label="' + esc(tip) + '">' + esc(h) + "</span>";
+            + (prox ? ", " + T("admin.queue.patients.next_appt", { cuando: Dates.amigable(prox, "") }, "Próximo: {cuando}") : "");
+          // The card has no header: a lone «6» in a pill read as unread
+          // messages (2026-11-30), so there it says «6 turnos».
+          return '<span class="tbl-desk-only"><span class="pat-turnos-n" title="' + esc(tip) + '" aria-label="' + esc(tip) + '">' + esc(h) + "</span></span>"
+            + '<span class="tbl-card-only" data-export-omit title="' + esc(tip) + '">' + esc(Tn("admin.queue.group.turnos_count", h, null, "{n} turno", "{n} turnos")) + "</span>";
         } },
-      { key: "ultimo", label: T("admin.queue.patients.col.last_appointment", null, "Último turno"), min: 116,
+      { key: "ultimo", label: T("admin.queue.patients.col.last_appointment", null, "Último turno"), min: 116, card: "label",
         orden: function (i) { return rankDe(i).ultimo || ""; },
         cell: function (i) { return esc(fechaLista(rankDe(i).ultimo)); } },
-      { key: "creado", label: T("admin.queue.patients.col.registered", null, "Registrado"), min: 110,
+      { key: "creado", label: T("admin.queue.patients.col.registered", null, "Registrado"), min: 110, card: "label",
         orden: function (i) { return i.created || ""; },
         cell: function (i) { return esc(fechaLista(i.created)); } },
       // Off by default: «Activo» on every row is noise; an archived person is
@@ -857,12 +812,9 @@ export function mount(host, options) {
         dropClase: function (k) { return "pat-hide-" + k; },
         // Measured at the table's natural width, so a column is as wide as
         // its widest cell and not a share of 100% (see installStyle).
-        medirClase: "pat-measuring",
-        // Pacientes declara `drop`, así que sigue descartando columnas hasta
-        // 641px y sólo se apila en tarjetas por debajo de los 640px.
-        apilado: function () {
-          try { return window.matchMedia("(max-width:640px)").matches; } catch (e) { return false; }
-        }
+        // Below 760px of list the rows are the panel's one phone card
+        // (tbl-cards), like every other table: the engine's own switch.
+        medirClase: "pat-measuring"
       });
     }
     return ANCHOS;
@@ -872,14 +824,10 @@ export function mount(host, options) {
 
   var BANDAS;
   function prepareFilterLabels() {
-  BANDAS = [
-    // Tres bandas desde 2026-10-27 (patient_ranking.BANDS): «Suele venir» se
-    // fundió en «Viene siempre».
-    ["viene-siempre", T("admin.queue.patients.band.always_comes", null, "Viene siempre")],
-    ["falta-a-veces", T("admin.queue.patients.band.sometimes_misses", null, "Falta a veces")],
-    ["falta-seguido", T("admin.queue.patients.band.often_misses", null, "Falta seguido")],
-    ["sin-historial", T("admin.queue.patients.band.no_history", null, "Sin historial")]
-  ];
+  // Tres bandas desde 2026-10-27 (patient_ranking.BANDS): «Suele venir» se
+  // fundió en «Viene siempre». Las palabras son las de las barras
+  // (attendance-forecast.mjs bandOptions), nunca una segunda lista.
+  BANDAS = Forecast.bandOptions(T).map(function (o) { return [o.value, o.label]; });
   }
 
   function filtradas(items) {
@@ -895,13 +843,6 @@ export function mount(host, options) {
     });
   }
 
-  function opts(pares, valor, etiqueta) {
-    return '<option value="">' + esc(etiqueta) + "</option>"
-      + pares.map(function (p) {
-        return '<option value="' + esc(p[0]) + '"' + (valor === p[0] ? " selected" : "")
-          + ">" + esc(p[1]) + "</option>";
-      }).join("");
-  }
 
   function filtrosHtml(items) {
     var coberturas = {};
@@ -911,10 +852,17 @@ export function mount(host, options) {
     // "Sin cobertura" es una respuesta útil (es a quién hay que cargarle la
     // obra social), así que es una opción, no la ausencia de filtro.
     if (items.some(function (i) { return !i.cobertura_nombre; })) lista.push(["__sin__", T("admin.queue.patients.no_coverage", null, "Sin cobertura")]);
-    return '<select class="adm-sel" id="pac-f-estado">'
-      + opts([["activo", T("admin.queue.patients.filter.active", null, "Activos")], ["archivado", T("admin.queue.patients.filter.archived", null, "Archivados")]], FILTROS.estado, T("admin.queue.patients.col.status", null, "Estado")) + "</select>"
-      + '<select class="adm-sel" id="pac-f-banda">' + opts(BANDAS, FILTROS.banda, T("admin.queue.patients.col.attendance", null, "Asistencia")) + "</select>"
-      + '<select class="adm-sel" id="pac-f-cobertura">' + opts(lista, FILTROS.cobertura, T("admin.queue.patients.col.coverage", null, "Cobertura")) + "</select>";
+    function sel(id, label, options, value) {
+      // the filter's own name is its empty option and its accessible name
+      return Filters.select({
+        value: value, label: label, attrs: { id: id },
+        options: [{ value: "", label: label }].concat(options.map(function (p) { return { value: p[0], label: p[1] }; }))
+      });
+    }
+    return sel("pac-f-estado", T("admin.queue.patients.col.status", null, "Estado"),
+      [["activo", T("admin.queue.patients.filter.active", null, "Activos")], ["archivado", T("admin.queue.patients.filter.archived", null, "Archivados")]], FILTROS.estado)
+      + sel("pac-f-banda", T("admin.queue.patients.col.attendance", null, "Asistencia"), BANDAS, FILTROS.banda)
+      + sel("pac-f-cobertura", T("admin.queue.patients.col.coverage", null, "Cobertura"), lista, FILTROS.cobertura);
   }
 
   function ordenadas(items) {
@@ -1042,14 +990,7 @@ export function mount(host, options) {
 
   function paintTable() {
     var activas = activeCols();
-    var thead = "", i;
-    for (i = 0; i < activas.length; i++) {
-      var c = activas[i], on = c.key === ORDEN.key;
-      var aria = on ? (ORDEN.dir === 1 ? "ascending" : "descending") : "none";
-      thead += '<th scope="col" data-col="' + esc(c.key) + '" data-sort="' + esc(c.key)
-        + '" aria-sort="' + aria + '" tabindex="0" class="cnt-th' + (c.numeric ? " cnt-numeric" : "") + ' cnt-th-sortable' + (on ? " on" : "") + '">'
-        + esc(c.label) + (on ? (ORDEN.dir === 1 ? " ▲" : " ▼") : "") + "</th>";
-    }
+    var thead = Filters.headHtml(activas, ORDEN);
     var vistas = filtradas(ITEMS);
     var body = "";
     var cont = $("#pat-table");
@@ -1068,15 +1009,10 @@ export function mount(host, options) {
     } else {
       ordenadas(vistas).forEach(function (it) {
         body += '<tr class="cnt-tr' + (it.activo === false ? " cnt-tr-borrado" : "") + '">';
-        // `data-label` alimenta el ::before de la fila apilada (<640px): cada
-        // celda se reconvierte en "ETIQUETA / valor" sin un segundo template.
-        activas.forEach(function (c) {
-          body += '<td data-col="' + esc(c.key) + '" data-label="' + esc(c.label) + '"'
-            + (c.numeric ? ' class="cnt-numeric"' : "") + ">" + c.cell(it) + "</td>";
-        });
+        activas.forEach(function (c) { body += Filters.cellHtml(c, c.cell(it)); });
         body += "</tr>";
       });
-      cont.innerHTML = '<table class="cnt-table pat-table"><thead><tr>' + thead + "</tr></thead><tbody>" + body + "</tbody></table>";
+      cont.innerHTML = '<table class="cnt-table pat-table tbl-cards"><thead><tr>' + thead + "</tr></thead><tbody>" + body + "</tbody></table>";
       var a = anchos();
       if (a) a.programarFit();
       // Después del ajuste de columnas del motor, que corre al final de esta
@@ -1127,8 +1063,8 @@ export function mount(host, options) {
   function paintRouteError(status) {
     if (!alive()) return;
     host.innerHTML = status === 403
-      ? '<p class="adm-empty">' + esc(T("admin.queue.common.no_permission", null, "No tenés permiso para ver esta sección.")) + '</p>'
-      : '<p class="adm-empty">' + esc(T("admin.queue.common.load_error", null, "No se pudo cargar. Reintentá.")) + '</p>';
+      ? window.sanaEmptyState({ title: T("admin.queue.common.no_permission", null, "No tenés permiso para ver esta sección.") })
+      : window.sanaEmptyState({ kind: "error", title: T("admin.queue.common.load_error", null, "No se pudo cargar. Reintentá.") });
   }
 
   // ---- lista -----------------------------------------------------------------
@@ -1176,7 +1112,7 @@ export function mount(host, options) {
       // paciente» y qué va a aparecer acá. (Sin búsqueda la lista es la de
       // contactos recientes, que recorre el padrón entero ordenado por último
       // contacto: vacía quiere decir padrón vacío, no «nadie reciente».)
-      host.innerHTML = '<div class="cnt-toolbar"><div class="cnt-toolbar-filters"></div><div class="cnt-toolbar-right"></div></div>'
+      host.innerHTML = Filters.toolbarHtml({})
         + Filters.emptyStateHtml({
           title: T("admin.queue.patients.empty.none_yet", null, "Todavía no hay pacientes."),
           text: T("admin.queue.patients.empty.none_yet_text", null, "Acá aparece cada persona que pide un turno o que cargás con «Nuevo paciente».")
@@ -1184,23 +1120,20 @@ export function mount(host, options) {
       Filters.applyDisclosure(host, "empty");
       return;
     }
-    host.innerHTML = claimsHtml() + '<div class="cnt-toolbar"><div class="cnt-toolbar-filters">'
+    host.innerHTML = claimsHtml() + Filters.toolbarHtml({
       // El placeholder ENTERO tiene que entrar (hook control-content-fits);
       // dice lo mismo que el buscador de Solicitudes y Pacientes de hoy: la
       // misma clave. Las tres buscan por DNI, paciente y medico (aca el medico
       // por q=, responsable del producto 2026-11-02, admin_patients._search_with_doctors).
-      // Sin estilos inline: la grilla responsive de admin-content.js manda.
-      + '<input class="cnt-in cnt-search" id="pac-q" type="search" placeholder="' + esc(T("admin.queue.filters.buscar_placeholder", null, "Paciente o médico")) + '" value="' + esc(Q) + '">'
-      + filtrosHtml(ITEMS)
+      search: { id: "pac-q", value: Q, placeholder: T("admin.queue.filters.buscar_placeholder", null, "Paciente o médico") },
       // Mismo control que "Cargar más" de la cola de Solicitudes: misma clase,
       // mismo texto. Oculto por default — paintTable lo muestra sólo si
       // quedan filas sin cargar (ITEMS.length < TOTAL).
-      + '<button type="button" class="btn" id="pat-mas" data-pat-mas hidden></button>'
-      + '</div><div class="cnt-toolbar-right">'
+      filters: filtrosHtml(ITEMS) + '<button type="button" class="btn" id="pat-mas" data-pat-mas hidden></button>',
       // El engranaje elige columnas de filas que existen: sin filas cargadas
       // (una búsqueda que no encontró a nadie) no hay nada que configurar.
-      + (COLPICK && ITEMS.length ? COLPICK.gearHtml() : "")
-      + '</div></div>'
+      tools: COLPICK && ITEMS.length ? COLPICK.gearHtml() : ""
+    })
       // Qué lista es esta ahora se dice en una línea corta del conteo
       // ("Recientes · N", paintTable) en vez de una oración bajo la barra
       // (responsable del producto review, 2026-09-15 — antes duplicaba "N de N").
@@ -1264,9 +1197,9 @@ export function mount(host, options) {
         + '<button type="button" class="btn" data-claim-resolve="0" data-claim-id="' + esc(c.id) + '">'
         + esc(T("admin.queue.patients.claim.reject", null, "Rechazar")) + '</button></li>';
     }).join("");
-    return '<section class="claims" id="pat-claims"><h2>'
-      + esc(Tn("admin.queue.patients.claim.title", CLAIMS.length, { n: CLAIMS.length }, "{n} reclamo de documento", "{n} reclamos de documento"))
-      + '</h2><ul>' + rows + '</ul></section>';
+    return '<section class="claims" id="pat-claims">'
+      + Title.groupHtml({ text: Tn("admin.queue.patients.claim.title", CLAIMS.length, { n: CLAIMS.length }, "{n} reclamo de documento", "{n} reclamos de documento") })
+      + '<ul>' + rows + '</ul></section>';
   }
 
   function fetchClaims(gen) {
@@ -1349,10 +1282,25 @@ export function mount(host, options) {
     return {
       hijo: T("admin.queue.dependents.relation.son", null, "Hijo"),
       hija: T("admin.queue.dependents.relation.daughter", null, "Hija"),
+      madre: T("admin.queue.dependents.relation.mother", null, "Madre"),
+      padre: T("admin.queue.dependents.relation.father", null, "Padre"),
+      abuelo: T("admin.queue.dependents.relation.grandparent", null, "Abuelo/a"),
+      nieto: T("admin.queue.dependents.relation.grandchild", null, "Nieto/a"),
+      sobrino: T("admin.queue.dependents.relation.nephew", null, "Sobrino/a"),
+      pareja: T("admin.queue.dependents.relation.partner", null, "Pareja"),
+      tutoriado: T("admin.queue.dependents.relation.ward", null, "Tutelado/a"),
       tutelado: T("admin.queue.dependents.relation.ward_m", null, "Tutelado"),
       tutelada: T("admin.queue.dependents.relation.ward_f", null, "Tutelada"),
       otro: T("admin.queue.dependents.relation.other", null, "Otro")
     }[v] || (v ? v.charAt(0).toUpperCase() + v.slice(1) : "");
+  }
+
+  // What the select offers (admin_patients._RELATIONSHIPS). A value on file
+  // that is not in the list stays as its own option: saving the form must
+  // never turn it into another relationship.
+  var VINCULOS = ["hijo", "hija", "madre", "padre", "abuelo", "nieto", "sobrino", "pareja", "tutoriado", "tutelado", "tutelada", "otro"];
+  function vinculoOpciones(actual) {
+    return actual && VINCULOS.indexOf(actual) < 0 ? VINCULOS.concat([actual]) : VINCULOS;
   }
 
   function depFilaHtml(d, dniActual) {
@@ -1381,17 +1329,8 @@ export function mount(host, options) {
   // «Turnos» de la ficha (Salud, 30.10: «cuesta mucho encontrar qué turnos
   // tiene cada paciente»): todos los pedidos de esta persona, el más reciente
   // primero, con el estado en palabras. Va arriba del formulario: es lo que
-  // el escritorio viene a mirar.
-  function turnoEstadoTexto(t) {
-    if (t.asistencia === "presente") return T("admin.queue.patient_appts.attended", null, "Vino");
-    if (t.asistencia === "ausente") return T("admin.queue.patient_appts.absent", null, "No vino");
-    if (t.estado === "aprobada") return T("admin.queue.patient_appts.approved", null, "Confirmado");
-    // Una sola palabra en todo ancho (2026-11-04): la de la cola, «Pendiente».
-    if (t.estado === "pendiente") return T("admin.queue.patient_appts.pending_short", null, "Pendiente");
-    if (t.estado === "cancelada") return T("admin.queue.patient_appts.cancelled", null, "Cancelado");
-    if (t.estado === "rechazada") return T("admin.queue.patient_appts.rejected", null, "Rechazado");
-    return String(t.estado || "");
-  }
+  // el escritorio viene a mirar. The state is the panel's one badge
+  // (format.mjs estadoHtml) in the appointment's words («Confirmado»).
 
   // Qué se puede hacer con cada turno desde la ficha (responsable del producto, 2026-11-03: «ahí
   // hay que cancelar sus turnos, confirmarlos, no corregir al paciente»): los
@@ -1403,6 +1342,7 @@ export function mount(host, options) {
     var id = esc(String(t.id));
     var cancelar = '<button type="button" class="btn btn-quiet" data-pt-cancel="' + id + '">'
       + esc(T("admin.queue.cancel.boton", null, "Cancelar turno")) + "</button>";
+    if (confirmando === "asignar") return asignarMedicoHtml(t);
     if (confirmando) {
       return '<span class="pat-appt-ask">' + esc(T("admin.queue.cancel.pregunta", null, "¿Cancelar este turno?")) + "</span>"
         + '<button type="button" class="btn btn-ok" data-pt-cancel-yes="' + id + '">'
@@ -1414,12 +1354,17 @@ export function mount(host, options) {
       return '<a class="btn btn-accent" href="/admin/solicitudes">' + esc(T("admin.queue.patient_appts.confirm", null, "Confirmar")) + "</a>" + cancelar;
     }
     var atendio = '<button type="button" class="btn btn-quiet" data-pt-asis="' + id + '" data-valor="presente">'
-      + esc(T("admin.queue.attendance.presente", null, "Atendió")) + "</button>";
+      + esc(Format.estadoTexto({ asistencia: "presente" })) + "</button>";
     if (t.estado === "aprobada" && !t.asistencia) {
+      // Confirmed ahead with nobody to see the patient: the desk names the doctor right here (2026-12-01).
+      if (t.futuro && t.sin_medico) {
+        return '<button type="button" class="btn btn-accent" data-pt-assign="' + id + '">'
+          + esc(T("admin.queue.assign.boton", null, "Asignar médico")) + "</button>" + cancelar;
+      }
       if (t.futuro) return cancelar;
       return atendio
         + '<button type="button" class="btn btn-quiet" data-pt-asis="' + id + '" data-valor="ausente">'
-        + esc(T("admin.queue.attendance.ausente", null, "No vino")) + "</button>";
+        + esc(Format.estadoTexto({ asistencia: "ausente" })) + "</button>";
     }
     // «No vino» marcado sin querer se corrige ahí mismo (responsable del producto, 2026-11-05):
     // la misma marca de la cola, que reemplaza a la anterior y queda en el
@@ -1438,10 +1383,34 @@ export function mount(host, options) {
     return "";
   }
 
+  // The doctors the server offers for a doctorless confirmed turno (`/assign-options`): the ones whose
+  // hours hold the minute first, then the rest of the service's doctors, told apart by the groups.
+  var ASIGNAR_OPCIONES = {};
+  function asignarMedicoHtml(t) {
+    var id = esc(String(t.id));
+    var lista = ASIGNAR_OPCIONES[String(t.id)] || [];
+    var no = '<button type="button" class="btn btn-quiet" data-pt-assign-no="' + id + '">'
+      + esc(T("admin.queue.cancel.no", null, "No")) + "</button>";
+    if (!lista.length) {
+      return '<span class="pat-appt-ask">' + esc(T("admin.queue.assign.sin_medicos", null, "Este servicio no tiene médicos para asignar.")) + "</span>" + no;
+    }
+    function opts(items) {
+      return items.map(function (m) { return '<option value="' + esc(m.id) + '">' + esc(m.nombre) + "</option>"; }).join("");
+    }
+    var en = lista.filter(function (m) { return m.cubre; });
+    var otros = lista.filter(function (m) { return !m.cubre; });
+    var grupos = (en.length && otros.length)
+      ? '<optgroup label="' + esc(T("admin.queue.assign.en_horario", null, "Atienden a esa hora")) + '">' + opts(en) + "</optgroup>"
+        + '<optgroup label="' + esc(T("admin.queue.assign.otros", null, "Otros médicos del servicio")) + '">' + opts(otros) + "</optgroup>"
+      : opts(en.concat(otros));
+    return '<select class="ct-in adm-sel" data-pt-assign-sel="' + id + '" aria-label="' + esc(T("admin.queue.assign.medico", null, "Médico")) + '">' + grupos + "</select>"
+      + '<button type="button" class="btn btn-ok" data-pt-assign-go="' + id + '">' + esc(T("admin.queue.assign.si", null, "Asignar")) + "</button>" + no;
+  }
+
   function turnosHtml(lista) {
-    TURNOS_FICHA = Array.isArray(lista) ? lista : [];
+    TURNOS_FICHA =Array.isArray(lista) ? lista : [];
     if (!TURNOS_FICHA.length) {
-      return '<p class="adm-empty pat-appts-empty" id="pat-turnos">' + esc(T("admin.queue.patient_appts.empty", null, "Todavía no pidió ni tiene turnos.")) + "</p>";
+      return window.sanaEmptyState({ inline: true, attrs: { id: "pat-turnos" }, title: T("admin.queue.patient_appts.empty", null, "Todavía no pidió ni tiene turnos.") });
     }
     // Dos líneas por turno (responsable del producto, 2026-11-04): «Hoy, 9:00» y el médico en la
     // MISMA línea, grandes; debajo el servicio y el centro. El estado va al
@@ -1461,14 +1430,16 @@ export function mount(host, options) {
         var cuandoCorto = !t.dia ? cuando : t.pedido
           ? T("admin.queue.patient_appts.asked", { cuando: Dates.corta(t.dia, "") }, "Pidió {cuando}")
           : Dates.corta(t.dia, t.futuro ? t.hora : "");
-        var sub = [t.servicio, t.centro].filter(Boolean).join(" · ");
-        var kind = t.asistencia === "presente" ? "ok" : t.asistencia === "ausente" ? "bad"
-          : t.estado === "aprobada" ? "ok" : t.estado === "pendiente" ? "warn" : "off";
+        var sub = [t.servicio_vista || t.servicio, t.centro].filter(Boolean).join(", ");
         return '<tr class="cnt-tr" data-pt-fila="' + esc(String(t.id)) + '">'
           + '<td class="pat-appt-main"><div class="pat-appt-l1">'
-          + '<span class="pat-appt-st pat-appt-st--' + kind + '">' + esc(turnoEstadoTexto(t)) + "</span>"
+          + Format.estadoHtml(t, {
+            como: "turno", hsi: true, cls: "pat-appt-st",
+            title: t.cancelada_por === "hsi" && t.cancelada_dia ? T("admin.queue.solicitudes.cancelada_en_hsi_cuando", { cuando: Dates.corta(t.cancelada_dia, t.cancelada_hora || "") }, "Cancelado en HSI, {cuando}") : ""
+          })
           + '<span class="pat-appt-who">' + (cuando ? '<span class="pat-appt-when" data-largo="' + esc(cuando) + '" data-corto="' + esc(cuandoCorto) + '">' + esc(cuando) + "</span>" : "")
-          + (t.medico ? ' <span class="pat-appt-doc" data-largo="' + esc(t.medico) + '" title="' + esc(t.medico) + '">' + esc(t.medico) + "</span>" : "") + "</span></div>"
+          + (t.medico ? ' <span class="pat-appt-doc" data-largo="' + esc(t.medico) + '" title="' + esc(t.medico) + '">' + esc(t.medico) + "</span>"
+            : t.sin_medico && t.estado === "aprobada" && t.futuro ? ' <span class="pat-appt-sin-medico">' + esc(T("admin.queue.group.sin_medico", null, "Sin médico asignado")) + "</span>" : "") + "</span></div>"
           + (sub ? '<div class="pat-appt-l2" title="' + esc(sub) + '">' + esc(sub) + "</div>" : "")
           + "</td>"
           + '<td class="pat-appt-acc">' + turnoAccionesHtml(t, false) + "</td>"
@@ -1482,6 +1453,15 @@ export function mount(host, options) {
   // una línea aparte»), el DNI chico y el teléfono y el mail como iconos, y
   // «Editar datos» a la derecha. Sin la línea de médicos «Nombre +N» (los
   // turnos de abajo ya dicen con quién) y sin contadores.
+  // The birth date, written out (staff round 3 H8: the desk opened «Editar datos» only to read
+  // it). The phone stays an icon, as everywhere in the panel: it is never printed.
+  function fichaLeerHtml(item) {
+    var nac = fechaLista(item.nacimiento);
+    if (!nac) return "";
+    return '<div class="pat-head-read"><span>'
+      + esc(T("admin.queue.patients.head.birth", { fecha: nac }, "Nació el {fecha}")) + "</span></div>";
+  }
+
   function fichaTopHtml(item, data, dni) {
     var persona = Format.personaEdad(item.nombre, item.apellido, item.nacimiento);
     var datos = Format.contactoIconoHtml(item.contacto) + Format.contactoIconoHtml(item.email);
@@ -1495,6 +1475,8 @@ export function mount(host, options) {
       + (persona ? '<span class="pat-head-dni">' + (Format.dniHtml(dni) || "") + "</span>" : "")
       + (datos ? '<span class="pat-head-info">' + datos + "</span>" : "")
       + "</div>"
+      + fichaLeerHtml(item)
+      + '<span id="pat-head-add" class="pat-head-add">' + (depsVacia(data.a_cargo_de) ? depAddHtml() : "") + "</span>"
       + '<button type="button" class="btn btn-quiet pat-head-edit" id="pac-edit" aria-expanded="false" aria-controls="pac-datos">'
       + esc(T("admin.queue.patient_form.edit_data", null, "Editar datos")) + "</button>"
       + "</div>";
@@ -1502,14 +1484,23 @@ export function mount(host, options) {
 
   // Sin nadie a cargo no hay lista que titular: la sección es sólo el botón
   // (sin encabezado ni «Sin personas a cargo.»). Con gente, el título y la tabla.
+  function depAddHtml() {
+    return '<button type="button" class="btn btn-quiet pat-act" id="pac-dep-add">' + esc(T("admin.queue.dependents.add", null, "Agregar persona a cargo")) + '</button>';
+  }
+  function depsVacia(aCargoDe) {
+    return !DEPS.length && !(aCargoDe && aCargoDe.length);
+  }
+
+  // «Agregar persona a cargo» always sits at the right end of a title line,
+  // never on a line of its own (product owner 2026-11-08, R1): with people
+  // listed, the section's heading; with nobody, there is no heading, so it
+  // joins the patient's own title line next to «Editar datos» (fichaTopHtml,
+  // the #pat-head-add slot that recargarDependientes keeps in step).
   function dependientesHtml(dniActual, aCargoDe) {
-    var hayACargoDe = !!(aCargoDe && aCargoDe.length), vacia = !DEPS.length && !hayACargoDe;
-    // With people listed, «Agregar persona a cargo» sits at the right end of
-    // the section's heading line, not on a line of its own (one screen
-    // header, product owner 2026-11-08).
-    var addBtn = '<button type="button" class="btn btn-quiet pat-act" id="pac-dep-add">' + esc(T("admin.queue.dependents.add", null, "Agregar persona a cargo")) + '</button>';
+    var hayACargoDe = !!(aCargoDe && aCargoDe.length), vacia = depsVacia(aCargoDe);
+    var addBtn = depAddHtml();
     var html = '<section id="pat-deps" class="pat-deps' + (vacia ? " pat-deps--bare" : "") + '">'
-      + (vacia ? "" : '<div class="pat-deps-head"><h2 class="pat-deps-h">' + esc(T("admin.queue.dependents.title", null, "Personas a cargo")) + "</h2>" + addBtn + "</div>");
+      + (vacia ? "" : Title.groupHtml({ text: T("admin.queue.dependents.title", null, "Personas a cargo"), action: addBtn, cls: "pat-deps-head" }));
     if (hayACargoDe) {
       html += '<p class="cnt-hint">' + esc(T("admin.queue.dependents.in_charge_of", null, "Esta persona está a cargo de")) + " "
         + aCargoDe.map(function (a) {
@@ -1518,16 +1509,18 @@ export function mount(host, options) {
     }
     if (DEPS.length) {
       html += '<div class="cnt-table-wrap"><table class="cnt-table"><thead><tr>'
-        + '<th class="cnt-th">' + esc(T("admin.queue.patients.col.person", null, "Paciente")) + '</th>'
-        + '<th class="cnt-th">' + esc(T("admin.queue.patients.col.dni", null, "DNI")) + '</th>'
-        + '<th class="cnt-th">' + esc(T("admin.queue.patients.col.birth", null, "Nacimiento")) + '</th>'
-        + '<th class="cnt-th">' + esc(T("admin.queue.dependents.relation", null, "Vínculo")) + '</th><th class="cnt-th">' + esc(T("admin.queue.dependents.also_in_charge_of", null, "También a cargo de")) + '</th>'
-        + '<th class="cnt-th"></th></tr></thead><tbody>'
+        + Filters.headHtml([
+          { label: T("admin.queue.patients.col.person", null, "Paciente") },
+          { label: T("admin.queue.patients.col.dni", null, "DNI") },
+          { label: T("admin.queue.patients.col.birth", null, "Nacimiento") },
+          { label: T("admin.queue.dependents.relation", null, "Vínculo") },
+          { label: T("admin.queue.dependents.also_in_charge_of", null, "También a cargo de") },
+          { label: "" }
+        ]) + "</tr></thead><tbody>"
         + DEPS.map(function (d) { return depFilaHtml(d, dniActual); }).join("")
         + "</tbody></table></div>";
     }
     html += '<div id="pat-dep-form"></div>';
-    if (vacia) html += addBtn;
     return html + "</section>";
   }
 
@@ -1541,8 +1534,8 @@ export function mount(host, options) {
   // servidor manda como adjunto (la página no se va) y deja su fila
   // «exportacion» antes de armarlo.
   function accesosHtml() {
-    return '<section id="pat-accesos" class="pat-deps"><h2 class="pat-deps-h">'
-      + esc(T("admin.queue.access_log.title", null, "Quién abrió sus datos")) + "</h2>"
+    return '<section id="pat-accesos" class="pat-deps">'
+      + Title.groupHtml({ text: T("admin.queue.access_log.title", null, "Quién abrió sus datos") })
       + '<div id="pat-accesos-out"></div>'
       + '<div class="pat-acc-acts">'
       + '<button type="button" class="btn btn-quiet pat-act" id="pac-accesos-ver">'
@@ -1552,8 +1545,59 @@ export function mount(host, options) {
       + "</div></section>";
   }
 
+  // «Historial de cambios»: the same component as the turno cards, over ALL the person's rows (the
+  // account's and every turno's). Closed until asked; a restore refreshes the open file.
+  var historial = null;
+  function historialInit() {
+    if (historial || !ChangeHistory) return historial;
+    historial = ChangeHistory.create({
+      T: T, esc: esc, errText: errText, toast: toast, alive: alive,
+      applyVars: function (text, vars) {
+        return Object.keys(vars || {}).reduce(function (s, k) { return s.split("{" + k + "}").join(String(vars[k])); }, text);
+      },
+      fechaHora: function (dia, hora) { return (Dates && Dates.corta(dia, hora)) || dia + " " + hora; },
+      fetchJson: function (url, opts) {
+        return api(url, routeGen, opts).then(function (r) {
+          return { res: { ok: r.ok, status: r.status }, body: r.json || {} };
+        }, function (err) {
+          // A stale route or an expired session: the screen is gone, say nothing.
+          throw new Error(err && err.message === "stale" ? "redirect" : (err && err.message) || "network");
+        });
+      },
+      // The file repaints with the restored value and the list opens again on the new row.
+      restored: function () {
+        var gen = routeGen, dni = fichaDni;
+        if (!dni || !ownsRoute(gen)) return false;
+        Promise.resolve(renderForm(gen, dni)).then(function () {
+          var box = ownsRoute(gen) && $("#pat-hist [data-hist-box]");
+          if (box && fichaDni === dni) historial.load(box, historialUrls());
+        });
+        return true;
+      }
+    });
+    return historial;
+  }
+  function historialHtml() {
+    var h = historialInit();
+    if (!h) return "";
+    return '<section id="pat-hist" class="pat-deps">' + h.boxHtml() + "</section>";
+  }
+  function historialUrls() {
+    var base = "/api/admin/patients/" + encodeURIComponent(fichaDni) + "/changes";
+    return { list: base, restore: function (id) { return base + "/" + encodeURIComponent(id) + "/restore"; } };
+  }
+
   function exportarDatos() {
-    if (fichaDni) window.location.assign("/api/admin/patients/" + encodeURIComponent(fichaDni) + "/data-export");
+    if (!fichaDni) return;
+    var url = "/api/admin/patients/" + encodeURIComponent(fichaDni) + "/data-export";
+    // Where the heavy-queue worker builds the zip (core/admin_jobs.py) the panel waits for it, then
+    // downloads it; elsewhere the same URL downloads it at once, as before.
+    importStatic("platform/admin-jobs.mjs").then(function (Jobs) {
+      // Up to the job's own ceiling (15 min, core/jobs.py MAX_RUNTIME_S) and a minute more.
+      return Jobs.descargar(url, null, { tope: 16 * 60000 });
+    }).catch(function (e) {
+      toast(errText(e, T("admin.queue.common.load_error", null, "No se pudo cargar. Reintentá.")));
+    });
   }
 
   // Ids de core/access_log.ACTIONS; el castellano es el fallback de cada clave.
@@ -1585,13 +1629,14 @@ export function mount(host, options) {
     var html = '<p class="cnt-hint">' + esc(T("admin.queue.access_log.hint", { plazo: plazoTexto(j.retencion_dias) },
       "Cada vez que alguien del panel abre la ficha, la entrevista, el resumen, la orden u otro dato clínico de esta persona, queda registrado. El registro no se puede modificar y se guarda {plazo}.")) + "</p>";
     if (!items.length) {
-      return html + '<p class="adm-empty">' + esc(T("admin.queue.access_log.empty", null, "Nadie abrió todavía los datos de esta persona.")) + "</p>";
+      return html + window.sanaEmptyState({ inline: true, title: T("admin.queue.access_log.empty", null, "Nadie abrió todavía los datos de esta persona.") });
     }
     return html + '<div class="cnt-table-wrap"><table class="cnt-table"><thead><tr>'
-      + '<th class="cnt-th">' + esc(T("admin.queue.access_log.col.when", null, "Cuándo")) + "</th>"
-      + '<th class="cnt-th">' + esc(T("admin.queue.access_log.col.who", null, "Quién")) + "</th>"
-      + '<th class="cnt-th">' + esc(T("admin.queue.access_log.col.what", null, "Qué abrió")) + "</th>"
-      + "</tr></thead><tbody>"
+      + Filters.headHtml([
+        { label: T("admin.queue.access_log.col.when", null, "Cuándo") },
+        { label: T("admin.queue.access_log.col.who", null, "Quién") },
+        { label: T("admin.queue.access_log.col.what", null, "Qué abrió") }
+      ]) + "</tr></thead><tbody>"
       + items.map(function (i) {
         return "<tr><td>" + esc(Dates.corta ? Dates.corta(i.dia, i.hora) : (i.dia + " " + i.hora)) + "</td>"
           + "<td>" + esc(i.usuario || "") + "</td>"
@@ -1626,7 +1671,7 @@ export function mount(host, options) {
     // editar a alguien lleva título (el nombre de a quién).
     return '<div class="pat-dep-form">'
       + (editando
-        ? '<h3 class="pat-dep-h3">' + esc(T("admin.queue.dependents.edit_title", { nombre: [d.apellido, d.nombre].filter(Boolean).join(", ") }, "Editar {nombre}")) + "</h3>"
+        ? Title.groupHtml({ level: 3, text: T("admin.queue.dependents.edit_title", { nombre: [d.apellido, d.nombre].filter(Boolean).join(", ") }, "Editar {nombre}") })
         : "")
       + row(T("admin.queue.patients.col.dni", null, "DNI"), editando
         ? '<span class="pat-dni-fixed">' + (Format.dniHtml(d.dni) || esc(fmtDni(d.dni))) + '</span><p class="cnt-hint">' + esc(T("admin.queue.dependents.dni_hint_existing", null, "Si ya está a cargo de otro adulto, cargá el MISMO DNI desde su ficha y queda a cargo de los dos.")) + '</p>'
@@ -1642,8 +1687,8 @@ export function mount(host, options) {
           return '<option value="' + s + '"' + ((d.sexo || "") === s ? " selected" : "") + ">" + lbl + "</option>";
         }).join("") + "</select>")
       + row(T("admin.queue.dependents.relation", null, "Vínculo"), '<select class="adm-sel pat-sex" id="dep-vinculo">'
-        + ["hijo", "hija", "tutelado", "tutelada", "otro"].map(function (v) {
-          return '<option value="' + v + '"' + ((d.vinculo || "hijo") === v ? " selected" : "") + ">" + esc(vinculoLabel(v)) + "</option>";
+        + vinculoOpciones(d.vinculo).map(function (v) {
+          return '<option value="' + esc(v) + '"' + ((d.vinculo || "hijo") === v ? " selected" : "") + ">" + esc(vinculoLabel(v)) + "</option>";
         }).join("") + "</select>")
       + '<div class="cnt-actions"><button type="button" class="btn btn-accent" id="dep-save">' + esc(T("admin.queue.dependents.save", null, "Guardar")) + '</button>'
       + '<button type="button" class="pat-dep-link" id="dep-cancel">' + esc(T("admin.queue.dependents.cancel", null, "Cancelar")) + "</button></div>"
@@ -1685,7 +1730,10 @@ export function mount(host, options) {
       var cont = $("#pat-deps");
       if (!cont) return;
       DEPS = res.json.dependientes;
-      cont.outerHTML = dependientesHtml(dniActual, Array.isArray(res.json.a_cargo_de) ? res.json.a_cargo_de : []);
+      var aCargo = Array.isArray(res.json.a_cargo_de) ? res.json.a_cargo_de : [];
+      cont.outerHTML = dependientesHtml(dniActual, aCargo);
+      var slot = $("#pat-head-add");
+      if (slot) slot.innerHTML = depsVacia(aCargo) ? depAddHtml() : "";
     }).catch(function () {
       if (ownsRoute(gen) && dependentRefresh === token) {
         toast(T("admin.queue.dependents.refresh_error", null, "No se pudo actualizar las personas a cargo."));
@@ -1812,7 +1860,8 @@ export function mount(host, options) {
       DEPS = (data.dependientes || []);
       depEditando = null;
       if (!isNew && !item) {
-        host.innerHTML = '<p class="adm-empty">' + esc(T("admin.queue.patient_form.not_found", null, "No encontramos ese paciente.")) + ' <a href="/admin/pacientes">' + esc(T("admin.queue.patient_form.back_to_list", null, "Volver a la lista")) + '</a>.</p>';
+        host.innerHTML = window.sanaEmptyState({ kind: "error", title: T("admin.queue.patient_form.not_found", null, "No encontramos ese paciente."),
+          link: { href: "/admin/pacientes", label: T("admin.queue.patient_form.back_to_list", null, "Volver a la lista") } });
         return;
       }
       item = item || {};
@@ -1827,15 +1876,20 @@ export function mount(host, options) {
       // Usuarios: crumb + h1 propio + filas .cnt-row apiladas + .cnt-actions.
       // OJO: NO envolver en .card — en este panel `.card` es la tarjeta de
       // una solicitud, así que un formulario adentro caía en columnas.
-      var html = '<p class="cnt-crumb"><a href="/admin/pacientes">' + esc(T("admin.queue.patients.title", null, "Pacientes")) + '</a> › </p>';
+      // «Nuevo paciente» has its crumb and title in the shared header (Title.crumb,
+      // like «Nuevo médico»); only the ficha keeps its own crumb line.
+      var html = isNew ? "" : '<p class="cnt-crumb"><a href="/admin/pacientes">' + esc(T("admin.queue.patients.title", null, "Pacientes")) + '</a> › </p>';
       // La ficha de alguien que ya existe es SUS TURNOS (cancelar, confirmar,
       // marcar asistencia); los datos se corrigen detrás de «Editar datos».
       // Se abren solos en «Nuevo paciente» y en quien llegó sin nombre: ahí
       // la mesa viene justamente a completarlos.
       var datosAbiertos = isNew || !(item.nombre || item.apellido);
-      if (isNew) html += '<h1 class="adm-h1 cnt-h1">' + esc(titulo) + "</h1>";
-      else {
+      if (!isNew) {
         html += fichaTopHtml(item, data, dni);
+        // The desk comes to the record to give an appointment: the same
+        // «Crear turno» as the queue, with this person already chosen.
+        // While the data form is open, «Guardar» is the one accent on screen.
+        if (activo) html += '<p class="pat-new-appt"' + (datosAbiertos ? " hidden" : "") + ">" + crearTurnoBtnHtml() + "</p>";
         html += turnosHtml(data.turnos);
       }
       html += '<div id="pac-datos"' + (datosAbiertos ? "" : " hidden") + ">";
@@ -1844,14 +1898,15 @@ export function mount(host, options) {
         // ancho = contenido (7-9 dígitos) y la restricción ANTES del campo:
         // se normaliza sola al tipear igual.
         // El lector de la mesa se apoya y listo (dni-scan.mjs lo escucha en todo
-        // el formulario); el botón es para sacarle una foto al documento.
+        // el formulario); los dos botones (control compartido con «Crear turno»)
+        // se dibujan en #pat-dni-slot cuando dni-scan.mjs está cargado.
         ? '<input class="cnt-in pat-dni" id="pat-dni" inputmode="numeric" autocomplete="off" maxlength="9">'
-          + ' <button type="button" class="pat-scan" id="pat-scan">' + esc(T("admin.queue.create_appt.escanear_dni", null, "Escanear el DNI")) + '</button>'
-          + '<input type="file" id="pat-scan-file" accept="image/*" hidden>'
-          + '<p class="cnt-hint" id="pat-scan-msg" hidden></p>'
+          + '<div id="pat-dni-slot"></div>'
         : '<span class="pat-dni-fixed">' + (Format.dniHtml(dni) || esc(fmtDni(dni))) + "</span>");
-      html += row(T("admin.queue.patient_form.first_name", null, "Nombre"), '<input class="cnt-in pat-name" id="pat-name" autocomplete="given-name" value="' + esc(item.nombre || "") + '">');
-      html += row(T("admin.queue.patient_form.last_name", null, "Apellido"), '<input class="cnt-in pat-name" id="pac-apellido" autocomplete="family-name" value="' + esc(item.apellido || "") + '">');
+      html += row(T("admin.queue.patient_form.first_name", null, "Nombre"), '<input class="cnt-in pat-name" id="pat-name" autocomplete="given-name" value="' + esc(item.nombre || "") + '">'
+        + '<p class="cnt-hint pat-echo-error" id="pat-name-eco" hidden></p>');
+      html += row(T("admin.queue.patient_form.last_name", null, "Apellido"), '<input class="cnt-in pat-name" id="pac-apellido" autocomplete="family-name" value="' + esc(item.apellido || "") + '">'
+        + '<p class="cnt-hint pat-echo-error" id="pac-apellido-eco" hidden></p>');
       html += row(T("admin.queue.patients.col.birth", null, "Nacimiento"), '<input class="cnt-in pat-birth" id="pat-birth" inputmode="numeric" autocomplete="bday" placeholder="' + esc(T("admin.queue.patients.birth_placeholder", null, "DD/MM/AAAA")) + '" value="'
         + esc(fechaCorta(item.nacimiento)) + '"><p class="cnt-hint" id="pat-birth-eco"></p>');
       html += row(T("admin.queue.patients.col.sex", null, "Sexo"), '<select class="adm-sel pat-sex" id="pat-sex">'
@@ -1884,6 +1939,7 @@ export function mount(host, options) {
           + esc(activo ? T("admin.queue.patient_form.archive", null, "Archivar") : T("admin.queue.patient_form.restore", null, "Restaurar")) + "</button></span>")
         + "</div></div>";
       if (!isNew) html += dependientesHtml(dni, data.a_cargo_de || []);
+      if (!isNew) html += historialHtml();
       if (!isNew && data.ver_accesos === true) html += accesosHtml();
       host.innerHTML = html;
       observarTurnos();
@@ -1893,10 +1949,19 @@ export function mount(host, options) {
       // Responsable del producto 2026-11-04: dentro de la ficha ya está la miga «Pacientes ›»; la
       // línea «Pacientes» de arriba sobra. El título de la página es el nombre
       // de la persona (h1 de la ficha) o el de «Nuevo paciente».
-      if (h1c) h1c.style.display = "none";
+      var newBtn = doc().querySelector("a.btn.pat-title-new");
+      if (isNew && Title && typeof Title.crumb === "function" && h1c) {
+        Title.crumb(T("admin.queue.patients.title", null, "Pacientes"), "/admin/pacientes", titulo, { doc: doc() });
+        // The list's «Nuevo paciente» button has no place beside this title.
+        if (newBtn) newBtn.style.display = "none";
+      } else if (h1c) h1c.style.display = "none";
       wireDniInput($("#pat-dni"));
       wireFechaEco("#pat-birth", "#pat-birth-eco");
       wireDocumento();
+      if (isNew && pendienteDoc) {
+        var pd = pendienteDoc; pendienteDoc = null;
+        usarDocumento(pd.p, pd.mod);
+      }
     });
   }
 
@@ -1910,45 +1975,90 @@ export function mount(host, options) {
     e.hidden = !txt;
   }
 
-  function usarDocumento(p, mod) {
+  // opts.foto: lo leído de una foto sólo llena los campos que la mesa dejó vacíos
+  // (nunca pisa lo tipeado); el lector de pistola llena el formulario recién abierto.
+  // El sexo del documento manda sobre el que se adivinó por el nombre.
+  function usarDocumento(p, mod, opts) {
     if (!p || !$("#pat-dni")) return;
+    var soloVacios = !!(opts && opts.foto);
     var legible = (mod && mod.nombreLegible) || function (v) { return v; };
-    var poner = function (sel, v) { var el = $(sel); if (el && v) el.value = v; };
+    var poner = function (sel, v) {
+      var el = $(sel);
+      if (el && v && !(soloVacios && String(el.value || "").trim())) el.value = v;
+    };
     poner("#pat-dni", p.dni);
     poner("#pac-apellido", legible(p.apellido));
     poner("#pat-name", legible(p.nombres));
-    poner("#pat-sex", p.sexo);
+    var sexSel = $("#pat-sex");
+    if (sexSel && p.sexo && (!soloVacios || !sexSel.value || (sexSel._gn && !sexSel._gn.manual))) {
+      sexSel.value = p.sexo;
+      sexSel._gn = { auto: "", manual: true };
+    }
     var nac = $("#pat-birth");
-    if (nac && p.nacimiento) {
+    if (nac && p.nacimiento && !(soloVacios && String(nac.value || "").trim())) {
       nac.value = fechaCorta(p.nacimiento);
       if (nac.dispatchEvent && typeof Event === "function") nac.dispatchEvent(new Event("input", { bubbles: true }));
     }
     scanMsg(T("admin.queue.patient_form.document_read", null, "Documento leído. Revisá los datos."));
+    if (directState().id === "nuevo") irAFichaSiExiste(p);
+  }
+
+  // Un DNI que ya está cargado no se da de alta dos veces: la lectura lleva a su ficha.
+  function irAFichaSiExiste(p) {
+    var gen = routeGen;
+    api("/api/admin/patients/" + encodeURIComponent(p.dni), gen).then(function (res) {
+      if (gen !== routeGen || !res.ok || !isObject(res.json) || !isObject(res.json.item)) return;
+      toast(T("admin.queue.patient_form.document_exists", null, "Ese DNI ya está cargado."));
+      hist().pushState({}, "", "/admin/pacientes?patient=" + encodeURIComponent(p.dni));
+      route();
+    }).catch(function () {});
+  }
+
+  // Pistola de código de barras en cualquier lugar de la lista: abre la ficha
+  // de quien ya está, o el alta con los datos del documento.
+  var pendienteDoc = null;
+  var soltarLectorLista = null;
+  function engancharLectorLista() {
+    var d = doc();
+    importStatic("platform/dni-scan.mjs").then(function (mod) {
+      if (!alive() || !mod || !mod.escucharLectorEnFormulario || !d) return;
+      d.documentElement.setAttribute("data-dni-reader", "1");
+      soltarLectorLista = mod.escucharLectorEnFormulario(d, function (p) {
+        if (!p || !p.dni || $("#pac-form")) return;
+        var gen = routeGen;
+        api("/api/admin/patients/" + encodeURIComponent(p.dni), gen).then(function (res) {
+          if (gen !== routeGen) return;
+          var existe = res.ok && isObject(res.json) && isObject(res.json.item);
+          if (!existe) pendienteDoc = { p: p, mod: mod };
+          hist().pushState({}, "", existe
+            ? "/admin/pacientes?patient=" + encodeURIComponent(p.dni)
+            : "/admin/pacientes?new=1");
+          route();
+        }).catch(function () {});
+      });
+    }).catch(function () {});
   }
 
   var soltarLector = null;
   function wireDocumento() {
     if (soltarLector) { soltarLector(); soltarLector = null; }
-    var form = $("#pac-form"), btn = $("#pat-scan"), file = $("#pat-scan-file");
-    if (!form || !btn || !file) return;
-    var scan = importStatic("platform/dni-scan.mjs").catch(function () { return null; });
-    scan.then(function (mod) {
+    var form = $("#pac-form"), slot = $("#pat-dni-slot");
+    if (!form || !slot) return;
+    importStatic("platform/dni-scan.mjs").catch(function () { return null; }).then(function (mod) {
       if (!mod || !mod.escucharLectorEnFormulario || $("#pac-form") !== form) return;
       soltarLector = mod.escucharLectorEnFormulario(form, function (p) { usarDocumento(p, mod); });
-    });
-    btn.addEventListener("click", function () { file.click(); });
-    file.addEventListener("change", function () {
-      var f = file.files && file.files[0];
-      if (!f) return;
-      scanMsg(T("admin.queue.create_appt.leyendo_documento", null, "Leyendo el documento…"));
-      Promise.all([importStatic("platform/dni-barcode.mjs"), scan]).then(function (mods) {
-        return mods[0].readDni(f).then(function (p) {
-          if (!p) { scanMsg(T("admin.queue.create_appt.dni_no_leido_codigo", null, "No se pudo leer el código del DNI. Probá de nuevo o escribí el dato.")); return; }
-          usarDocumento(p, mods[1]);
-        });
-      }).catch(function () {
-        scanMsg(T("admin.queue.create_appt.dni_no_leido_documento", null, "No se pudo leer el documento. Escribí el dato."));
-      }).then(function () { file.value = ""; });
+      // los dos botones: el mismo control que «Crear turno»
+      var t = function (k, es) { return T(k, null, es); };
+      slot.innerHTML = mod.botonesDniHtml("pat", t);
+      mod.cablearBotonesDni(slot, {
+        prefix: "pat", t: t,
+        barcode: function () { return importStatic("platform/dni-barcode.mjs"); },
+        post: function (dataUrl) {
+          return api("/api/admin/dni-photo", routeGen, { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ imageDataUrl: dataUrl }) }).then(function (res) { return { ok: res.ok, j: res.json }; });
+        },
+        onRead: function (p, o) { usarDocumento(p, mod, o); },
+      });
     });
   }
 
@@ -1961,6 +2071,25 @@ export function mount(host, options) {
   }
 
   function guardarPaciente(isNew, dni) {
+    // A patient never loses their name from the desk (hospital, 2026-11-25: the
+    // staff emptied it trying to «cancel» a turno and it became «paciente sin
+    // nombre»). The server refuses too; the message sits beside the field.
+    var nombreIn = null;
+    [["#pat-name", "#pat-name-eco"], ["#pac-apellido", "#pac-apellido-eco"]].forEach(function (par) {
+      var inp = $(par[0]), ecoN = $(par[1]);
+      if (ecoN) ecoN.hidden = true;
+      if (inp && !String(inp.value || "").trim()) {
+        if (ecoN) {
+          ecoN.textContent = T("admin.queue.patient_form.name_required", null, "El nombre y el apellido no pueden quedar vacíos. Para sacar un turno usá «Cancelar turno».");
+          ecoN.hidden = false;
+        }
+        if (!nombreIn) nombreIn = inp;
+      }
+    });
+    if (nombreIn) {
+      if (nombreIn.focus) nombreIn.focus();
+      return;
+    }
     // una fecha escrita pero incomprensible se avisa EN SU CAMPO y frena el
     // guardado — mandarla como null borraría el dato en silencio.
     var nacIn = $("#pat-birth");
@@ -1981,7 +2110,12 @@ export function mount(host, options) {
     if (telEco) telEco.hidden = true;
     if (!telefonoValido(String((telIn && telIn.value) || ""))) {
       if (telEco) {
-        telEco.textContent = T("admin.queue.patient_form.phone_invalid", { ejemplo: "2254 44-5566" }, "Esto no es un teléfono. Escribí el número, por ejemplo {ejemplo}.");
+        // The installation's own example (window.SANA_PHONE_HINT, from
+        // site_identity.phone_hint); none → the sentence without one (round 55).
+        var ejemplo = typeof window !== "undefined" && typeof window.SANA_PHONE_HINT === "string" ? window.SANA_PHONE_HINT : "";
+        telEco.textContent = ejemplo
+          ? T("admin.queue.patient_form.phone_invalid", { example: ejemplo }, "Esto no es un teléfono. Escribí el número, por ejemplo {example}.").split("{example}").join(ejemplo)
+          : T("admin.queue.patient_form.phone_invalid_no_example", null, "Esto no es un teléfono. Escribí el número con el código de área.");
         telEco.hidden = false;
       }
       if (telIn && telIn.focus) telIn.focus();
@@ -2027,15 +2161,22 @@ export function mount(host, options) {
         return;
       }
       var temp = res.json.password_temporal;
+      // The document as the server stored it, not as it was typed.
+      var dniGuardado = String((res.json.item && res.json.item.dni) || body.dni);
       if (isNew && typeof temp === "string" && temp) {
         mostrarTemporal(temp);
         endMutation(token);
         toast(T("admin.queue.patient_form.created", null, "Paciente creado."));
-        return; // la contraseña queda a la vista; la lista espera un click
+        // La contraseña queda a la vista. El alta ya está hecha: el formulario
+        // se cierra y «Crear paciente» deja su lugar al paso que sigue en la
+        // mesa, «Crear turno», con esta persona ya elegida.
+        altaHecha({ dni: dniGuardado, apellido: body.apellido, nombre: body.nombre });
+        return;
       }
       endMutation(token);
       toast(isNew ? T("admin.queue.patient_form.created", null, "Paciente creado.") : T("admin.queue.common.saved", null, "Guardado."));
-      loc().assign("/admin/pacientes");
+      // Un alta sigue en la ficha de esa persona, donde está «Crear turno».
+      loc().assign(isNew ? "/admin/pacientes?patient=" + encodeURIComponent(dniGuardado) : "/admin/pacientes");
     }).catch(function () { mutationFailed(token, T("admin.queue.common.save_error", null, "No se pudo guardar.")); });
   }
 
@@ -2076,7 +2217,7 @@ export function mount(host, options) {
   function turnosVivosTexto(turnos) {
     return turnos.map(function (t) {
       var cuando = t.dia ? Dates.amigable(t.dia, t.hora) : T("admin.queue.patient_form.archive_pending", null, "pendiente, sin horario");
-      return "• " + (t.servicio ? t.servicio + " — " : "") + cuando;
+      return "• " + (t.servicio ? (t.servicio_vista || t.servicio) + " — " : "") + cuando;
     }).join("\n");
   }
 
@@ -2114,6 +2255,9 @@ export function mount(host, options) {
             "Tiene otro en otro centro que no podés cancelar desde tu cuenta: el paciente no se va a archivar.",
             "Tiene otros {n} en otros centros que no podés cancelar desde tu cuenta: el paciente no se va a archivar.");
         }
+        // The «WhatsApp notices do not work» line, as plain text in this confirm box (2026-11-26).
+        var waNota = typeof window !== "undefined" && typeof window.sanaWaNotice === "function" ? window.sanaWaNotice(true) : "";
+        if (waNota) pregunta += "\n\n" + waNota;
         if (ask(pregunta)) {
           archivarPaciente(dni, activo, true);
         }
@@ -2174,12 +2318,13 @@ export function mount(host, options) {
     // The URL now identifies a different record. Withdraw the old controls
     // immediately: otherwise Save could submit patient A's visible fields
     // to patient B's newly selected URL while B's detail is still loading.
-    host.innerHTML = '<p class="adm-empty" role="status">'
-      + esc(T("admin.queue.common.loading", null, "Cargando…")) + '</p>';
+    host.innerHTML = window.sanaEmptyState({ kind: "loading", title: T("admin.queue.common.loading", null, "Cargando…") });
     var d = doc();
     $$("#adm-nav a", d).forEach(function (a) { a.classList.toggle("on", a.getAttribute("data-nav") === "pacientes"); });
     var h1 = d.getElementById("adm-h1");
     if (h1) { h1.style.display = ""; h1.textContent = T("admin.queue.patients.title", null, "Pacientes"); }
+    var titleNew = d.querySelector("a.btn.pat-title-new");
+    if (titleNew) titleNew.style.display = "";
     var sub = d.getElementById("adm-sub");
     if (sub) sub.style.display = "none";
 
@@ -2203,6 +2348,9 @@ export function mount(host, options) {
     var abrir = caja.hasAttribute("hidden");
     if (abrir) caja.removeAttribute("hidden"); else caja.setAttribute("hidden", "");
     boton.setAttribute("aria-expanded", abrir ? "true" : "false");
+    // Mientras se editan los datos, «Guardar» es la única acción destacada.
+    var nuevoTurno = $(".pat-new-appt");
+    if (nuevoTurno) nuevoTurno.hidden = abrir;
     if (abrir) {
       var primero = $("#pat-name");
       if (primero && primero.focus) primero.focus();
@@ -2222,15 +2370,35 @@ export function mount(host, options) {
     if (t && celda) celda.innerHTML = turnoAccionesHtml(t, confirmando);
   }
 
+  // «Asignar médico»: ask the server who may take the turno, then draw the picker in the same cell.
+  function abrirAsignar(id) {
+    var t = turnoFicha(id);
+    var fila = $('[data-pt-fila="' + String(id).replace(/"/g, "") + '"]');
+    var celda = fila && fila.querySelector(".pat-appt-acc");
+    if (!t || !celda) return;
+    var gen = routeGen;
+    api("/api/admin/requests/" + encodeURIComponent(id) + "/assign-options", gen, { method: "GET" }).then(function (res) {
+      if (!ownsRoute(gen)) return;
+      if (!res.ok) { toast(errText(res.json, T("admin.queue.assign.error", null, "No se pudo asignar el médico."))); return; }
+      ASIGNAR_OPCIONES[String(id)] = (res.json && res.json.medicos) || [];
+      celda.innerHTML = turnoAccionesHtml(t, "asignar");
+      var sel = celda.querySelector("select");
+      if (sel) sel.focus();
+    }).catch(function () {
+      toast(T("admin.queue.common.load_error", null, "No se pudo cargar. Reintentá."));
+    });
+  }
+
   function accionTurno(id, accion, valor) {
     var token = beginMutation();
     if (!token) return;
     var dni = directState().id;
     var cancelar = accion === "cancel";
     var restaurar = accion === "restore";
-    api("/api/admin/requests/" + encodeURIComponent(id) + "/" + (cancelar || restaurar ? accion : "attendance"), token.gen, {
+    var asignar = accion === "assign";
+    api("/api/admin/requests/" + encodeURIComponent(id) + "/" + (cancelar || restaurar || asignar ? accion : "attendance"), token.gen, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: cancelar || restaurar ? "{}" : JSON.stringify({ asistencia: valor }), signal: token.ctl.signal
+      body: cancelar || restaurar ? "{}" : asignar ? JSON.stringify({ medico_id: valor }) : JSON.stringify({ asistencia: valor }), signal: token.ctl.signal
     }).then(function (res) {
       if (flight !== token) return;
       if (!ownsRoute(token.gen)) { endMutation(token); return; }
@@ -2238,18 +2406,22 @@ export function mount(host, options) {
         endMutation(token);
         toast(errText(res.json, cancelar
           ? T("admin.queue.cancel.error", null, "No se pudo cancelar el turno.")
-          : restaurar
+          : asignar
+            ? T("admin.queue.assign.error", null, "No se pudo asignar el médico.")
+            : restaurar
             ? T("admin.queue.patient_appts.restore_error", null, "Ese turno ya no se puede restaurar. Reprogramalo.")
             : T("admin.queue.common.save_error", null, "No se pudo guardar.")));
         // El horario se ocupó o pasó entre que se abrió la ficha y el clic:
         // la ficha se vuelve a pedir y Restaurar desaparece de esa fila.
-        if (restaurar && res.status === 409) renderForm(token.gen, dni);
+        if ((restaurar || asignar) && res.status === 409) renderForm(token.gen, dni);
         return;
       }
       endMutation(token);
       toast(cancelar
         ? T("admin.queue.patient_appts.cancelled_done", null, "Turno cancelado.")
-        : restaurar
+        : asignar
+          ? T("admin.queue.solicitudes.medico_asignado", null, "Médico asignado.")
+          : restaurar
           ? T("admin.queue.patient_appts.restored_done", null, "Turno restaurado.")
           : T("admin.queue.patient_appts.attendance_done", null, "Asistencia guardada."));
       renderForm(token.gen, dni);
@@ -2264,16 +2436,45 @@ export function mount(host, options) {
   function reprogramar(id) {
     var t = turnoFicha(id);
     if (!t || !FICHA_PACIENTE) return;
+    abrirCrearTurno({ paciente: FICHA_PACIENTE, servicio_id: t.servicio_id || "", medico: t.medico || "" });
+  }
+
+  // «Crear turno» de la ficha (y del alta recién hecha): el modal de la mesa
+  // con esta persona ya elegida. Creado el turno, la ficha lo muestra.
+  function crearTurnoBtnHtml() {
+    return '<button type="button" class="btn btn-accent" id="pac-crear-turno">'
+      + esc(T("admin.queue.create_appt.crear_turno", null, "Crear turno")) + "</button>";
+  }
+
+  function abrirCrearTurno(pre) {
     var gen = routeGen;
-    var paciente = FICHA_PACIENTE;
+    var paciente = pre.paciente;
     importStatic("platform/admin-create-appointment.mjs").then(function (m) {
       if (!ownsRoute(gen) || !m || typeof m.abrir !== "function") return;
-      m.abrir({ paciente: paciente, servicio_id: t.servicio_id || "", medico: t.medico || "" }, {
-        onCreated: function () { if (ownsRoute(gen)) renderForm(gen, paciente.dni); }
+      m.abrir(pre, {
+        onCreated: function () {
+          if (!ownsRoute(gen)) return;
+          // On the record the new appointment shows at once. After a fresh
+          // sign-up nothing moves: «Turno creado» and the temporary password
+          // (shown once) stay on screen.
+          if (fichaDni) renderForm(gen, paciente.dni);
+        }
       });
     }).catch(function () {
       toast(T("admin.queue.common.load_error", null, "No se pudo cargar. Reintentá."));
     });
+  }
+
+  // El alta quedó guardada y su contraseña temporal está a la vista: los
+  // campos ya no se editan acá (un segundo «Crear paciente» chocaba con el
+  // DNI recién creado) y el botón pasa a ser el paso que sigue.
+  function altaHecha(paciente) {
+    FICHA_PACIENTE = paciente;
+    $$("#pac-form input, #pac-form select, #pac-form button").forEach(function (el) { el.disabled = true; });
+    // Nothing more is added to a saved sign-up from here.
+    $$("#pac-form .pat-coverage-add").forEach(function (el) { el.hidden = true; });
+    var acciones = $("#pac-datos .cnt-actions");
+    if (acciones) acciones.innerHTML = crearTurnoBtnHtml();
   }
 
   // ---- eventos (delegados al host: viven una vez por mount) ------------------
@@ -2281,6 +2482,7 @@ export function mount(host, options) {
   function onClick(e) {
     if (!alive() || !e || !e.target) return;
     var t = e.target;
+    if (historial && fichaDni && historial.click(e, historialUrls())) return;
     if (t.closest && t.closest("[data-pat-mas]")) { cargarMas(); return; }
     var claimBtn = t.closest && t.closest("[data-claim-resolve]");
     if (claimBtn) {
@@ -2288,17 +2490,9 @@ export function mount(host, options) {
       return;
     }
     if (t.closest && t.closest("[data-clear-filters]")) { limpiarFiltros(); return; }
-    var th = t.closest && t.closest("th[data-sort]");
-    if (th && !(t.closest && t.closest("[data-tbl-res]"))) {
-      var key = th.getAttribute("data-sort");
-      if (!key) return;
-      // Ascendente al estrenar la columna: en Asistencia eso deja arriba a
-      // quien más falta, que es a quién hay que llamar antes.
-      ORDEN = ORDEN.key === key ? { key: key, dir: -ORDEN.dir } : { key: key, dir: 1 };
-      if (Prefs) Prefs.set("patients.sort", ORDEN);
-      paintTable();
-      return;
-    }
+    // Ascendente al estrenar la columna: en Asistencia eso deja arriba a
+    // quien más falta, que es a quién hay que llamar antes.
+    if (ordenarPor(Filters.sortKeyOf(e))) return;
     if (t.closest && t.closest("#pat-coverage-add")) {
       var cob = leerCobertura(true);
       cob.obras_sociales.push({ nombre: "", origen: "declarada" });
@@ -2353,10 +2547,25 @@ export function mount(host, options) {
     if (py) { accionTurno(py.getAttribute("data-pt-cancel-yes"), "cancel"); return; }
     var pa = t.closest && t.closest("[data-pt-asis]");
     if (pa) { accionTurno(pa.getAttribute("data-pt-asis"), "attendance", pa.getAttribute("data-valor")); return; }
+    var pas = t.closest && t.closest("[data-pt-assign]");
+    if (pas) { abrirAsignar(pas.getAttribute("data-pt-assign")); return; }
+    var pan = t.closest && t.closest("[data-pt-assign-no]");
+    if (pan) { preguntarCancelar(pan.getAttribute("data-pt-assign-no"), false); return; }
+    var pag = t.closest && t.closest("[data-pt-assign-go]");
+    if (pag) {
+      var idAs = pag.getAttribute("data-pt-assign-go");
+      var selAs = pag.parentNode.querySelector("[data-pt-assign-sel]");
+      if (selAs && selAs.value) accionTurno(idAs, "assign", selAs.value);
+      return;
+    }
     var pr = t.closest && t.closest("[data-pt-restore]");
     if (pr) { accionTurno(pr.getAttribute("data-pt-restore"), "restore"); return; }
     var pg = t.closest && t.closest("[data-pt-reprog]");
     if (pg) { reprogramar(pg.getAttribute("data-pt-reprog")); return; }
+    if (t.closest && t.closest("#pac-crear-turno")) {
+      if (FICHA_PACIENTE) abrirCrearTurno({ paciente: FICHA_PACIENTE });
+      return;
+    }
     if (t.closest && t.closest("#pac-save")) {
       var id = directState().id;
       guardarPaciente(id === "nuevo", id === "nuevo" ? null : id);
@@ -2374,6 +2583,9 @@ export function mount(host, options) {
   function onChange(e) {
     if (!alive() || !e || !e.target) return;
     var el = e.target;
+    // A choice made by hand in the sex select is never replaced by the name's guess.
+    if ((el.id === "pat-sex" || el.id === "dep-sexo") && el._gn) el._gn.manual = true;
+    else if (el.id === "pat-sex" || el.id === "dep-sexo") el._gn = { auto: "", manual: true };
     var filtro = { "pac-f-estado": "estado", "pac-f-banda": "banda", "pac-f-cobertura": "cobertura" }[el.id];
     if (filtro) {
       FILTROS[filtro] = el.value;
@@ -2383,8 +2595,22 @@ export function mount(host, options) {
     }
   }
 
+  // The sex follows the NAME field while the select is empty or still holds what the name put there; a
+  // stored value, one read from a document or one chosen by hand is left alone. Stays visible and editable.
+  function sexoDelNombre(nameEl, sexSel) {
+    if (!GivenNames || !nameEl || !sexSel) return;
+    var st = sexSel._gn || (sexSel._gn = { auto: "", manual: !!sexSel.value });
+    if (st.manual) return;
+    if (sexSel.value && sexSel.value !== st.auto) { st.manual = true; return; }
+    var guess = GivenNames.sexFor(nameEl.value);
+    sexSel.value = guess;
+    st.auto = guess;
+  }
+
   function onInput(e) {
     if (!alive() || !e || !e.target) return;
+    if (e.target.id === "pat-name") { sexoDelNombre(e.target, $("#pat-sex")); return; }
+    if (e.target.id === "dep-nombre") { sexoDelNombre(e.target, $("#dep-sexo")); return; }
     if (e.target.hasAttribute && e.target.hasAttribute("data-cob-nombre")) {
       var row = e.target.closest(".pat-coverage-row");
       var radio = row && row.querySelector('input[name="pac-principal"]');
@@ -2422,17 +2648,22 @@ export function mount(host, options) {
 
   function onKeydown(e) {
     if (!alive() || !e || !e.target) return;
-    if (e.key !== "Enter" && e.key !== " ") return;
-    var th = e.target.closest && e.target.closest("th[data-sort]");
-    if (!th) return;
-    if (e.preventDefault) e.preventDefault();
     // Ordenar por teclado además de por mouse: la mesa de admisión incluye a
     // una persona que trabaja con lector de pantalla.
-    var key = th.getAttribute("data-sort");
-    if (!key) return;
-    ORDEN = ORDEN.key === key ? { key: key, dir: -ORDEN.dir } : { key: key, dir: 1 };
+    if (e.key == null) return;
+    var key = Filters.sortKeyOf(e);
+    ordenarPor(key);
+  }
+  function ordenarPor(key) {
+    if (!key) return false;
+    ORDEN = Filters.nextSort(ORDEN, key);
     if (Prefs) Prefs.set("patients.sort", ORDEN);
     paintTable();
+    // The table was redrawn: the focus goes back to the column just sorted,
+    // after a click as after a key (a click left it on the page body).
+    var again = document.querySelector('.pat-table th[data-sort="' + key + '"]');
+    if (again && again.focus) again.focus();
+    return true;
   }
 
   // Intercepta la navegación interna (nombre, crumb, "Nuevo paciente", nav):
@@ -2467,6 +2698,7 @@ export function mount(host, options) {
     var w = typeof window !== "undefined" ? window : globalThis;
     if (w && w.removeEventListener) w.removeEventListener("popstate", onPopstate);
     if (soltarLector) { soltarLector(); soltarLector = null; }
+    if (soltarLectorLista) { soltarLectorLista(); soltarLectorLista = null; doc().documentElement.removeAttribute("data-dni-reader"); }
     if (medObs) { medObs.disconnect(); medObs = null; medObsEl = null; medObsDocs = null; }
     if (turObs) { turObs.disconnect(); turObs = null; }
     if (medFrame !== null && typeof window !== "undefined" && window.cancelAnimationFrame) { window.cancelAnimationFrame(medFrame); medFrame = null; }
@@ -2495,6 +2727,11 @@ export function mount(host, options) {
     importStatic("platform/admin-table.mjs"),
     importStatic("platform/account-form.mjs"),
     importStatic("platform/admin-filter-controls.mjs"),
+    // A late or missing history module only hides the history; the file itself still opens.
+    importStatic("platform/change-history.mjs").catch(function () { return null; }),
+    importStatic("platform/given-names.mjs").catch(function () { return null; }),
+    importStatic("platform/admin-title.mjs"),
+    importStatic("platform/attendance-forecast.mjs"),
   ]);
   // The page's load deadline ends when the dependencies are in; the first
   // reads after that are the screen's own waiting and failure states.
@@ -2503,10 +2740,9 @@ export function mount(host, options) {
     if (!alive()) return;
     Session = take(mods[0], "platform/admin-session.mjs", function (m) { return typeof m.confirmar === "function"; });
     I18n = take(mods[1], "platform/i18n.mjs", function (m) { return typeof m.t === "function"; });
-    prepareFilterLabels();
     Dates = take(mods[2], "platform/dates.mjs", function (m) { return typeof m.nacimiento === "function" && typeof m.amigable === "function" && typeof m.pasada === "function"; });
     Format = take(mods[3], "platform/format.mjs", function (m) {
-      return typeof m.dni === "function" && typeof m.edad === "function" && typeof m.edadTexto === "function"
+      return typeof m.dni === "function" && typeof m.edad === "function" && typeof m.edadTexto === "function" && typeof m.edadFrase === "function"
         && typeof m.personaEdad === "function" && typeof m.telNacional === "function"
         && typeof m.contactoIconoHtml === "function" && typeof m.medicosTexto === "function" && typeof m.medicosTitulo === "function"
         && typeof m.medicosLista === "function" && typeof m.dniHtml === "function";
@@ -2524,6 +2760,14 @@ export function mount(host, options) {
       return typeof m.applyDisclosure === "function" && typeof m.showIfChoice === "function"
         && typeof m.offerFilter === "function" && typeof m.emptyStateHtml === "function" && typeof m.noMatchHtml === "function";
     });
+    ChangeHistory = mods[8] && typeof mods[8].create === "function" ? mods[8] : null;
+    GivenNames = mods[9] && typeof mods[9].sexFor === "function" ? mods[9] : null;
+    Title = take(mods[10], "platform/admin-title.mjs", function (m) { return typeof m.groupHtml === "function"; });
+    Forecast = take(mods[11], "platform/attendance-forecast.mjs", function (m) {
+      return typeof m.barsHtml === "function" && typeof m.level === "function" && typeof m.bandLabel === "function"
+        && typeof m.bandOptions === "function";
+    });
+    prepareFilterLabels();
     return Prefs.load().then(function () {
       if (!alive()) return;
       installStyle();
@@ -2535,6 +2779,7 @@ export function mount(host, options) {
       if (d && d.addEventListener) d.addEventListener("click", onDocClick);
       var w = typeof window !== "undefined" ? window : globalThis;
       if (w && w.addEventListener) w.addEventListener("popstate", onPopstate);
+      engancharLectorLista();
       return route();
     });
   }).catch(function (error) {

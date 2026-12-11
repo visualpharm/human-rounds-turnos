@@ -1,4 +1,9 @@
 import "../static/root/human-rounds.css";
+// The panel's shell is on every panel page and the panel modules draw their
+// empty / loading / could-not-load line through it (window.sanaEmptyState,
+// window.sanaLoadRetry), so the catalog loads it too. Imports run first: the
+// preview's own window.sanaImportStatic below replaces the shell's.
+import "../static/root/admin-shell.js";
 import accountTemplate from "../templates/account.html?raw";
 import country from "../packs/ar/country.json";
 
@@ -46,9 +51,12 @@ window.SANA_STATIC = Object.assign({}, window.SANA_STATIC, {
   "platform/hours.mjs": new URL("../static/platform/hours.mjs", import.meta.url).href,
   "platform/dates.mjs": new URL("../static/platform/dates.mjs", import.meta.url).href,
   "platform/prep.mjs": new URL("../static/platform/prep.mjs", import.meta.url).href,
+  "platform/appointment-card.mjs": new URL("../static/platform/appointment-card.mjs", import.meta.url).href,
   "platform/format.mjs": new URL("../static/platform/format.mjs", import.meta.url).href,
   "platform/admin-session.mjs": new URL("../static/platform/admin-session.mjs", import.meta.url).href,
   "platform/admin-table.mjs": new URL("../static/platform/admin-table.mjs", import.meta.url).href,
+  "platform/admin-filter-controls.mjs": new URL("../static/platform/admin-filter-controls.mjs", import.meta.url).href,
+  "platform/admin-title.mjs": new URL("../static/platform/admin-title.mjs", import.meta.url).href,
 });
 // admin-preferences statically imports its ./i18n.mjs sibling, which a raw
 // asset URL cannot resolve after build. Publish the Vite-bundled production

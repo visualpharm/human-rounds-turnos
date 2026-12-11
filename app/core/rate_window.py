@@ -1,4 +1,5 @@
-"""rate_window.py — the per-IP sliding window the guards share (2026-10-25).
+"""rate_window.py — the sliding window the guards share (2026-10-25), keyed by the caller: the IP, or a
+signed-in patient's `abuse_guard.identity` key (2026-11-18).
 
 Seven modules kept their own `_allowed` / `_permitido` (puco, auth_renaper, ocr_dni, chat_api, voice,
 interview_patient, slot_holds) and three their own `_sweep` (abuse_guard, panel_login, searches) over a

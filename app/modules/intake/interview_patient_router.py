@@ -114,15 +114,26 @@ async def _qr_page(request: Request, code: str):
     return html_response(request, html)
 
 
+async def _caller(request: Request):
+    """Who the interview's windows count: `(ip, patient)`, the patient being the
+    signed-in one's DNI or None. With a patient the window is hers, not the
+    IP's — on salud every patient comes from the portal gateway's address."""
+    from app.ai import abuse_guard
+    from app.modules.turnos import booking_requests
+    ip = await run_in_threadpool(
+        interview_patient._client_ip, request.headers, _client_host(request))
+    usuario = await run_in_threadpool(booking_requests._get_user, request)
+    return ip, abuse_guard.patient_of(usuario)
+
+
 async def _qr_start(
         request: Request, code: str,
         pending: api_body.PendingBody = Depends(api_body.deferred(api_models.BODY, api_models.QrStartIn))):
     if not interview_patient.DOOR_CODE_SHAPE_RE.match(code):
         return terminal_not_found_response()
 
-    ip = await run_in_threadpool(
-        interview_patient._client_ip, request.headers, _client_host(request))
-    if not await run_in_threadpool(interview_patient._allowed, ip):
+    ip, patient = await _caller(request)
+    if not await run_in_threadpool(interview_patient._allowed, ip, patient):
         return json_response(
             {"error": "limite", "mensaje": "Probá de nuevo en un rato."}, status=429)
 
@@ -149,9 +160,8 @@ async def _transcript(request: Request, token: str):
     except db.DbUnavailable:
         return deps.answer_db_unavailable()
 
-    ip = await run_in_threadpool(
-        interview_patient._client_ip, request.headers, _client_host(request))
-    allowed = await run_in_threadpool(interview_patient._allowed, ip)
+    ip, patient = await _caller(request)
+    allowed = await run_in_threadpool(interview_patient._allowed, ip, patient)
     payload = await run_in_threadpool(interview_patient.transcript_payload, interview, allowed)
     return json_response(payload)
 
@@ -162,9 +172,8 @@ async def _message(
     if not interview_patient.TOKEN_SHAPE_RE.match(token):
         return terminal_not_found_response()
 
-    ip = await run_in_threadpool(
-        interview_patient._client_ip, request.headers, _client_host(request))
-    if not await run_in_threadpool(interview_patient._allowed, ip):
+    ip, patient = await _caller(request)
+    if not await run_in_threadpool(interview_patient._allowed, ip, patient):
         return json_response({
             "error": "limite",
             "mensaje": "Hiciste varios mensajes seguidos. Esperá un rato y volvé a escribir.",
@@ -195,9 +204,8 @@ async def _reopen(request: Request, token: str):
     if not interview_patient.TOKEN_SHAPE_RE.match(token):
         return terminal_not_found_response()
 
-    ip = await run_in_threadpool(
-        interview_patient._client_ip, request.headers, _client_host(request))
-    if not await run_in_threadpool(interview_patient._allowed, ip):
+    ip, patient = await _caller(request)
+    if not await run_in_threadpool(interview_patient._allowed, ip, patient):
         return json_response(
             {"error": "limite", "mensaje": "Probá de nuevo en un rato."}, status=429)
 
@@ -217,23 +225,26 @@ async def _reopen(request: Request, token: str):
 
 async def _case_guard(request: Request, token: str | None):
     """Shared front of the «Contanos tu caso» routes: token shape, the
-    per-IP window of new conversations (a start only — the answers of one
-    conversation are capped by code), the patient's session (only to seed
-    the PII scrubber). Returns (usuario, error_response)."""
+    patient's session (seeds the PII scrubber, and is who the window counts),
+    the window of new conversations — hers, or the IP's without a session (a
+    start only — the answers of one conversation are capped by code).
+    Returns (usuario, error_response)."""
+    from app.ai import abuse_guard
     from app.modules.intake import case_chat
     from app.modules.turnos import booking_requests
 
     if token is not None and not case_chat.TOKEN_RE.match(token):
         return None, terminal_not_found_response()
+    usuario = await run_in_threadpool(booking_requests._get_user, request)
     if token is None:
         ip = await run_in_threadpool(
             interview_patient._client_ip, request.headers, _client_host(request))
-        if not await run_in_threadpool(interview_patient.allowed_case_start, ip):
+        if not await run_in_threadpool(interview_patient.allowed_case_start, ip,
+                                       abuse_guard.patient_of(usuario)):
             return None, json_response({
                 "error": "limite",
                 "mensaje": "Hiciste varios mensajes seguidos. Esperá un rato y volvé a escribir.",
             }, status=429)
-    usuario = await run_in_threadpool(booking_requests._get_user, request)
     return usuario, None
 
 

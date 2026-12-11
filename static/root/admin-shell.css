@@ -16,9 +16,14 @@
    screen_2fa() state; only accounts WITHOUT 2FA and WITH a live deadline
    see it. Soft amber, not alarm red: it is a reminder with a week of slack,
    and the hard state (expired deadline) is a redirect to Account, never
-   this banner. The button always sits under the text (2026-10-29): beside it,
-   the text in the fallback face left room for the button on the same row and
-   the loaded face pushed it to a second one, so the whole panel dropped 32px
-   when the typeface arrived (English, 1024px: CLS 0.17-0.46). */
-.adm-2fa-nudge{display:flex;flex-direction:column;align-items:flex-start;gap:12px;background:#fdf6e7;border-bottom:1px solid #ecd9a8;color:#6b5314;padding:10px 16px;margin:0;font-size:13.5px;}
-.adm-2fa-nudge .btn{margin:0;flex:0 0 auto;}
+   this banner. One row, text + link (2026-11-26): the copy is short enough to
+   fit 390px in either face, so the 2026-10-29 CLS (a button dropping to a
+   second row when the typeface arrived) cannot recur. */
+.adm-2fa-nudge{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fdf6e7;border-bottom:1px solid #ecd9a8;color:#6b5314;padding:8px 16px;margin:0;font-size:13px;line-height:1.3;}
+.adm-2fa-nudge span{min-width:0;}
+.adm-2fa-nudge a{flex:0 0 auto;white-space:nowrap;font-weight:600;color:inherit;}
+/* adm-wa-notice — «WhatsApp notices do not work» (2026-11-26, partials/wa_notice.html): one line
+   in the same soft amber wherever the panel promises a patient a message; the admin's link follows
+   the sentence. */
+.adm-wa-notice{background:#fdf6e7;border:1px solid #ecd9a8;border-radius:8px;color:#5a4510;padding:8px 12px;margin:8px 0;font-size:14px;line-height:1.4;text-wrap:pretty;}
+.adm-wa-notice a{font-weight:600;color:inherit;white-space:nowrap;}

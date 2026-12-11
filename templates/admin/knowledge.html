@@ -48,9 +48,7 @@
     function failed() {
       var msg = {{ t('admin.content.common.load_error', 'Could not load.')|tojson }};
       if (sec) {
-        sec.innerHTML = '<p class="adm-empty" role="alert"><span data-error-message></span> <button type="button" class="btn" data-retry></button></p>';
-        sec.querySelector("[data-error-message]").textContent = msg;
-        sec.querySelector("[data-retry]").textContent = {{ t('admin.content.common.reload', 'Reload')|tojson }};
+        sec.innerHTML = window.sanaLoadRetry(msg, {{ t('admin.content.common.reload', 'Reload')|tojson }}, { "data-retry": true });
       }
       var retry = sec && sec.querySelector("[data-retry]");
       if (retry) retry.addEventListener("click", function () { location.reload(); });

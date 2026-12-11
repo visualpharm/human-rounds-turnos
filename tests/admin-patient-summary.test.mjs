@@ -226,3 +226,15 @@ test('a host that already carries the AI notice turns the summary\'s own off (ai
   assert.match(cont.innerHTML, /Synthetic summary/);
   assert.doesNotMatch(cont.innerHTML, /inteligencia artificial/);
 });
+
+// Demo 28/11: an English panel read «Filtered for Medicina general».
+test('the specialty reads in the panel language when the answer carries it', async () => {
+  const respuesta = { resumen: { titular: 'x', pendientes: [], preguntas: [], medicacion: [], antecedentes: [],
+    tendencias: [], advertencias: [], fuentes: [] }, generado: '2026-08-01T03:00:00-03:00', modelo: 'fake',
+    especialidad: 'Medicina general', especialidad_vista: 'General medicine' };
+  const { api, cont } = await contextoCon(respuesta);
+  await api.mount(cont, { dni: '99000001', medicoId: 'med-1' });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.match(cont.innerHTML, /Filtrado para General medicine/);
+  assert.doesNotMatch(cont.innerHTML, /Medicina general/);
+});

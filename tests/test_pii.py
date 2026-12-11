@@ -92,6 +92,33 @@ class TestBarridoGenerico(unittest.TestCase):
         texto = "Plaquetas 1.250.000, TA 120/80, hemoglobina 13.5, peso 72."
         self.assertEqual(s.scrub(texto), texto)
 
+    def test_un_dni_con_puntos_se_tapa_en_todos_los_formatos(self):
+        casos = ("DNI 30.111.222", "dni: 30.111.222.", "Documento 6.123.456", "D.N.I. 6.123.456",
+                 "tiene 30.111.222 como documento", "(30.111.222)", "mi dni es 30111222",
+                 "DNI 30 111 222", "DNI 30-111-222", "DNI 6123456",
+                 "DNI Nº 6.123.456", "DNI nro 6.123.456", "DNI del paciente: 6.123.456",
+                 "Documento Nacional de Identidad 6.123.456", "Paciente DNI 30.111.222 celular 2254-123456",
+                 "DNI 30.111.222 celíaco", "Paciente Edgars 30.111.222", "DNI 30.111.222 mgr")
+        for texto in casos:
+            for conocido in (False, True):
+                s = _sembrado() if conocido else pii.Scrubber()
+                salida = s.scrub(texto)
+                self.assertIn("[documento", salida, (texto, conocido))
+                for resto in ("30.111.222", "6.123.456", "30111222", "6123456"):
+                    self.assertNotIn(resto, salida, (texto, conocido))
+
+    def test_un_dni_conocido_con_puntos_vuelve_con_el_dato_real(self):
+        s = _sembrado()
+        salida = s.scrub("Paciente con DNI 30.111.222")
+        self.assertEqual(s.restore(salida), "Paciente con DNI 30111222")
+
+    def test_las_cantidades_con_puntos_no_se_confunden_con_un_dni(self):
+        s = pii.Scrubber()
+        for texto in ("Ibuprofeno 1.000 mg cada 8 h", "Plaquetas 1.250.000 /mm3", "Costo $ 12.500.000",
+                      "Carga viral 12.500.000 copias/ml", "Dosis total 2.500.000 UI", "Paga 45.000 pesos",
+                      "Glucosa 1.234.567 µg", "Leucocitos 1.250.000"):
+            self.assertEqual(s.scrub(texto), texto, texto)
+
     def test_el_numero_de_emergencias_no_se_tapa(self):
         s = pii.Scrubber()
         self.assertIn("107", s.scrub("Ante una urgencia llamá al 107."))

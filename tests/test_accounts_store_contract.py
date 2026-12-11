@@ -22,6 +22,7 @@ _STORE_FUNCTIONS = [
     "get_user",
     "user_by_portal_id",
     "user_claim_portal",
+    "user_release_portal",
     "user_fill_name",
     "get_user_by_email",
     "create_user",

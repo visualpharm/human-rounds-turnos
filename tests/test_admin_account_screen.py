@@ -80,7 +80,8 @@ class TestAdminAccountScreen(unittest.TestCase):
         # The controller's required legacy anchors, same markup/classes.
         self.assertIn('<h1 id="adm-h1" class="adm-h1">', html)
         self.assertIn('<p class="adm-2fa-note" id="adm-2fa-note" hidden></p>', html)
-        self.assertIn('<button class="adm-logout btn btn-quiet" id="adm-logout" type="button"', html)
+        # Sign-out sits in the page header, never in the side column (2026-11-29).
+        self.assertIn('<button class="btn adm-title-action adm-logout" id="adm-logout" type="button"', html)
         offsets = [html.index(asset) for asset in ASSETS]
         self.assertEqual(offsets, sorted(offsets))
         self.assertNotIn("/static/i18n.", html)
@@ -101,11 +102,10 @@ class TestAdminAccountScreen(unittest.TestCase):
             with self.subTest(role=role):
                 response = self.client.get("/admin/account", cookies=_cookies(role))
                 self.assertEqual(response.status_code, 200)
-                # A doctor's nav is a row of tabs with Cuenta as an icon (8c2d5a0dc):
-                # the same link, marked current, with the icon tab's class beside «on».
-                active = ('class="on adm5-tab-account"' if role == "medico" else 'class="on"')
-                self.assertIn('href="/admin/account" data-nav="cuenta" ' + active
-                              + ' aria-current="page"', response.text)
+                # Every role, the doctor included, gets the same column: Cuenta
+                # sits in its foot, the same link marked current (2026-11-29).
+                self.assertIn('href="/admin/account" data-nav="cuenta" class="on"'
+                              ' aria-current="page"', response.text)
 
     def test_screen_gate_uses_the_same_flags_as_the_account_api(self):
         # The screen must admit the same authenticated-role cohort as the API.

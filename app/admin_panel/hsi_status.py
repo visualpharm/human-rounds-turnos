@@ -74,7 +74,8 @@ def _centers():
     out = []
     for c in rows or []:
         slug = str(c.get("slug") or "")
-        if not slug:
+        if not slug or c.get("hsi_off"):
+            # A center with «no enviar a HSI» has no number to ask for.
             continue
         out.append({
             "slug": slug,
@@ -105,7 +106,7 @@ def centers_summary(centros):
     if sin:
         partes.append(_t("centers_missing", "Sin número: {names}",
                          names=", ".join(c["nombre"] for c in sin)))
-    return valor, " · ".join(partes)
+    return valor, ", ".join(partes)
 
 
 def read_journal():

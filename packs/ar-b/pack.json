@@ -4,5 +4,5 @@
   "parent": "ar",
   "language": "es-AR",
   "name": "Buenos Aires (provincia)",
-  "description": "Datos de nivel provincia: msd-institutions.json (mapeo de instituciones MSD, contenido de Pinamar por ahora — ver el archivo), trusted-domains.json (dominios oficiales provinciales). Nota de distritos del colegio de médicos queda pendiente — ver docs/architecture/data-packs.md."
+  "description": "Datos de nivel provincia: msd-institutions.json (mapeo de instituciones MSD, contenido de Pinamar por ahora — ver el archivo), trusted-domains.json (dominios oficiales provinciales), postal-codes.json (código postal de cada localidad: los formularios del paciente sugieren estas localidades y completan su código). Nota de distritos del colegio de médicos queda pendiente — ver docs/architecture/data-packs.md."
 }

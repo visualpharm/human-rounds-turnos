@@ -75,6 +75,7 @@ def _estado_publico(iv, confirmadas=None):
         "id": iv.get("id"),
         "triage": iv.get("triage"),
         "resumen": iv.get("summary"),
+        "resumen_claves": list(iv.get("summary_keys") or []),
         "estado": iv.get("status"),
         # "Actualizar entrevista" (2026-08-01): the patient added new
         # information after the first close — the summary shown here is
@@ -85,6 +86,22 @@ def _estado_publico(iv, confirmadas=None):
         # consulta» again. Read from `consultations`, the one source.
         "consulta_confirmada": iv.get("id") in (confirmadas or {}),
     }
+
+
+def _llegada(iv):
+    """«HH:MM» (installation time) the patient started the interview from the
+    door QR — the only trace of an arrival the product has (2026-11-28): the
+    day queue reads it as «waiting since». None for any other entry mode, and
+    for a scan of another day or one the clock has not reached."""
+    creado = iv.get("created")
+    if iv.get("entry_mode") != "qr" or not hasattr(creado, "astimezone"):
+        return None
+    from app.core import clock
+    ahora = clock.now()
+    local = creado.astimezone(_ART)
+    if local.date() != ahora.astimezone(_ART).date() or creado > ahora:
+        return None
+    return local.strftime("%H:%M")
 
 
 def _confirmadas(entrevistas):
@@ -128,11 +145,14 @@ def interview_state_for_day(grupos, dia):
     entrevistas = db_clinical.interviews_for_day(doctor_ids, dia)
     if not entrevistas:
         return
-    by_request = {}
+    by_request, llegadas = {}, {}
     for iv in entrevistas:
         rid = iv.get("request_id")
         if rid is not None:
             by_request[int(rid)] = iv
+            llegada = _llegada(iv)
+            if llegada:
+                llegadas[int(rid)] = llegada
     if not by_request:
         return
     docs_por_medico = {mid: doctor_appointments.doctor_of(mid) for mid in doctor_ids}
@@ -146,6 +166,8 @@ def interview_state_for_day(grupos, dia):
             if not iv:
                 continue
             t["entrevista"] = _estado_publico(iv, confirmadas)
+            if llegadas.get(t.get("id")):
+                t["entrevista"]["llegada"] = llegadas[t.get("id")]
 
 
 def interview_state_by_requests(turnos, medico_doc):

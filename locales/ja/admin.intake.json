@@ -36,5 +36,5 @@
   "admin.intake.explainer.privacy": "AIにテキストを送る前に、氏名、DNI（身分証番号）、電話番号、住所はラベルに置き換えられます。患者さんが添付した写真はそのまま送信されます。",
   "admin.intake.explainer.privacy_link": "プライバシーポリシー",
   "admin.intake.explainer.privacy_strong": "データについて：",
-  "admin.intake.explainer.summary": "症状の事前入力（インテーク）とは"
+  "admin.intake.explainer.summary": "事前問診とは"
 }
